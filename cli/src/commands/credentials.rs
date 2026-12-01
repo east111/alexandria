@@ -392,11 +392,9 @@ fn run_export(ctx: &ProjectContext, password_file: Option<&Path>, out: &Path) ->
 /// "Export all": a bundle of every credential in the vault, signed as of
 /// `now`.
 pub(crate) fn export_all(signer: &vault::Signer, now: &str) -> Result<String> {
-    use app_lib::credentials::bundle;
-    let all = bundle::all_credential_ids(&signer.conn).map_err(|e| anyhow::anyhow!(e))?;
-    bundle::export(&signer.conn, &all, &signer.issuer, now)
+    app_lib::credentials::bundle::export_all(&signer.conn, &signer.issuer, now)
         .map_err(|e| anyhow::anyhow!(e))
-        .context("credentials::bundle::export failed")
+        .context("credentials::bundle::export_all failed")
 }
 
 fn run_verify(bundle_path: &Path, at: Option<&str>) -> Result<()> {

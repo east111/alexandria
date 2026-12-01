@@ -26,9 +26,17 @@ use crate::domain::vc::{VerifiableCredential, VerificationPendingReason, Verific
 
 pub use alexandria_verify::bundle::{CredentialBundle, FORMAT_VERSION};
 
-/// Every credential this device holds, in id order: the set "Export all"
-/// hands to [`export`].
-pub fn all_credential_ids(conn: &Connection) -> Result<Vec<String>, CredentialError> {
+/// "Export all": [`export`] of every credential this device holds.
+pub fn export_all(
+    conn: &Connection,
+    signer: &Issuer,
+    now: &str,
+) -> Result<String, CredentialError> {
+    export(conn, &all_credential_ids(conn)?, signer, now)
+}
+
+/// Every credential this device holds, in id order.
+fn all_credential_ids(conn: &Connection) -> Result<Vec<String>, CredentialError> {
     let mut stmt = conn.prepare("SELECT id FROM credentials ORDER BY id")?;
     let ids = stmt
         .query_map([], |r| r.get(0))?
@@ -448,11 +456,6 @@ mod tests {
     use crate::domain::vc::AcceptanceDecision;
     use alexandria_verify::json::UntrustedJsonError;
 
-    /// "Export all", signed by `key`, as of [`NOW`].
-    fn export_all(db: &crate::db::Database, key: &Issuer) -> Result<String, CredentialError> {
-        export(db.conn(), &all_credential_ids(db.conn())?, key, NOW)
-    }
-
     /// Hand `document` to a holder's gossip handler.
     fn gossip_to(holder: &crate::db::Database, document: &VerifiableCredential) {
         let message = crate::p2p::types::SignedGossipMessage {
@@ -508,7 +511,7 @@ mod tests {
         }
 
         let holder_key = Issuer::from_key(crate::credentials::fixtures::test_key("holder"));
-        let json = export_all(&holder, &holder_key).unwrap();
+        let json = export_all(holder.conn(), &holder_key, NOW).unwrap();
         let report = verify_offline(&json, NOW).unwrap();
         assert_eq!((report.accepted, report.total), (0, 1));
         assert!(report.results[0].revoked);
@@ -545,7 +548,7 @@ mod tests {
         crate::credentials::status_list::sign_changed(db.conn(), &key, NOW).unwrap();
         lifecycle::revoke(db.conn(), &issuer, vc.id.as_deref().unwrap(), "test", NOW).unwrap();
 
-        let json = export_all(&db, &key).unwrap();
+        let json = export_all(db.conn(), &key, NOW).unwrap();
         let list_id = &vc
             .status_entry("revocation")
             .unwrap()
@@ -561,13 +564,7 @@ mod tests {
         let vc = credentials::issue(db.conn(), &key, &sample_request(subject), NOW).unwrap();
         crate::credentials::status_list::sign_changed(db.conn(), &key, NOW).unwrap();
         let later = "2026-04-13T00:05:00Z";
-        export(
-            db.conn(),
-            &all_credential_ids(db.conn()).unwrap(),
-            &key,
-            later,
-        )
-        .unwrap();
+        export_all(db.conn(), &key, later).unwrap();
 
         lifecycle::revoke(db.conn(), &issuer, vc.id.as_deref().unwrap(), "test", later).unwrap();
         let signed = crate::credentials::status_list::sign_changed(db.conn(), &key, later).unwrap();
@@ -588,7 +585,7 @@ mod tests {
             .unwrap();
 
         let holder_key = Issuer::from_key(crate::credentials::fixtures::test_key("holder"));
-        let json = export_all(&holder, &holder_key).unwrap();
+        let json = export_all(holder.conn(), &holder_key, NOW).unwrap();
         let bundle: CredentialBundle = serde_json::from_str(&json).unwrap();
         assert!(bundle.status_list_credentials.is_empty());
         let report = verify_offline(&json, NOW).unwrap();
@@ -721,7 +718,7 @@ mod tests {
     fn credential_payloads_are_bounded_before_verification() {
         let (db, issuer_key, _, subject) = setup();
         credentials::issue(db.conn(), &issuer_key, &sample_request(subject), NOW).unwrap();
-        let bundle = export_all(&db, &issuer_key).unwrap();
+        let bundle = export_all(db.conn(), &issuer_key, NOW).unwrap();
 
         let max = store::CREDENTIAL_PAYLOAD_JSON_LIMITS.max_bytes;
         let mut exact = bundle.clone();
@@ -771,7 +768,7 @@ mod tests {
     fn verify_offline_still_accepts_a_bundle_and_knows_the_difference() {
         let (db, issuer_key, _, subject) = setup();
         credentials::issue(db.conn(), &issuer_key, &sample_request(subject), NOW).unwrap();
-        let bundle = export_all(&db, &issuer_key).unwrap();
+        let bundle = export_all(db.conn(), &issuer_key, NOW).unwrap();
 
         let report = verify_offline(&bundle, NOW).unwrap();
         assert_eq!(report.source, OfflineSource::Bundle);
@@ -943,7 +940,7 @@ mod tests {
             NOW,
         )
         .unwrap();
-        let bundle = export_all(&db, &key).unwrap();
+        let bundle = export_all(db.conn(), &key, NOW).unwrap();
         let mut value: serde_json::Value = serde_json::from_str(&bundle).unwrap();
         value["origin"] = serde_json::Value::String("https://cloud.example".into());
         let pretty = serde_json::to_string_pretty(&value).unwrap() + "\n";
@@ -1021,7 +1018,7 @@ mod tests {
         let (db, key, issuer, subject) = setup();
         let vc =
             credentials::issue(db.conn(), &key, &sample_request(subject.clone()), NOW).unwrap();
-        let json = export_all(&db, &key).unwrap();
+        let json = export_all(db.conn(), &key, NOW).unwrap();
         let bundle: CredentialBundle = serde_json::from_str(&json).unwrap();
         // Both of the issuer's lists: revocation and suspension.
         assert_eq!(bundle.status_list_credentials.len(), 2);
@@ -1047,7 +1044,7 @@ mod tests {
         assert!(!json.contains("\"status_lists\""), "no unsigned rows");
 
         lifecycle::revoke(db.conn(), &issuer, vc.id.as_deref().unwrap(), "test", NOW).unwrap();
-        let json = export_all(&db, &key).unwrap();
+        let json = export_all(db.conn(), &key, NOW).unwrap();
         let (accepted, total) = verify_bundle_offline(&json, NOW).unwrap();
         assert_eq!(
             accepted, 0,
@@ -1071,7 +1068,7 @@ mod tests {
             NOW,
         )
         .unwrap();
-        let json = export_all(&db, &key).unwrap();
+        let json = export_all(db.conn(), &key, NOW).unwrap();
         let mut bundle: CredentialBundle = serde_json::from_str(&json).unwrap();
         let report = verify_offline(&json, NOW).unwrap();
         assert!(report.results[0].suspended);
@@ -1117,7 +1114,7 @@ mod tests {
             NOW,
         )
         .unwrap();
-        let json = export_all(&db, &key).unwrap();
+        let json = export_all(db.conn(), &key, NOW).unwrap();
 
         let report = verify_offline(&json, NOW).unwrap();
         assert_eq!(report.trust.len(), 2, "one view per credential");
@@ -1149,7 +1146,9 @@ mod tests {
         let (db, key, _issuer, subject) = setup();
         let vc = credentials::issue(db.conn(), &key, &sample_request(subject), NOW).unwrap();
         assert!(
-            !export_all(&db, &key).unwrap().contains("anchor_receipts"),
+            !export_all(db.conn(), &key, NOW)
+                .unwrap()
+                .contains("anchor_receipts"),
             "no receipt, no field: older bundles keep their bytes"
         );
 
@@ -1166,7 +1165,7 @@ mod tests {
         };
         crate::cardano::anchor_queue::import_receipt(db.conn(), &vc, &receipt).unwrap();
 
-        let json = export_all(&db, &key).unwrap();
+        let json = export_all(db.conn(), &key, NOW).unwrap();
         let bundle: CredentialBundle = serde_json::from_str(&json).unwrap();
         assert_eq!(bundle.anchor_receipts, vec![receipt.clone()]);
         let offline = verify_offline(&json, NOW).unwrap();
@@ -1225,8 +1224,8 @@ mod tests {
         let (db, key, _, subject) = setup();
         credentials::issue(db.conn(), &key, &sample_request(subject.clone()), NOW).unwrap();
         credentials::issue(db.conn(), &key, &sample_request(subject), NOW).unwrap();
-        let a = export_all(&db, &key).unwrap();
-        let b = export_all(&db, &key).unwrap();
+        let a = export_all(db.conn(), &key, NOW).unwrap();
+        let b = export_all(db.conn(), &key, NOW).unwrap();
         assert_eq!(a, b, "bundle MUST be byte-identical");
         let mut reversed = all_credential_ids(db.conn()).unwrap();
         reversed.reverse();
@@ -1241,7 +1240,7 @@ mod tests {
     fn export_bundle_includes_credentials_and_status_lists() {
         let (db, key, issuer, subject) = setup();
         let vc = credentials::issue(db.conn(), &key, &sample_request(subject), NOW).unwrap();
-        let json = export_all(&db, &key).unwrap();
+        let json = export_all(db.conn(), &key, NOW).unwrap();
         let bundle: CredentialBundle = serde_json::from_str(&json).unwrap();
         assert_eq!(bundle.format_version, FORMAT_VERSION);
         assert_eq!(bundle.credentials.len(), 1);
@@ -1286,7 +1285,7 @@ mod tests {
             .expect("coverage digest");
 
         let bundle: CredentialBundle =
-            serde_json::from_str(&export_all(&db, &key).unwrap()).unwrap();
+            serde_json::from_str(&export_all(db.conn(), &key, NOW).unwrap()).unwrap();
         assert_eq!(bundle.coverage_statements.len(), 1);
         let statement = &bundle.coverage_statements[0];
         assert_eq!(statement.digest(), digest);
@@ -1302,7 +1301,7 @@ mod tests {
         // ephemeral DB with no shared state.
         let (db, key, _, subject) = setup();
         let _ = credentials::issue(db.conn(), &key, &sample_request(subject), NOW).unwrap();
-        let json = export_all(&db, &key).unwrap();
+        let json = export_all(db.conn(), &key, NOW).unwrap();
         let (accepted, total) = verify_bundle_offline(&json, NOW).unwrap();
         assert_eq!(total, 1);
         assert_eq!(accepted, 1, "round-tripped credential must verify");
@@ -1314,7 +1313,7 @@ mod tests {
         let (db, key, _, subject) = setup();
         credentials::issue(db.conn(), &key, &sample_request(subject), NOW).unwrap();
         let bundle: serde_json::Value =
-            serde_json::from_str(&export_all(&db, &key).unwrap()).unwrap();
+            serde_json::from_str(&export_all(db.conn(), &key, NOW).unwrap()).unwrap();
         assert!(bundle.get("key_registry").is_none(), "{bundle}");
     }
 
@@ -1326,7 +1325,7 @@ mod tests {
         let (db, key, issuer, subject) = setup();
         credentials::issue(db.conn(), &key, &sample_request(subject), NOW).unwrap();
         let mut bundle: serde_json::Value =
-            serde_json::from_str(&export_all(&db, &key).unwrap()).unwrap();
+            serde_json::from_str(&export_all(db.conn(), &key, NOW).unwrap()).unwrap();
         let other = ed25519_dalek::SigningKey::from_bytes(&[42u8; 32]);
         bundle["key_registry"] = serde_json::json!([{
             "did": issuer.as_str(),
@@ -1348,7 +1347,7 @@ mod tests {
         let (db, key, issuer, subject) = setup();
         let vc = credentials::issue(db.conn(), &key, &sample_request(subject), NOW).unwrap();
         lifecycle::revoke(db.conn(), &issuer, vc.id.as_deref().unwrap(), "test", NOW).unwrap();
-        let json = export_all(&db, &key).unwrap();
+        let json = export_all(db.conn(), &key, NOW).unwrap();
         let (accepted, total) = verify_bundle_offline(&json, NOW).unwrap();
         assert_eq!(total, 1);
         assert_eq!(accepted, 0, "revoked VC must not be accepted offline");
