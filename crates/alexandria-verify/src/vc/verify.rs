@@ -85,6 +85,7 @@ pub fn verify_credential_with_attestation(
         coverage_statement_mismatch: false,
         custody_defects: Vec::new(),
         verification_time: verification_time.to_string(),
+        status_valid_from: None,
         pending_reasons: Vec::new(),
         attestation: AttestationOutcome::NotSupplied,
         verified_assurance_level: VerifiedAssuranceLevel::Local,
@@ -136,12 +137,22 @@ pub fn verify_credential_with_attestation(
             _ => continue,
         };
         let pending = match status.status_list_index.parse::<usize>() {
-            Ok(idx) => match db.status_list_bits(&status.status_list_credential) {
+            Ok(idx) => match db.status_list(status, credential.issuer.id()) {
                 // Bitstring Status List: most significant bit first.
-                StoreLookup::Found(bits) => {
-                    match super::status::get_bit(&bits, idx) {
+                StoreLookup::Found(list) => {
+                    match super::status::get_bit(&list.bits, idx) {
                         Some(set) => *flag |= set,
                         None => result.status_valid = false,
+                    }
+                    // ISO 8601 UTC strings sort as the times do.
+                    if let Some(signed) = list.valid_from {
+                        if result
+                            .status_valid_from
+                            .as_ref()
+                            .is_none_or(|earliest| signed < *earliest)
+                        {
+                            result.status_valid_from = Some(signed);
+                        }
                     }
                     None
                 }

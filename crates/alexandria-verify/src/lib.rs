@@ -64,6 +64,30 @@ pub trait VerificationStore {
     /// verification reads.
     fn status_list_bits(&self, list_id: &str) -> StoreLookup<Vec<u8>>;
 
+    /// The list a credential's status `entry` names, as evidence about a
+    /// credential `issuer` issued: its bits and, when the store knows it, the
+    /// `validFrom` its issuer signed.
+    ///
+    /// This is what verification reads. Stores that hold lists by id alone
+    /// keep the default, which is [`Self::status_list_bits`] with no date. A
+    /// store whose lists came from an untrusted party overrides it to count a
+    /// list only for the credentials whose issuer signed it, as
+    /// [`bundle::BundleStore`] does.
+    fn status_list(
+        &self,
+        entry: &vc::CredentialStatus,
+        _issuer: &Did,
+    ) -> StoreLookup<StatusListEvidence> {
+        match self.status_list_bits(&entry.status_list_credential) {
+            StoreLookup::Found(bits) => StoreLookup::Found(StatusListEvidence {
+                bits,
+                valid_from: None,
+            }),
+            StoreLookup::Missing => StoreLookup::Missing,
+            StoreLookup::Unavailable => StoreLookup::Unavailable,
+        }
+    }
+
     /// Whether a locally-held credential supersedes this one.
     fn is_superseded(&self, credential_id: &str) -> StoreLookup<bool>;
 
@@ -86,6 +110,16 @@ pub enum StoreLookup<T> {
     Found(T),
     Missing,
     Unavailable,
+}
+
+/// A status list as verification reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusListEvidence {
+    /// The decoded bitstring, most significant bit first.
+    pub bits: Vec<u8>,
+    /// The `validFrom` of the signed list document the bits came from, when
+    /// the store holds one: the time its issuer stood behind this status.
+    pub valid_from: Option<String>,
 }
 
 /// A store that knows nothing.
