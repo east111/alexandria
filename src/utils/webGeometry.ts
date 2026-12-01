@@ -578,16 +578,18 @@ export function webNamePlaces(labels: readonly WebNameLabel[], options: WebNameP
   const inside = (box: Box) => !bounds || (box.left >= bounds.left && box.right <= bounds.right && box.top >= bounds.top && box.bottom <= bounds.bottom)
   const clear = (box: Box, ofDots: boolean) => !hits(names, box, WEB_NAME_MARGIN) && !(ofDots && hits(dots, box, 0))
   /**
-   * The nearest free placement: clear of names and dots and inside the
-   * bounds for the first steps out, then clear of names and dots, then clear
-   * of names alone. A spare name takes only the first.
+   * The nearest free placement: inside the bounds for the first steps out
+   * (clear of names and dots, then of names alone: a name over a dot can be
+   * read, a name cut off at the edge cannot), then clear of names and dots,
+   * then clear of names alone. A spare name takes only the first.
    */
   const find = (label: WebNameLabel, maxSteps: number): WebNamePlacement | null => {
     const near = Math.min(maxSteps, NAME_CLEAR_OF_DOTS_STEPS)
     const kept = bounds !== undefined && label.x >= bounds.left && label.x <= bounds.right && label.y >= bounds.top && label.y <= bounds.bottom
     const passes: { ofDots: boolean; within: boolean; steps: number }[] = label.spare
       ? [{ ofDots: true, within: true, steps: 0 }]
-      : [...(kept ? [{ ofDots: true, within: true, steps: near }] : []), { ofDots: true, within: false, steps: near }, { ofDots: false, within: false, steps: maxSteps }]
+      : [...(kept ? [{ ofDots: true, within: true, steps: near }, { ofDots: false, within: true, steps: near }] : []),
+        { ofDots: true, within: false, steps: near }, { ofDots: false, within: false, steps: maxSteps }]
     for (const { ofDots, within, steps } of passes) {
       for (let step = 0; step <= steps; step++) {
         for (const place of PLACES) {

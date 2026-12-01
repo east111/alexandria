@@ -372,6 +372,10 @@ describe('Placing Web names', () => {
     // At the bottom edge the name goes above; in the corner, to the side that fits.
     expect(webNamePlaces([label('low', 200, 296)], { bounds }).get('low')).toEqual({ place: 'above', offset: 0 })
     expect(webNamePlaces([label('corner', 396, 20)], { bounds }).get('corner')).toEqual({ place: 'left', offset: 0 })
+    // In a crowd at the edge it would rather cover a dot than be cut off: the selected name in the small graph.
+    const crowd = { bounds, obstacles: Array.from({ length: 40 }, (_, index) => ({ x: 300 + (index % 8) * 12, y: 120 + Math.floor(index / 8) * 12, radius: 4 })) }
+    const edge = webNamePlaces([label('edge', 392, 150)], crowd).get('edge')!
+    expect(boxes([label('edge', 392, 150)], new Map([['edge', edge]]))[0]!.right).toBeLessThanOrEqual(400)
     // Without bounds it sits under its dot as before.
     expect(webNamePlaces([label('low', 200, 296)]).get('low')).toEqual({ place: 'below', offset: 0 })
     // A dot off screen does not drag its name about.
