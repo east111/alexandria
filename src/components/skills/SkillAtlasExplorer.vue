@@ -15,6 +15,7 @@ import WebGraphNames from './WebGraphNames.vue'
 import WebGraphDots from './WebGraphDots.vue'
 import type { WebPoint } from '@/utils/webGeometry'
 import { animateMotion, motionDuration, useMotion } from '@/composables/useMotion'
+import { useKeyboardShortcuts } from '@/composables/useKeyboardShortcuts'
 import type { SkillGraphView } from '@/composables/useSkillGraphView'
 import { BLOOM_ORDER } from '@/utils/bloom'
 import { ATLAS_DEPTHS, createAtlasViewState, isAtlasDepth, type AtlasCamera, type AtlasViewState } from '@/utils/skillAtlasView'
@@ -402,20 +403,17 @@ function inspectorCover(): { end: number; bottom: number } {
   const rtl = getComputedStyle(mapElement.value!).direction === 'rtl'
   return { end: Math.max(0, rtl ? panel.right - map.left : map.right - panel.left), bottom: 0 }
 }
-/** The slash key focuses the search from anywhere in this graph, or from the page when nothing else holds focus. */
-function slashKey(event: KeyboardEvent): void {
-  if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || simple.value || !search.value || !section.value) return
+// The app's "focus search" key (slash unless the learner rebound it) goes to
+// this graph's search while focus is inside the graph, or anywhere in the
+// dialog that holds it, and to the app-wide search everywhere else.
+const { registerAction, shortcuts, formatCombo } = useKeyboardShortcuts()
+const searchKey = computed(() => { const keys = shortcuts['focus-search']?.keys; return keys ? formatCombo(keys) : '/' })
+function searchInReach(): boolean {
+  if (simple.value || !search.value || !section.value) return false
   const at = document.activeElement
-  if (at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement || at instanceof HTMLSelectElement || (at instanceof HTMLElement && at.isContentEditable)) return
-  // Another graph in an open dialog (the expanded graph over the page) takes the key instead.
-  const dialog = document.querySelector('[role="dialog"]')
-  if (dialog && !dialog.contains(section.value)) return
-  if (at && at !== document.body && !section.value.contains(at) && !dialog) return
-  event.preventDefault()
-  search.value.focus()
+  return at !== null && at !== document.body && (section.value.closest('[role="dialog"]') ?? section.value).contains(at)
 }
-onMounted(() => document.addEventListener('keydown', slashKey))
-onBeforeUnmount(() => document.removeEventListener('keydown', slashKey))
+registerAction('focus-search', () => search.value?.focus(), { when: searchInReach })
 const bloomMatches = computed(() => matches.value.filter(bloomMatch))
 function bloomMatch(node: AtlasNode): boolean { return detailedMode.value && bloomEmphasis.value !== null && node.earnedBloom?.rank === bloomEmphasis.value }
 const matchIds = computed(() => new Set(matches.value.map(node => node.skill.id)))
@@ -838,7 +836,7 @@ function setBloom(event: Event): void {
       </div>
     </header>
     <div v-if="!simple" class="atlas-toolbar" :class="{ 'is-web': webMode, 'display-open': displayOpen }">
-      <AtlasSearch ref="search" :model-value="view.query" :results="searchResults" :total="matches.length" :label="t('skills.atlas.search')" :label-hidden="webMode" shortcut="/"
+      <AtlasSearch ref="search" :model-value="view.query" :results="searchResults" :total="matches.length" :label="t('skills.atlas.search')" :label-hidden="webMode" :shortcut="searchKey"
         :empty-text="t('skills.atlas.noResults')" :more-text="count => t('skills.atlas.searchMore', { count })" @update:model-value="update({ query: $event })" @choose="chooseMatch" @preview="previewMatch" />
       <button v-if="view.query" type="button" @click="update({ query: '' })">{{ t('skills.atlas.clearSearch') }}</button>
       <button class="display-toggle" type="button" :aria-expanded="displayOpen" :aria-controls="`${id}-display`" @click="displayOpen = !displayOpen">
@@ -930,7 +928,7 @@ function setBloom(event: Event): void {
               <div v-if="webMode" ref="webNames" class="atlas-web-names"><AtlasNodeLayer v-slot="{ items }" :source="web.nameLayer"><WebGraphNames v-for="names in items" :key="0" :names="names" /></AtlasNodeLayer></div>
               <div ref="grabCover" class="atlas-grab-cover" hidden />
             </div>
-            <p v-if="!simple" class="map-hint" aria-hidden="true">{{ t('skills.atlas.mapHint') }}</p>
+            <p v-if="!simple" class="map-hint" aria-hidden="true">{{ t('skills.atlas.mapHint', { key: searchKey }) }}</p>
             </div>
             <p v-if="simple && !model.nodes.length" class="simple-empty">{{ t('skills.atlas.empty') }}</p>
             <p v-if="simple" class="simple-legend">
@@ -947,7 +945,7 @@ function setBloom(event: Event): void {
               <span><svg class="legend-line" viewBox="0 0 22 6" aria-hidden="true"><path d="M 2 3 L 20 3" /></svg>{{ t('skills.atlas.webLegendRelated') }}</span>
               <span class="legend-field">{{ t('skills.atlas.legendField') }}</span>
             </p>
-            <p v-if="!simple" :id="`${id}-map-help`" class="map-help" :class="{ 'sr-only': webMode }">{{ t(webMode ? 'skills.atlas.webHelp' : 'skills.atlas.mapHelp') }}</p>
+            <p v-if="!simple" :id="`${id}-map-help`" class="map-help" :class="{ 'sr-only': webMode }">{{ t(webMode ? 'skills.atlas.webHelp' : 'skills.atlas.mapHelp', { key: searchKey }) }}</p>
           </template>
         </div>
       </div>

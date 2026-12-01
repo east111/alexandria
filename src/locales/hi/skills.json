@@ -234,8 +234,8 @@
     "webLegendReady": "Pale: Ready",
     "webLegendSize": "Size: the Bloom level you have earned",
     "webLegendRelated": "Dotted line: related skills",
-    "webHelp": "Lines run from what a skill builds on to what builds on it. Scroll or pinch to zoom, drag the background to pan, and drag a dot to move it. Click a skill to select it and double-click to open it. On the keyboard: arrows move between skills, Enter selects a skill and opens the selected one, Shift with an arrow pans, plus and minus zoom, 0 fits the graph, and / searches.",
+    "webHelp": "Lines run from what a skill builds on to what builds on it. Scroll or pinch to zoom, drag the background to pan, and drag a dot to move it. Click a skill to select it and double-click to open it. On the keyboard: arrows move between skills, Enter selects a skill and opens the selected one, Shift with an arrow pans, plus and minus zoom, 0 fits the graph, and {key} searches.",
     "searchMore": "{count} more in the full list below",
-    "mapHint": "Scroll to zoom · Drag to pan · / to search"
+    "mapHint": "Scroll to zoom · Drag to pan · {key} to search"
   }
 }

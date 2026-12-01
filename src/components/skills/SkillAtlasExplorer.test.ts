@@ -1119,7 +1119,7 @@ describe('Web view', () => {
     const wrapper = await web()
     const input = wrapper.get('input[type="search"]')
     ;(node(wrapper, W_ALGEBRA).element as HTMLElement).focus()
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }))
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }))
     expect(document.activeElement).toBe(input.element)
     await input.setValue('brid')
     expect(input.attributes('aria-expanded')).toBe('true')
@@ -1137,6 +1137,10 @@ describe('Web view', () => {
     const slash = new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true })
     input.element.dispatchEvent(slash)
     expect(slash.defaultPrevented).toBe(false)
+    // With focus outside the graph the key is not this search's: the app-wide search takes it.
+    ;(document.activeElement as HTMLElement).blur()
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }))
+    expect(document.activeElement).not.toBe(input.element)
   })
 
   it('keeps each row of tools to one Tab stop, and puts the inspector straight after the map', async () => {

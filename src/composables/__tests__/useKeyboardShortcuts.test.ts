@@ -163,3 +163,35 @@ describe('punctuation bindings match the physical key', () => {
     }
   })
 })
+
+describe('scoped handlers', () => {
+  it('runs a scoped handler in place of the unscoped ones while its scope holds, and never outside it', async () => {
+    const { mount } = await import('@vue/test-utils')
+    const { defineComponent, h } = await import('vue')
+    const { useKeyboardShortcuts } = await import('@/composables/useKeyboardShortcuts')
+    const calls: string[] = []
+    let inScope = false
+    // As in the app: the app-wide search and a surface with a search of its own both answer "focus search".
+    const wrapper = mount(defineComponent({
+      setup() {
+        const { registerAction } = useKeyboardShortcuts()
+        registerAction('focus-search', () => calls.push('app'))
+        registerAction('focus-search', () => calls.push('surface'), { when: () => inScope })
+        return () => h('div')
+      },
+    }), { attachTo: document.body })
+    const slash = () => { const event = new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }); document.body.dispatchEvent(event); return event }
+    expect(slash().defaultPrevented).toBe(true)
+    expect(calls).toEqual(['app'])
+    inScope = true
+    slash()
+    expect(calls).toEqual(['app', 'surface'])
+    inScope = false
+    slash()
+    expect(calls).toEqual(['app', 'surface', 'app'])
+    // Unmounting unregisters both: the key is left alone.
+    wrapper.unmount()
+    expect(slash().defaultPrevented).toBe(false)
+    expect(calls).toHaveLength(3)
+  })
+})
