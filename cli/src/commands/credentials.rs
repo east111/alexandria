@@ -397,6 +397,10 @@ pub(crate) fn export_all(signer: &vault::Signer, now: &str) -> Result<String> {
         .context("credentials::bundle::export_all failed")
 }
 
+/// Offline-verify a bundle, share file or credential.
+///
+/// Verification failures are a result, not a crash: the command exits 0 and
+/// reports the counts, so a caller acts on `accepted` and `total` in the JSON.
 fn run_verify(bundle_path: &Path, at: Option<&str>) -> Result<()> {
     output::header("Offline verify");
     output::kv("Input", &bundle_path.display().to_string());
@@ -424,45 +428,41 @@ fn run_verify(bundle_path: &Path, at: Option<&str>) -> Result<()> {
         },
     );
 
+    // Three counts in the verdicts table's words. Can't confirm yet is
+    // listed apart from Not valid: an unknown is not a failure.
+    let summary = verdict_summary(&report);
     output::blank();
-    output::kv("Total", &report.total.to_string());
-    output::kv("Accepted", &report.accepted.to_string());
-
-    // Name the failing check per credential. "2 of 3 accepted" without saying
-    // which check failed leaves the reader nowhere to go.
-    for result in &report.results {
-        if result.acceptance_decision == app_lib::domain::vc::AcceptanceDecision::Accept {
-            continue;
+    output::kv("Total", &summary.total.to_string());
+    for (verdict, count) in summary.counts() {
+        output::kv(verdict, &count.to_string());
+    }
+    if !summary.not_valid.is_empty() {
+        output::header("Not valid");
+        for (id, sentence) in &summary.not_valid {
+            output::error(&format!("{id}: {sentence}"));
         }
-        let id = if result.credential_id.is_empty() {
-            "(no envelope id)"
-        } else {
-            &result.credential_id
-        };
-        let reasons = app_lib::credentials::bundle::rejection_reasons(result);
-        output::warning(&format!("{id}: {}", reasons.join(", ")));
+    }
+    if !summary.cant_confirm.is_empty() {
+        output::header("Can't confirm yet");
+        for (id, sentence) in &summary.cant_confirm {
+            output::pending(&format!("{id}: {sentence}"));
+        }
     }
 
     // What each credential's provenance and suspension are, in plain words.
     output::blank();
     for (result, view) in report.results.iter().zip(&report.trust) {
-        let id = if result.credential_id.is_empty() {
-            "(no envelope id)"
-        } else {
-            &result.credential_id
-        };
-        output::kv(id, &trust_summary(view));
+        output::kv(
+            &credential_label(&result.credential_id),
+            &trust_summary(view),
+        );
     }
 
     output::blank();
-    if report.accepted == report.total {
-        output::success("Every credential verifies offline.");
+    if summary.valid == summary.total {
+        output::success(&summary.closing());
     } else {
-        output::warning(&format!(
-            "{} of {} credential(s) failed verification",
-            report.total - report.accepted,
-            report.total
-        ));
+        output::warning(&summary.closing());
     }
 
     if report.revocation_unknown {
@@ -538,8 +538,213 @@ pub(crate) fn trust_summary(
 /// the app's `utils/sentinel/secondDevice.ts` reads it.
 const SECOND_DEVICE_LINE: &str = "Whether a second device or person helped:";
 
-/// Verification failures are a result, not a crash — the command still exits
-/// 0 and reports the counts, so a caller can act on `allAccepted`.
+/// An offline verification in the verification verdicts table's words
+/// (protocol specification §14.12c): Valid, Can't confirm yet, Not valid.
+///
+/// The verdict follows the acceptance decision alone, so a pending result is
+/// never counted or worded as valid, nor counted with rejections.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct VerdictSummary {
+    pub total: usize,
+    pub valid: usize,
+    /// Pending credentials by id: what is missing and one next step.
+    pub cant_confirm: Vec<(String, String)>,
+    /// Rejected credentials by id: one reason, worst first.
+    pub not_valid: Vec<(String, String)>,
+}
+
+impl VerdictSummary {
+    /// The three counts, labelled with the verdicts.
+    pub fn counts(&self) -> [(&'static str, usize); 3] {
+        [
+            ("Valid", self.valid),
+            ("Can't confirm yet", self.cant_confirm.len()),
+            ("Not valid", self.not_valid.len()),
+        ]
+    }
+
+    /// The last line of the summary.
+    pub fn closing(&self) -> String {
+        if self.valid == self.total {
+            "Every credential is valid.".to_string()
+        } else {
+            format!(
+                "{} of {} valid; {} can't confirm yet, {} not valid.",
+                self.valid,
+                self.total,
+                self.cant_confirm.len(),
+                self.not_valid.len()
+            )
+        }
+    }
+}
+
+/// Word each result of `report` as its verdict.
+pub(crate) fn verdict_summary(
+    report: &app_lib::credentials::bundle::OfflineVerification,
+) -> VerdictSummary {
+    use app_lib::domain::vc::AcceptanceDecision;
+
+    let mut summary = VerdictSummary {
+        total: report.results.len(),
+        valid: 0,
+        cant_confirm: Vec::new(),
+        not_valid: Vec::new(),
+    };
+    for (index, result) in report.results.iter().enumerate() {
+        let id = credential_label(&result.credential_id);
+        match result.acceptance_decision {
+            AcceptanceDecision::Accept => summary.valid += 1,
+            AcceptanceDecision::Pending => summary
+                .cant_confirm
+                .push((id, pending_sentence(&result.pending_reasons))),
+            AcceptanceDecision::Reject => summary
+                .not_valid
+                .push((id, rejection_sentence(result, report.trust.get(index)))),
+        }
+    }
+    summary
+}
+
+fn credential_label(id: &str) -> String {
+    if id.is_empty() {
+        "(no envelope id)".to_string()
+    } else {
+        id.to_string()
+    }
+}
+
+/// What a pending verification is missing, and the one thing to do about
+/// it, worst first: an issuer this tool cannot identify, status information
+/// not provably the issuer's, missing status information, then anything else.
+fn pending_sentence(reasons: &[app_lib::domain::vc::VerificationPendingReason]) -> String {
+    use app_lib::domain::vc::VerificationPendingReason as P;
+
+    const NEW_SHARE: &str = "Ask the holder for a new share file.";
+    const USE_APP: &str = "Check the credential with the Alexandria app.";
+    let any = |wanted: &[P]| reasons.iter().any(|r| wanted.contains(r));
+
+    let missing = if any(&[P::IssuerKeyMissing, P::IssuerKeyUnavailable]) {
+        return format!("This tool cannot identify the issuer. {USE_APP}");
+    } else if any(&[P::StatusListUnavailable, P::SuspensionListUnavailable]) {
+        return format!(
+            "The status information supplied is not provably the issuer's. {NEW_SHARE}"
+        );
+    } else if any(&[P::StatusListMissing, P::SuspensionListMissing]) {
+        return format!("Status information is missing. {NEW_SHARE}");
+    } else if any(&[P::SupersessionStateUnavailable]) {
+        "Whether a newer credential replaces it could not be checked."
+    } else if any(&[P::IntegrityAnchorUnavailable]) {
+        "The public record it names could not be checked."
+    } else {
+        "The verifier did not say what is missing."
+    };
+    format!("{missing} {USE_APP}")
+}
+
+/// Not valid reasons, worst first, as the verdicts table orders them:
+/// signature, issuer, revoked, suspended, expired, then the rest.
+const REJECTION_ORDER: [app_lib::domain::credential_trust::TrustInvalidReason; 17] = {
+    use app_lib::domain::credential_trust::TrustInvalidReason as R;
+    [
+        R::InvalidSignature,
+        R::IssuerUnresolved,
+        R::Revoked,
+        R::Suspended,
+        R::Expired,
+        R::InvalidAttestation,
+        R::SubjectNotBound,
+        R::InvalidStatusReference,
+        R::Superseded,
+        R::IntegrityAnchorMissing,
+        R::TypeNotAllowed,
+        R::IssuerCustodySelfIssued,
+        R::IssuerCustodyUnproven,
+        R::HostedAttemptSelfIssued,
+        R::HostedAttemptInvalid,
+        R::HostedAttemptCustodyMismatch,
+        R::InconsistentVerificationResult,
+    ]
+};
+
+/// The one reason sentence for a rejected credential, worst first, from the
+/// verifier result and the trust view's classification together.
+fn rejection_sentence(
+    result: &app_lib::domain::vc::VerificationResult,
+    view: Option<&app_lib::domain::credential_trust::CredentialTrustView>,
+) -> String {
+    use app_lib::domain::credential_trust::{
+        AttestationOutcome, CredentialTrust, TrustInvalidReason as R,
+    };
+
+    let mut reasons: Vec<R> = match view.map(|v| &v.trust) {
+        Some(CredentialTrust::Invalid { reasons }) => reasons.clone(),
+        _ => Vec::new(),
+    };
+    let flags = [
+        (!result.valid_signature, R::InvalidSignature),
+        (!result.issuer_resolved, R::IssuerUnresolved),
+        (result.revoked, R::Revoked),
+        (result.suspended, R::Suspended),
+        (result.expired, R::Expired),
+        (!result.subject_bound, R::SubjectNotBound),
+        (!result.status_valid, R::InvalidStatusReference),
+        (result.superseded, R::Superseded),
+        (
+            matches!(result.attestation, AttestationOutcome::Invalid { .. }),
+            R::InvalidAttestation,
+        ),
+    ];
+    reasons.extend(flags.into_iter().filter(|(set, _)| *set).map(|(_, r)| r));
+    // An issuer that could not be resolved means the signature was never
+    // checked: report the issuer, not a signature failure that did not happen.
+    if reasons.contains(&R::IssuerUnresolved) {
+        reasons.retain(|r| *r != R::InvalidSignature);
+    }
+
+    let Some(worst) = REJECTION_ORDER.into_iter().find(|r| reasons.contains(r)) else {
+        return if result.coverage_statement_mismatch {
+            "Its coverage statement does not match the integrity assertion.".to_string()
+        } else {
+            "It fails verification.".to_string()
+        };
+    };
+    let sentence = match worst {
+        R::InvalidSignature => "The signature does not match the issuer's key.",
+        R::IssuerUnresolved => {
+            "The issuer could not be identified, so the signature was not checked."
+        }
+        R::Revoked => "Revoked by its issuer.",
+        R::Suspended => "Suspended by its issuer, who may reinstate it.",
+        R::Expired => "Expired.",
+        R::InvalidAttestation => {
+            return match &result.attestation {
+                AttestationOutcome::Invalid { reason } => format!(
+                    "Its device attestation evidence is invalid ({}).",
+                    reason.as_str()
+                ),
+                _ => "Its device attestation evidence is invalid.".to_string(),
+            };
+        }
+        R::SubjectNotBound => "It is not bound to a person: its subject is not a DID.",
+        R::InvalidStatusReference => "Its status reference is invalid.",
+        R::Superseded => "A newer credential replaces it.",
+        R::IntegrityAnchorMissing => "A required public record is missing.",
+        R::TypeNotAllowed => "This kind of credential is not accepted.",
+        R::IssuerCustodySelfIssued => "It says the issuer held the answers, but it is self-issued.",
+        R::IssuerCustodyUnproven => {
+            "It says the issuer held the answers, but names no hosted attempt."
+        }
+        R::HostedAttemptSelfIssued => "It names a hosted attempt, but it is self-issued.",
+        R::HostedAttemptInvalid => "Its hosted attempt record is invalid.",
+        R::HostedAttemptCustodyMismatch => {
+            "Its hosted attempt record contradicts who it says held the answers."
+        }
+        R::InconsistentVerificationResult => "The check result does not match this credential.",
+    };
+    sentence.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -649,6 +854,245 @@ mod tests {
         assert_eq!(
             trust_summary(&with_statement("live")),
             "Issued by Org Ltd (org.example) · not suspended"
+        );
+    }
+
+    /// A verifier result: every check passed unless `overrides` says otherwise.
+    fn result(
+        id: &str,
+        decision: &str,
+        overrides: serde_json::Value,
+    ) -> app_lib::domain::vc::VerificationResult {
+        let mut value = serde_json::json!({
+            "credentialId": id,
+            "validSignature": true,
+            "issuerResolved": true,
+            "revoked": false,
+            "expired": false,
+            "subjectBound": true,
+            "integrityAnchored": false,
+            "verificationTime": "2026-12-01T00:00:00Z",
+            "acceptanceDecision": decision,
+        });
+        for (key, v) in overrides.as_object().unwrap() {
+            value[key] = v.clone();
+        }
+        serde_json::from_value(value).unwrap()
+    }
+
+    /// A trust view classifying a credential as `trust`.
+    fn trust(trust: serde_json::Value) -> app_lib::domain::credential_trust::CredentialTrustView {
+        serde_json::from_value(serde_json::json!({
+            "trust": trust,
+            "provenance": null,
+            "issuer": null,
+            "organisation": null,
+            "suspension": { "state": "no_list" },
+            "coverage_statement": null,
+        }))
+        .unwrap()
+    }
+
+    fn report(
+        entries: Vec<(
+            app_lib::domain::vc::VerificationResult,
+            app_lib::domain::credential_trust::CredentialTrustView,
+        )>,
+    ) -> app_lib::credentials::bundle::OfflineVerification {
+        let (results, trust): (Vec<_>, Vec<_>) = entries.into_iter().unzip();
+        app_lib::credentials::bundle::OfflineVerification {
+            source: app_lib::credentials::bundle::OfflineSource::Bundle,
+            total: results.len() as u32,
+            accepted: 0,
+            results,
+            revocation_unknown: false,
+            trust,
+        }
+    }
+
+    fn valid(
+        id: &str,
+    ) -> (
+        app_lib::domain::vc::VerificationResult,
+        app_lib::domain::credential_trust::CredentialTrustView,
+    ) {
+        (
+            result(id, "accept", serde_json::json!({})),
+            trust(serde_json::json!({
+                "state": "verified_self_claim",
+                "endorsement": { "outcome": "not_supplied" },
+            })),
+        )
+    }
+
+    fn pending(
+        id: &str,
+        reasons: &[&str],
+    ) -> (
+        app_lib::domain::vc::VerificationResult,
+        app_lib::domain::credential_trust::CredentialTrustView,
+    ) {
+        (
+            result(
+                id,
+                "pending",
+                serde_json::json!({ "pendingReasons": reasons }),
+            ),
+            trust(serde_json::json!({ "state": "pending", "reasons": reasons })),
+        )
+    }
+
+    fn rejected(
+        id: &str,
+        flags: serde_json::Value,
+        reasons: &[&str],
+    ) -> (
+        app_lib::domain::vc::VerificationResult,
+        app_lib::domain::credential_trust::CredentialTrustView,
+    ) {
+        (
+            result(id, "reject", flags),
+            trust(serde_json::json!({ "state": "invalid", "reasons": reasons })),
+        )
+    }
+
+    /// One result of each kind: three counts in the verdicts table's words,
+    /// and can't-confirm listed apart from not valid, each with its sentence.
+    #[test]
+    fn the_summary_counts_three_verdicts_and_lists_cant_confirm_apart() {
+        let summary = verdict_summary(&report(vec![
+            valid("urn:uuid:valid"),
+            pending("urn:uuid:pending", &["status_list_missing"]),
+            rejected(
+                "urn:uuid:revoked",
+                serde_json::json!({ "revoked": true }),
+                &["revoked"],
+            ),
+        ]));
+
+        assert_eq!(
+            summary.counts(),
+            [("Valid", 1), ("Can't confirm yet", 1), ("Not valid", 1)]
+        );
+        assert_eq!(
+            summary.cant_confirm,
+            vec![(
+                "urn:uuid:pending".to_string(),
+                "Status information is missing. Ask the holder for a new share file.".to_string()
+            )]
+        );
+        assert_eq!(
+            summary.not_valid,
+            vec![(
+                "urn:uuid:revoked".to_string(),
+                "Revoked by its issuer.".to_string()
+            )]
+        );
+        assert_eq!(
+            summary.closing(),
+            "1 of 3 valid; 1 can't confirm yet, 1 not valid."
+        );
+    }
+
+    /// The rule: a pending outcome is never counted or worded as valid.
+    #[test]
+    fn a_pending_result_is_never_valid() {
+        let summary = verdict_summary(&report(vec![pending(
+            "urn:uuid:p",
+            &["suspension_list_missing"],
+        )]));
+        assert_eq!(summary.valid, 0);
+        assert!(summary.not_valid.is_empty());
+        assert_ne!(summary.closing(), "Every credential is valid.");
+
+        let all_valid = verdict_summary(&report(vec![valid("urn:uuid:v")]));
+        assert_eq!(all_valid.closing(), "Every credential is valid.");
+    }
+
+    /// Not valid gives one reason, worst first: signature, issuer, revoked,
+    /// suspended, expired, then the rest.
+    #[test]
+    fn a_rejection_names_its_worst_reason() {
+        let sentence = |flags: serde_json::Value, reasons: &[&str]| {
+            let summary = verdict_summary(&report(vec![rejected("urn:uuid:r", flags, reasons)]));
+            summary.not_valid[0].1.clone()
+        };
+        assert_eq!(
+            sentence(
+                serde_json::json!({ "validSignature": false, "revoked": true }),
+                &["revoked", "invalid_signature"],
+            ),
+            "The signature does not match the issuer's key."
+        );
+        // An unresolved issuer means the signature was never checked, so it is
+        // not reported as a signature failure.
+        assert_eq!(
+            sentence(
+                serde_json::json!({ "issuerResolved": false, "validSignature": false }),
+                &["issuer_unresolved", "invalid_signature"],
+            ),
+            "The issuer could not be identified, so the signature was not checked."
+        );
+        assert_eq!(
+            sentence(
+                serde_json::json!({ "suspended": true, "revoked": true, "expired": true }),
+                &["expired", "suspended", "revoked"],
+            ),
+            "Revoked by its issuer."
+        );
+        assert_eq!(
+            sentence(
+                serde_json::json!({ "suspended": true, "expired": true }),
+                &["expired", "suspended"],
+            ),
+            "Suspended by its issuer, who may reinstate it."
+        );
+        assert_eq!(
+            sentence(
+                serde_json::json!({ "expired": true, "superseded": true }),
+                &["superseded", "expired"],
+            ),
+            "Expired."
+        );
+        assert_eq!(
+            sentence(serde_json::json!({}), &["type_not_allowed"]),
+            "This kind of credential is not accepted."
+        );
+    }
+
+    /// Can't confirm yet says what is missing and one next step.
+    #[test]
+    fn each_pending_reason_has_one_next_step() {
+        let sentence = |reasons: &[&str]| {
+            let summary = verdict_summary(&report(vec![pending("urn:uuid:p", reasons)]));
+            summary.cant_confirm[0].1.clone()
+        };
+        let missing = "Status information is missing. Ask the holder for a new share file.";
+        let unavailable = "The status information supplied is not provably the issuer's. \
+                           Ask the holder for a new share file.";
+        let issuer = "This tool cannot identify the issuer. \
+                      Check the credential with the Alexandria app.";
+        assert_eq!(sentence(&["status_list_missing"]), missing);
+        assert_eq!(sentence(&["suspension_list_missing"]), missing);
+        assert_eq!(sentence(&["status_list_unavailable"]), unavailable);
+        assert_eq!(
+            sentence(&["suspension_list_missing", "suspension_list_unavailable"]),
+            unavailable
+        );
+        assert_eq!(sentence(&["issuer_key_missing"]), issuer);
+        assert_eq!(
+            sentence(&["status_list_missing", "issuer_key_unavailable"]),
+            issuer
+        );
+        assert_eq!(
+            sentence(&["supersession_state_unavailable"]),
+            "Whether a newer credential replaces it could not be checked. \
+             Check the credential with the Alexandria app."
+        );
+        assert_eq!(
+            sentence(&["integrity_anchor_unavailable"]),
+            "The public record it names could not be checked. \
+             Check the credential with the Alexandria app."
         );
     }
 

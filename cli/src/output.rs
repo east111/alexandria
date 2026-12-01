@@ -72,6 +72,15 @@ pub fn warning(msg: &str) {
     eprintln!("  {} {}", "!".yellow().bold(), msg);
 }
 
+/// Print a can't-confirm-yet message with a yellow question mark: neither
+/// a success nor a failure.
+pub fn pending(msg: &str) {
+    if is_json() {
+        return;
+    }
+    eprintln!("  {} {}", "?".yellow().bold(), msg);
+}
+
 /// Print an error message with red X
 pub fn error(msg: &str) {
     if is_json() {

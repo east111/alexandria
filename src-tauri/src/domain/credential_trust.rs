@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 pub use alexandria_verify::attestation::{AttestationOutcome, Platform};
 use alexandria_verify::did::Did;
 use alexandria_verify::org::OrganisationBacking;
-use alexandria_verify::trust::CredentialTrust;
+pub use alexandria_verify::trust::{CredentialTrust, TrustInvalidReason};
 use alexandria_verify::vc::VerificationPendingReason;
 
 use crate::sentinel::scoring::CoverageStatement;
