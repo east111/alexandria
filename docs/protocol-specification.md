@@ -1588,6 +1588,65 @@ remains pending until its lists are supplied. Neither fact requires contacting
 Alexandria: the lists come from the bundle or the issuer's status host, and the
 descriptor from the organisation's own domain.
 
+### 14.12c Showing a verification result
+
+A verifier returns codes (§14.13.1); a person acts on the headline a surface
+shows them. A surface that dresses an unknown status as acceptance has the
+person rely on a credential its issuer may have revoked, so the headline is
+bound to the decision:
+
+A surface that shows a verification result MUST derive its headline from the
+acceptance decision (§14.13.3). A pending outcome MUST NOT use the wording,
+symbol or colour that surface uses for acceptance, and it MUST name what could
+not be read.
+
+This constrains presentation only. The verification procedure (§14.13.2) and
+the acceptance predicate (§14.13.3) are unchanged.
+
+**Wording.** A surface where someone checks another person's credential (the
+reference implementation's verify page, CLI, share preview and hosted console)
+SHOULD use the wording below, localised as the surface already localises, so
+that the same credential reads the same everywhere. Reason codes and
+per-check results sit under the surface's details, not in the headline.
+
+| Verdict | Shown when the decision is | Carries |
+|---|---|---|
+| Valid | `accept` | who stands behind it; the status date (`statusValidFrom`), or that the credential names no status list and so cannot be revoked |
+| Not valid | `reject` | one reason sentence, worst first: signature, issuer, revoked, suspended, expired, then the rest |
+| Can't confirm yet | `pending` | what is missing in plain words, and one next step |
+
+Who stands behind the credential, one of:
+
+| Case | Line |
+|---|---|
+| Names an organisation and its domain lists the signing key (§14.5.3) | Issued by {name} ({domain}) |
+| Names an organisation and its domain does not list the key | Signed by {key}. {name} does not list this key, so it does not stand behind this credential |
+| Names an organisation and the domain could not be checked | Signed by {key}. It names {name}; that could not be checked |
+| Names no organisation, and the issuer is not the holder | Signed by {key} |
+| The issuer is the holder | Self-reported. Nothing outside the holder's device checked these figures |
+
+The self-reported line is shown in the surface's caution colour; it does not
+change the verdict line.
+
+The next step for each pending reason:
+
+| Pending reason | Sentence and step |
+|---|---|
+| `status_list_missing`, `suspension_list_missing` | Status information is missing. Ask the holder for a new share link |
+| `status_list_unavailable`, `suspension_list_unavailable` | The status information supplied is not provably the issuer's. Ask the holder for a new share link |
+| `issuer_key_missing`, `issuer_key_unavailable` | This tool cannot identify the issuer. Check the credential with the Alexandria app |
+| any other | The plain name of what is missing. Check the credential with the Alexandria app |
+
+A tool that reads files may say share file or bundle where the table says share
+link. The details hold the per-check results, the reason codes, where the
+status came from (supplied with the credential by whoever shared it), that the
+tool cannot tell who holds the credential, and what the tool did not check.
+
+A view of the holder's own credentials may word a pending result differently,
+since the holder's device fetches a missing list by itself and the holder has
+nothing to do; the reference app says "Waiting for evidence". The rule above
+still binds it.
+
 ### 14.13 Verification Algorithm
 
 #### 14.13.1 Verification Result Structure
@@ -2331,6 +2390,7 @@ This yields strong underlying evidence quality, moderate confidence due to still
 8. Attestations MUST be weighted lower than rigorous credentials by default.
 9. Freshness, issuer trust, evidence quality, and issuer independence SHOULD all affect aggregation.
 10. The system MUST be survivable, portable, and auditable.
+11. A surface that shows a verification result MUST derive its headline from the acceptance decision, and MUST NOT show a pending outcome as acceptance (§14.12c).
 
 ---
 
