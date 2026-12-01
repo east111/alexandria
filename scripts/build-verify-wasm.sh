@@ -6,6 +6,10 @@
 #   target/verify-wasm/alexandria-verify-wasm-<version>.tar.gz.sha256
 #
 #   scripts/build-verify-wasm.sh [version]
+#   scripts/build-verify-wasm.sh --wasm-bindgen-version
+#
+# The second form prints the wasm-bindgen version Cargo.lock pins, which the
+# CLI must match, and builds nothing; the release job installs that version.
 #
 # <version> defaults to src-tauri/tauri.conf.json's; a release passes its tag
 # without the leading v. The archive holds one directory,
@@ -32,6 +36,13 @@ die() {
   echo "build-verify-wasm: $*" >&2
   exit 1
 }
+
+locked_bindgen=$(awk '$0 == "name = \"wasm-bindgen\"" { getline; gsub(/version = |"/, ""); print; exit }' Cargo.lock)
+[ -n "$locked_bindgen" ] || die "Cargo.lock pins no wasm-bindgen"
+if [ "${1:-}" = --wasm-bindgen-version ]; then
+  echo "$locked_bindgen"
+  exit 0
+fi
 
 version=${1:-$(sed -n 's/^  "version": "\(.*\)",$/\1/p' src-tauri/tauri.conf.json | head -n 1)}
 [[ "$version" =~ ^[0-9A-Za-z][0-9A-Za-z.+-]*$ ]] || die "not a version: '$version'"
@@ -60,8 +71,6 @@ if [ -z "$llvm_ar" ] && command -v brew >/dev/null; then
 fi
 [ -n "$llvm_ar" ] && [ -x "$llvm_ar" ] || die "llvm-ar not found; set LLVM_AR"
 
-locked_bindgen=$(awk '$0 == "name = \"wasm-bindgen\"" { getline; gsub(/version = |"/, ""); print; exit }' Cargo.lock)
-[ -n "$locked_bindgen" ] || die "Cargo.lock pins no wasm-bindgen"
 command -v wasm-bindgen >/dev/null ||
   die "wasm-bindgen CLI not found; cargo install wasm-bindgen-cli --version $locked_bindgen --locked"
 cli_bindgen=$(wasm-bindgen --version | awk '{ print $2 }')

@@ -1129,7 +1129,7 @@ jobs:
         working-directory: alexandria
         run: |
           set -euo pipefail
-          version=$(awk '$0 == "name = \"wasm-bindgen\"" { getline; gsub(/version = |"/, ""); print; exit }' Cargo.lock)
+          version=$(scripts/build-verify-wasm.sh --wasm-bindgen-version)
           cargo install wasm-bindgen-cli --version "${version}" --locked
 
       - name: Build the archive
