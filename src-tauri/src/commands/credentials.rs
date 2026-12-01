@@ -374,18 +374,23 @@ pub async fn retry_credential_anchor(
         .await
 }
 
+/// "Export all": a bundle of every credential this device holds.
 #[tauri::command]
 pub async fn export_credentials_bundle(state: State<'_, AppState>) -> Result<String, String> {
     let issuer = Issuer::from_keystore(&state.keystore)
         .await
         .map_err(|e| e.to_string())?;
+    let now = now_rfc3339();
     state
         .db_executor
         .execute(
             DatabaseWorkload::Learner,
             state.profile_lease(),
             "credentials.export-bundle",
-            move |db| bundle::export_signed(db.conn(), Some(&issuer)).map_err(|e| e.to_string()),
+            move |db| {
+                let all = bundle::all_credential_ids(db.conn()).map_err(|e| e.to_string())?;
+                bundle::export(db.conn(), &all, &issuer, &now).map_err(|e| e.to_string())
+            },
         )
         .await
 }

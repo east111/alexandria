@@ -3,57 +3,152 @@
 //!
 //! The export bundle is a single JSON document carrying everything a
 //! third-party verifier needs to re-check the credentials without any
-//! Alexandria infrastructure: the signed VCs themselves and the revocation
-//! and suspension status lists. Issuer keys need no carrying: a `did:key` is
-//! its key. A `key_registry` field in an older bundle is ignored on import.
+//! Alexandria infrastructure: the signed VCs themselves and the issuer's
+//! signed list document for each revocation and suspension list they name.
+//! Issuer keys need no carrying: a `did:key` is its key.
 //!
-//! Determinism comes from JCS canonicalization — same inputs ⇒
+//! Opening a bundle is the verification library's job
+//! ([`alexandria_verify::bundle`]): it counts a list for a credential only
+//! when that credential's issuer signed it, so a list the presenter wrote
+//! leaves the credential pending rather than accepted.
+//!
+//! Determinism comes from JCS canonicalization — same inputs and time ⇒
 //! byte-identical bundle, which is what the survivability tests assert
 //! and what archival storage relies on for content-addressing.
 
-use rusqlite::Connection;
+use std::collections::BTreeSet;
+
+use rusqlite::{Connection, OptionalExtension};
 
 use super::{store, CredentialError, Issuer};
-use crate::clock::now_rfc3339;
 use crate::domain::credential_trust::CredentialTrustView;
 use crate::domain::vc::{VerifiableCredential, VerificationPendingReason, VerificationResult};
 
-/// Bundle wire shape. Keys sort under JCS so the canonical bytes are
-/// stable across implementations.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct CredentialBundle {
-    pub format_version: String,
-    pub credentials: Vec<VerifiableCredential>,
-    pub status_lists: Vec<StatusListRow>,
-    /// The same lists as signed `BitstringStatusListCredential` documents,
-    /// for the lists this node issues. A verifier that trusts nothing about
-    /// the bundle's author can still check these against the issuer's key.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub status_list_credentials: Vec<VerifiableCredential>,
-    /// Anchor receipts for the credentials, where this node holds one. A
-    /// receipt proves a credential is a leaf of an anchored batch once its
-    /// transaction is looked up on the ledger, which this bundle cannot do.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub anchor_receipts: Vec<alexandria_verify::vc::anchor::AnchorReceipt>,
-    /// The coverage statements the credentials' integrity assertions name by
-    /// digest, so a verifier offline reads what each assurance covered. A
-    /// statement's digest is over its own bytes, so it checks itself.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub coverage_statements: Vec<crate::sentinel::scoring::CoverageStatement>,
+pub use alexandria_verify::bundle::{CredentialBundle, FORMAT_VERSION};
+
+/// Every credential this device holds, in id order: the set "Export all"
+/// hands to [`export`].
+pub fn all_credential_ids(conn: &Connection) -> Result<Vec<String>, CredentialError> {
+    let mut stmt = conn.prepare("SELECT id FROM credentials ORDER BY id")?;
+    let ids = stmt
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    Ok(ids)
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct StatusListRow {
-    pub list_id: String,
-    pub issuer_did: String,
-    pub version: i64,
-    pub status_purpose: String,
-    /// Base64-encoded bitmap.
-    pub bits_b64: String,
-    pub bit_length: i64,
+/// Build a JCS-canonical bundle of the credentials `credential_ids` names.
+///
+/// It carries the signed list document of every status list those
+/// credentials name and this device holds. A list `signer` issues here is
+/// signed again as of `now`, so the copy carries the export date; any other
+/// list goes as the document its issuer signed, kept verbatim when it
+/// arrived. A list held without its document, or not held at all, is left
+/// out, never synthesised: a verifier then reports the credential pending.
+pub fn export(
+    conn: &Connection,
+    credential_ids: &[String],
+    signer: &Issuer,
+    now: &str,
+) -> Result<String, CredentialError> {
+    // In id order, each once, so the caller's ordering doesn't leak in.
+    let ids: BTreeSet<&str> = credential_ids.iter().map(String::as_str).collect();
+    let mut credentials: Vec<VerifiableCredential> = Vec::with_capacity(ids.len());
+    for id in ids {
+        let json: String = conn
+            .query_row(
+                "SELECT signed_vc_json FROM credentials WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| CredentialError::NotFound(id.to_string()))?;
+        credentials.push(serde_json::from_str(&json)?);
+    }
+    // Each credential's best receipt: this node's own, else a verified one.
+    let mut anchor_receipts = Vec::new();
+    for credential in &credentials {
+        if let Some(receipt) = crate::cardano::anchor_queue::receipt_for(conn, credential)
+            .map_err(CredentialError::AnchorReceipt)?
+        {
+            anchor_receipts.push(receipt);
+        }
+    }
+
+    let named: BTreeSet<&str> = credentials
+        .iter()
+        .flat_map(VerifiableCredential::status_entries)
+        .map(|entry| entry.status_list_credential.as_str())
+        .collect();
+    let mut status_list_credentials = Vec::with_capacity(named.len());
+    for list_id in named {
+        if let Some(document) = list_document(conn, list_id, signer, now)? {
+            status_list_credentials.push(document);
+        }
+    }
+
+    // Each named statement once, in digest order; a digest this build does
+    // not carry (another statement version) is left to the verifier.
+    let digests: BTreeSet<&str> = credentials
+        .iter()
+        .filter_map(|c| c.integrity.as_ref()?.coverage_statement_digest.as_deref())
+        .collect();
+    let coverage_statements = digests
+        .into_iter()
+        .filter_map(crate::sentinel::scoring::resolve_coverage_statement)
+        .collect();
+
+    let bundle = CredentialBundle {
+        format_version: FORMAT_VERSION.into(),
+        credentials,
+        status_list_credentials,
+        anchor_receipts,
+        coverage_statements,
+    };
+    serde_json_canonicalizer::to_string(&bundle).map_err(CredentialError::Canonicalize)
 }
 
-const BUNDLE_FORMAT_VERSION: &str = "alexandria-credential-bundle/1.0";
+/// The signed document of `list_id` to export, if this device has one.
+fn list_document(
+    conn: &Connection,
+    list_id: &str,
+    signer: &Issuer,
+    now: &str,
+) -> Result<Option<VerifiableCredential>, CredentialError> {
+    let own: Option<(String, Vec<u8>)> = conn
+        .query_row(
+            "SELECT status_purpose, bits FROM credential_status_lists \
+             WHERE list_id = ?1 AND issued_here = 1 AND issuer_did = ?2",
+            rusqlite::params![list_id, signer.did().as_str()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    if let Some((status_purpose, bits)) = own {
+        let document = alexandria_verify::vc::status::status_list_credential(
+            list_id,
+            signer.did(),
+            &status_purpose,
+            &bits,
+            now,
+            signer.key(),
+        )
+        .map_err(|source| CredentialError::SignStatusList {
+            list_id: list_id.to_string(),
+            source,
+        })?;
+        return Ok(Some(document));
+    }
+    let kept: Option<String> = conn
+        .query_row(
+            "SELECT document FROM credential_status_lists \
+             WHERE list_id = ?1 AND document IS NOT NULL",
+            [list_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(kept
+        .map(|document| serde_json::from_str(&document))
+        .transpose()?)
+}
 
 fn bounded_credentials(
     entries: &[serde_json::Value],
@@ -70,131 +165,30 @@ fn bounded_credentials(
         .collect()
 }
 
-/// Decode a parsed payload as a §20.4 bundle. `None` means the payload is not
-/// a bundle; an unsupported format version or an over-limit credential entry
-/// is an error.
-fn bundle_from_payload(
+/// Open a parsed payload as a §20.4 bundle through the verification library,
+/// which counts a status list for a credential only when that credential's
+/// issuer signed it. `None` means the payload is not a bundle; an unsupported
+/// format version, a malformed bundle or an over-limit credential entry is an
+/// error.
+fn open_bundle(
     value: &serde_json::Value,
-) -> Result<Option<CredentialBundle>, CredentialError> {
-    let Ok(mut bundle) = serde_json::from_value::<CredentialBundle>(value.clone()) else {
-        return Ok(None);
-    };
-    if bundle.format_version != BUNDLE_FORMAT_VERSION {
-        return Err(CredentialError::UnsupportedBundleVersion(
-            bundle.format_version,
-        ));
-    }
-    let entries = value
-        .get("credentials")
-        .and_then(serde_json::Value::as_array)
-        .ok_or(CredentialError::BundleCredentialsNotAList)?;
-    bundle.credentials = bounded_credentials(entries)?;
-    Ok(Some(bundle))
-}
-
-/// Build a JCS-canonical export bundle of every credential and status list
-/// known to this node.
-pub fn export(conn: &Connection) -> Result<String, CredentialError> {
-    export_signed(conn, None)
-}
-
-/// As [`export`], and when `signer` is this node's issuer key,
-/// also carry each list this node issues as a signed
-/// `BitstringStatusListCredential`.
-pub fn export_signed(
-    conn: &Connection,
-    signer: Option<&Issuer>,
-) -> Result<String, CredentialError> {
-    use base64::Engine;
-
-    // Credentials, ordered deterministically by id so ad-hoc ordering
-    // in the credentials table doesn't leak into the bundle.
-    let mut stmt = conn.prepare("SELECT c.signed_vc_json FROM credentials c ORDER BY c.id")?;
-    let cred_rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
-    let mut credentials: Vec<VerifiableCredential> = Vec::new();
-    for r in cred_rows {
-        credentials.push(serde_json::from_str(&r?)?);
-    }
-    // Each credential's best receipt: this node's own, else a verified one.
-    let mut anchor_receipts = Vec::new();
-    for credential in &credentials {
-        if let Some(receipt) = crate::cardano::anchor_queue::receipt_for(conn, credential)
-            .map_err(CredentialError::AnchorReceipt)?
-        {
-            anchor_receipts.push(receipt);
+) -> Result<Option<alexandria_verify::bundle::OpenedBundle>, CredentialError> {
+    use alexandria_verify::bundle::{open_value, BundleError};
+    match open_value(value) {
+        Ok(opened) => Ok(Some(opened)),
+        Err(BundleError::NotABundle) => Ok(None),
+        Err(BundleError::UnsupportedVersion(version)) => {
+            Err(CredentialError::UnsupportedBundleVersion(version))
         }
+        Err(BundleError::Credential { index, source }) => Err(CredentialError::CredentialEntry {
+            index: Some(index),
+            source,
+        }),
+        Err(BundleError::Json(source)) => Err(CredentialError::InvalidPayload(source)),
+        Err(BundleError::Malformed(reason)) => Err(CredentialError::MalformedBundle(reason)),
     }
-
-    let mut stmt = conn.prepare(
-        "SELECT list_id, issuer_did, version, status_purpose, bits, bit_length \
-         FROM credential_status_lists ORDER BY list_id",
-    )?;
-    let list_rows = stmt.query_map([], |r| {
-        let bits: Vec<u8> = r.get(4)?;
-        Ok(StatusListRow {
-            list_id: r.get(0)?,
-            issuer_did: r.get(1)?,
-            version: r.get(2)?,
-            status_purpose: r.get(3)?,
-            bits_b64: base64::engine::general_purpose::STANDARD.encode(&bits),
-            bit_length: r.get(5)?,
-        })
-    })?;
-    let status_lists = list_rows.collect::<Result<Vec<_>, _>>()?;
-    let mut status_list_credentials = Vec::new();
-    if let Some(issuer) = signer {
-        let (key, did) = (issuer.key(), issuer.did());
-        let created = now_rfc3339();
-        for list in status_lists.iter().filter(|l| l.issuer_did == did.as_str()) {
-            let bits =
-                base64::engine::general_purpose::STANDARD.decode(list.bits_b64.as_bytes())?;
-            status_list_credentials.push(
-                alexandria_verify::vc::status::status_list_credential(
-                    &list.list_id,
-                    did,
-                    &list.status_purpose,
-                    &bits,
-                    &created,
-                    key,
-                )
-                .map_err(|source| CredentialError::SignStatusList {
-                    list_id: list.list_id.clone(),
-                    source,
-                })?,
-            );
-        }
-    }
-
-    // Each named statement once, in digest order; a digest this build does
-    // not carry (another statement version) is left to the verifier.
-    let digests: std::collections::BTreeSet<&str> = credentials
-        .iter()
-        .filter_map(|c| c.integrity.as_ref()?.coverage_statement_digest.as_deref())
-        .collect();
-    let coverage_statements = digests
-        .into_iter()
-        .filter_map(crate::sentinel::scoring::resolve_coverage_statement)
-        .collect();
-
-    let bundle = CredentialBundle {
-        format_version: BUNDLE_FORMAT_VERSION.into(),
-        credentials,
-        status_lists,
-        status_list_credentials,
-        anchor_receipts,
-        coverage_statements,
-    };
-    serde_json_canonicalizer::to_string(&bundle).map_err(CredentialError::Canonicalize)
 }
 
-/// Verify a bundle with no dependence on the calling node's state —
-/// loads the bundle into a fresh in-memory DB and runs each VC
-/// through the full §13.2 verification pipeline. Returns
-/// `(accepted, total)`.
-///
-/// This is the in-process analogue of "shell out to digitalbazaar/
-/// vc-js" — same offline guarantee, no Alexandria infrastructure
-/// required, except the verifier itself.
 /// What a piece of JSON handed to the offline verifier turned out to be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -385,25 +379,12 @@ pub fn verify_offline(json: &str, now: &str) -> Result<OfflineVerification, Cred
 
     // A bundle is the most specific shape, so it is tried first: it has a
     // `format_version` that neither of the others carries.
-    if let Some(bundle) = bundle_from_payload(&value)? {
-        let store = BundleStore::new(&bundle)?;
-        let results = bundle
+    if let Some(opened) = open_bundle(&value)? {
+        let results = opened.verify_with_attestation(now, &policy, attestation_trust());
+        let trust = opened
             .credentials
             .iter()
-            .map(|vc| {
-                verify::verify_credential_with_attestation(
-                    &store,
-                    vc,
-                    now,
-                    &policy,
-                    attestation_trust(),
-                )
-            })
-            .collect();
-        let trust = bundle
-            .credentials
-            .iter()
-            .map(|vc| view(&store, vc))
+            .map(|vc| view(&opened.store, vc))
             .collect();
         return Ok(tally(results, trust, OfflineSource::Bundle, false));
     }
@@ -452,128 +433,25 @@ pub fn verify_offline(json: &str, now: &str) -> Result<OfflineVerification, Cred
     Err(CredentialError::Unrecognised)
 }
 
+/// Verify a §20.4 bundle, and only a bundle, returning `(accepted, total)`.
 pub fn verify_bundle_offline(
     bundle_json: &str,
     verification_time: &str,
 ) -> Result<(u32, u32), CredentialError> {
-    use crate::domain::vc::{verify, AcceptanceDecision, VerificationPolicy};
+    use crate::domain::vc::{AcceptanceDecision, VerificationPolicy};
 
     let value = store::parse_credential_payload(bundle_json)?;
-    let bundle = bundle_from_payload(&value)?.ok_or(CredentialError::NotABundle)?;
-
-    let store = BundleStore::new(&bundle)?;
-
-    let total = bundle.credentials.len() as u32;
-    let mut accepted = 0u32;
-    let policy = VerificationPolicy::default();
-    for vc in &bundle.credentials {
-        let result = verify::verify_credential_with_attestation(
-            &store,
-            vc,
-            verification_time,
-            &policy,
-            attestation_trust(),
-        );
-        if result.acceptance_decision == AcceptanceDecision::Accept {
-            accepted += 1;
-        }
-    }
-    Ok((accepted, total))
-}
-
-/// A [`VerificationStore`] over a credential bundle's own contents.
-///
-/// A bundle is self-contained: it carries the status lists needed to check the
-/// credentials inside it — revocation and suspension lists alike — and nothing
-/// else. Issuer keys come from the issuers' `did:key` identifiers, so no
-/// registry key is ever found here. The answer to "is this superseded?" is
-/// always "not known": that is a fact about a local collection, and a bundle
-/// is not one.
-///
-/// This used to be done by opening an in-memory SQLite database, running the
-/// entire application migration suite against it, and INSERTing the bundle's
-/// rows — solely because `verify_credential` demanded a `&Connection`. It never
-/// needed a database; it needed four lookups.
-struct BundleStore {
-    status_lists: Vec<(String, Vec<u8>)>,
-    anchor_receipts: Vec<alexandria_verify::vc::anchor::AnchorReceipt>,
-}
-
-impl BundleStore {
-    /// Status-list bits are decoded up front so a corrupt bundle fails loudly
-    /// here rather than being silently read as "nothing is revoked" later.
-    fn new(bundle: &CredentialBundle) -> Result<Self, CredentialError> {
-        use base64::Engine;
-        let mut status_lists = Vec::with_capacity(bundle.status_lists.len());
-        // A signed BitstringStatusListCredential is evidence on its own
-        // terms: it is checked against the issuer's key and, when it
-        // verifies, wins over the raw row for the same list id.
-        for list_vc in &bundle.status_list_credentials {
-            let Some(id) = list_vc.id.as_deref() else {
-                return Err(CredentialError::StatusListWithoutId);
-            };
-            let key = alexandria_verify::did::resolve_did_key(list_vc.issuer.id())
-                .map_err(CredentialError::StatusListIssuer)?;
-            let bits = alexandria_verify::vc::status::verify_status_list_credential(list_vc, &key)
-                .map_err(|source| CredentialError::StatusListInvalid {
-                    list_id: id.to_string(),
-                    source,
-                })?;
-            status_lists.push((id.to_string(), bits));
-        }
-        for list in &bundle.status_lists {
-            if status_lists.iter().any(|(id, _)| id == &list.list_id) {
-                continue;
-            }
-            let bits =
-                base64::engine::general_purpose::STANDARD.decode(list.bits_b64.as_bytes())?;
-            status_lists.push((list.list_id.clone(), bits));
-        }
-        Ok(Self {
-            status_lists,
-            anchor_receipts: bundle.anchor_receipts.clone(),
-        })
-    }
-}
-
-impl crate::domain::vc::VerificationStore for BundleStore {
-    fn registered_key(
-        &self,
-        _did: &alexandria_verify::did::Did,
-    ) -> crate::domain::vc::StoreLookup<alexandria_verify::did::KeyRegistryEntry> {
-        crate::domain::vc::StoreLookup::Missing
-    }
-
-    fn status_list_bits(&self, list_id: &str) -> crate::domain::vc::StoreLookup<Vec<u8>> {
-        self.status_lists
-            .iter()
-            .find(|(id, _)| id == list_id)
-            .map(|(_, bits)| bits.clone())
-            .map(crate::domain::vc::StoreLookup::Found)
-            .unwrap_or(crate::domain::vc::StoreLookup::Missing)
-    }
-
-    /// A bundle can carry a credential's receipt but not the ledger's word
-    /// on the transaction it names, so an anchor with a receipt is
-    /// unavailable here rather than confirmed.
-    fn integrity_anchor(
-        &self,
-        credential_hash: &str,
-    ) -> crate::domain::vc::StoreLookup<alexandria_verify::vc::anchor::AnchorEvidence> {
-        let holds_receipt = self.anchor_receipts.iter().any(|receipt| {
-            alexandria_verify::vc::anchor::receipt_root(credential_hash, receipt)
-                .is_some_and(|root| root.eq_ignore_ascii_case(&receipt.root))
-        });
-        if holds_receipt {
-            crate::domain::vc::StoreLookup::Unavailable
-        } else {
-            crate::domain::vc::StoreLookup::Missing
-        }
-    }
-
-    fn is_superseded(&self, _credential_id: &str) -> crate::domain::vc::StoreLookup<bool> {
-        crate::domain::vc::StoreLookup::Missing
-    }
+    let opened = open_bundle(&value)?.ok_or(CredentialError::NotABundle)?;
+    let results = opened.verify_with_attestation(
+        verification_time,
+        &VerificationPolicy::default(),
+        attestation_trust(),
+    );
+    let accepted = results
+        .iter()
+        .filter(|r| r.acceptance_decision == AcceptanceDecision::Accept)
+        .count() as u32;
+    Ok((accepted, results.len() as u32))
 }
 
 #[cfg(test)]
@@ -583,6 +461,190 @@ mod tests {
     use crate::credentials::{self, lifecycle, CredentialError};
     use crate::domain::vc::AcceptanceDecision;
     use alexandria_verify::json::UntrustedJsonError;
+
+    /// "Export all", signed by `key`, as of [`NOW`].
+    fn export_all(db: &crate::db::Database, key: &Issuer) -> Result<String, CredentialError> {
+        export(db.conn(), &all_credential_ids(db.conn())?, key, NOW)
+    }
+
+    /// Hand `document` to a holder's gossip handler.
+    fn gossip_to(holder: &crate::db::Database, document: &VerifiableCredential) {
+        let message = crate::p2p::types::SignedGossipMessage {
+            topic: crate::p2p::types::TOPIC_VC_STATUS.into(),
+            payload: serde_json::to_vec(document).unwrap(),
+            signature: vec![0u8; 64],
+            public_key: vec![0u8; 32],
+            stake_address: String::new(),
+            timestamp: 0,
+            encrypted: false,
+            key_id: None,
+        };
+        assert_eq!(
+            crate::p2p::vc_status::handle_status_message(holder, &message).unwrap(),
+            crate::credentials::received_list::StatusIngest::Applied
+        );
+    }
+
+    /// A holder with the issuer's signed lists for `vc`, received by gossip,
+    /// and `vc` itself, received once those lists let it verify.
+    fn holder_of(
+        db: &crate::db::Database,
+        key: &Issuer,
+        vc: &VerifiableCredential,
+    ) -> crate::db::Database {
+        let holder = crate::db::Database::open_in_memory().unwrap();
+        holder.run_migrations().unwrap();
+        for document in crate::credentials::status_list::sign_changed(db.conn(), key, NOW).unwrap()
+        {
+            gossip_to(&holder, &document);
+        }
+        assert_eq!(
+            crate::credentials::receive::receive(holder.conn(), vc, NOW).unwrap(),
+            crate::credentials::receive::Receipt::Stored
+        );
+        holder
+    }
+
+    /// The spec's round trip: an issuer revokes, the signed list reaches a
+    /// holder by gossip, the holder exports, and the export opens as
+    /// rejected with the date the issuer signed the revocation.
+    #[test]
+    fn a_revocation_gossiped_to_a_holder_travels_in_the_holders_export() {
+        let (db, key, issuer, subject) = setup();
+        let vc = credentials::issue(db.conn(), &key, &sample_request(subject), NOW).unwrap();
+        let holder = holder_of(&db, &key, &vc);
+        lifecycle::revoke(db.conn(), &issuer, vc.id.as_deref().unwrap(), "test", NOW).unwrap();
+        let revoked_at = "2026-04-13T00:05:00Z";
+        for document in
+            crate::credentials::status_list::sign_changed(db.conn(), &key, revoked_at).unwrap()
+        {
+            gossip_to(&holder, &document);
+        }
+
+        let holder_key = Issuer::from_key(crate::credentials::fixtures::test_key("holder"));
+        let json = export_all(&holder, &holder_key).unwrap();
+        let report = verify_offline(&json, NOW).unwrap();
+        assert_eq!((report.accepted, report.total), (0, 1));
+        assert!(report.results[0].revoked);
+        assert_eq!(
+            report.results[0].acceptance_decision,
+            AcceptanceDecision::Reject
+        );
+        // The earlier of the two lists read: the suspension list, signed
+        // when the credential was issued.
+        assert_eq!(
+            report.results[0].status_valid_from.as_deref(),
+            Some("2026-04-13T00:00:00Z")
+        );
+    }
+
+    /// A holder that never received a credential's lists exports it
+    /// without them, and a verifier reports it pending, not accepted.
+    #[test]
+    fn a_list_the_device_does_not_hold_is_left_out() {
+        let (db, key, _, subject) = setup();
+        let vc = credentials::issue(db.conn(), &key, &sample_request(subject), NOW).unwrap();
+        let holder = holder_of(&db, &key, &vc);
+        holder
+            .conn()
+            .execute("DELETE FROM credential_status_lists", [])
+            .unwrap();
+
+        let holder_key = Issuer::from_key(crate::credentials::fixtures::test_key("holder"));
+        let json = export_all(&holder, &holder_key).unwrap();
+        let bundle: CredentialBundle = serde_json::from_str(&json).unwrap();
+        assert!(bundle.status_list_credentials.is_empty());
+        let report = verify_offline(&json, NOW).unwrap();
+        assert_eq!(
+            report.results[0].pending_reasons,
+            vec![
+                VerificationPendingReason::StatusListMissing,
+                VerificationPendingReason::SuspensionListMissing
+            ]
+        );
+    }
+
+    /// An export carries the credentials it was handed and the lists they
+    /// name, and nothing else; a credential the device does not hold is an
+    /// error, not a silent omission.
+    #[test]
+    fn an_export_of_some_credentials_carries_only_them_and_their_lists() {
+        let (db, key, _, subject) = setup();
+        let mine =
+            credentials::issue(db.conn(), &key, &sample_request(subject.clone()), NOW).unwrap();
+        let other = Issuer::from_key(crate::credentials::fixtures::test_key("other issuer"));
+        credentials::issue(db.conn(), &other, &sample_request(subject), NOW).unwrap();
+        let id = mine.id.clone().unwrap();
+
+        let json = export(db.conn(), std::slice::from_ref(&id), &key, NOW).unwrap();
+        let bundle: CredentialBundle = serde_json::from_str(&json).unwrap();
+        assert_eq!(bundle.format_version, FORMAT_VERSION);
+        assert_eq!(bundle.credentials.len(), 1);
+        assert_eq!(bundle.credentials[0].id.as_deref(), Some(id.as_str()));
+        let mut carried: Vec<_> = bundle
+            .status_list_credentials
+            .iter()
+            .map(|list| list.id.clone().unwrap())
+            .collect();
+        carried.sort();
+        let mut named: Vec<_> = mine
+            .status_entries()
+            .iter()
+            .map(|entry| entry.status_list_credential.clone())
+            .collect();
+        named.sort();
+        assert_eq!(carried, named);
+        assert_eq!(verify_bundle_offline(&json, NOW).unwrap(), (1, 1));
+
+        let error = export(db.conn(), &["urn:uuid:not-held".into()], &key, NOW).unwrap_err();
+        assert!(matches!(error, CredentialError::NotFound(_)), "{error:?}");
+    }
+
+    /// The defect this format change closes: a format 1.0 bundle whose
+    /// unsigned row clears a revoked credential's bit. The row is the
+    /// presenter's word, so the credential is pending, never accepted.
+    #[test]
+    fn an_old_bundle_whose_unsigned_row_clears_a_revocation_is_pending() {
+        use base64::Engine;
+        let (db, key, issuer, subject) = setup();
+        let vc = credentials::issue(db.conn(), &key, &sample_request(subject), NOW).unwrap();
+        lifecycle::revoke(db.conn(), &issuer, vc.id.as_deref().unwrap(), "test", NOW).unwrap();
+        let cleared = base64::engine::general_purpose::STANDARD.encode(vec![
+            0u8;
+            alexandria_verify::vc::status::MIN_BITS
+                / 8
+        ]);
+        let row = |purpose: &str| {
+            serde_json::json!({
+                "list_id": vc.status_entry(purpose).unwrap().status_list_credential,
+                "issuer_did": issuer.as_str(),
+                "version": 9,
+                "status_purpose": purpose,
+                "bits_b64": cleared,
+                "bit_length": alexandria_verify::vc::status::MIN_BITS,
+            })
+        };
+        let forged = serde_json::json!({
+            "format_version": "alexandria-credential-bundle/1.0",
+            "credentials": [vc],
+            "status_lists": [row("revocation"), row("suspension")],
+        });
+
+        let report = verify_offline(&forged.to_string(), NOW).unwrap();
+        assert_eq!(report.source, OfflineSource::Bundle);
+        assert_eq!((report.accepted, report.total), (0, 1));
+        assert_eq!(
+            report.results[0].acceptance_decision,
+            AcceptanceDecision::Pending
+        );
+        assert_eq!(
+            report.results[0].pending_reasons,
+            vec![
+                VerificationPendingReason::StatusListMissing,
+                VerificationPendingReason::SuspensionListMissing
+            ]
+        );
+    }
 
     // ---- Shape-agnostic offline verification ---------------------------
 
@@ -622,7 +684,7 @@ mod tests {
     fn credential_payloads_are_bounded_before_verification() {
         let (db, issuer_key, _, subject) = setup();
         credentials::issue(db.conn(), &issuer_key, &sample_request(subject), NOW).unwrap();
-        let bundle = export(db.conn()).unwrap();
+        let bundle = export_all(&db, &issuer_key).unwrap();
 
         let max = store::CREDENTIAL_PAYLOAD_JSON_LIMITS.max_bytes;
         let mut exact = bundle.clone();
@@ -672,7 +734,7 @@ mod tests {
     fn verify_offline_still_accepts_a_bundle_and_knows_the_difference() {
         let (db, issuer_key, _, subject) = setup();
         credentials::issue(db.conn(), &issuer_key, &sample_request(subject), NOW).unwrap();
-        let bundle = export(db.conn()).unwrap();
+        let bundle = export_all(&db, &issuer_key).unwrap();
 
         let report = verify_offline(&bundle, NOW).unwrap();
         assert_eq!(report.source, OfflineSource::Bundle);
@@ -844,7 +906,7 @@ mod tests {
             NOW,
         )
         .unwrap();
-        let bundle = export_signed(db.conn(), Some(&key)).unwrap();
+        let bundle = export_all(&db, &key).unwrap();
         let mut value: serde_json::Value = serde_json::from_str(&bundle).unwrap();
         value["origin"] = serde_json::Value::String("https://cloud.example".into());
         let pretty = serde_json::to_string_pretty(&value).unwrap() + "\n";
@@ -918,7 +980,7 @@ mod tests {
         let (db, key, issuer, subject) = setup();
         let vc =
             credentials::issue(db.conn(), &key, &sample_request(subject.clone()), NOW).unwrap();
-        let json = export_signed(db.conn(), Some(&key)).unwrap();
+        let json = export_all(&db, &key).unwrap();
         let bundle: CredentialBundle = serde_json::from_str(&json).unwrap();
         // Both of the issuer's lists: revocation and suspension.
         assert_eq!(bundle.status_list_credentials.len(), 2);
@@ -939,18 +1001,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(bits.len() * 8, alexandria_verify::vc::status::MIN_BITS);
-        let unsigned = export(db.conn()).unwrap();
-        assert!(
-            !unsigned.contains("status_list_credentials"),
-            "no signer, no list credentials"
-        );
+        // Signed again at export time: the copy carries the export date.
+        assert_eq!(list.valid_from, NOW);
+        assert!(!json.contains("\"status_lists\""), "no unsigned rows");
 
         lifecycle::revoke(db.conn(), &issuer, vc.id.as_deref().unwrap(), "test", NOW).unwrap();
-        let json = export_signed(db.conn(), Some(&key)).unwrap();
-        let mut bundle: CredentialBundle = serde_json::from_str(&json).unwrap();
-        // Drop the raw rows: the signed list credential alone must carry the revocation.
-        bundle.status_lists.clear();
-        let json = serde_json_canonicalizer::to_string(&bundle).unwrap();
+        let json = export_all(&db, &key).unwrap();
         let (accepted, total) = verify_bundle_offline(&json, NOW).unwrap();
         assert_eq!(
             accepted, 0,
@@ -974,10 +1030,8 @@ mod tests {
             NOW,
         )
         .unwrap();
-        let mut bundle: CredentialBundle =
-            serde_json::from_str(&export_signed(db.conn(), Some(&key)).unwrap()).unwrap();
-        bundle.status_lists.clear();
-        let json = serde_json_canonicalizer::to_string(&bundle).unwrap();
+        let json = export_all(&db, &key).unwrap();
+        let mut bundle: CredentialBundle = serde_json::from_str(&json).unwrap();
         let report = verify_offline(&json, NOW).unwrap();
         assert!(report.results[0].suspended);
         assert!(!report.results[0].revoked);
@@ -1022,10 +1076,7 @@ mod tests {
             NOW,
         )
         .unwrap();
-        let mut bundle: CredentialBundle =
-            serde_json::from_str(&export_signed(db.conn(), Some(&key)).unwrap()).unwrap();
-        bundle.status_lists.clear();
-        let json = serde_json_canonicalizer::to_string(&bundle).unwrap();
+        let json = export_all(&db, &key).unwrap();
 
         let report = verify_offline(&json, NOW).unwrap();
         assert_eq!(report.trust.len(), 2, "one view per credential");
@@ -1057,7 +1108,7 @@ mod tests {
         let (db, key, _issuer, subject) = setup();
         let vc = credentials::issue(db.conn(), &key, &sample_request(subject), NOW).unwrap();
         assert!(
-            !export(db.conn()).unwrap().contains("anchor_receipts"),
+            !export_all(&db, &key).unwrap().contains("anchor_receipts"),
             "no receipt, no field: older bundles keep their bytes"
         );
 
@@ -1074,7 +1125,7 @@ mod tests {
         };
         crate::cardano::anchor_queue::import_receipt(db.conn(), &vc, &receipt).unwrap();
 
-        let json = export(db.conn()).unwrap();
+        let json = export_all(&db, &key).unwrap();
         let bundle: CredentialBundle = serde_json::from_str(&json).unwrap();
         assert_eq!(bundle.anchor_receipts, vec![receipt.clone()]);
         let offline = verify_offline(&json, NOW).unwrap();
@@ -1086,14 +1137,16 @@ mod tests {
 
         // The bundle holds this credential's receipt, so the anchor is
         // unknown rather than absent; a receipt for other content is absent.
-        let store = BundleStore::new(&bundle).unwrap();
+        let opened = |bundle: &CredentialBundle| {
+            alexandria_verify::bundle::open(&serde_json::to_vec(bundle).unwrap()).unwrap()
+        };
         assert_eq!(
-            store.integrity_anchor(&hash),
+            opened(&bundle).store.integrity_anchor(&hash),
             crate::domain::vc::StoreLookup::Unavailable
         );
         let mut tampered = bundle.clone();
         tampered.anchor_receipts[0].root = "00".repeat(32);
-        let store = BundleStore::new(&tampered).unwrap();
+        let store = opened(&tampered).store;
         assert_eq!(
             store.integrity_anchor(&hash),
             crate::domain::vc::StoreLookup::Missing
@@ -1129,30 +1182,43 @@ mod tests {
         // ⇒ byte-identical bundle. This is what lets the bundle
         // round-trip through content-addressed archival.
         let (db, key, _, subject) = setup();
-        let _ = credentials::issue(db.conn(), &key, &sample_request(subject), NOW).unwrap();
-        let a = export(db.conn()).unwrap();
-        let b = export(db.conn()).unwrap();
+        credentials::issue(db.conn(), &key, &sample_request(subject.clone()), NOW).unwrap();
+        credentials::issue(db.conn(), &key, &sample_request(subject), NOW).unwrap();
+        let a = export_all(&db, &key).unwrap();
+        let b = export_all(&db, &key).unwrap();
         assert_eq!(a, b, "bundle MUST be byte-identical");
+        let mut reversed = all_credential_ids(db.conn()).unwrap();
+        reversed.reverse();
+        assert_eq!(
+            export(db.conn(), &reversed, &key, NOW).unwrap(),
+            a,
+            "the order a set is handed over in does not leak into the bundle"
+        );
     }
 
     #[test]
     fn export_bundle_includes_credentials_and_status_lists() {
         let (db, key, issuer, subject) = setup();
         let vc = credentials::issue(db.conn(), &key, &sample_request(subject), NOW).unwrap();
-        let json = export(db.conn()).unwrap();
+        let json = export_all(&db, &key).unwrap();
         let bundle: CredentialBundle = serde_json::from_str(&json).unwrap();
-        assert_eq!(bundle.format_version, BUNDLE_FORMAT_VERSION);
+        assert_eq!(bundle.format_version, FORMAT_VERSION);
         assert_eq!(bundle.credentials.len(), 1);
         assert_eq!(bundle.credentials[0].id, vc.id);
-        assert_eq!(bundle.status_lists.len(), 2, "revocation and suspension");
+        assert_eq!(
+            bundle.status_list_credentials.len(),
+            2,
+            "revocation and suspension"
+        );
         assert!(bundle
-            .status_lists
+            .status_list_credentials
             .iter()
-            .all(|list| list.issuer_did == issuer.as_str()));
+            .all(|list| list.issuer.id() == &issuer));
         let purposes: Vec<_> = bundle
-            .status_lists
+            .status_list_credentials
             .iter()
-            .map(|list| list.status_purpose.as_str())
+            .filter_map(|list| list.credential_subject.properties.get("statusPurpose"))
+            .filter_map(serde_json::Value::as_str)
             .collect();
         assert_eq!(purposes, ["revocation", "suspension"]);
         // No integrity assertion, no coverage statement.
@@ -1178,7 +1244,8 @@ mod tests {
             .and_then(|a| a.coverage_statement_digest)
             .expect("coverage digest");
 
-        let bundle: CredentialBundle = serde_json::from_str(&export(db.conn()).unwrap()).unwrap();
+        let bundle: CredentialBundle =
+            serde_json::from_str(&export_all(&db, &key).unwrap()).unwrap();
         assert_eq!(bundle.coverage_statements.len(), 1);
         let statement = &bundle.coverage_statements[0];
         assert_eq!(statement.digest(), digest);
@@ -1194,7 +1261,7 @@ mod tests {
         // ephemeral DB with no shared state.
         let (db, key, _, subject) = setup();
         let _ = credentials::issue(db.conn(), &key, &sample_request(subject), NOW).unwrap();
-        let json = export(db.conn()).unwrap();
+        let json = export_all(&db, &key).unwrap();
         let (accepted, total) = verify_bundle_offline(&json, NOW).unwrap();
         assert_eq!(total, 1);
         assert_eq!(accepted, 1, "round-tripped credential must verify");
@@ -1205,7 +1272,8 @@ mod tests {
     fn an_exported_bundle_carries_no_key_registry() {
         let (db, key, _, subject) = setup();
         credentials::issue(db.conn(), &key, &sample_request(subject), NOW).unwrap();
-        let bundle: serde_json::Value = serde_json::from_str(&export(db.conn()).unwrap()).unwrap();
+        let bundle: serde_json::Value =
+            serde_json::from_str(&export_all(&db, &key).unwrap()).unwrap();
         assert!(bundle.get("key_registry").is_none(), "{bundle}");
     }
 
@@ -1217,7 +1285,7 @@ mod tests {
         let (db, key, issuer, subject) = setup();
         credentials::issue(db.conn(), &key, &sample_request(subject), NOW).unwrap();
         let mut bundle: serde_json::Value =
-            serde_json::from_str(&export(db.conn()).unwrap()).unwrap();
+            serde_json::from_str(&export_all(&db, &key).unwrap()).unwrap();
         let other = ed25519_dalek::SigningKey::from_bytes(&[42u8; 32]);
         bundle["key_registry"] = serde_json::json!([{
             "did": issuer.as_str(),
@@ -1239,7 +1307,7 @@ mod tests {
         let (db, key, issuer, subject) = setup();
         let vc = credentials::issue(db.conn(), &key, &sample_request(subject), NOW).unwrap();
         lifecycle::revoke(db.conn(), &issuer, vc.id.as_deref().unwrap(), "test", NOW).unwrap();
-        let json = export(db.conn()).unwrap();
+        let json = export_all(&db, &key).unwrap();
         let (accepted, total) = verify_bundle_offline(&json, NOW).unwrap();
         assert_eq!(total, 1);
         assert_eq!(accepted, 0, "revoked VC must not be accepted offline");
