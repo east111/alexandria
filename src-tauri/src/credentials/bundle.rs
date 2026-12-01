@@ -925,6 +925,10 @@ mod tests {
         let on_disk: CredentialBundle = serde_json::from_str(&on_disk).unwrap();
         let fresh: CredentialBundle = serde_json::from_value(value).unwrap();
         assert_eq!(
+            on_disk.format_version, FORMAT_VERSION,
+            "fixture is stale: ALEXANDRIA_REGENERATE_FIXTURES=1 cargo test --lib status_list_fixture"
+        );
+        assert_eq!(
             serde_json::to_value(&on_disk.credentials).unwrap(),
             serde_json::to_value(&fresh.credentials).unwrap(),
             "fixture is stale: ALEXANDRIA_REGENERATE_FIXTURES=1 cargo test --lib status_list_fixture"
