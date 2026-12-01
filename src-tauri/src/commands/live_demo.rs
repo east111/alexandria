@@ -663,7 +663,8 @@ async fn the_whole_demo_path_works_against_a_live_cloud() {
     assert_eq!(exit, 3, "{out}");
     assert!(out.contains("status     revoked"), "{out}");
     // And the exported bundle still verifies on its own, revocation included.
-    let bundle = bundle::export_signed(db.conn(), Some(&issuer)).unwrap();
+    let all = bundle::all_credential_ids(db.conn()).unwrap();
+    let bundle = bundle::export(db.conn(), &all, &issuer, &now_rfc3339()).unwrap();
     let (accepted, total) = bundle::verify_bundle_offline(&bundle, &now_rfc3339()).unwrap();
     assert_eq!(
         (accepted, total),

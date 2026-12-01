@@ -2875,20 +2875,12 @@ export interface CredentialTrustView {
 
 // --- Survivability bundle (§20.4) ----------------------------------------
 
-export interface StatusListRow {
-  list_id: string
-  issuer_did: string
-  version: number
-  status_purpose: string
-  bits_b64: string
-  bit_length: number
-}
-
 export interface CredentialBundle {
+  /** `alexandria-credential-bundle/2.0` as written; `/1.0` still opens. */
   format_version: string
   credentials: VerifiableCredential[]
-  status_lists: StatusListRow[]
-  status_list_credentials?: VerifiableCredential[]
+  /** The issuer's signed list document for each status list the credentials name and the exporter holds. */
+  status_list_credentials: VerifiableCredential[]
   /** The coverage statements the credentials' integrity assertions name. */
   coverage_statements?: CoverageStatement[]
 }

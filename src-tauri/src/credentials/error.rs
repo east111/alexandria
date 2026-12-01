@@ -145,21 +145,9 @@ pub enum CredentialError {
     NotABundle,
     #[error("unsupported bundle format_version: {0}")]
     UnsupportedBundleVersion(String),
-    #[error("bundle credentials are not a list")]
-    BundleCredentialsNotAList,
-    #[error("status list credential has no id")]
-    StatusListWithoutId,
-    #[error("status list issuer: {0}")]
-    StatusListIssuer(#[source] alexandria_verify::did::DidError),
-    /// A signed status list in a bundle did not verify.
-    #[error("status list {list_id}: {source}")]
-    StatusListInvalid {
-        list_id: String,
-        #[source]
-        source: alexandria_verify::vc::VcError,
-    },
-    #[error("decode list bits: {0}")]
-    ListBits(#[from] base64::DecodeError),
+    /// A known bundle version whose fields do not have the shape it defines.
+    #[error("malformed bundle: {0}")]
+    MalformedBundle(String),
     #[error("canonicalize bundle: {0}")]
     Canonicalize(#[source] serde_json::Error),
     #[error("read anchor receipt: {0}")]
