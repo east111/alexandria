@@ -2890,7 +2890,7 @@ export interface CredentialBundle {
 // --- Sharing one credential (§14.20.5) ------------------------------------
 
 /** Mirrors `domain::credential_share::LinkWithheld`: why a share offers the file and no link. */
-export type ShareLinkWithheld =
+export type LinkWithheld =
   | { reason: 'no_verify_page' }
   | { reason: 'too_long'; length: number; limit: number }
 
@@ -2910,7 +2910,7 @@ export interface CredentialShare {
   share_file: string
   /** The verify page's address, `#`, then the encoded share file; `null` when withheld. */
   link: string | null
-  link_withheld: ShareLinkWithheld | null
+  link_withheld: LinkWithheld | null
   preview: SharePreview
 }
 
