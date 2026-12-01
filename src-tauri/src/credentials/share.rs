@@ -24,12 +24,13 @@ use crate::domain::vc::{
 
 /// The longest share link offered, in characters.
 ///
-/// RFC 9110 §4.1 asks every sender and recipient to support URIs of at least
-/// 8,000 octets, and every conformance-vector credential with its two signed
-/// lists fits with room for the verify page's address. A credential carrying
-/// full-size device attestation evidence does not, and is shared as the
-/// file. Measurements: `docs/credential-share-spec.md`, `## Notes`.
-pub const MAX_LINK_CHARS: usize = 8_000;
+/// Set so that a credential carrying full-size device attestation evidence
+/// (estimated at up to about 10,600 characters with the verify page's
+/// address) still goes as a link. That is above the 8,000 octets RFC 9110
+/// §4.1 asks every sender and recipient to support, so a link near the limit
+/// can be cut by a mail or chat client; the file remains the fallback.
+/// Measurements: `docs/credential-share-spec.md`, `## Notes`.
+pub const MAX_LINK_CHARS: usize = 11_000;
 
 /// Share the credential `credential_id` names, as of `now`.
 ///
