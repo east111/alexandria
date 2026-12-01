@@ -2086,8 +2086,11 @@ credentials still verify, but its unsigned `status_lists` rows are never read:
 a list it carries only as a row is absent. Signed documents in it count like any
 other. A bundle is refused as a whole only when it is not a bundle, exceeds the
 structural limits of `alexandria_verify::bundle`, carries a credential over the
-single-credential limits, or declares a format version the verifier does not
-know. The reference implementation is `alexandria_verify::bundle::open`;
+single-credential limits, holds a credential entry that does not decode, or
+declares a format version the verifier does not know. An optional field of the
+wrong shape is read as absent, and a list document that does not decode is left
+out, so the credentials that need it are pending rather than the bundle
+refused. The reference implementation is `alexandria_verify::bundle::open`;
 `crates/alexandria-verify/tests/vectors/bundles/` holds the conformance
 vectors.
 

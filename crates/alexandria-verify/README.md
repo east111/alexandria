@@ -77,8 +77,11 @@ that is present but fails one of these leaves the credential pending with the
 `*_unavailable` reason; an absent list, including one carried only as an
 unsigned row in a format 1.0 bundle, with the `*_missing` reason. The bundle is
 refused as a whole only when it is not a bundle, exceeds `BUNDLE_JSON_LIMITS`
-or the per-credential limits, or declares a version other than
-`FORMAT_VERSION` (2.0) or `LEGACY_FORMAT_VERSION` (1.0).
+or the per-credential limits, holds a credential entry that does not decode,
+or declares a version other than `FORMAT_VERSION` (2.0) or
+`LEGACY_FORMAT_VERSION` (1.0). An optional field of the wrong shape reads as
+absent and a list document that does not decode is skipped, so its credentials
+are pending instead.
 
 Each result's `status_valid_from` is the earliest `validFrom` among the signed
 lists read for it: the bundle proves the status as of then, and nothing later.
