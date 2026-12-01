@@ -38,6 +38,8 @@ use alexandria_verify::vc::{
 };
 use alexandria_verify::{NullStore, VerificationStore};
 
+pub mod trust_inputs;
+
 /// What the input turned out to be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
