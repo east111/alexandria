@@ -59,6 +59,11 @@ pub struct NetworkProfile {
     pub default_governance_anchor: Option<GovernanceAnchorIdentity>,
     pub cloud_https_origin: Option<String>,
     pub cloud_service_id: Option<String>,
+    /// The public verify page a share link points at: the link is this
+    /// address, `#`, then the share file. Absent until the page can read
+    /// share links; Share then offers the file only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verify_page_https_url: Option<String>,
     /// Play Integrity response keys from the Play Console. Absent until the
     /// developer downloads them; Android sessions then stay `local`.
     pub play_integrity_response_keys: Option<crate::sentinel::attestation::PlayIntegrityKeys>,
@@ -342,6 +347,10 @@ impl NetworkProfile {
             _ => return invalid("cloud_https_origin and cloud_service_id must be set together"),
         }
 
+        if let Some(page) = &self.verify_page_https_url {
+            validate_https_page(page)?;
+        }
+
         if let Some(keys) = &self.play_integrity_response_keys {
             use base64::Engine as _;
             let dec = base64::engine::general_purpose::STANDARD
@@ -518,19 +527,34 @@ fn validate_dns_name(value: &str) -> Result<(), NetworkProfileError> {
 }
 
 fn validate_https_origin(value: &str) -> Result<(), NetworkProfileError> {
+    let url = public_https_url("origin", value)?;
+    if !matches!(url.path(), "" | "/") {
+        return invalid(format!("invalid public HTTPS origin: {value}"));
+    }
+    Ok(())
+}
+
+/// A public HTTPS page address that a `#` fragment can be appended to: an
+/// origin, optionally with a path.
+fn validate_https_page(value: &str) -> Result<(), NetworkProfileError> {
+    public_https_url("page", value).map(drop)
+}
+
+/// `value` parsed as an `https` URL with a host and no credentials, query or
+/// fragment.
+fn public_https_url(what: &str, value: &str) -> Result<Url, NetworkProfileError> {
     let url = Url::parse(value)
-        .map_err(|e| NetworkProfileError::Invalid(format!("invalid HTTPS origin: {e}")))?;
+        .map_err(|e| NetworkProfileError::Invalid(format!("invalid HTTPS {what}: {e}")))?;
     if url.scheme() != "https"
         || url.host_str().is_none()
         || !url.username().is_empty()
         || url.password().is_some()
         || url.query().is_some()
         || url.fragment().is_some()
-        || !matches!(url.path(), "" | "/")
     {
-        return invalid(format!("invalid public HTTPS origin: {value}"));
+        return invalid(format!("invalid public HTTPS {what}: {value}"));
     }
-    Ok(())
+    Ok(url)
 }
 
 fn decode_32_byte_hex(field: &str, value: &str) -> Result<[u8; 32], NetworkProfileError> {
@@ -811,6 +835,28 @@ mod tests {
         let mut profile = valid_profile();
         profile.committee_instance_id = Some("committee-a".into());
         assert!(profile.validate().is_err());
+    }
+
+    #[test]
+    fn the_verify_page_is_an_https_address_a_fragment_can_follow() {
+        assert!(valid_profile().verify_page_https_url.is_none());
+        for good in ["https://verify.example", "https://verify.example/check"] {
+            let mut profile = valid_profile();
+            profile.verify_page_https_url = Some(good.into());
+            assert!(profile.validate().is_ok(), "{good}");
+        }
+        for bad in [
+            "http://verify.example/check",
+            "https://verify.example/check#v1.",
+            "https://verify.example/check#",
+            "https://verify.example/check?share=1",
+            "https://user@verify.example/check",
+            "verify.example/check",
+        ] {
+            let mut profile = valid_profile();
+            profile.verify_page_https_url = Some(bad.into());
+            assert!(profile.validate().is_err(), "{bad}");
+        }
     }
 
     #[test]
