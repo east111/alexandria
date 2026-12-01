@@ -7,7 +7,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, List, ListItem, Paragraph, Tabs, Wrap};
 use ratatui::Frame;
 
-use super::app::{App, Modal, Screen, Tab};
+use super::app::{App, Modal, Screen, Tab, VerifyTone};
 
 const ACCENT: Color = Color::Cyan;
 const MUTED: Color = Color::DarkGray;
@@ -565,12 +565,12 @@ fn draw_detail_pane(frame: &mut Frame, app: &App, area: Rect) {
                         Style::default().add_modifier(Modifier::BOLD),
                     ),
                     Span::styled(
-                        if outcome.ok {
-                            "  accepted"
-                        } else {
-                            "  rejected"
-                        },
-                        Style::default().fg(if outcome.ok { Color::Green } else { Color::Red }),
+                        format!("  {}", outcome.headline),
+                        Style::default().fg(match outcome.tone {
+                            VerifyTone::Valid => Color::Green,
+                            VerifyTone::CantConfirm => Color::Yellow,
+                            VerifyTone::NotValid => Color::Red,
+                        }),
                     ),
                 ]));
                 for (k, v) in &outcome.lines {
