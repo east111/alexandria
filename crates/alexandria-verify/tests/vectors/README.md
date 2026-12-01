@@ -265,7 +265,8 @@ read for the credential.
 | `10-legacy-signed-document` | Format 1.0 with a clearing row and the issuer's signed document with the bit set; the row is not read, rejected |
 
 `tests/bundle_vectors.rs` runs them against `alexandria_verify::bundle`, and
-the app's demo verifier (`scripts/demo/verify-credential.test.mjs`) must agree.
+the app's demo verifier (`scripts/demo/verify-credential.test.mjs`) and the
+browser build (`crates/alexandria-verify-wasm`) must agree.
 The independent verifier below does not check this set.
 
 ## Attestation vectors
@@ -402,6 +403,14 @@ node crates/alexandria-verify/tests/vectors/independent-verifier.mjs
 It is here as evidence, not as shipped code. If it stops passing, either this
 document has drifted from the format or the format changed without the document
 being updated — and both are bugs in the promise that anyone can verify.
+
+## The browser build
+
+`crates/alexandria-verify-wasm`, this verifier compiled for the browser, runs
+every credential vector (fed its `store` as `tests/vectors.rs` does), every
+bundle vector and every attestation vector in its own tests, and must give the
+same decision, pending reasons and flags. It applies the default policy, so
+`09` and `10` differ in the decision only, and its tests name them.
 
 ## Regenerating
 

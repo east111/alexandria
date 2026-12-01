@@ -206,6 +206,27 @@ the document to `vc::status::verify_fetched_list(document, url, issuer,
 purpose)`, which accepts it only as that list, issued and signed by that
 issuer, and returns the bitstring; the crate does no I/O itself.
 
+## Browser build
+
+`crates/alexandria-verify-wasm` wraps this crate for JavaScript with
+`wasm-bindgen`, under the same licence and with no I/O. It has two calls:
+`inspect(input)` says what the input is, how many credentials it holds and
+which TXT names to look up for the organisations they name;
+`verify(input, now, dnsAnswers?, trust?)` returns, per credential, the
+decision, pending reasons, the full result, the provenance case and the status
+date. Both return codes, never sentences, and throw a JSON error code for input
+they cannot read. The input is a share link or its fragment, a bundle of either
+format version, a bare credential or an array of credentials. It applies the
+default policy, and its tests run every credential, bundle and attestation
+vector against this crate.
+
+`scripts/build-verify-wasm.sh` builds it (a clang that targets wasm32,
+`llvm-ar`, and the `wasm-bindgen` CLI at the version `Cargo.lock` pins) into
+`dist/alexandria-verify-wasm-<version>.tar.gz` with a `.sha256` beside it: the
+module, its JavaScript glue and `trust.json`, the attestation trust inputs
+generated from the app's network profile. Each app release on GitHub carries
+that archive.
+
 ## Licence
 
 MIT OR Apache-2.0, at your option.
