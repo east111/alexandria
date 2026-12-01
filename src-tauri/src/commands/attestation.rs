@@ -69,19 +69,6 @@ pub fn credential_trust_impl(
     )))
 }
 
-/// The domain a stored credential's issuer names, with the issuer's key.
-pub(crate) fn stored_issuer_domain(
-    conn: &Connection,
-    credential_id: &str,
-) -> Result<Option<(String, String)>, String> {
-    Ok(store::get(conn, credential_id)
-        .map_err(|e| e.to_string())?
-        .and_then(|credential| {
-            let domain = credential.issuer.domain()?.to_string();
-            Some((domain, credential.issuer.as_str().to_string()))
-        }))
-}
-
 #[tauri::command]
 pub async fn get_credential_trust(
     state: State<'_, AppState>,
@@ -92,20 +79,7 @@ pub async fn get_credential_trust(
         .network_id
         .clone();
     let verification_time = crate::clock::now_rfc3339();
-    let lookup = credential_id.clone();
-    let domain = state
-        .db_executor
-        .execute(
-            DatabaseWorkload::Learner,
-            state.profile_lease(),
-            "credentials.trust.issuer_domain",
-            move |db| stored_issuer_domain(db.conn(), &lookup),
-        )
-        .await?;
-    // A domain that cannot be resolved now reads as descriptor_not_supplied.
-    if let Some((domain, key)) = &domain {
-        let _ = crate::org_trust::refresh_descriptor(&state, domain, &[key.as_str()]).await;
-    }
+    crate::org_trust::refresh_issuer_descriptor(&state, &credential_id).await?;
     let now = chrono::Utc::now().timestamp();
     state
         .db_executor

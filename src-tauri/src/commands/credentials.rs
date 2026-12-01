@@ -410,20 +410,7 @@ pub async fn share_credential(
         .map_err(|e| e.to_string())?
         .verify_page_https_url
         .clone();
-    let lookup = credential_id.clone();
-    let domain = state
-        .db_executor
-        .execute(
-            DatabaseWorkload::Learner,
-            state.profile_lease(),
-            "credentials.share.issuer_domain",
-            move |db| super::attestation::stored_issuer_domain(db.conn(), &lookup),
-        )
-        .await?;
-    // A domain that cannot be resolved now reads as descriptor_not_supplied.
-    if let Some((domain, key)) = &domain {
-        let _ = crate::org_trust::refresh_descriptor(&state, domain, &[key.as_str()]).await;
-    }
+    let domain = crate::org_trust::refresh_issuer_descriptor(&state, &credential_id).await?;
     let now = now_rfc3339();
     let unix_now = chrono::Utc::now().timestamp();
     state
@@ -435,9 +422,7 @@ pub async fn share_credential(
             move |db| {
                 let conn = db.conn();
                 let descriptor = match &domain {
-                    Some((domain, _)) => {
-                        crate::org_trust::fresh_descriptor(conn, domain, unix_now)?
-                    }
+                    Some(domain) => crate::org_trust::fresh_descriptor(conn, domain, unix_now)?,
                     None => None,
                 };
                 share::share(
