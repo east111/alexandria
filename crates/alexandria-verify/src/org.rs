@@ -82,7 +82,11 @@ pub struct OrgProof {
 pub enum OrgError {
     /// Not a lowercase DNS name with at least one dot.
     BadDomain(String),
-    /// The descriptor is malformed or names a different domain.
+    /// The domain publishes no Alexandria record: it answered, and says
+    /// nothing about any key.
+    NoRecord,
+    /// The descriptor is malformed or names a different domain, or the
+    /// domain publishes more than one Alexandria record.
     BadDescriptor(String),
     /// The proof names a domain other than the descriptor's.
     WrongDomain,
@@ -103,6 +107,7 @@ impl std::fmt::Display for OrgError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::BadDomain(d) => write!(f, "not a domain name: {d}"),
+            Self::NoRecord => write!(f, "no Alexandria record on the domain"),
             Self::BadDescriptor(e) => write!(f, "organisation descriptor rejected: {e}"),
             Self::WrongDomain => write!(f, "signed for a different domain"),
             Self::UnlistedKey => write!(f, "signed with a key the domain does not list"),
@@ -165,6 +170,8 @@ pub fn txt_value(descriptor: &OrgDescriptor) -> String {
 /// Each record is the concatenation of its character-strings. Records that are
 /// not ours (no `v=alexandria-org1`) are ignored, since a name may carry other
 /// TXT records; more than one of ours is refused rather than guessed between.
+/// None of ours is [`OrgError::NoRecord`], apart from a record that cannot
+/// be read ([`OrgError::BadDescriptor`]).
 /// The result has passed [`check_descriptor`].
 pub fn descriptor_from_txt(domain: &str, records: &[String]) -> Result<OrgDescriptor, OrgError> {
     let domain = normalise_domain(domain)?;
@@ -183,7 +190,7 @@ pub fn descriptor_from_txt(domain: &str, records: &[String]) -> Result<OrgDescri
         .filter(|fields| fields.iter().any(|(k, v)| k == "v" && v == TXT_VERSION))
         .collect();
     let fields = match ours.as_slice() {
-        [] => return Err(bad("no Alexandria record on the domain")),
+        [] => return Err(OrgError::NoRecord),
         [one] => one,
         _ => return Err(bad("more than one Alexandria record on the domain")),
     };
@@ -487,10 +494,20 @@ mod tests {
     #[test]
     fn a_missing_doubled_or_unkeyed_record_is_refused() {
         let d = descriptor(&key(1));
-        assert!(descriptor_from_txt("alexandria.ifftu.dev", &[]).is_err());
-        assert!(
-            descriptor_from_txt("alexandria.ifftu.dev", &[txt_value(&d), txt_value(&d)]).is_err()
+        // No record of ours is its own error: the domain answered and says
+        // nothing, which is not the same as a record that cannot be read.
+        assert_eq!(
+            descriptor_from_txt("alexandria.ifftu.dev", &[]),
+            Err(OrgError::NoRecord)
         );
+        assert_eq!(
+            descriptor_from_txt("alexandria.ifftu.dev", &["v=spf1 -all".to_string()]),
+            Err(OrgError::NoRecord)
+        );
+        assert!(matches!(
+            descriptor_from_txt("alexandria.ifftu.dev", &[txt_value(&d), txt_value(&d)]),
+            Err(OrgError::BadDescriptor(_))
+        ));
         assert!(descriptor_from_txt(
             "alexandria.ifftu.dev",
             &["v=alexandria-org1; name=IFFTU".to_string()]

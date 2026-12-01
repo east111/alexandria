@@ -489,9 +489,36 @@ fn provenance_is_one_of_the_five_cases() {
     });
     assert_eq!(provenance_of("19-object-issuer", None), unchecked);
     assert_eq!(
-        provenance_of("19-object-issuer", Some(json!({ txt_name: null }))),
+        provenance_of("19-object-issuer", Some(json!({ txt_name.clone(): null }))),
         unchecked
     );
+
+    // A record of ours that cannot be read says nothing either way about the
+    // key, so it is unchecked like a failed lookup: one without keys, one that
+    // fails the descriptor checks, and two records at once.
+    let (_, listed) = answer_for("20-organisation-backing-verified");
+    let record = listed[&txt_name][0].as_str().unwrap().to_string();
+    for (what, records) in [
+        (
+            "no keys",
+            json!(["v=alexandria-org1; name=Vector Organisation Ltd"]),
+        ),
+        (
+            "not a did:key",
+            json!([format!("{record}; key=did:web:org.example")]),
+        ),
+        ("two names", json!([format!("{record}; name=Other")])),
+        ("two records", json!([record.clone(), record.clone()])),
+    ] {
+        assert_eq!(
+            provenance_of(
+                "20-organisation-backing-verified",
+                Some(json!({ txt_name.clone(): records }))
+            ),
+            unchecked,
+            "{what}"
+        );
+    }
 }
 
 #[test]

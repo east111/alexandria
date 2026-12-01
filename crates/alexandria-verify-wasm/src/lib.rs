@@ -29,7 +29,7 @@ use wasm_bindgen::prelude::wasm_bindgen;
 use alexandria_verify::attestation::AttestationTrust;
 use alexandria_verify::bundle::{self, BundleError, OpenedBundle, BUNDLE_JSON_LIMITS};
 use alexandria_verify::json::{parse_untrusted, UntrustedJsonError};
-use alexandria_verify::org::{self, OrganisationBacking};
+use alexandria_verify::org::{self, OrgError, OrganisationBacking};
 use alexandria_verify::share_link::{self, LinkError};
 use alexandria_verify::vc::verify::verify_credential_with_attestation;
 use alexandria_verify::vc::{
@@ -158,15 +158,16 @@ pub enum Provenance {
     /// are the ones the domain publishes.
     Organisation { name: String, domain: String },
     /// The credential names an organisation whose domain answered and does
-    /// not list the signing key, including a domain with no Alexandria record
-    /// or an unreadable one.
+    /// not list the signing key: its Alexandria record leaves the key out, or
+    /// it publishes no Alexandria record at all.
     OrganisationKeyNotListed {
         key: String,
         name: Option<String>,
         domain: String,
     },
     /// The credential names an organisation, and its domain could not be
-    /// checked: the answer for it was `null` or not supplied.
+    /// checked: the answer for it was `null` or not supplied, or its
+    /// Alexandria record cannot be read or appears more than once.
     OrganisationUnchecked {
         key: String,
         name: Option<String>,
@@ -315,13 +316,20 @@ fn provenance(
     let Some(Some(records)) = dns_answers.get(&txt_name) else {
         return Provenance::OrganisationUnchecked { key, name, domain };
     };
+    // The domain answered. With no Alexandria record, or a readable one
+    // without this key, it does not stand behind the key. A record of ours
+    // that cannot be read, or two of them, says nothing either way: the same
+    // as a failed lookup, as the app treats an unreadable descriptor.
     let backing = org::descriptor_from_txt(&domain, records)
         .map(|descriptor| org::organisation_backing(vc, Some(&descriptor)));
     match backing {
         Ok(OrganisationBacking::Verified { name, domain }) => {
             Provenance::Organisation { name, domain }
         }
-        _ => Provenance::OrganisationKeyNotListed { key, name, domain },
+        Ok(OrganisationBacking::KeyNotListed) | Err(OrgError::NoRecord) => {
+            Provenance::OrganisationKeyNotListed { key, name, domain }
+        }
+        Ok(_) | Err(_) => Provenance::OrganisationUnchecked { key, name, domain },
     }
 }
 
