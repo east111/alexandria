@@ -96,6 +96,22 @@ pub async fn publish_documents(
     }
 }
 
+/// A status-topic gossip envelope around `payload`, for tests. The handler
+/// reads only the payload: the envelope's signature is the transport's.
+#[cfg(test)]
+pub(crate) fn stub_msg(payload: &[u8]) -> SignedGossipMessage {
+    SignedGossipMessage {
+        topic: crate::p2p::types::TOPIC_VC_STATUS.into(),
+        payload: payload.to_vec(),
+        signature: vec![0u8; 64],
+        public_key: vec![0u8; 32],
+        stake_address: "stake_test1...".into(),
+        timestamp: 1_712_880_000,
+        encrypted: false,
+        key_id: None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,19 +119,6 @@ mod tests {
     use ed25519_dalek::SigningKey;
 
     const SIGNED_AT: &str = "2026-11-16T10:00:00Z";
-
-    fn stub_msg(payload: &[u8]) -> SignedGossipMessage {
-        SignedGossipMessage {
-            topic: "/alexandria/vc-status/1.0".into(),
-            payload: payload.to_vec(),
-            signature: vec![0u8; 64],
-            public_key: vec![0u8; 32],
-            stake_address: "stake_test1...".into(),
-            timestamp: 1_712_880_000,
-            encrypted: false,
-            key_id: None,
-        }
-    }
 
     fn issuer_key() -> SigningKey {
         SigningKey::from_bytes(&[3u8; 32])

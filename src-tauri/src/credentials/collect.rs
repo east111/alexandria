@@ -904,16 +904,7 @@ mod tests {
                 &org,
             )
             .unwrap();
-            let envelope = crate::p2p::types::SignedGossipMessage {
-                topic: "/alexandria/vc-status/1.0".into(),
-                payload: serde_json::to_vec(&document).unwrap(),
-                signature: vec![0u8; 64],
-                public_key: vec![0u8; 32],
-                stake_address: String::new(),
-                timestamp: 0,
-                encrypted: false,
-                key_id: None,
-            };
+            let envelope = crate::p2p::vc_status::stub_msg(&serde_json::to_vec(&document).unwrap());
             crate::p2p::vc_status::handle_status_message(&db, &envelope).unwrap()
         };
         let mut revoked = vec![0u8; 16];

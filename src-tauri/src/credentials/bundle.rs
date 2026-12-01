@@ -458,16 +458,7 @@ mod tests {
 
     /// Hand `document` to a holder's gossip handler.
     fn gossip_to(holder: &crate::db::Database, document: &VerifiableCredential) {
-        let message = crate::p2p::types::SignedGossipMessage {
-            topic: crate::p2p::types::TOPIC_VC_STATUS.into(),
-            payload: serde_json::to_vec(document).unwrap(),
-            signature: vec![0u8; 64],
-            public_key: vec![0u8; 32],
-            stake_address: String::new(),
-            timestamp: 0,
-            encrypted: false,
-            key_id: None,
-        };
+        let message = crate::p2p::vc_status::stub_msg(&serde_json::to_vec(document).unwrap());
         assert_eq!(
             crate::p2p::vc_status::handle_status_message(holder, &message).unwrap(),
             crate::credentials::received_list::StatusIngest::Applied
