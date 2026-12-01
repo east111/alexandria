@@ -451,39 +451,10 @@ pub fn verify_bundle_offline(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::credentials::fixtures::{sample_request, setup, NOW};
+    use crate::credentials::fixtures::{gossip_to, holder_of, sample_request, setup, NOW};
     use crate::credentials::{self, lifecycle, CredentialError};
     use crate::domain::vc::AcceptanceDecision;
     use alexandria_verify::json::UntrustedJsonError;
-
-    /// Hand `document` to a holder's gossip handler.
-    fn gossip_to(holder: &crate::db::Database, document: &VerifiableCredential) {
-        let message = crate::p2p::vc_status::stub_msg(&serde_json::to_vec(document).unwrap());
-        assert_eq!(
-            crate::p2p::vc_status::handle_status_message(holder, &message).unwrap(),
-            crate::credentials::received_list::StatusIngest::Applied
-        );
-    }
-
-    /// A holder with the issuer's signed lists for `vc`, received by gossip,
-    /// and `vc` itself, received once those lists let it verify.
-    fn holder_of(
-        db: &crate::db::Database,
-        key: &Issuer,
-        vc: &VerifiableCredential,
-    ) -> crate::db::Database {
-        let holder = crate::db::Database::open_in_memory().unwrap();
-        holder.run_migrations().unwrap();
-        for document in crate::credentials::status_list::sign_changed(db.conn(), key, NOW).unwrap()
-        {
-            gossip_to(&holder, &document);
-        }
-        assert_eq!(
-            crate::credentials::receive::receive(holder.conn(), vc, NOW).unwrap(),
-            crate::credentials::receive::Receipt::Stored
-        );
-        holder
-    }
 
     /// The spec's round trip: an issuer revokes, the signed list reaches a
     /// holder by gossip, the holder exports, and the export opens as

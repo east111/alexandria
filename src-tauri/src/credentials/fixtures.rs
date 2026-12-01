@@ -9,7 +9,7 @@ use crate::credentials::issue::IssueCredentialRequest;
 use crate::credentials::Issuer;
 use crate::crypto::did::{derive_did_key, Did};
 use crate::db::Database;
-use crate::domain::vc::{Claim, CredentialType, SkillClaim};
+use crate::domain::vc::{Claim, CredentialType, SkillClaim, VerifiableCredential};
 
 pub(crate) const NOW: &str = "2026-04-13T00:00:00Z";
 
@@ -50,6 +50,30 @@ pub(crate) fn sample_request(subject: Did) -> IssueCredentialRequest {
         integrity_session_id: None,
         integrity_policy: None,
     }
+}
+
+/// Hand `document` to a holder's gossip handler.
+pub(crate) fn gossip_to(holder: &Database, document: &VerifiableCredential) {
+    let message = crate::p2p::vc_status::stub_msg(&serde_json::to_vec(document).unwrap());
+    assert_eq!(
+        crate::p2p::vc_status::handle_status_message(holder, &message).unwrap(),
+        crate::credentials::received_list::StatusIngest::Applied
+    );
+}
+
+/// A holder with the issuer's signed lists for `vc`, received by gossip,
+/// and `vc` itself, received once those lists let it verify.
+pub(crate) fn holder_of(db: &Database, key: &Issuer, vc: &VerifiableCredential) -> Database {
+    let holder = Database::open_in_memory().unwrap();
+    holder.run_migrations().unwrap();
+    for document in crate::credentials::status_list::sign_changed(db.conn(), key, NOW).unwrap() {
+        gossip_to(&holder, &document);
+    }
+    assert_eq!(
+        crate::credentials::receive::receive(holder.conn(), vc, NOW).unwrap(),
+        crate::credentials::receive::Receipt::Stored
+    );
+    holder
 }
 
 /// A live session that selected `profile` (with the camera benchmark
