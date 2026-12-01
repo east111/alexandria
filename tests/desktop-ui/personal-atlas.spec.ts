@@ -382,6 +382,21 @@ for (const theme of ['light', 'dark']) {
     const web = page.locator('.fixture-sidebar').getByRole('group', { name: 'Your skill web' })
     await expect(web.getByRole('button')).toHaveCount(113)
     const box = (await web.boundingBox())!
+    // The expand control is an icon floating over the graph's corner, half see-through until hovered, not a row above it.
+    const expand = page.locator('.fixture-sidebar').getByRole('button', { name: 'Expand skill map', exact: true })
+    await expect(expand).toHaveText('')
+    const corner = (await expand.boundingBox())!
+    expect(corner.width).toBeLessThanOrEqual(32)
+    expect(corner.x).toBeGreaterThan(box.x + box.width / 2)
+    expect(corner.y).toBeGreaterThanOrEqual(box.y)
+    expect(corner.y + corner.height).toBeLessThan(box.y + box.height / 2)
+    expect(Number(await expand.evaluate(el => getComputedStyle(el).opacity))).toBeLessThan(1)
+    await expand.hover()
+    await expect.poll(() => expand.evaluate(el => getComputedStyle(el).opacity)).toBe('1')
+    await expand.click()
+    await expect(page.getByRole('dialog').getByRole('group', { name: 'Skill map' })).toBeVisible()
+    await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
     // On the background: the expanded graph opens as it was left, and the small graph does not zoom.
     await page.mouse.dblclick(box.x + 6, box.y + box.height - 6)
     const dialog = page.getByRole('dialog')

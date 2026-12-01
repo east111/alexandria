@@ -401,7 +401,7 @@ for (const theme of ['light', 'dark']) {
 
 test.describe('touch', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
-  test('on a phone a tap selects with the dot kept above the inspector sheet, a tap on the background clears, and a double tap opens the skill', async ({ page }) => {
+  test('on a phone a tap selects with the dot kept above the inspector sheet, a double tap does nothing more, and a tap on the background clears', async ({ page }) => {
     await page.goto('/tests/desktop-ui/?screen=skill-atlas&view=web')
     const map = page.getByRole('group', { name: 'Skill map' })
     await expect(map.getByRole('button')).toHaveCount(113)
@@ -415,14 +415,15 @@ test.describe('touch', () => {
     await expect(page.locator('output')).toHaveText('')
     // The sheet covers the lower part of the map: the selected dot stays in sight above it.
     await expect.poll(async () => (await centre()).y).toBeLessThan((await inspector.boundingBox())!.y)
-    // A double tap opens the skill: phones send no double click, so two quick taps are paired.
+    // A double click is for a mouse: two quick taps leave the skill selected and open nothing.
     at = await centre()
     await page.touchscreen.tap(at.x, at.y)
     await page.touchscreen.tap(at.x, at.y)
-    await expect(page.locator('output')).toHaveText('open-skill: skill_sorting')
+    await page.waitForTimeout(400)
+    await expect(inspector.getByRole('heading', { level: 2 })).toHaveText('Sorting Algorithms')
+    await expect(page.locator('output')).toHaveText('')
     // A tap on the background clears the selection and puts the sheet away.
     const box = (await map.boundingBox())!
-    await page.waitForTimeout(500)
     await page.touchscreen.tap(box.x + 8, box.y + 8)
     await expect(inspector).toBeHidden()
   })
