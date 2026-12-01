@@ -51,6 +51,9 @@ export const WEB_WHEEL_RATE = 0.002
 export const WEB_PINCH_RATE = 10
 /** Zoom of a double click on the background, as a factor. */
 export const WEB_DOUBLE_CLICK_ZOOM = 1.6
+/** Two taps this close together, in milliseconds and in pixels, are a double tap. */
+export const WEB_DOUBLE_TAP_MS = 350
+export const WEB_DOUBLE_TAP_PIXELS = 24
 /** How far Shift with an arrow key pans, in pixels. */
 export const WEB_KEY_PAN_PIXELS = 80
 /** A dot that takes keyboard focus is brought at least this far inside the graph's edge, in pixels. */
@@ -753,6 +756,11 @@ export function useWebGraph(source: () => WebGraphInput, events: WebGraphEvents,
   let suppressClick = false
   /** The dot the last click chose, and when: a double click opens it even if choosing it moved the graph under the pointer. */
   let lastClicked: { id: string; time: number } | null = null
+  // A touch screen sends no double click, so two quick taps are paired here:
+  // on a dot they open it, on the background they zoom in. A mouse's own
+  // double click is handled by `doubleClick`.
+  let lastPointerType = 'mouse'
+  let lastBackgroundTap: { point: WebPoint; time: number } | null = null
   function local(event: MouseEvent): WebPoint {
     const box = root.value?.getBoundingClientRect()
     return { x: event.clientX - (box?.left ?? 0), y: event.clientY - (box?.top ?? 0) }
@@ -763,6 +771,7 @@ export function useWebGraph(source: () => WebGraphInput, events: WebGraphEvents,
   }
   function pointerDown(event: PointerEvent): void {
     if (event.pointerType === 'mouse' && event.button !== 0) return
+    lastPointerType = event.pointerType || 'mouse'
     pressStart()
     pointers.set(event.pointerId, local(event))
     const span = pinchSpan()
@@ -836,12 +845,28 @@ export function useWebGraph(source: () => WebGraphInput, events: WebGraphEvents,
     const target = skillOf(event.target)
     // A synthetic click (tests, assistive tools) is taken as aimed: its target decides.
     const at = event.isTrusted ? dotAt(local(event)) : target
+    const touch = lastPointerType === 'touch'
     if (at === null) {
       if (target !== null) { event.stopPropagation(); event.preventDefault() }
+      const point = local(event), before = lastBackgroundTap
+      lastBackgroundTap = { point, time: event.timeStamp }
+      if (touch && before && event.timeStamp - before.time < WEB_DOUBLE_TAP_MS && Math.hypot(point.x - before.point.x, point.y - before.point.y) < WEB_DOUBLE_TAP_PIXELS) {
+        lastBackgroundTap = null
+        openBackground(point)
+        return
+      }
       if (field('selectedId') !== null && !field('narrowed')) events.select(null)
       return
     }
+    const again = touch && lastClicked !== null && lastClicked.id === at && event.timeStamp - lastClicked.time < WEB_DOUBLE_TAP_MS
     lastClicked = { id: at, time: event.timeStamp }
+    if (again) {
+      lastClicked = null
+      event.stopPropagation()
+      event.preventDefault()
+      openDot(at)
+      return
+    }
     // On the right button: as usual.
     if (target === at) return
     event.stopPropagation()
@@ -850,11 +875,20 @@ export function useWebGraph(source: () => WebGraphInput, events: WebGraphEvents,
   }
   /** A double click opens the skill under it, as it opens a file; on the background it zooms in about the pointer, as on a map, unless the owner opens something of its own. */
   function doubleClick(event: MouseEvent): void {
+    // Two taps on a touch screen were already paired in `clickCapture`.
+    if (event.isTrusted && lastPointerType === 'touch') return
     const recent = lastClicked && event.timeStamp - lastClicked.time < 600 ? lastClicked.id : null
     const id = (event.isTrusted ? dotAt(local(event)) : skillOf(event.target)) ?? recent
-    if (id) { if (events.open) events.open(id); else events.select(id) }
-    else if (events.openBackground) events.openBackground()
-    else zoomBy(WEB_DOUBLE_CLICK_ZOOM, local(event))
+    if (id) openDot(id)
+    else openBackground(local(event))
+  }
+  function openDot(id: string): void {
+    if (events.open) events.open(id)
+    else events.select(id)
+  }
+  function openBackground(point: WebPoint): void {
+    if (events.openBackground) events.openBackground()
+    else zoomBy(WEB_DOUBLE_CLICK_ZOOM, point)
   }
   /** The shown dot under a point of the root, within its pointer target, nearest first. */
   function dotAt(point: WebPoint): string | null {

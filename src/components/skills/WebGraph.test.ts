@@ -466,4 +466,41 @@ describe('Web graph', () => {
     await click()
     expect(wrapper.emitted('select')).toHaveLength(1)
   })
+
+  it('pairs two quick taps on a touch screen, which sends no double click: on a dot they open it, on the background they zoom in', async () => {
+    const wrapper = setup()
+    const root = wrapper.get('[role="group"]').element
+    // Vue ignores an event that arrives in the same millisecond its listener was attached: let one pass.
+    await new Promise(resolve => setTimeout(resolve, 5))
+    const start = performance.now()
+    const tap = async (target: Element, x: number, y: number, after: number) => {
+      await pointer(target, 'pointerdown', x, y, 1, 'touch')
+      await pointer(target, 'pointerup', x, y, 1, 'touch')
+      const click = new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: x, clientY: y })
+      Object.defineProperty(click, 'timeStamp', { value: start + after })
+      target.dispatchEvent(click)
+      await nextTick()
+    }
+    const bridges = () => dot(wrapper, BRIDGES).element
+    // The first tap selects; a second one soon after opens.
+    await tap(bridges(), 0, 0, 1000)
+    expect(wrapper.emitted('select')).toEqual([['b']])
+    expect(wrapper.emitted('open')).toBeUndefined()
+    expect(bridges().isConnected).toBe(true)
+    await tap(bridges(), 0, 0, 1200)
+    expect(wrapper.emitted('open')).toEqual([['b']])
+    // Two slow taps are two taps.
+    await tap(bridges(), 0, 0, 3000)
+    await tap(bridges(), 0, 0, 3600)
+    expect(wrapper.emitted('open')).toHaveLength(1)
+    // The background: the first tap clears the selection, a quick second one zooms in about it.
+    await tap(root, 700, 500, 5000)
+    expect(last(wrapper.emitted('select') ?? [])).toEqual([null])
+    expect((wrapper.props('camera') as AtlasCamera).zoom).toBe(1)
+    await tap(root, 704, 502, 5200)
+    expect((wrapper.props('camera') as AtlasCamera).zoom).toBeCloseTo(1.6)
+    // A tap somewhere else is not the second half of a double tap.
+    await tap(root, 100, 100, 5300)
+    expect((wrapper.props('camera') as AtlasCamera).zoom).toBeCloseTo(1.6)
+  })
 })
