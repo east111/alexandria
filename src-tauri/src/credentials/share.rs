@@ -18,7 +18,9 @@ use rusqlite::Connection;
 use super::{bundle, store, trust, CredentialError, Issuer};
 use crate::domain::credential_share::{CredentialShare, LinkWithheld, SharePreview};
 use crate::domain::vc::verify::verify_credential_with_attestation;
-use crate::domain::vc::{AcceptanceDecision, VerificationPendingReason, VerificationPolicy};
+use crate::domain::vc::{
+    AcceptanceDecision, VerificationPendingReason, VerificationPolicy, VerificationResult,
+};
 
 /// The longest share link offered, in characters.
 ///
@@ -87,21 +89,28 @@ fn preview(
         None,
         descriptor,
     );
-    // The export leaves out a list the device does not hold, so a missing
-    // list in the share is one the device has not received.
-    let issuer_status_missing = result.acceptance_decision == AcceptanceDecision::Pending
-        && result.pending_reasons.iter().any(|reason| {
+    Ok(SharePreview {
+        issuer_status_missing: issuer_status_missing(&result),
+        result,
+        trust,
+    })
+}
+
+/// Pending only because the device has not received the issuer's signed
+/// status: every pending reason is a missing list. The export leaves out a
+/// list the device does not hold, so a missing list in the share is one the
+/// device lacks, and sharing again once it arrives settles the result. Any
+/// other reason would still be pending then.
+fn issuer_status_missing(result: &VerificationResult) -> bool {
+    result.acceptance_decision == AcceptanceDecision::Pending
+        && !result.pending_reasons.is_empty()
+        && result.pending_reasons.iter().all(|reason| {
             matches!(
                 reason,
                 VerificationPendingReason::StatusListMissing
                     | VerificationPendingReason::SuspensionListMissing
             )
-        });
-    Ok(SharePreview {
-        result,
-        trust,
-        issuer_status_missing,
-    })
+        })
 }
 
 /// The share link for `share_file`, or why none is offered.
@@ -217,6 +226,40 @@ mod tests {
         );
         assert_eq!(preview.result.pending_reasons, missing);
         assert!(preview.issuer_status_missing);
+    }
+
+    /// The preview blames the missing issuer status only when nothing else
+    /// is pending: a share that would still be pending once the lists arrive
+    /// must not promise that sharing again fixes it.
+    #[test]
+    fn issuer_status_is_missing_only_when_every_pending_reason_is_a_missing_list() {
+        let (db, key, _, subject) = setup();
+        let vc = credentials::issue(db.conn(), &key, &sample_request(subject), NOW).unwrap();
+        let holder = holder_of(&db, &key, &vc);
+        holder
+            .conn()
+            .execute("DELETE FROM credential_status_lists", [])
+            .unwrap();
+        let holder_key = Issuer::from_key(test_key("holder"));
+        let mut result = share(holder.conn(), id(&vc), &holder_key, NOW, None, None)
+            .unwrap()
+            .preview
+            .result;
+        assert!(issuer_status_missing(&result));
+
+        result
+            .pending_reasons
+            .push(VerificationPendingReason::IssuerKeyMissing);
+        assert!(!issuer_status_missing(&result));
+
+        result.pending_reasons = vec![
+            VerificationPendingReason::StatusListMissing,
+            VerificationPendingReason::SuspensionListUnavailable,
+        ];
+        assert!(!issuer_status_missing(&result));
+
+        result.pending_reasons.clear();
+        assert!(!issuer_status_missing(&result));
     }
 
     /// A holder shares what the issuer signed, byte for byte, and nothing of
