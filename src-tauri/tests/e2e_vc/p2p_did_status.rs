@@ -11,8 +11,6 @@ use super::common::{
 };
 use app_lib::p2p::vc_did::{handle_did_message, promote_pending_for, queue_pending, DidIngest};
 use app_lib::p2p::vc_status::{handle_status_message, StatusIngest};
-use base64::Engine as _;
-use ed25519_dalek::Signer as _;
 
 #[tokio::test]
 async fn did_announcement_propagates_and_records_nothing() {
@@ -76,28 +74,19 @@ async fn status_list_revocation_propagates() {
     // where discovery works and it failed on the fix that made it safe.
     let key = super::common::test_key("status-a");
     let issuer = alexandria_verify::did::derive_did_key(&key);
-    let bits_b64 = "cmV2b2tlZC1iaXRzLXNuYXBzaG90"; // Base64("revoked-bits-snapshot")
-    let bits = base64::engine::general_purpose::STANDARD
-        .decode(bits_b64)
-        .expect("bits are valid base64");
     let list_id = format!("urn:alexandria:status-list:{}:1", issuer.as_str());
-    let proof = base64::engine::general_purpose::STANDARD.encode(
-        key.sign(&app_lib::p2p::vc_status::canonical_status_bytes(
-            &list_id,
-            issuer.as_str(),
-            "revocation",
-            1,
-            &bits,
-        ))
-        .to_bytes(),
-    );
-    let payload = serde_json::to_vec(&serde_json::json!({
-        "issuer": issuer.as_str(),
-        "version": 1,
-        "bits": bits_b64,
-        "proof": proof,
-    }))
-    .expect("payload serialises");
+    let mut bits = vec![0u8; alexandria_verify::vc::status::MIN_BITS / 8];
+    alexandria_verify::vc::status::set_bit(&mut bits, 3, true).expect("bit in range");
+    let document = alexandria_verify::vc::status::status_list_credential(
+        &list_id,
+        &issuer,
+        "revocation",
+        &bits,
+        super::common::TEST_NOW,
+        &key,
+    )
+    .expect("list signs");
+    let payload = serde_json::to_vec(&document).expect("payload serialises");
     publish_until_ready(|| a.publish_vc_status(payload.clone(), &key, "stake_test1ustatus")).await;
     let msg = await_gossip_on(&mut rx_b, "vc-status", 5).await;
     assert_eq!(msg.payload, payload);
@@ -106,15 +95,15 @@ async fn status_list_revocation_propagates() {
     let db = new_test_db();
     let outcome = handle_status_message(&db, &msg).unwrap();
     assert_eq!(outcome, StatusIngest::Applied);
-    let version: i64 = db
+    let held: Vec<u8> = db
         .conn()
         .query_row(
-            "SELECT version FROM credential_status_lists WHERE issuer_did = ?1",
+            "SELECT bits FROM credential_status_lists WHERE issuer_did = ?1",
             rusqlite::params![issuer.as_str()],
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(version, 1);
+    assert_eq!(alexandria_verify::vc::status::get_bit(&held, 3), Some(true));
 
     a.shutdown().await;
     b.shutdown().await;
