@@ -4,6 +4,7 @@ members = [
     "src-tauri",
     "cli",
     "crates/alexandria-verify",
+    "crates/alexandria-verify-wasm",
     "crates/alexandria-learning-contracts",
     "crates/alexandria-decisions",
     "crates/alexandria-personhood",
@@ -97,6 +98,12 @@ lto = true
 opt-level = "s"
 panic = "abort"
 strip = true
+
+# The browser build of the verifier (crates/alexandria-verify-wasm), built with
+# `--profile wasm-release`: release, optimised for size over speed.
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
 
 # ── Crate patches ─────────────────────────────────────────────────────
 # if-watch 3.2.1 uses SCDynamicStore on iOS which returns NULL and panics.
