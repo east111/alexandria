@@ -8,6 +8,8 @@ import { anchorBadge } from '@/components/credential/anchorStatus'
 import { INVALID_REASON_KEY, PENDING_REASON_KEY } from '@/components/credential/trustSentences'
 import { explorerTxUrl } from '@/utils/cardanoExplorer'
 import CoverageStatementView from '@/components/integrity/CoverageStatementView.vue'
+import ShareCredentialModal from '@/components/credential/ShareCredentialModal.vue'
+import SelectiveShareModal from '@/components/credential/SelectiveShareModal.vue'
 import { secondDeviceLine } from '@/utils/sentinel/secondDevice'
 import { gradedBy } from '@/utils/hostedEvidence'
 import type {
@@ -47,6 +49,13 @@ const statusPublish = ref<{ variant: 'success' | 'warning'; message: string } | 
 const revokeReason = ref('')
 const showRevoke = ref(false)
 const error = ref<string | null>(null)
+const shareOpen = ref(false)
+const selectiveOpen = ref(false)
+
+function openAdvanced() {
+  shareOpen.value = false
+  selectiveOpen.value = true
+}
 
 onMounted(async () => {
   loading.value = true
@@ -333,7 +342,7 @@ const decisionVariant = computed(() => {
     <AppAlert v-else-if="error" variant="error" :message="error" />
 
     <template v-else-if="credential">
-      <div class="mb-6 flex items-start justify-between gap-4">
+      <div class="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div class="min-w-0">
           <h1
             class="text-2xl font-bold text-foreground truncate"
@@ -348,7 +357,8 @@ const decisionVariant = computed(() => {
             </AppBadge>
           </div>
         </div>
-        <div class="flex gap-2 flex-shrink-0">
+        <div class="flex flex-wrap justify-end gap-2 flex-shrink-0">
+          <AppButton v-if="credential.id" @click="shareOpen = true">{{ $t('credentials.page.share') }}</AppButton>
           <AppButton variant="outline" :loading="verifying" @click="reverify">
             {{ $t('credentials.detail.recheck') }}
           </AppButton>
@@ -588,6 +598,20 @@ const decisionVariant = computed(() => {
           <pre class="mt-3 max-h-96 overflow-auto rounded-md bg-muted/30 p-3 text-xs font-mono">{{ JSON.stringify(credential, null, 2) }}</pre>
         </details>
       </section>
+
+      <ShareCredentialModal
+        :open="shareOpen"
+        :credentials="[credential]"
+        :preselected-id="credential.id"
+        @close="shareOpen = false"
+        @advanced="openAdvanced"
+      />
+
+      <SelectiveShareModal
+        :open="selectiveOpen"
+        :credential-id="credential.id"
+        @close="selectiveOpen = false"
+      />
 
       <!-- Revoke confirm -->
       <div
