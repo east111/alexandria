@@ -274,11 +274,11 @@ mod tests {
             let cleared = document(&sk, &list_id, "revocation", None, valid_from);
             assert_eq!(gossip(&db, &cleared), StatusIngest::IgnoredNotNewer);
         }
-        assert_eq!(held(&db, &list_id).unwrap().1, true);
+        assert!(held(&db, &list_id).unwrap().1, "still revoked");
 
         let later = document(&sk, &list_id, "revocation", None, "2026-11-16T10:00:01Z");
         assert_eq!(gossip(&db, &later), StatusIngest::Applied);
-        assert_eq!(held(&db, &list_id).unwrap().1, false);
+        assert!(!held(&db, &list_id).unwrap().1, "the later copy cleared it");
     }
 
     #[test]
