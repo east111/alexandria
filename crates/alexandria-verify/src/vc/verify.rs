@@ -34,6 +34,7 @@ use super::{
 };
 use crate::attestation::{AttestationOutcome, AttestationTrust, VerifiedAssuranceLevel};
 use crate::did::{parse_did_key, resolve_did_key, Did, DidError};
+use crate::time::rfc3339_to_unix;
 use crate::{StoreLookup, VerificationStore};
 
 /// Verification algorithm per spec §13.2, steps 1–11, with no attestation
@@ -122,6 +123,7 @@ pub fn verify_credential_with_attestation(
     // purpose reads its own list, so a revocation bit never reads as a
     // suspension or the reverse. Entries of other purposes are not ours to
     // interpret and are skipped.
+    let mut earliest_status_at: Option<i64> = None;
     for status in credential.status_entries() {
         let (flag, missing, unavailable) = match status.status_purpose.as_str() {
             super::STATUS_PURPOSE_REVOCATION => (
@@ -144,14 +146,14 @@ pub fn verify_credential_with_attestation(
                         Some(set) => *flag |= set,
                         None => result.status_valid = false,
                     }
-                    // ISO 8601 UTC strings sort as the times do.
+                    // Ordered by instant; a date that is not a time is not
+                    // one the status can be said to be as of.
                     if let Some(signed) = list.valid_from {
-                        if result
-                            .status_valid_from
-                            .as_ref()
-                            .is_none_or(|earliest| signed < *earliest)
-                        {
-                            result.status_valid_from = Some(signed);
+                        if let Some(at) = rfc3339_to_unix(&signed) {
+                            if earliest_status_at.is_none_or(|earliest| at < earliest) {
+                                earliest_status_at = Some(at);
+                                result.status_valid_from = Some(signed);
+                            }
                         }
                     }
                     None

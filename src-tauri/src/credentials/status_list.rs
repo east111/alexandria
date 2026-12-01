@@ -11,7 +11,7 @@
 //! version the host has not acknowledged is [`pending`] until [`push`]
 //! delivers it and [`mark_published`] records that.
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use super::{CredentialError, Issuer};
 use crate::clock::now_rfc3339;
@@ -93,16 +93,14 @@ impl StatusLists {
 /// host configured each id is the URL the host serves it at (§14.11.2), so
 /// any verifier can fetch it; without one it is a URN and the list travels
 /// only in exported bundles. A host that changes later starts a fresh pair —
-/// ids already written into credentials are never rewritten.
+/// ids already written into credentials are never rewritten. A list already
+/// held is adopted as issued here.
 pub fn ensure(conn: &Connection, issuer_did: &Did) -> Result<StatusLists, CredentialError> {
     let origin = host(conn);
     let ensure_one = |number: u32, purpose: &str| -> Result<String, CredentialError> {
         let list_id = match &origin {
             Some(origin) => alexandria_verify::vc::status::list_url(origin, issuer_did, number),
-            None => format!(
-                "urn:alexandria:status-list:{}:{number}",
-                issuer_did.as_str()
-            ),
+            None => alexandria_verify::vc::status::list_urn(issuer_did, number),
         };
         let exists: i64 = conn.query_row(
             "SELECT COUNT(*) FROM credential_status_lists WHERE list_id = ?1",
@@ -116,6 +114,14 @@ pub fn ensure(conn: &Connection, issuer_did: &Did) -> Result<StatusLists, Creden
                  (list_id, issuer_did, version, status_purpose, bits, bit_length) \
                  VALUES (?1, ?2, 1, ?3, ?4, ?5)",
                 params![list_id, issuer_did.as_str(), purpose, bits, BITS as i64],
+            )?;
+        } else {
+            // A copy of this issuer's own list received from the network
+            // (a restored profile) is the device's to issue from now on.
+            conn.execute(
+                "UPDATE credential_status_lists SET issued_here = 1 \
+                 WHERE list_id = ?1 AND issuer_did = ?2",
+                params![list_id, issuer_did.as_str()],
             )?;
         }
         Ok(list_id)
@@ -194,18 +200,13 @@ pub fn pending(
 /// since it was last signed, keep it, and return the new documents to gossip.
 ///
 /// A list is unsigned when [`ensure`] creates it and again whenever a bit
-/// changes, so this signs each change once. Each signing of a list is dated
-/// after the previous one, a second later if both fall in the same second:
-/// a list's signed `validFrom` is the only ordering between its copies, so it
-/// must strictly increase or a holder would keep the earlier copy.
+/// changes, so this signs each change once, dated as [`signing_second`] says.
 pub fn sign_changed(
     conn: &Connection,
     issuer: &Issuer,
     now: &str,
 ) -> Result<Vec<VerifiableCredential>, CredentialError> {
-    let now = chrono::DateTime::parse_from_rfc3339(now)
-        .map_err(|e| CredentialError::Envelope(format!("signing time {now:?}: {e}")))?
-        .timestamp();
+    let now = seconds(now)?;
     let unsigned: Vec<(String, String, Vec<u8>, Option<i64>)> = {
         let mut stmt = conn.prepare(
             "SELECT list_id, status_purpose, bits, valid_from FROM credential_status_lists \
@@ -218,22 +219,8 @@ pub fn sign_changed(
     };
     let mut signed = Vec::with_capacity(unsigned.len());
     for (list_id, status_purpose, bits, last) in unsigned {
-        let at = last.map_or(now, |last| now.max(last + 1));
-        let created = chrono::DateTime::from_timestamp(at, 0)
-            .ok_or_else(|| CredentialError::Envelope(format!("signing time {at} is out of range")))?
-            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-        let document = alexandria_verify::vc::status::status_list_credential(
-            &list_id,
-            issuer.did(),
-            &status_purpose,
-            &bits,
-            &created,
-            issuer.key(),
-        )
-        .map_err(|source| CredentialError::SignStatusList {
-            list_id: list_id.clone(),
-            source,
-        })?;
+        let at = signing_second(now, last);
+        let document = sign_document(issuer, &list_id, &status_purpose, &bits, at)?;
         conn.execute(
             "UPDATE credential_status_lists SET document = ?2, valid_from = ?3 \
              WHERE list_id = ?1 AND document IS NULL",
@@ -242,6 +229,92 @@ pub fn sign_changed(
         signed.push(document);
     }
     Ok(signed)
+}
+
+/// The signed document of a list `issuer` issues here, for an export as of
+/// `now`; `None` when `list_id` is not such a list.
+///
+/// A list already signed at or after `now` goes as that copy: its bits are
+/// current. Otherwise the list is signed again, dated as [`signing_second`]
+/// says, so the copy carries the export date. A signed list's new signing is
+/// kept as its stored copy, so later signings are dated after it. A list with
+/// an unsigned change is not kept: [`sign_changed`] still signs and gossips
+/// that change, dated after the list's last kept signing.
+pub(crate) fn export_document(
+    conn: &Connection,
+    issuer: &Issuer,
+    list_id: &str,
+    now: &str,
+) -> Result<Option<VerifiableCredential>, CredentialError> {
+    /// Purpose, bits, last signing and the stored signed copy.
+    type Held = (String, Vec<u8>, Option<i64>, Option<String>);
+    let row: Option<Held> = conn
+        .query_row(
+            "SELECT status_purpose, bits, valid_from, document FROM credential_status_lists \
+             WHERE list_id = ?1 AND issued_here = 1 AND issuer_did = ?2",
+            params![list_id, issuer.did().as_str()],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?;
+    let Some((status_purpose, bits, last, kept)) = row else {
+        return Ok(None);
+    };
+    let now = seconds(now)?;
+    if let (Some(kept), Some(last)) = (&kept, last) {
+        if last >= now {
+            return Ok(Some(serde_json::from_str(kept)?));
+        }
+    }
+    let at = signing_second(now, last);
+    let document = sign_document(issuer, list_id, &status_purpose, &bits, at)?;
+    if kept.is_some() {
+        conn.execute(
+            "UPDATE credential_status_lists SET document = ?2, valid_from = ?3 \
+             WHERE list_id = ?1 AND document IS NOT NULL",
+            params![list_id, serde_json::to_string(&document)?, at],
+        )?;
+    }
+    Ok(Some(document))
+}
+
+/// The second a list last signed at `last` is next signed at: `now`, or a
+/// second after `last` when `now` is not later. A list's signed `validFrom`
+/// is the only ordering between its copies, so it must strictly increase or
+/// a holder would keep the earlier copy.
+fn signing_second(now: i64, last: Option<i64>) -> i64 {
+    last.map_or(now, |last| now.max(last + 1))
+}
+
+/// Seconds since the epoch of an RFC 3339 signing time.
+fn seconds(now: &str) -> Result<i64, CredentialError> {
+    chrono::DateTime::parse_from_rfc3339(now)
+        .map(|t| t.timestamp())
+        .map_err(|e| CredentialError::SigningTime(format!("{now:?}: {e}")))
+}
+
+/// Sign `list_id`'s `BitstringStatusListCredential` as `issuer`, dated `at`.
+fn sign_document(
+    issuer: &Issuer,
+    list_id: &str,
+    status_purpose: &str,
+    bits: &[u8],
+    at: i64,
+) -> Result<VerifiableCredential, CredentialError> {
+    let created = chrono::DateTime::from_timestamp(at, 0)
+        .ok_or_else(|| CredentialError::SigningTime(format!("{at} is out of range")))?
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    alexandria_verify::vc::status::status_list_credential(
+        list_id,
+        issuer.did(),
+        status_purpose,
+        bits,
+        &created,
+        issuer.key(),
+    )
+    .map_err(|source| CredentialError::SignStatusList {
+        list_id: list_id.to_string(),
+        source,
+    })
 }
 
 /// Record that a host acknowledged `version` of each list.
@@ -320,6 +393,29 @@ pub(crate) struct Publication {
     pub signed: Vec<VerifiableCredential>,
 }
 
+/// The local half of a publication pass, run inside one database job: lift
+/// the timed suspensions `issuer` set that have come due, so the lists
+/// signed carry the cleared bits; sign every changed list ([`sign_changed`]);
+/// and read what is [`pending`] for a host. A suspension that cannot be
+/// lifted is logged and the rest still goes ahead.
+pub(crate) fn prepare(
+    conn: &Connection,
+    issuer: &Issuer,
+    now: &str,
+) -> Result<(Vec<VerifiableCredential>, Vec<PendingStatusList>), CredentialError> {
+    match super::lifecycle::lift_expired_suspensions(conn, issuer.did(), now) {
+        Ok(lifted) => {
+            for error in &lifted.errors {
+                log::warn!("timed suspension not lifted: {error}");
+            }
+        }
+        Err(e) => log::warn!("timed suspensions: {e}"),
+    }
+    let signed = sign_changed(conn, issuer, now)?;
+    let pending = pending(conn, issuer.did())?;
+    Ok((signed, pending))
+}
+
 /// Sign every changed list `issuer` issues here, push every pending one to
 /// its host, and record what landed.
 ///
@@ -339,17 +435,7 @@ pub(crate) async fn publish(
             DatabaseWorkload::Instructor,
             lease.clone(),
             "credentials.status_lists.pending",
-            move |db| {
-                let lifted =
-                    super::lifecycle::lift_expired_suspensions(db.conn(), signer.did(), &now)
-                        .map_err(|e| e.to_string())?;
-                for error in &lifted.errors {
-                    log::warn!("timed suspension not lifted: {error}");
-                }
-                let signed = sign_changed(db.conn(), &signer, &now).map_err(|e| e.to_string())?;
-                let pending = pending(db.conn(), signer.did()).map_err(|e| e.to_string())?;
-                Ok((signed, pending))
-            },
+            move |db| prepare(db.conn(), &signer, &now).map_err(|e| e.to_string()),
         )
         .await
         .map_err(CredentialError::Profile)?;
@@ -626,17 +712,35 @@ mod tests {
         holder: &crate::db::Database,
         document: &VerifiableCredential,
     ) -> crate::credentials::received_list::StatusIngest {
-        let message = crate::p2p::types::SignedGossipMessage {
-            topic: crate::p2p::types::TOPIC_VC_STATUS.into(),
-            payload: serde_json::to_vec(document).unwrap(),
-            signature: vec![0u8; 64],
-            public_key: vec![0u8; 32],
-            stake_address: String::new(),
-            timestamp: 0,
-            encrypted: false,
-            key_id: None,
-        };
+        let message = crate::p2p::vc_status::stub_msg(&serde_json::to_vec(document).unwrap());
         crate::p2p::vc_status::handle_status_message(holder, &message).unwrap()
+    }
+
+    /// A list of this issuer the device first received from the network is
+    /// its own once [`ensure`] takes it: an export signs it again as of the
+    /// export, as for any list issued here.
+    #[test]
+    fn ensure_adopts_a_received_list_as_issued_here() {
+        use crate::credentials::received_list::StatusIngest;
+        let (db, key, issuer, _) = setup();
+        let list_id = format!("urn:alexandria:status-list:{}:1", issuer.as_str());
+        let received = alexandria_verify::vc::status::status_list_credential(
+            &list_id,
+            &issuer,
+            STATUS_PURPOSE_REVOCATION,
+            &[0u8; BITS / 8],
+            NOW,
+            key.key(),
+        )
+        .unwrap();
+        assert_eq!(gossip_to(&db, &received), StatusIngest::Applied);
+
+        assert_eq!(ensure(db.conn(), &issuer).unwrap().revocation, list_id);
+        let later = "2026-04-13T00:05:00Z";
+        let exported = export_document(db.conn(), &key, &list_id, later)
+            .unwrap()
+            .expect("a list issued here");
+        assert_eq!(exported.valid_from, later);
     }
 
     /// A list is signed when it is created and again whenever a bit

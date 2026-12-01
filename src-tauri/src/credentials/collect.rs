@@ -124,7 +124,9 @@ pub async fn fetch(
         let issuer = credential.issuer.id();
         for entry in credential.status_entries() {
             let url = &entry.status_list_credential;
-            if !names_own_list(url, issuer) || !same_origin(url, &directory.url) {
+            // A hosted list URL naming the issuer, on the directory's origin.
+            let hosted = status::parse_list_url(url).is_some_and(|at| &at.issuer == issuer);
+            if !hosted || !same_origin(url, &directory.url) {
                 continue;
             }
             if !seen.insert(url.clone()) {
@@ -206,11 +208,6 @@ pub(crate) async fn run(
             },
         )
         .await
-}
-
-/// Whether `url` is a hosted status list URL whose path names `issuer`.
-fn names_own_list(url: &str, issuer: &Did) -> bool {
-    status::parse_list_url(url).is_some_and(|location| &location.issuer == issuer)
 }
 
 fn same_origin(a: &str, b: &str) -> bool {
@@ -327,29 +324,25 @@ fn collect_one(
 
 /// Apply one fetched status list to the local store.
 ///
-/// A list `holder` issues is never written from a fetch: this profile's own
-/// bits are the source of truth for it, and a genuine older copy it once
-/// pushed to its host could otherwise be replayed over a later revocation.
-/// Everything else is the check a gossiped list gets
-/// ([`received_list::apply`]), held to the list the credential named: the
-/// list names its issuer, is the list it was fetched as, is signed by that
-/// issuer for the purpose the credential used it for, and is newer by its
-/// signed `validFrom` than the copy held.
+/// The check a gossiped list gets ([`received_list::apply`]), with `holder`
+/// as this profile, held to the list the credential named: the list names
+/// its issuer, who is not `holder`, is the list it was fetched as, is signed
+/// by that issuer for the purpose the credential used it for, and is newer
+/// by its signed `validFrom` than the copy held.
 fn apply_list(
     conn: &Connection,
     holder: &Did,
     list: &FetchedList,
     now: &str,
 ) -> Result<(), String> {
-    if &list.issuer == holder {
-        return Err("the list is one this profile issues".into());
-    }
     let reference = ListReference {
         list_id: &list.url,
         issuer: &list.issuer,
         status_purpose: &list.status_purpose,
     };
-    match received_list::apply(conn, reference, &list.document, now).map_err(|e| e.to_string())? {
+    match received_list::apply(conn, reference, &list.document, Some(holder), now)
+        .map_err(|e| e.to_string())?
+    {
         StatusIngest::Applied => Ok(()),
         ignored => Err(format!("{ignored:?}")),
     }
@@ -908,16 +901,7 @@ mod tests {
                 &org,
             )
             .unwrap();
-            let envelope = crate::p2p::types::SignedGossipMessage {
-                topic: "/alexandria/vc-status/1.0".into(),
-                payload: serde_json::to_vec(&document).unwrap(),
-                signature: vec![0u8; 64],
-                public_key: vec![0u8; 32],
-                stake_address: String::new(),
-                timestamp: 0,
-                encrypted: false,
-                key_id: None,
-            };
+            let envelope = crate::p2p::vc_status::stub_msg(&serde_json::to_vec(&document).unwrap());
             crate::p2p::vc_status::handle_status_message(&db, &envelope).unwrap()
         };
         let mut revoked = vec![0u8; 16];

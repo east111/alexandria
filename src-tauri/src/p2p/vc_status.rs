@@ -37,12 +37,7 @@ pub fn handle_status_message(
             "status list has no id".into(),
         ));
     };
-    let Some(status_purpose) = document
-        .credential_subject
-        .properties
-        .get("statusPurpose")
-        .and_then(|purpose| purpose.as_str())
-    else {
+    let Some(status_purpose) = alexandria_verify::vc::status::status_purpose(&document) else {
         return Ok(StatusIngest::IgnoredUnverified(
             "status list has no purpose".into(),
         ));
@@ -56,6 +51,7 @@ pub fn handle_status_message(
         db.conn(),
         reference,
         &document,
+        None,
         &crate::clock::now_rfc3339(),
     )
     .map_err(|e| e.to_string())?;
@@ -95,6 +91,22 @@ pub async fn publish_documents(
     }
 }
 
+/// A status-topic gossip envelope around `payload`, for tests. The handler
+/// reads only the payload: the envelope's signature is the transport's.
+#[cfg(test)]
+pub(crate) fn stub_msg(payload: &[u8]) -> SignedGossipMessage {
+    SignedGossipMessage {
+        topic: crate::p2p::types::TOPIC_VC_STATUS.into(),
+        payload: payload.to_vec(),
+        signature: vec![0u8; 64],
+        public_key: vec![0u8; 32],
+        stake_address: "stake_test1...".into(),
+        timestamp: 1_712_880_000,
+        encrypted: false,
+        key_id: None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -102,19 +114,6 @@ mod tests {
     use ed25519_dalek::SigningKey;
 
     const SIGNED_AT: &str = "2026-11-16T10:00:00Z";
-
-    fn stub_msg(payload: &[u8]) -> SignedGossipMessage {
-        SignedGossipMessage {
-            topic: "/alexandria/vc-status/1.0".into(),
-            payload: payload.to_vec(),
-            signature: vec![0u8; 64],
-            public_key: vec![0u8; 32],
-            stake_address: "stake_test1...".into(),
-            timestamp: 1_712_880_000,
-            encrypted: false,
-            key_id: None,
-        }
-    }
 
     fn issuer_key() -> SigningKey {
         SigningKey::from_bytes(&[3u8; 32])
@@ -390,6 +389,22 @@ mod tests {
             held(&db, &list_id),
             Some((local_did.as_str().to_string(), true, None))
         );
+    }
+
+    /// A list under this profile's own DID is refused from the network even
+    /// before the device holds a row for it: the device is known to issue
+    /// lists under that DID.
+    #[test]
+    fn a_list_of_the_local_issuer_not_yet_held_is_refused() {
+        let local = SigningKey::from_bytes(&[5u8; 32]);
+        let local_did = alexandria_verify::did::derive_did_key(&local);
+        let db = fresh_db();
+        hold(&db, &urn(&local, 1), local_did.as_str(), true);
+
+        let not_held = urn(&local, 2);
+        let doc = document(&local, &not_held, "suspension", None, SIGNED_AT);
+        assert_eq!(gossip(&db, &doc), StatusIngest::IgnoredIssuedHere);
+        assert_eq!(held(&db, &not_held), None);
     }
 
     /// A suspension list lands as one, under the issuer's hosted URL.

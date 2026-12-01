@@ -147,3 +147,12 @@ A good test here hands a verifier a whole bundle and a verification time and ass
 - **Library version.** The spec says to raise it. 0.9.0 was never published to crates.io (the latest published is 0.7.0), so it stays at 0.9.0 and its changelog carries this work.
 - **Monitoring.** The observer only subscribes to the status topic and does not parse its payload, so the wire change needs nothing there.
 - **Where the bundle rules are documented.** The protocol specification gains §14.20.5 for bundle contents and what a verifier may believe from them, rather than spreading them across §14.20's existing subsections.
+
+2026-12-01: after review.
+
+- **Who sets `issued_here`.** `revoke` and `write_bit` (suspend, reinstate) set `issued_here = 1` on the list they change, and `ensure` sets it on a list it adopts, such as this issuer's own list first received from the network.
+- **This profile's own lists are refused from the network.** The shared receive check refuses a list whose issuer is this profile: the DID the caller knows (the fetch path passes it) or, failing that, any DID this device issues a list under (the gossip handler has only the database).
+- **What still refuses a bundle.** A `credentials` entry that is not a credential, or is over the single-credential limits, refuses the whole bundle, because there is no credential left to report pending. A `status_list_credentials`, `anchor_receipts` or `coverage_statements` field of the wrong shape is read as absent, and an entry in one that does not decode is skipped.
+- **Copies are ordered by instant.** Two copies of a list, and the earliest status date, compare the instants their `validFrom` names, with numeric offsets allowed. A bundle's list whose `validFrom` is not a time does not count; a date a store reports that is not a time is left out of `status_valid_from`.
+- **Signing a list issued here for export.** A copy already signed at or after the export time goes as it is: its bits are current. Otherwise the list is signed one second after its last signing if the export time is not later, and that signing becomes the stored copy so later signings are dated after it. A list with a change not yet signed is not stored at export, so the change is still signed and gossiped by the next publication.
+- **The demo verifier's fetch path** dates a bundle copy only by documents that count for the credential's entry, so a document someone else signed under the issuer's list id cannot make the host's list look older.

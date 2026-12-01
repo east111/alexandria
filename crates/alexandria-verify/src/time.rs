@@ -1,7 +1,7 @@
-//! RFC 3339 timestamps to Unix seconds, for judging certificate validity at
-//! an instant a credential states. Accepts `T` or a space between date and
-//! time, optional fractional seconds, and `Z`, a numeric offset or no zone
-//! (read as UTC).
+//! RFC 3339 timestamps to Unix seconds, for judging certificate validity and
+//! ordering status list copies by the instants they state. Accepts `T` or a
+//! space between date and time, optional fractional seconds, and `Z`, a
+//! numeric offset or no zone (read as UTC).
 
 /// Seconds since the Unix epoch, or `None` if `s` is not a timestamp.
 pub(crate) fn rfc3339_to_unix(s: &str) -> Option<i64> {

@@ -44,6 +44,8 @@ pub mod talent;
 pub mod trust;
 pub mod vc;
 
+pub(crate) mod time;
+
 pub use did::{Did, DidError, KeyRegistryEntry, VerificationMethodRef};
 
 /// Persistent state that verification consults.

@@ -327,7 +327,7 @@ export async function resolveStatusLists(credentials, statusLists, options = {})
       if (checked.signature !== 'valid') throw new Error(`list signature: ${checked.reasons.join('; ') || checked.signature}`)
       const fetched = decodeEncodedList(subject.encodedList)
       const fetchedFrom = typeof listVc.validFrom === 'string' ? listVc.validFrom : null
-      const copy = url in statusLists ? listInfo[url] ?? { source: 'bundle', validFrom: null } : null
+      const copy = heldCopy(statusLists[url], listInfo[url], issuer, purpose)
       if (copy && isOlder(fetchedFrom, copy.validFrom)) {
         problems.push(`${url}: the host served a list from ${fetchedFrom}, older than the exported copy from ${copy.validFrom}; using the exported copy`)
         continue
@@ -339,6 +339,21 @@ export async function resolveStatusLists(credentials, statusLists, options = {})
     }
   }
   return problems
+}
+
+/**
+ * The copy already held for a list, as `{ validFrom }`, counting only what
+ * could count for the credential: a bitstring already checked, or a bundle
+ * document its issuer signed for this purpose. A document someone else signed
+ * under the same id is not a copy, so its date cannot make the host's list
+ * look older. Null when nothing counts.
+ */
+function heldCopy(held, info, issuer, purpose) {
+  if (held == null) return null
+  if (!Array.isArray(held)) return { validFrom: info?.validFrom ?? null }
+  const counted = held.filter((l) => l.issuer === issuer && l.purpose === purpose)
+  if (!counted.length) return null
+  return { validFrom: counted.reduce((best, l) => (best === null || isOlder(best, l.validFrom) ? l.validFrom : best), null) }
 }
 
 /** Is `a` strictly earlier than `b`? Unknown dates are never older, so a list without one does not lose to a dated copy by default. */
@@ -414,7 +429,7 @@ export function loadInput(json) {
         continue
       }
       ;(statusLists[list.id] ??= []).push(list)
-      // The fetch path compares a fetched list with the latest copy here.
+      // For a caller's report; the fetch path dates a copy per credential.
       if (!listInfo[list.id] || isOlder(listInfo[list.id].validFrom, list.validFrom)) {
         listInfo[list.id] = { source: 'bundle', validFrom: list.validFrom }
       }
@@ -449,7 +464,9 @@ async function main(argv) {
     console.log(`  validity   ${r.validity}`)
     const listId = statusEntries(vc).find((e) => e.statusPurpose === 'revocation')?.statusListCredential
     const listRead = listId && statusLists[listId] && !r.status.startsWith('pending')
-    console.log(`  status     ${r.status}${listRead ? describeListSource(listId, listInfo[listId]) : ''}`)
+    // A bundle copy is dated by the documents that counted for this credential.
+    const source = listInfo[listId]?.source === 'fetched' ? listInfo[listId] : { source: 'bundle', validFrom: r.statusValidFrom ?? null }
+    console.log(`  status     ${r.status}${listRead ? describeListSource(listId, source) : ''}`)
     console.log(`  decision   ${r.decision.toUpperCase()}`)
     for (const reason of r.reasons) console.log(`             - ${reason}`)
     if (r.issuer) console.log(`  resolve    https://dev.uniresolver.io/#${r.issuer}  (third-party did:key resolver)`)

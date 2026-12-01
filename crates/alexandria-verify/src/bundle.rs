@@ -20,8 +20,10 @@
 //! results of the credentials that do not depend on it.
 //!
 //! A bundle is refused as a whole only when it is not a bundle, exceeds
-//! [`BUNDLE_JSON_LIMITS`] or the per-credential limits, or declares a format
-//! version this crate does not know.
+//! [`BUNDLE_JSON_LIMITS`] or the per-credential limits, declares a format
+//! version this crate does not know, or has a `credentials` entry that is not
+//! a credential. An optional field of the wrong shape is read as absent, and
+//! an entry in one that does not decode is skipped.
 //!
 //! Like the rest of the crate this performs no I/O: callers hand over bytes.
 
@@ -32,8 +34,9 @@ use crate::attestation::AttestationTrust;
 use crate::coverage::CoverageStatement;
 use crate::did::{Did, KeyRegistryEntry};
 use crate::json::{parse_untrusted, JsonLimits, UntrustedJsonError};
+use crate::time::rfc3339_to_unix;
 use crate::vc::anchor::{receipt_root, AnchorEvidence, AnchorReceipt};
-use crate::vc::status::{verify_fetched_list, MAX_DECODED_BYTES};
+use crate::vc::status::{status_purpose, verify_fetched_list, MAX_DECODED_BYTES};
 use crate::vc::verify::verify_credential_with_attestation;
 use crate::vc::{
     decode_credential, CredentialStatus, VerifiableCredential, VerificationPolicy,
@@ -159,14 +162,16 @@ pub fn open_value(value: &Value) -> Result<OpenedBundle, BundleError> {
     if version != FORMAT_VERSION && version != LEGACY_FORMAT_VERSION {
         return Err(BundleError::UnsupportedVersion(version.to_string()));
     }
-    let field = |name: &str| value.get(name).unwrap_or(&Value::Null);
-    let array = |name: &str, required: bool| match field(name) {
-        Value::Array(entries) => Ok(entries.as_slice()),
-        Value::Null if !required => Ok(&[][..]),
-        _ => Err(BundleError::Malformed(format!("{name} is not a list"))),
+    // An optional field that is not a list is read as absent.
+    let optional = |name: &str| match value.get(name) {
+        Some(Value::Array(entries)) => entries.as_slice(),
+        _ => &[][..],
+    };
+    let Some(Value::Array(credentials)) = value.get("credentials") else {
+        return Err(BundleError::Malformed("credentials is not a list".into()));
     };
 
-    let credentials = array("credentials", true)?
+    let credentials = credentials
         .iter()
         .enumerate()
         .map(|(index, entry)| {
@@ -176,10 +181,9 @@ pub fn open_value(value: &Value) -> Result<OpenedBundle, BundleError> {
                 .map_err(|source| BundleError::Credential { index, source })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let anchor_receipts: Vec<AnchorReceipt> = typed(field("anchor_receipts"), "anchor_receipts")?;
-    let coverage_statements: Vec<CoverageStatement> =
-        typed(field("coverage_statements"), "coverage_statements")?;
-    let lists = array("status_list_credentials", false)?
+    let anchor_receipts: Vec<AnchorReceipt> = decodable(optional("anchor_receipts"));
+    let coverage_statements: Vec<CoverageStatement> = decodable(optional("coverage_statements"));
+    let lists = optional("status_list_credentials")
         .iter()
         .map(SignedList::check)
         .collect();
@@ -195,15 +199,12 @@ pub fn open_value(value: &Value) -> Result<OpenedBundle, BundleError> {
     })
 }
 
-fn typed<T: serde::de::DeserializeOwned + Default>(
-    value: &Value,
-    name: &str,
-) -> Result<T, BundleError> {
-    if value.is_null() {
-        return Ok(T::default());
-    }
-    serde_json::from_value(value.clone())
-        .map_err(|e| BundleError::Malformed(format!("{name}: {e}")))
+/// The entries that decode as `T`; the rest are skipped.
+fn decodable<T: serde::de::DeserializeOwned>(entries: &[Value]) -> Vec<T> {
+    entries
+        .iter()
+        .filter_map(|entry| serde_json::from_value(entry.clone()).ok())
+        .collect()
 }
 
 /// One entry of `status_list_credentials`, checked once on opening.
@@ -217,8 +218,13 @@ enum SignedList {
         purpose: String,
         bits: Vec<u8>,
         valid_from: String,
+        /// `valid_from` in seconds since the epoch: copies are ordered by
+        /// the instant, never by the text.
+        signed_at: i64,
     },
-    /// Present under this id but not a verifiable status list.
+    /// Present under this id but not a verifiable status list, or one whose
+    /// `validFrom` is not a time and so cannot be ordered against another
+    /// copy.
     Bad { id: String },
     /// Not even an id to file it under.
     Anonymous,
@@ -233,12 +239,10 @@ impl SignedList {
         let Ok(document) = serde_json::from_value::<VerifiableCredential>(entry.clone()) else {
             return bad();
         };
-        let Some(purpose) = document
-            .credential_subject
-            .properties
-            .get("statusPurpose")
-            .and_then(Value::as_str)
-        else {
+        let Some(purpose) = status_purpose(&document) else {
+            return bad();
+        };
+        let Some(signed_at) = rfc3339_to_unix(&document.valid_from) else {
             return bad();
         };
         // The fetched-list check against the document's own claims verifies
@@ -251,6 +255,7 @@ impl SignedList {
                 purpose: purpose.to_string(),
                 bits,
                 valid_from: document.valid_from.clone(),
+                signed_at,
             },
             Err(_) => bad(),
         }
@@ -295,7 +300,7 @@ impl VerificationStore for BundleStore {
     ) -> StoreLookup<StatusListEvidence> {
         let named = &entry.status_list_credential;
         let mut present = false;
-        let mut best: Option<StatusListEvidence> = None;
+        let mut best: Option<(i64, StatusListEvidence)> = None;
         for list in self.lists.iter().filter(|l| l.id() == Some(named.as_str())) {
             present = true;
             let SignedList::Verified {
@@ -303,6 +308,7 @@ impl VerificationStore for BundleStore {
                 purpose,
                 bits,
                 valid_from,
+                signed_at,
                 ..
             } = list
             else {
@@ -313,18 +319,18 @@ impl VerificationStore for BundleStore {
             }
             // Two good copies of one list: the later signing is the more
             // current status.
-            if best
-                .as_ref()
-                .is_none_or(|b| b.valid_from.as_deref() < Some(valid_from.as_str()))
-            {
-                best = Some(StatusListEvidence {
-                    bits: bits.clone(),
-                    valid_from: Some(valid_from.clone()),
-                });
+            if best.as_ref().is_none_or(|(at, _)| at < signed_at) {
+                best = Some((
+                    *signed_at,
+                    StatusListEvidence {
+                        bits: bits.clone(),
+                        valid_from: Some(valid_from.clone()),
+                    },
+                ));
             }
         }
         match best {
-            Some(list) => StoreLookup::Found(list),
+            Some((_, list)) => StoreLookup::Found(list),
             None if present => StoreLookup::Unavailable,
             None => StoreLookup::Missing,
         }

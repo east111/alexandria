@@ -49,33 +49,31 @@ impl VerificationStore for SqliteVerificationStore<'_> {
 
     /// The list `entry` names, counted only when it is held under the
     /// credential's `issuer`: a list held under anyone else says nothing
-    /// about this credential. The date is the `validFrom` of the stored
-    /// signed document, when one covers the bits held; a list this device
-    /// issues has none between a change and its next signing.
+    /// about this credential. The date is the stored signed document's
+    /// `validFrom` (kept as the row's `valid_from`), when a document covers
+    /// the bits held; a list this device issues has none between a change
+    /// and its next signing.
     fn status_list(
         &self,
         entry: &CredentialStatus,
         issuer: &Did,
     ) -> StoreLookup<alexandria_verify::StatusListEvidence> {
-        type Held = (String, Vec<u8>, Option<String>);
+        type Held = (String, Vec<u8>, Option<i64>);
         let row = self
             .0
             .query_row(
-                "SELECT issuer_did, bits, document FROM credential_status_lists \
-                 WHERE list_id = ?1",
+                "SELECT issuer_did, bits, \
+                        CASE WHEN document IS NOT NULL THEN valid_from END \
+                 FROM credential_status_lists WHERE list_id = ?1",
                 rusqlite::params![entry.status_list_credential],
                 |r| Ok::<Held, _>((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional();
         match row {
-            Ok(Some((holder, bits, document))) if holder == issuer.as_str() => {
-                let valid_from = document.and_then(|document| {
-                    serde_json::from_str::<serde_json::Value>(&document)
-                        .ok()?
-                        .get("validFrom")?
-                        .as_str()
-                        .map(str::to_string)
-                });
+            Ok(Some((holder, bits, signed))) if holder == issuer.as_str() => {
+                let valid_from = signed
+                    .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
+                    .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
                 StoreLookup::Found(alexandria_verify::StatusListEvidence { bits, valid_from })
             }
             Ok(_) => StoreLookup::Missing,

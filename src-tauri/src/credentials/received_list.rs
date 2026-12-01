@@ -17,11 +17,11 @@ use crate::domain::vc::{
     status, VerifiableCredential, STATUS_PURPOSE_REVOCATION, STATUS_PURPOSE_SUSPENSION,
 };
 
-/// Ceiling on a decoded status bitmap.
+/// Ceiling on a decoded status bitmap: the verification library's.
 ///
 /// 1 MiB is 8.4 million credentials in one list, far past any real issuer,
 /// and the list arrives from the network with nothing else bounding it.
-pub(crate) const MAX_BITS_BYTES: usize = 1024 * 1024;
+pub(crate) const MAX_BITS_BYTES: usize = status::MAX_DECODED_BYTES;
 
 /// What the list is supposed to be: the list a credential's status entry
 /// names, or, for a gossiped list with no credential behind it, what the
@@ -50,41 +50,24 @@ pub enum StatusIngest {
     IgnoredUnverified(String),
 }
 
-/// Whether `list_id` names `issuer`'s own list: the hosted URL form
-/// `{host}/status-lists/{issuer}/{n}` or the URN form
-/// `urn:alexandria:status-list:{issuer}:{n}`.
-///
-/// A signature only proves who wrote a document; this is what stops a peer
-/// signing for its own DID from writing its bits over someone else's list.
-pub(crate) fn list_names_issuer(list_id: &str, issuer: &Did) -> bool {
-    if let Some(location) = status::parse_list_url(list_id) {
-        return &location.issuer == issuer;
-    }
-    list_id
-        .strip_prefix("urn:alexandria:status-list:")
-        .and_then(|rest| rest.rsplit_once(':'))
-        .is_some_and(|(named, number)| {
-            named == issuer.as_str()
-                && !number.is_empty()
-                && !number.starts_with('0')
-                && number.len() <= 9
-                && number.chars().all(|c| c.is_ascii_digit())
-        })
-}
-
 /// Check `document` against `reference` and, if it is the issuer's and newer
 /// than the copy held, store it.
 ///
 /// Applied only when all of these hold: the list id names the issuer (URL
-/// or URN form), the document is that list, issued and signed by that
-/// issuer, of the referenced purpose, which is one this device recognises,
-/// its bitmap is within [`MAX_BITS_BYTES`], and its `validFrom` is later
-/// than the copy held. The ordering and ownership checks run before the
-/// signature, so a replayed old document costs nothing.
+/// or URN form), the issuer is not this profile, the document is that list,
+/// issued and signed by that issuer, of the referenced purpose, which is one
+/// this device recognises, its bitmap is within [`MAX_BITS_BYTES`], and its
+/// `validFrom` is later than the copy held. The ordering and ownership
+/// checks run before the signature, so a replayed old document costs
+/// nothing.
+///
+/// `local` is this profile's DID when the caller knows it. Without it, an
+/// issuer this device issues any list under is taken as this profile.
 pub fn apply(
     conn: &Connection,
     reference: ListReference<'_>,
     document: &VerifiableCredential,
+    local: Option<&Did>,
     now: &str,
 ) -> Result<StatusIngest, CredentialError> {
     let ListReference {
@@ -97,8 +80,11 @@ pub fn apply(
             "status purpose {status_purpose:?} is not one a status list may carry"
         )));
     }
-    if !list_names_issuer(list_id, issuer) {
+    if !status::list_names_issuer(list_id, issuer) {
         return Ok(StatusIngest::IgnoredForeignList);
+    }
+    if is_local(conn, issuer, local)? {
+        return Ok(StatusIngest::IgnoredIssuedHere);
     }
     let Ok(valid_from) = chrono::DateTime::parse_from_rfc3339(&document.valid_from) else {
         return Ok(StatusIngest::IgnoredUnverified(
@@ -171,4 +157,19 @@ pub fn apply(
     } else {
         StatusIngest::Applied
     })
+}
+
+/// Whether `issuer` is this profile: the DID the caller knows as its own, or
+/// one this device issues a list under. A genuine older copy of its own list
+/// could otherwise be replayed over a later revocation.
+fn is_local(conn: &Connection, issuer: &Did, local: Option<&Did>) -> Result<bool, CredentialError> {
+    if local == Some(issuer) {
+        return Ok(true);
+    }
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM credential_status_lists \
+         WHERE issuer_did = ?1 AND issued_here = 1)",
+        params![issuer.as_str()],
+        |r| r.get(0),
+    )?)
 }

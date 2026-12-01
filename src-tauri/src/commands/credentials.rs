@@ -387,10 +387,7 @@ pub async fn export_credentials_bundle(state: State<'_, AppState>) -> Result<Str
             DatabaseWorkload::Learner,
             state.profile_lease(),
             "credentials.export-bundle",
-            move |db| {
-                let all = bundle::all_credential_ids(db.conn()).map_err(|e| e.to_string())?;
-                bundle::export(db.conn(), &all, &issuer, &now).map_err(|e| e.to_string())
-            },
+            move |db| bundle::export_all(db.conn(), &issuer, &now).map_err(|e| e.to_string()),
         )
         .await
 }

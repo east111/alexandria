@@ -23,8 +23,7 @@ fn issuer() -> app_lib::credentials::Issuer {
 
 /// "Export all", signed by the issuer, as of the test clock.
 fn export_all(db: &app_lib::db::Database) -> String {
-    let all = bundle::all_credential_ids(db.conn()).expect("ids");
-    bundle::export(db.conn(), &all, &issuer(), TEST_NOW).expect("export")
+    bundle::export_all(db.conn(), &issuer(), TEST_NOW).expect("export")
 }
 
 fn issue_one(db: &app_lib::db::Database, skill: &str) -> (app_lib::crypto::did::Did, String) {

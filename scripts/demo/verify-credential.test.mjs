@@ -331,3 +331,27 @@ test('a bundle copy of a URL-named list is refreshed from the host, unless the h
     server.close()
   }
 })
+
+test('a decoy list under the issuer’s id cannot make the host’s newer list look older', async () => {
+  // The presenter signs a document of their own under the issuer's list id,
+  // dated far ahead. It never counts for the credential, so it must not set
+  // the date the host's revoked list is compared with either.
+  const origin = 'https://cloud.example'
+  const issuer = testIssuer()
+  const presenter = testIssuer()
+  const listId = `${origin}/status-lists/${issuer.did}/1`
+  const revokedVc = issuer.credential('urn:uuid:revoked', [['revocation', listId, 0]])
+  const input = loadInput({
+    format_version: 'alexandria-credential-bundle/2.0',
+    credentials: [revokedVc],
+    status_list_credentials: [
+      issuer.list(listId, 'revocation', [], '2026-11-01T00:00:00Z'),
+      presenter.list(listId, 'revocation', [], '2099-01-01T00:00:00Z'),
+    ],
+  })
+  const hostList = issuer.list(listId, 'revocation', [0], '2026-11-16T00:00:00Z')
+  const fetchHost = async () => new Response(JSON.stringify(hostList), { status: 200 })
+  const problems = await resolveStatusLists([revokedVc], input.statusLists, { fetch: fetchHost, keyRegistry: input.keyRegistry, listInfo: input.listInfo })
+  assert.deepEqual(problems, [])
+  assert.equal(verifyCredential(revokedVc, input).status, 'revoked')
+})
