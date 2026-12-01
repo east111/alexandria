@@ -2707,6 +2707,8 @@ export interface VerificationResult {
   /** What is wrong with the credential's answer custody; any one rejects. Omitted while empty. */
   custodyDefects?: CustodyDefect[]
   verificationTime: string
+  /** Earliest `validFrom` among the signed status lists read; omitted when none was read. */
+  statusValidFrom?: string
   pendingReasons: VerificationPendingReason[]
   /** What the credential's device attestation evidence proved. */
   attestation: AttestationOutcome

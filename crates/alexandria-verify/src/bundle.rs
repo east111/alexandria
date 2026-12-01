@@ -1,0 +1,351 @@
+//! Credential bundles (§20.4): opening one, and what a verifier may believe
+//! from it.
+//!
+//! A bundle carries credentials and the status lists they name, so they can
+//! be checked with nothing else to hand. It comes from the person presenting
+//! the credentials, who is the party with a motive to hide a revocation. So a
+//! status list in a bundle counts for a credential only when it is a signed
+//! `BitstringStatusListCredential` and all of these hold:
+//!
+//! - its proof verifies against the key its issuer's `did:key` names;
+//! - its issuer is the credential's issuer;
+//! - its `id` is the list the credential's status entry names;
+//! - its `statusPurpose` is the entry's purpose.
+//!
+//! A list document that is present but fails any of these is left out, and a
+//! credential naming it is pending with the `*_unavailable` reason for that
+//! purpose. A list that is absent, including one carried only as an unsigned
+//! row in a format 1.0 bundle, leaves the credential pending with the
+//! `*_missing` reason. Neither is an error: one bad list must not hide the
+//! results of the credentials that do not depend on it.
+//!
+//! A bundle is refused as a whole only when it is not a bundle, exceeds
+//! [`BUNDLE_JSON_LIMITS`] or the per-credential limits, or declares a format
+//! version this crate does not know.
+//!
+//! Like the rest of the crate this performs no I/O: callers hand over bytes.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::attestation::AttestationTrust;
+use crate::coverage::CoverageStatement;
+use crate::did::{Did, KeyRegistryEntry};
+use crate::json::{parse_untrusted, JsonLimits, UntrustedJsonError};
+use crate::vc::anchor::{receipt_root, AnchorEvidence, AnchorReceipt};
+use crate::vc::status::{verify_fetched_list, MAX_DECODED_BYTES};
+use crate::vc::verify::verify_credential_with_attestation;
+use crate::vc::{
+    decode_credential, CredentialStatus, VerifiableCredential, VerificationPolicy,
+    VerificationResult,
+};
+use crate::{StatusListEvidence, StoreLookup, VerificationStore};
+
+/// The format this crate writes: credentials beside the signed list
+/// documents they name, with no unsigned rows.
+pub const FORMAT_VERSION: &str = "alexandria-credential-bundle/2.0";
+
+/// The earlier format. It still opens, and its credentials still verify, but
+/// its unsigned `status_lists` rows are never read: a list it carries only as
+/// a row is absent. Signed list documents in it count like any other.
+pub const LEGACY_FORMAT_VERSION: &str = "alexandria-credential-bundle/1.0";
+
+/// Structural limits for a whole bundle, applied before anything is decoded.
+/// Each credential in it must also fit
+/// [`crate::vc::CREDENTIAL_JSON_LIMITS`], so a bundle cannot carry a
+/// credential that would be refused on its own. A list document is bounded
+/// here instead: its `encodedList` may be as long as a GZIP-compressed list of
+/// [`MAX_DECODED_BYTES`] that did not compress at all.
+pub const BUNDLE_JSON_LIMITS: JsonLimits = JsonLimits {
+    max_bytes: 16 * 1024 * 1024,
+    max_depth: 32,
+    max_array_len: 4096,
+    max_object_entries: 256,
+    max_string_bytes: 1 + 4 * (MAX_DECODED_BYTES + 1024).div_ceil(3),
+};
+
+/// A bundle in the current format, as written.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CredentialBundle {
+    pub format_version: String,
+    pub credentials: Vec<VerifiableCredential>,
+    /// The signed list document of every status list the credentials name
+    /// and the exporter holds. A list it does not hold is left out, never
+    /// synthesised.
+    #[serde(default)]
+    pub status_list_credentials: Vec<VerifiableCredential>,
+    /// Anchor receipts for the credentials, where the exporter holds one. A
+    /// receipt proves a credential is a leaf of an anchored batch once its
+    /// transaction is looked up on the ledger, which a bundle cannot do.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub anchor_receipts: Vec<AnchorReceipt>,
+    /// The coverage statements the credentials' integrity assertions name by
+    /// digest. A statement's digest is over its own bytes, so it checks
+    /// itself.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub coverage_statements: Vec<CoverageStatement>,
+}
+
+/// Why a bundle could not be opened at all.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum BundleError {
+    /// Not JSON, or JSON over [`BUNDLE_JSON_LIMITS`].
+    #[error("bundle is not acceptable JSON: {0}")]
+    Json(#[source] UntrustedJsonError),
+    /// No `format_version`: whatever this is, it is not a bundle.
+    #[error("not a credential bundle")]
+    NotABundle,
+    #[error("unsupported bundle format version {0:?}")]
+    UnsupportedVersion(String),
+    /// A known version whose fields do not have the shape it defines.
+    #[error("malformed bundle: {0}")]
+    Malformed(String),
+    /// A credential over the single-credential limits, or not a credential.
+    #[error("bundle credential {index}: {source}")]
+    Credential {
+        index: usize,
+        #[source]
+        source: UntrustedJsonError,
+    },
+}
+
+/// An opened bundle: its credentials, and the store to verify them against.
+#[derive(Debug, Clone)]
+pub struct OpenedBundle {
+    /// The version the bundle declared, [`FORMAT_VERSION`] or
+    /// [`LEGACY_FORMAT_VERSION`].
+    pub format_version: String,
+    pub credentials: Vec<VerifiableCredential>,
+    pub coverage_statements: Vec<CoverageStatement>,
+    pub store: BundleStore,
+}
+
+impl OpenedBundle {
+    /// Verify every credential against the bundle's own store, in bundle
+    /// order, with no attestation trust inputs.
+    pub fn verify(&self, time: &str, policy: &VerificationPolicy) -> Vec<VerificationResult> {
+        self.verify_with_attestation(time, policy, &AttestationTrust::default())
+    }
+
+    /// [`Self::verify`], checking device attestation evidence against
+    /// `trust`.
+    pub fn verify_with_attestation(
+        &self,
+        time: &str,
+        policy: &VerificationPolicy,
+        trust: &AttestationTrust,
+    ) -> Vec<VerificationResult> {
+        self.credentials
+            .iter()
+            .map(|vc| verify_credential_with_attestation(&self.store, vc, time, policy, trust))
+            .collect()
+    }
+}
+
+/// Parse `bytes` under [`BUNDLE_JSON_LIMITS`] and open them as a bundle.
+pub fn open(bytes: &[u8]) -> Result<OpenedBundle, BundleError> {
+    let value = parse_untrusted(bytes, &BUNDLE_JSON_LIMITS).map_err(BundleError::Json)?;
+    open_value(&value)
+}
+
+/// Open an already parsed bundle. `value` must have been parsed with
+/// [`parse_untrusted`] under [`BUNDLE_JSON_LIMITS`] or tighter limits; this is
+/// for a caller that parses once and then decides which shape it was handed.
+pub fn open_value(value: &Value) -> Result<OpenedBundle, BundleError> {
+    let version = value
+        .get("format_version")
+        .and_then(Value::as_str)
+        .ok_or(BundleError::NotABundle)?;
+    if version != FORMAT_VERSION && version != LEGACY_FORMAT_VERSION {
+        return Err(BundleError::UnsupportedVersion(version.to_string()));
+    }
+    let field = |name: &str| value.get(name).unwrap_or(&Value::Null);
+    let array = |name: &str, required: bool| match field(name) {
+        Value::Array(entries) => Ok(entries.as_slice()),
+        Value::Null if !required => Ok(&[][..]),
+        _ => Err(BundleError::Malformed(format!("{name} is not a list"))),
+    };
+
+    let credentials = array("credentials", true)?
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| {
+            serde_json::to_vec(entry)
+                .map_err(|e| UntrustedJsonError::Invalid(e.to_string()))
+                .and_then(|bytes| decode_credential(&bytes))
+                .map_err(|source| BundleError::Credential { index, source })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let anchor_receipts: Vec<AnchorReceipt> = typed(field("anchor_receipts"), "anchor_receipts")?;
+    let coverage_statements: Vec<CoverageStatement> =
+        typed(field("coverage_statements"), "coverage_statements")?;
+    let lists = array("status_list_credentials", false)?
+        .iter()
+        .map(SignedList::check)
+        .collect();
+
+    Ok(OpenedBundle {
+        format_version: version.to_string(),
+        credentials,
+        coverage_statements,
+        store: BundleStore {
+            lists,
+            anchor_receipts,
+        },
+    })
+}
+
+fn typed<T: serde::de::DeserializeOwned + Default>(
+    value: &Value,
+    name: &str,
+) -> Result<T, BundleError> {
+    if value.is_null() {
+        return Ok(T::default());
+    }
+    serde_json::from_value(value.clone())
+        .map_err(|e| BundleError::Malformed(format!("{name}: {e}")))
+}
+
+/// One entry of `status_list_credentials`, checked once on opening.
+#[derive(Debug, Clone)]
+enum SignedList {
+    /// The document is a status list its own issuer signed. Whether it counts
+    /// for a credential is decided per credential.
+    Verified {
+        id: String,
+        issuer: Did,
+        purpose: String,
+        bits: Vec<u8>,
+        valid_from: String,
+    },
+    /// Present under this id but not a verifiable status list.
+    Bad { id: String },
+    /// Not even an id to file it under.
+    Anonymous,
+}
+
+impl SignedList {
+    fn check(entry: &Value) -> Self {
+        let Some(id) = entry.get("id").and_then(Value::as_str) else {
+            return Self::Anonymous;
+        };
+        let bad = || Self::Bad { id: id.to_string() };
+        let Ok(document) = serde_json::from_value::<VerifiableCredential>(entry.clone()) else {
+            return bad();
+        };
+        let Some(purpose) = document
+            .credential_subject
+            .properties
+            .get("statusPurpose")
+            .and_then(Value::as_str)
+        else {
+            return bad();
+        };
+        // The fetched-list check against the document's own claims verifies
+        // its proof, shape and encoding. Issuer and purpose are compared with
+        // the naming credential's at lookup.
+        match verify_fetched_list(&document, id, document.issuer.id(), purpose) {
+            Ok(bits) => Self::Verified {
+                id: id.to_string(),
+                issuer: document.issuer.id().clone(),
+                purpose: purpose.to_string(),
+                bits,
+                valid_from: document.valid_from.clone(),
+            },
+            Err(_) => bad(),
+        }
+    }
+
+    fn id(&self) -> Option<&str> {
+        match self {
+            Self::Verified { id, .. } | Self::Bad { id } => Some(id),
+            Self::Anonymous => None,
+        }
+    }
+}
+
+/// A [`VerificationStore`] over a bundle's own contents.
+///
+/// It answers status for a credential through
+/// [`VerificationStore::status_list`], which applies the four checks. Asked
+/// for a list by id alone it cannot tell whose credential the list is for, so
+/// [`VerificationStore::status_list_bits`] is always unavailable. Issuer keys
+/// come from `did:key` identifiers, so no registered key is ever found here.
+/// Supersession is a fact about a local collection, which a bundle is not,
+/// so it is never known.
+#[derive(Debug, Clone)]
+pub struct BundleStore {
+    lists: Vec<SignedList>,
+    anchor_receipts: Vec<AnchorReceipt>,
+}
+
+impl VerificationStore for BundleStore {
+    fn registered_key(&self, _did: &Did) -> StoreLookup<KeyRegistryEntry> {
+        StoreLookup::Missing
+    }
+
+    fn status_list_bits(&self, _list_id: &str) -> StoreLookup<Vec<u8>> {
+        StoreLookup::Unavailable
+    }
+
+    fn status_list(
+        &self,
+        entry: &CredentialStatus,
+        issuer: &Did,
+    ) -> StoreLookup<StatusListEvidence> {
+        let named = &entry.status_list_credential;
+        let mut present = false;
+        let mut best: Option<StatusListEvidence> = None;
+        for list in self.lists.iter().filter(|l| l.id() == Some(named.as_str())) {
+            present = true;
+            let SignedList::Verified {
+                issuer: signer,
+                purpose,
+                bits,
+                valid_from,
+                ..
+            } = list
+            else {
+                continue;
+            };
+            if signer != issuer || purpose != &entry.status_purpose {
+                continue;
+            }
+            // Two good copies of one list: the later signing is the more
+            // current status.
+            if best
+                .as_ref()
+                .is_none_or(|b| b.valid_from.as_deref() < Some(valid_from.as_str()))
+            {
+                best = Some(StatusListEvidence {
+                    bits: bits.clone(),
+                    valid_from: Some(valid_from.clone()),
+                });
+            }
+        }
+        match best {
+            Some(list) => StoreLookup::Found(list),
+            None if present => StoreLookup::Unavailable,
+            None => StoreLookup::Missing,
+        }
+    }
+
+    fn is_superseded(&self, _credential_id: &str) -> StoreLookup<bool> {
+        StoreLookup::Missing
+    }
+
+    /// A bundle can carry a credential's receipt but not the ledger's word on
+    /// the transaction it names, so an anchor with a receipt is unavailable
+    /// here rather than confirmed.
+    fn integrity_anchor(&self, credential_hash: &str) -> StoreLookup<AnchorEvidence> {
+        let holds_receipt = self.anchor_receipts.iter().any(|receipt| {
+            receipt_root(credential_hash, receipt)
+                .is_some_and(|root| root.eq_ignore_ascii_case(&receipt.root))
+        });
+        if holds_receipt {
+            StoreLookup::Unavailable
+        } else {
+            StoreLookup::Missing
+        }
+    }
+}
