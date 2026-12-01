@@ -10,6 +10,10 @@ It also carries learning records: a learner can share their learning
 records with an organisation under an access grant, and can export their
 activity log with a signature anyone can check.
 
+And it opens credential bundles: a status list in a bundle counts for a
+credential only when that credential's issuer signed it, so a presenter can no
+longer clear their own revocation with a list they wrote.
+
 ### Breaking changes
 
 - **`issuer` custody counts only on a credential from a hosted attempt.**
@@ -41,9 +45,33 @@ activity log with a signature anyone can check.
 - **A grant may name no skills when it names records.** `access::verify`
   refused any non-revoke statement with empty `skill_ids`; it now refuses one
   with neither skills nor a record scope.
+- **New result field.** `VerificationResult::status_valid_from:
+  Option<String>` (`statusValidFrom`, omitted while unset): the earliest
+  `validFrom` among the signed status lists read for the credential. A struct
+  literal must set it.
+- **Verification reads status through `VerificationStore::status_list`.**
+  The new method takes the credential's status entry and issuer and returns a
+  `StatusListEvidence` (bits and an optional `valid_from`). Its default calls
+  `status_list_bits` with no date, so an existing store behaves as before; a
+  store that overrides `status_list` decides per credential which list counts.
 
 ### Added
 
+- **Credential bundles** (`bundle`): `open` and `open_value` parse a bundle
+  of format `alexandria-credential-bundle/2.0` (`FORMAT_VERSION`) or `1.0`
+  (`LEGACY_FORMAT_VERSION`) under `BUNDLE_JSON_LIMITS` and return an
+  `OpenedBundle`: its credentials, coverage statements and a `BundleStore`.
+  A list in `status_list_credentials` counts for a credential only when its
+  proof verifies, its issuer is the credential's issuer, its `id` is the one
+  the status entry names and its purpose is the entry's. A present list that
+  fails one of these is `*_unavailable`; an absent one, including a format
+  1.0 unsigned `status_lists` row, which is never read, is `*_missing`.
+  `CredentialBundle` is the format 2.0 shape writers serialize; `BundleError`
+  says why a bundle could not be opened at all.
+- **Bundle vectors** under `tests/vectors/bundles/`, run by
+  `tests/bundle_vectors.rs`: whole bundles, including an old-format unsigned
+  row, altered bits, a list from another issuer, signed by another key or of
+  the wrong purpose, with the result expected per credential.
 - **Vectors**: credential vectors 30 (`issuer_custody_unproven`) and 31 (a
   hosted score out of range); issuance policy vectors 52 (`issuer` stated on
   an assessed credential) and 53 (a hosted entry that does not say what a

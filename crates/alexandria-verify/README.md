@@ -9,8 +9,10 @@ revocation and suspension, `did:key` resolution, and JCS canonicalization
 New in 0.9.0: answer custody and the hosted attempt evidence entry (with the
 issuer's score), the `companion_attested` level, required custody and the
 strict rung ladder in the issuance policy, and coverage statement version 3.
-`issuer` custody counts only on a credential from a hosted attempt. It breaks
-the 0.7 API; see [CHANGELOG.md](CHANGELOG.md).
+`issuer` custody counts only on a credential from a hosted attempt. Credential
+bundles open here, believing only issuer-signed status lists, and each result
+carries the date its status was signed. It breaks the 0.7 API; see
+[CHANGELOG.md](CHANGELOG.md).
 
 `MIT OR Apache-2.0`, while the Alexandria application itself is
 AGPL-3.0-or-later. That split is deliberate. Alexandria promises that checking a
@@ -54,10 +56,32 @@ if credential.credential_status.is_some() {
 }
 ```
 
-Implement `VerificationStore` over whatever you actually have — SQLite, a
-credential bundle, Postgres — and the same verification logic runs against it.
-`tests/no_io_deps.rs` fails the build if a dependency that reaches the outside
-world is ever added.
+Implement `VerificationStore` over whatever you actually have — SQLite,
+Postgres — and the same verification logic runs against it. Verification reads
+a status list through `VerificationStore::status_list(entry, issuer)`, which
+returns the bits and, when the store knows it, the `validFrom` its issuer
+signed. Its default asks `status_list_bits` and carries no date; a store whose
+lists came from an untrusted party overrides it to count a list only for the
+credentials whose issuer signed it. `tests/no_io_deps.rs` fails the build if a
+dependency that reaches the outside world is ever added.
+
+## Credential bundles
+
+`bundle::open(bytes)` opens a credential bundle and returns its credentials
+and a `BundleStore` built from it; `OpenedBundle::verify` checks every
+credential against that store. A bundle comes from the person presenting it,
+so a list in `status_list_credentials` counts for a credential only when its
+proof verifies, its issuer is the credential's issuer, its `id` is the list the
+credential's status entry names, and its purpose is the entry's purpose. A list
+that is present but fails one of these leaves the credential pending with the
+`*_unavailable` reason; an absent list, including one carried only as an
+unsigned row in a format 1.0 bundle, with the `*_missing` reason. The bundle is
+refused as a whole only when it is not a bundle, exceeds `BUNDLE_JSON_LIMITS`
+or the per-credential limits, or declares a version other than
+`FORMAT_VERSION` (2.0) or `LEGACY_FORMAT_VERSION` (1.0).
+
+Each result's `status_valid_from` is the earliest `validFrom` among the signed
+lists read for it: the bundle proves the status as of then, and nothing later.
 
 ## Attestation, organisation backing and policy
 
@@ -153,7 +177,10 @@ written against the specification rather than against this code. It passes all
 `tests/endorsement_vectors.rs` check those against this crate, and the app's
 endorsement import consumes the same endorsement bytes. The attestation
 (`tests/vectors/attestation/`) and issuance policy
-(`tests/vectors/issuance-policy/`) sets have their own Rust runners. If you are writing your own verifier in another language, start there:
+(`tests/vectors/issuance-policy/`) sets have their own Rust runners, as do the
+bundle vectors (`tests/vectors/bundles/`, run by `tests/bundle_vectors.rs`):
+whole bundles, including forged and stripped ones, with the result expected
+for each credential. If you are writing your own verifier in another language, start there:
 the vectors are the contract, and this crate is one implementation of it.
 
 Presentations (`vc::presentation`) are W3C Verifiable Presentations with a
@@ -168,8 +195,8 @@ without any Alexandria code. The one detail independent implementations get
 wrong is the status list bit order: Bitstring Status List counts from the most
 significant bit of each byte.
 
-A credential's `statusListCredential` is either a `urn:` (the list travels in
-the issuer's export bundle) or the URL a host serves it at,
+A credential's `statusListCredential` is either a `urn:` (the list travels
+between nodes and in credential bundles) or the URL a host serves it at,
 `{origin}/status-lists/{issuer}/{n}` — `vc::status::list_url` and
 `parse_list_url` go between the two. A verifier that fetches such a URL hands
 the document to `vc::status::verify_fetched_list(document, url, issuer,
