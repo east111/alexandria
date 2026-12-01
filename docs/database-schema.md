@@ -690,14 +690,15 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 
 - `list_id` TEXT PK — issuer's list identifier
 - `issuer_did` TEXT NOT NULL
-- `version` INTEGER NOT NULL default `1` — monotonic; older versions ignored
+- `version` INTEGER NOT NULL default `1` — local change counter for lists issued here
 - `status_purpose` TEXT NOT NULL default `'revocation'`
 - `bits` BLOB NOT NULL — Bitstring Status List bitmap, most significant bit first
 - `bit_length` INTEGER NOT NULL default `0`
-- `signature` TEXT — issuer signature over (list_id, version, bits)
+- `document` TEXT — the issuer's signed `BitstringStatusListCredential` for these bits, kept verbatim; NULL until signed or received. A list held without one is left out of an export
+- `issued_here` INTEGER NOT NULL default `1` — 0 for a list received by gossip or fetch; a list issued here is never replaced from the network
 - `updated_at` TEXT NOT NULL default `datetime('now')`
 - `published_version` INTEGER NOT NULL default `0`
-- `valid_from` INTEGER
+- `valid_from` INTEGER — the document's signed `validFrom` (unix seconds), the only ordering between copies
 
 #### `credentials`
 
