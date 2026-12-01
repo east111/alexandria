@@ -1142,7 +1142,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          archive="dist/alexandria-verify-wasm-${RELEASE_TAG#v}.tar.gz"
+          archive="target/verify-wasm/alexandria-verify-wasm-${RELEASE_TAG#v}.tar.gz"
           gh release upload "${RELEASE_TAG}" "${archive}" "${archive}.sha256" \
             --clobber --repo "${GITHUB_REPOSITORY}"
 

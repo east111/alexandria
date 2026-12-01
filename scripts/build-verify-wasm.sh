@@ -2,8 +2,8 @@
 # Build the browser verifier (crates/alexandria-verify-wasm) and pack the
 # archive attached to app releases:
 #
-#   dist/alexandria-verify-wasm-<version>.tar.gz
-#   dist/alexandria-verify-wasm-<version>.tar.gz.sha256
+#   target/verify-wasm/alexandria-verify-wasm-<version>.tar.gz
+#   target/verify-wasm/alexandria-verify-wasm-<version>.tar.gz.sha256
 #
 #   scripts/build-verify-wasm.sh [version]
 #
@@ -104,8 +104,8 @@ chmod 0644 "$stage"/*
 TZ=UTC touch -t "$stamp" "$stage" "$stage"/*
 
 entries=$(cd "$work" && { echo "$name"; find "$name" -type f; } | LC_ALL=C sort)
-mkdir -p dist
-archive="dist/$name.tar.gz"
+mkdir -p target/verify-wasm
+archive="target/verify-wasm/$name.tar.gz"
 if tar --version 2>/dev/null | grep -q 'GNU tar'; then
   pack=(tar --format=ustar --no-recursion --owner=0 --group=0 --numeric-owner -cf - -C "$work" -T -)
 else
@@ -114,11 +114,11 @@ fi
 echo "$entries" | COPYFILE_DISABLE=1 "${pack[@]}" | gzip -n -9 >"$archive"
 
 if command -v sha256sum >/dev/null; then
-  (cd dist && sha256sum "$name.tar.gz" >"$name.tar.gz.sha256")
+  (cd target/verify-wasm && sha256sum "$name.tar.gz" >"$name.tar.gz.sha256")
 else
-  (cd dist && shasum -a 256 "$name.tar.gz" >"$name.tar.gz.sha256")
+  (cd target/verify-wasm && shasum -a 256 "$name.tar.gz" >"$name.tar.gz.sha256")
 fi
 
 echo "$archive ($(wc -c <"$archive" | tr -d ' ') bytes)"
 while IFS= read -r entry; do echo "  $entry"; done <<<"$entries"
-cat "dist/$name.tar.gz.sha256"
+cat "target/verify-wasm/$name.tar.gz.sha256"

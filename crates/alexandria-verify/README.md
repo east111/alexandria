@@ -222,7 +222,7 @@ vector against this crate.
 
 `scripts/build-verify-wasm.sh` builds it (a clang that targets wasm32,
 `llvm-ar`, and the `wasm-bindgen` CLI at the version `Cargo.lock` pins) into
-`dist/alexandria-verify-wasm-<version>.tar.gz` with a `.sha256` beside it: the
+`target/verify-wasm/alexandria-verify-wasm-<version>.tar.gz` with a `.sha256` beside it: the
 module, its JavaScript glue and `trust.json`, the attestation trust inputs
 generated from the app's network profile. Each app release on GitHub carries
 that archive.
