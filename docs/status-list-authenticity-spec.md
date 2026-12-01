@@ -132,3 +132,18 @@ A good test here hands a verifier a whole bundle and a verification time and ass
 - **This spec describes an unfixed defect in a public repository.** Land it together with the fix, not ahead of it.
 - **Exposure.** The project is pre-launch with no known relying parties.
 - **What stays true after the fix.** A presenter can still hand over an older, genuinely signed copy made before a revocation. The result's date shows that. Closing it needs a source the presenter does not control, which is the status-host fetch listed as out of scope.
+
+## Notes
+
+2026-12-01: where the build differs from this spec. The documentation follows the build.
+
+- **`issued_here` column.** Gossip and fetch now share one check, which must never replace a list this device issues. The fetch path was handed the profile's DID; the gossip handler has only the database. So `credential_status_lists` gains `issued_here` (1 by default, 0 for a list received by gossip or fetch), and the shared check reads it from the row. `version` stays, as the local change counter for lists issued here and their host publication.
+- **The library reads lists through a new store method.** `VerificationStore::status_list(entry, issuer)` returns the bits and the signed `validFrom` (`StatusListEvidence`). It has a default that calls `status_list_bits` with no date, so existing stores are unchanged. `BundleStore` overrides it to apply the four checks per credential, and answers `status_list_bits` as unavailable because a list asked for by id alone cannot be matched to a credential's issuer.
+- **Two good copies of one list in a bundle.** The spec is silent. The later `validFrom` counts, in the library and in the demo verifier.
+- **Old-format bundles.** A signed document in a format 1.0 bundle counts like any other; only its unsigned rows are ignored. A tenth bundle vector covers it, and a ninth separates "signed by another key" from "a list from another issuer".
+- **Strictly increasing `validFrom`.** When two signings of a list fall in the same second, the later is dated one second on.
+- **Demo verifier and answer custody.** Its credential-vector test leaves vectors with custody defects out of the decision check, because the demo verifier does not judge answer custody. This gap was already there: it accepts credentials the reference rejects on custody. The bundle vectors have no custody defects and are checked in full.
+- **CLI and TUI export unlock the vault.** The export signs this profile's own lists again, so the CLI's `credentials export` now unlocks the issuer key rather than only opening the database. The TUI already held the unlocked vault and asks for nothing more.
+- **Library version.** The spec says to raise it. 0.9.0 was never published to crates.io (the latest published is 0.7.0), so it stays at 0.9.0 and its changelog carries this work.
+- **Monitoring.** The observer only subscribes to the status topic and does not parse its payload, so the wire change needs nothing there.
+- **Where the bundle rules are documented.** The protocol specification gains §14.20.5 for bundle contents and what a verifier may believe from them, rather than spreading them across §14.20's existing subsections.
