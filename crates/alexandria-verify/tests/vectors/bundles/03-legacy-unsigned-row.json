@@ -1,0 +1,81 @@
+{
+  "description": "A format 1.0 bundle carries the revocation list only as an unsigned row whose bits are all clear. The issuer revoked this credential; the presenter wrote the row. An unsigned row is never read, so the list is absent and the credential is pending, not accepted.",
+  "verificationTime": "2026-06-01T00:00:00Z",
+  "policy": {
+    "reject_expired": true,
+    "require_integrity_anchor": false,
+    "allowed_types": [
+      "FormalCredential",
+      "AssessmentCredential",
+      "AttestationCredential",
+      "RoleCredential",
+      "DerivedCredential",
+      "SelfAssertion"
+    ],
+    "reject_suspended": true,
+    "reject_superseded": true
+  },
+  "bundle": {
+    "credentials": [
+      {
+        "@context": [
+          "https://www.w3.org/ns/credentials/v2"
+        ],
+        "credentialStatus": [
+          {
+            "id": "urn:uuid:bundle-revocation-list#revocation-9",
+            "statusListCredential": "urn:uuid:bundle-revocation-list",
+            "statusListIndex": "9",
+            "statusPurpose": "revocation",
+            "type": "BitstringStatusListEntry"
+          }
+        ],
+        "credentialSubject": {
+          "evidenceRefs": [],
+          "id": "did:key:z6MknENeHzKx2gvkZPqYvz8B7xCyTeJHfH6FvnHSBJAEeagD",
+          "level": 3,
+          "score": 0.9,
+          "skillId": "skill_vector"
+        },
+        "id": "urn:uuid:bundle-credential-legacy-row",
+        "issuer": "did:key:z6MkvwtuLDu19TcdGubq4U8c81JmgULwCSrdExbBCCZ6oVQT",
+        "proof": {
+          "created": "2026-01-01T00:00:00Z",
+          "cryptosuite": "eddsa-jcs-2022",
+          "proofPurpose": "assertionMethod",
+          "proofValue": "z5yxohS44g2gGEJxVP81CzzsRBq9sLkK7wvdn1BeCsQ4VQqpgEL7YjkTSeV7b6LEu9YsbQCFBztHeSF5DMZVkaXVY",
+          "type": "DataIntegrityProof",
+          "verificationMethod": "did:key:z6MkvwtuLDu19TcdGubq4U8c81JmgULwCSrdExbBCCZ6oVQT#z6MkvwtuLDu19TcdGubq4U8c81JmgULwCSrdExbBCCZ6oVQT"
+        },
+        "type": [
+          "VerifiableCredential",
+          "FormalCredential"
+        ],
+        "validFrom": "2026-01-01T00:00:00Z"
+      }
+    ],
+    "format_version": "alexandria-credential-bundle/1.0",
+    "status_list_credentials": [],
+    "status_lists": [
+      {
+        "bit_length": 16,
+        "bits_b64": "AAA=",
+        "issuer_did": "did:key:z6MkvwtuLDu19TcdGubq4U8c81JmgULwCSrdExbBCCZ6oVQT",
+        "list_id": "urn:uuid:bundle-revocation-list",
+        "status_purpose": "revocation",
+        "version": 2
+      }
+    ]
+  },
+  "expect": [
+    {
+      "credentialId": "urn:uuid:bundle-credential-legacy-row",
+      "acceptanceDecision": "pending",
+      "pendingReasons": [
+        "status_list_missing"
+      ],
+      "revoked": false,
+      "suspended": false
+    }
+  ]
+}

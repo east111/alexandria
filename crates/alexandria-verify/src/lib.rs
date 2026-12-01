@@ -26,6 +26,7 @@
 pub mod access;
 pub mod assessed;
 pub mod attestation;
+pub mod bundle;
 pub mod course;
 pub mod coverage;
 pub mod custody;
