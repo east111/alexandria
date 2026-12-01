@@ -56,6 +56,7 @@ pub fn handle_status_message(
         db.conn(),
         reference,
         &document,
+        None,
         &crate::clock::now_rfc3339(),
     )
     .map_err(|e| e.to_string())?;
@@ -390,6 +391,22 @@ mod tests {
             held(&db, &list_id),
             Some((local_did.as_str().to_string(), true, None))
         );
+    }
+
+    /// A list under this profile's own DID is refused from the network even
+    /// before the device holds a row for it: the device is known to issue
+    /// lists under that DID.
+    #[test]
+    fn a_list_of_the_local_issuer_not_yet_held_is_refused() {
+        let local = SigningKey::from_bytes(&[5u8; 32]);
+        let local_did = alexandria_verify::did::derive_did_key(&local);
+        let db = fresh_db();
+        hold(&db, &urn(&local, 1), local_did.as_str(), true);
+
+        let not_held = urn(&local, 2);
+        let doc = document(&local, &not_held, "suspension", None, SIGNED_AT);
+        assert_eq!(gossip(&db, &doc), StatusIngest::IgnoredIssuedHere);
+        assert_eq!(held(&db, &not_held), None);
     }
 
     /// A suspension list lands as one, under the issuer's hosted URL.

@@ -93,7 +93,8 @@ impl StatusLists {
 /// host configured each id is the URL the host serves it at (§14.11.2), so
 /// any verifier can fetch it; without one it is a URN and the list travels
 /// only in exported bundles. A host that changes later starts a fresh pair —
-/// ids already written into credentials are never rewritten.
+/// ids already written into credentials are never rewritten. A list already
+/// held is adopted as issued here.
 pub fn ensure(conn: &Connection, issuer_did: &Did) -> Result<StatusLists, CredentialError> {
     let origin = host(conn);
     let ensure_one = |number: u32, purpose: &str| -> Result<String, CredentialError> {
@@ -116,6 +117,14 @@ pub fn ensure(conn: &Connection, issuer_did: &Did) -> Result<StatusLists, Creden
                  (list_id, issuer_did, version, status_purpose, bits, bit_length) \
                  VALUES (?1, ?2, 1, ?3, ?4, ?5)",
                 params![list_id, issuer_did.as_str(), purpose, bits, BITS as i64],
+            )?;
+        } else {
+            // A copy of this issuer's own list received from the network
+            // (a restored profile) is the device's to issue from now on.
+            conn.execute(
+                "UPDATE credential_status_lists SET issued_here = 1 \
+                 WHERE list_id = ?1 AND issuer_did = ?2",
+                params![list_id, issuer_did.as_str()],
             )?;
         }
         Ok(list_id)
@@ -702,6 +711,33 @@ mod tests {
             key_id: None,
         };
         crate::p2p::vc_status::handle_status_message(holder, &message).unwrap()
+    }
+
+    /// A list of this issuer the device first received from the network is
+    /// its own once [`ensure`] takes it: an export signs it again as of the
+    /// export, as for any list issued here.
+    #[test]
+    fn ensure_adopts_a_received_list_as_issued_here() {
+        use crate::credentials::received_list::StatusIngest;
+        let (db, key, issuer, _) = setup();
+        let list_id = format!("urn:alexandria:status-list:{}:1", issuer.as_str());
+        let received = alexandria_verify::vc::status::status_list_credential(
+            &list_id,
+            &issuer,
+            STATUS_PURPOSE_REVOCATION,
+            &[0u8; BITS / 8],
+            NOW,
+            key.key(),
+        )
+        .unwrap();
+        assert_eq!(gossip_to(&db, &received), StatusIngest::Applied);
+
+        assert_eq!(ensure(db.conn(), &issuer).unwrap().revocation, list_id);
+        let later = "2026-04-13T00:05:00Z";
+        let exported = export_document(db.conn(), &key, &list_id, later)
+            .unwrap()
+            .expect("a list issued here");
+        assert_eq!(exported.valid_from, later);
     }
 
     /// A list is signed when it is created and again whenever a bit

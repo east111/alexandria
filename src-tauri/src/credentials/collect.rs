@@ -327,29 +327,25 @@ fn collect_one(
 
 /// Apply one fetched status list to the local store.
 ///
-/// A list `holder` issues is never written from a fetch: this profile's own
-/// bits are the source of truth for it, and a genuine older copy it once
-/// pushed to its host could otherwise be replayed over a later revocation.
-/// Everything else is the check a gossiped list gets
-/// ([`received_list::apply`]), held to the list the credential named: the
-/// list names its issuer, is the list it was fetched as, is signed by that
-/// issuer for the purpose the credential used it for, and is newer by its
-/// signed `validFrom` than the copy held.
+/// The check a gossiped list gets ([`received_list::apply`]), with `holder`
+/// as this profile, held to the list the credential named: the list names
+/// its issuer, who is not `holder`, is the list it was fetched as, is signed
+/// by that issuer for the purpose the credential used it for, and is newer
+/// by its signed `validFrom` than the copy held.
 fn apply_list(
     conn: &Connection,
     holder: &Did,
     list: &FetchedList,
     now: &str,
 ) -> Result<(), String> {
-    if &list.issuer == holder {
-        return Err("the list is one this profile issues".into());
-    }
     let reference = ListReference {
         list_id: &list.url,
         issuer: &list.issuer,
         status_purpose: &list.status_purpose,
     };
-    match received_list::apply(conn, reference, &list.document, now).map_err(|e| e.to_string())? {
+    match received_list::apply(conn, reference, &list.document, Some(holder), now)
+        .map_err(|e| e.to_string())?
+    {
         StatusIngest::Applied => Ok(()),
         ignored => Err(format!("{ignored:?}")),
     }

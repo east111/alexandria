@@ -76,15 +76,20 @@ pub(crate) fn list_names_issuer(list_id: &str, issuer: &Did) -> bool {
 /// than the copy held, store it.
 ///
 /// Applied only when all of these hold: the list id names the issuer (URL
-/// or URN form), the document is that list, issued and signed by that
-/// issuer, of the referenced purpose, which is one this device recognises,
-/// its bitmap is within [`MAX_BITS_BYTES`], and its `validFrom` is later
-/// than the copy held. The ordering and ownership checks run before the
-/// signature, so a replayed old document costs nothing.
+/// or URN form), the issuer is not this profile, the document is that list,
+/// issued and signed by that issuer, of the referenced purpose, which is one
+/// this device recognises, its bitmap is within [`MAX_BITS_BYTES`], and its
+/// `validFrom` is later than the copy held. The ordering and ownership
+/// checks run before the signature, so a replayed old document costs
+/// nothing.
+///
+/// `local` is this profile's DID when the caller knows it. Without it, an
+/// issuer this device issues any list under is taken as this profile.
 pub fn apply(
     conn: &Connection,
     reference: ListReference<'_>,
     document: &VerifiableCredential,
+    local: Option<&Did>,
     now: &str,
 ) -> Result<StatusIngest, CredentialError> {
     let ListReference {
@@ -99,6 +104,9 @@ pub fn apply(
     }
     if !list_names_issuer(list_id, issuer) {
         return Ok(StatusIngest::IgnoredForeignList);
+    }
+    if is_local(conn, issuer, local)? {
+        return Ok(StatusIngest::IgnoredIssuedHere);
     }
     let Ok(valid_from) = chrono::DateTime::parse_from_rfc3339(&document.valid_from) else {
         return Ok(StatusIngest::IgnoredUnverified(
@@ -171,4 +179,19 @@ pub fn apply(
     } else {
         StatusIngest::Applied
     })
+}
+
+/// Whether `issuer` is this profile: the DID the caller knows as its own, or
+/// one this device issues a list under. A genuine older copy of its own list
+/// could otherwise be replayed over a later revocation.
+fn is_local(conn: &Connection, issuer: &Did, local: Option<&Did>) -> Result<bool, CredentialError> {
+    if local == Some(issuer) {
+        return Ok(true);
+    }
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM credential_status_lists \
+         WHERE issuer_did = ?1 AND issued_here = 1)",
+        params![issuer.as_str()],
+        |r| r.get(0),
+    )?)
 }
