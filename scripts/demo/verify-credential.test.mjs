@@ -64,8 +64,11 @@ test('agrees with every bundle vector on each credential’s result', async (t) 
       const input = loadInput(v.bundle)
       const results = input.credentials.map((vc) => verifyCredential(vc, { ...input, now: new Date(v.verificationTime) }))
       assert.deepEqual(
-        results.map((r) => ({ credentialId: r.id, acceptanceDecision: r.decision, pendingReasons: r.pendingReasons })),
-        v.expect.map((e) => ({ credentialId: e.credentialId, acceptanceDecision: e.acceptanceDecision, pendingReasons: e.pendingReasons })),
+        results.map((r) => ({
+          credentialId: r.id, acceptanceDecision: r.decision, pendingReasons: r.pendingReasons,
+          revoked: r.revoked, suspended: r.suspended, ...(r.statusValidFrom ? { statusValidFrom: r.statusValidFrom } : {}),
+        })),
+        v.expect,
         v.description,
       )
     })

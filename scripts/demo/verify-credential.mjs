@@ -121,6 +121,11 @@ export function verifyCredential(vc, context = {}) {
     reasons: [],
     // Why the result is pending, in the verification library's terms.
     pendingReasons: [],
+    // The bits read, whatever the decision; and the earliest `validFrom` of
+    // the lists they were read from, null when none was dated.
+    revoked: false,
+    suspended: false,
+    statusValidFrom: null,
   }
 
   // 1. Issuer key: a did:key is its key, whatever the registry says; any
@@ -182,16 +187,24 @@ export function verifyCredential(vc, context = {}) {
   const entries = statusEntries(vc).filter((e) => e.statusPurpose === 'revocation' || e.statusPurpose === 'suspension')
   if (!entries.length) result.status = 'no status list named'
   else {
+    /** `{ bits, validFrom }` of the list that counts for `entry`, or null. */
     const listFor = (entry) => {
-      const held = context.statusLists?.[entry.statusListCredential]
-      if (!Array.isArray(held)) return held ?? null
+      const id = entry.statusListCredential
+      const held = context.statusLists?.[id]
+      if (held == null) return null
+      if (!Array.isArray(held)) return { bits: held, validFrom: context.listInfo?.[id]?.validFrom ?? null }
       const counted = held.filter((l) => l.issuer === issuer && l.purpose === entry.statusPurpose)
       // Two good copies of one list: the later signing is the more current.
-      return counted.reduce((best, l) => (!best || isOlder(best.validFrom, l.validFrom) ? l : best), null)?.bits ?? null
+      return counted.reduce((best, l) => (!best || isOlder(best.validFrom, l.validFrom) ? l : best), null)
     }
     const read = (entry) => {
       const id = entry.statusListCredential
-      const list = listFor(entry)
+      const found = listFor(entry)
+      const list = found?.bits
+      // The status is as current as the oldest list it was read from.
+      if (found?.validFrom && (!result.statusValidFrom || isOlder(found.validFrom, result.statusValidFrom))) {
+        result.statusValidFrom = found.validFrom
+      }
       const index = Number.parseInt(entry.statusListIndex, 10)
       const what = entry.statusPurpose === 'suspension' ? 'suspension list' : 'status list'
       const present = context.statusLists?.[id] != null || (context.rejectedListIds ?? []).includes(id)
@@ -209,6 +222,8 @@ export function verifyCredential(vc, context = {}) {
       return (list[index >> 3] >> (7 - (index & 7))) & 1 ? 'set' : 'clear'
     }
     const outcome = Object.fromEntries(entries.map((e) => [e.statusPurpose, read(e)]))
+    result.revoked = outcome.revocation === 'set'
+    result.suspended = outcome.suspension === 'set'
     const pending = Object.values(outcome).find((o) => o.startsWith('pending'))
     if (Object.values(outcome).includes('invalid')) { result.status = 'invalid status reference'; result.reasons.push('statusListIndex is out of range') }
     else if (outcome.revocation === 'set') result.status = 'revoked'
