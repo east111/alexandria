@@ -1,8 +1,8 @@
 # Status lists a verifier may believe
 
-Status: draft
+Status: implemented
 Updated: 2026-12-01
-Triage: ready-for-agent
+Triage: done
 Repos: alexandria
 
 A verifier reading a credential bundle must believe a status list only when the credential's issuer signed it. Today a bundle carries most lists unsigned and verifiers believe them. Background: [protocol-specification.md](protocol-specification.md) §14.11.2, §14.12b and §14.20, [ADR 0001](adr/0001-vc-first-credentials.md), [ADR 0003](adr/0003-credential-authority.md). Vocabulary: [GLOSSARY.md](../GLOSSARY.md). Specs that build on this one: `credential-share-spec.md`, `verification-verdicts-spec.md`.
@@ -156,3 +156,5 @@ A good test here hands a verifier a whole bundle and a verification time and ass
 - **Copies are ordered by instant.** Two copies of a list, and the earliest status date, compare the instants their `validFrom` names, with numeric offsets allowed. A bundle's list whose `validFrom` is not a time does not count; a date a store reports that is not a time is left out of `status_valid_from`.
 - **Signing a list issued here for export.** A copy already signed at or after the export time goes as it is: its bits are current. Otherwise the list is signed one second after its last signing if the export time is not later, and that signing becomes the stored copy so later signings are dated after it. A list with a change not yet signed is not stored at export, so the change is still signed and gossiped by the next publication.
 - **The demo verifier's fetch path** dates a bundle copy only by documents that count for the credential's entry, so a document someone else signed under the issuer's list id cannot make the host's list look older.
+
+- **2026-12-01, closed.** Tickets 01 to 05 and the code-review fixes are implemented on one integration branch. Verification: library 252 tests, app library 2,295, end-to-end credential tests 39, CLI 128, demo verifier 24, plus fmt, clippy (video crates excluded locally), vue-tsc and the docs and commit checks. The app's offline verification was confirmed to report a forged old-format bundle as pending by a regression test.

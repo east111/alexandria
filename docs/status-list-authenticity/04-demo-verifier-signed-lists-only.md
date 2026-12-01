@@ -1,6 +1,6 @@
 # 04. The demo verifier believes only signed lists
 
-Triage: ready-for-agent
+Triage: done
 Part of: docs/status-list-authenticity-spec.md
 Blocked by: docs/status-list-authenticity/01-library-opens-bundles.md
 Type: task
@@ -18,3 +18,7 @@ The standalone demo verifier stops reading unsigned `status_lists` rows and appl
 ## Not in this ticket
 
 Docs (ticket 05).
+
+## Notes
+
+- **2026-12-01, closed.** Implemented and merged into the spec's integration branch.

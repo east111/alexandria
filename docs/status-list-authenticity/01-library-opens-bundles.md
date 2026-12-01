@@ -1,6 +1,6 @@
 # 01. The verification library opens bundles
 
-Triage: ready-for-agent
+Triage: done
 Part of: docs/status-list-authenticity-spec.md
 Type: task
 
@@ -19,3 +19,7 @@ A bundle module in `alexandria-verify` that parses a bundle of either format ver
 ## Not in this ticket
 
 App and CLI callers (ticket 03), the demo verifier (ticket 04), docs and version bump (ticket 05).
+
+## Notes
+
+- **2026-12-01, closed.** Implemented and merged into the spec's integration branch.

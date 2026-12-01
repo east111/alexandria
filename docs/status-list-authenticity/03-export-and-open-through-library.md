@@ -1,6 +1,6 @@
 # 03. Export the new format; open bundles through the library
 
-Triage: ready-for-agent
+Triage: done
 Part of: docs/status-list-authenticity-spec.md
 Blocked by: docs/status-list-authenticity/01-library-opens-bundles.md, docs/status-list-authenticity/02-gossip-carries-signed-document.md
 Type: task
@@ -21,3 +21,7 @@ The app exports bundles in the new format with the stored signed document for ev
 ## Not in this ticket
 
 The demo verifier (ticket 04), docs and wording (ticket 05).
+
+## Notes
+
+- **2026-12-01, closed.** Implemented and merged into the spec's integration branch.

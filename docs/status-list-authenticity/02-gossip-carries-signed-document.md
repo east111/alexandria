@@ -1,6 +1,6 @@
 # 02. Gossip carries the signed list document
 
-Triage: ready-for-agent
+Triage: done
 Part of: docs/status-list-authenticity-spec.md
 Type: task
 
@@ -20,3 +20,7 @@ Status-list gossip carries the signed `BitstringStatusListCredential` instead of
 ## Not in this ticket
 
 Export and bundle opening (ticket 03).
+
+## Notes
+
+- **2026-12-01, closed.** Implemented and merged into the spec's integration branch.
