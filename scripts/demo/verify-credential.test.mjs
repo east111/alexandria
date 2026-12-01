@@ -64,8 +64,8 @@ test('agrees with every bundle vector on each credential’s result', async (t) 
       const input = loadInput(v.bundle)
       const results = input.credentials.map((vc) => verifyCredential(vc, { ...input, now: new Date(v.verificationTime) }))
       assert.deepEqual(
-        results.map((r) => ({ credentialId: r.id, acceptanceDecision: r.decision })),
-        v.expect.map((e) => ({ credentialId: e.credentialId, acceptanceDecision: e.acceptanceDecision })),
+        results.map((r) => ({ credentialId: r.id, acceptanceDecision: r.decision, pendingReasons: r.pendingReasons })),
+        v.expect.map((e) => ({ credentialId: e.credentialId, acceptanceDecision: e.acceptanceDecision, pendingReasons: e.pendingReasons })),
         v.description,
       )
     })
@@ -88,6 +88,7 @@ test('an issuer whose key cannot be found is pending, not forged', () => {
   const r = verifyCredential(v.credential, contextOf(v))
   assert.match(r.signature, /^unverified/)
   assert.equal(r.decision, 'pending')
+  assert.deepEqual(r.pendingReasons, v.expect.pendingReasons)
 })
 
 test('a missing status list is pending, never accepted', () => {

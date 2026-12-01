@@ -119,6 +119,8 @@ export function verifyCredential(vc, context = {}) {
     validity: 'unknown',
     status: 'unknown',
     reasons: [],
+    // Why the result is pending, in the verification library's terms.
+    pendingReasons: [],
   }
 
   // 1. Issuer key: a did:key is its key, whatever the registry says; any
@@ -132,6 +134,7 @@ export function verifyCredential(vc, context = {}) {
       // judged either way. That is pending, not a forgery.
       result.signature = 'unverified: issuer key not available'
       result.reasons.push(`issuer: ${e.message}`)
+      result.pendingReasons.push('issuer_key_missing')
     }
   }
 
@@ -192,6 +195,12 @@ export function verifyCredential(vc, context = {}) {
       const index = Number.parseInt(entry.statusListIndex, 10)
       const what = entry.statusPurpose === 'suspension' ? 'suspension list' : 'status list'
       const present = context.statusLists?.[id] != null || (context.rejectedListIds ?? []).includes(id)
+      if (!list) {
+        // The library's reasons: `*_unavailable` when a list was there but
+        // does not count, `*_missing` when there was none.
+        const reason = `${entry.statusPurpose === 'suspension' ? 'suspension' : 'status'}_list_${present ? 'unavailable' : 'missing'}`
+        if (!result.pendingReasons.includes(reason)) result.pendingReasons.push(reason)
+      }
       if (!list && present) return `pending: the bundle's ${what} is not one the issuer signed for this entry`
       if (!list) return isListUrl(id)
         ? `pending: ${what} not fetched (run without --offline, or export a bundle)`
