@@ -184,12 +184,6 @@
     "showMoreSkills": "再显示 {count} 项技能",
     "map": "技能地图",
     "mapHelp": "箭头从先修技能指向依赖它们的技能。拖动可平移地图。在触摸屏上，双指捏合或张开可缩放，在地图外滑动可滚动页面。",
-    "zoomIn": "放大",
-    "zoomOut": "缩小",
-    "panLeft": "向左移动地图",
-    "panRight": "向右移动地图",
-    "panUp": "向上移动地图",
-    "panDown": "向下移动地图",
     "collapse": "收起详情",
     "expand": "展开详情",
     "bloomLegend": "突出显示当前已获得的布卢姆等级",
@@ -235,12 +229,13 @@
     "webArrows": "Arrows",
     "webRelated": "Related",
     "webAllFields": "All fields",
-    "webFit": "Fit",
     "webLegendEarned": "Filled: earned",
     "webLegendReadyNext": "Ringed: Ready next",
     "webLegendReady": "Pale: Ready",
     "webLegendSize": "Size: the Bloom level you have earned",
     "webLegendRelated": "Dotted line: related skills",
-    "webHelp": "Lines run from what a skill builds on to what builds on it. Arrow keys move between skills and Enter selects. Drag a dot to move it, or the background to pan. Pinch, or hold Ctrl or ⌘ and scroll, to zoom."
+    "webHelp": "Lines run from what a skill builds on to what builds on it. Scroll or pinch to zoom, drag the background to pan, and drag a dot to move it. Click a skill to select it and double-click to open it. On the keyboard: arrows move between skills, Enter selects a skill and opens the selected one, Shift with an arrow pans, plus and minus zoom, 0 fits the graph, and / searches.",
+    "searchMore": "{count} more in the full list below",
+    "mapHint": "Scroll to zoom · Drag to pan · / to search"
   }
 }

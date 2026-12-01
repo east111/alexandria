@@ -38,12 +38,20 @@ defineProps<{ layers: readonly WebDotLayer[]; selected: { dot: WebDot; disc: str
 .web-dots { pointer-events: none; transform-box: view-box; transform-origin: 0 0; --web-dot-min: 4px; }
 .web-dots.is-compact { --web-dot-min: 6px; }
 .web-dot-layer { transition: opacity var(--transition-base); }
-.web-dot-layer.is-faded { opacity: .16; }
+.web-dot-layer.is-faded { opacity: .3; }
 /* Pale: a tint of the field colour; the small graph takes a stronger one, so field colour reads at a few pixels. */
 .web-disc { fill: color-mix(in srgb, var(--field) 30%, var(--app-background)); stroke: none; }
 .web-cap { fill: none; stroke: color-mix(in srgb, var(--field) 30%, var(--app-background)); stroke-width: var(--web-dot-min); stroke-linecap: round; vector-effect: non-scaling-stroke; }
 .web-dots.is-compact .web-disc { fill: color-mix(in srgb, var(--field) 48%, var(--app-background)); }
 .web-dots.is-compact .web-cap { stroke: color-mix(in srgb, var(--field) 48%, var(--app-background)); }
+/* On a dark page a pale tint sinks into the background: Ready dots take a stronger one there. */
+:root.dark .web-disc { fill: color-mix(in srgb, var(--field) 46%, var(--app-background)); }
+:root.dark .web-cap { stroke: color-mix(in srgb, var(--field) 46%, var(--app-background)); }
+:root.dark .web-dots.is-compact .web-disc { fill: color-mix(in srgb, var(--field) 58%, var(--app-background)); }
+:root.dark .web-dots.is-compact .web-cap { stroke: color-mix(in srgb, var(--field) 58%, var(--app-background)); }
+:root.dark .is-earned .web-disc { fill: var(--field); }
+:root.dark .is-earned .web-cap, :root.dark .is-ready-next .web-cap { stroke: var(--field); }
+:root.dark .is-ready-next .web-disc { fill: var(--app-background); }
 .is-earned .web-disc { fill: var(--field); }
 .is-earned .web-cap { stroke: var(--field); }
 /* Ready next: a ring on the page background (match WebGraphDot's 2-pixel border). */

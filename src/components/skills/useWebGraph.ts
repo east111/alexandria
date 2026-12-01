@@ -47,6 +47,19 @@ export const WEB_HIT_PADDING = 5
 export const WEB_DRAG_THRESHOLD = 4
 /** Zoom per pixel of wheel travel: one notch (about 100 pixels) zooms by about a fifth. */
 export const WEB_WHEEL_RATE = 0.002
+/** A trackpad pinch arrives as a wheel with Ctrl held and small deltas: it zooms this many times faster. */
+export const WEB_PINCH_RATE = 10
+/** Zoom of a double click on the background, as a factor. */
+export const WEB_DOUBLE_CLICK_ZOOM = 1.6
+/** How far Shift with an arrow key pans, in pixels. */
+export const WEB_KEY_PAN_PIXELS = 80
+/** A dot that takes keyboard focus is brought at least this far inside the graph's edge, in pixels. */
+export const WEB_FOCUS_MARGIN = 48
+/** How long the camera holds still before the spare names are placed for it, in milliseconds. */
+export const WEB_CALM_MS = 140
+/** The most spare names shown, and the most dots tried for one. */
+export const WEB_SPARE_NAMES = 60
+export const WEB_SPARE_CANDIDATES = 240
 /** Zoom of one press of a zoom button, as a factor. */
 export const WEB_ZOOM_STEP = 1.25
 
@@ -55,8 +68,8 @@ export const WEB_ZOOM_STEP = 1.25
  * styles): type size, widest name and line height, and an estimate of a
  * character's width where a name cannot be measured.
  */
-export const WEB_NAME = { fontPixels: 12, maxPixels: 160, linePixels: 16, charPixels: 6.8 } as const
-export const WEB_COMPACT_NAME = { fontPixels: 10, maxPixels: 110, linePixels: 13, charPixels: 5.6 } as const
+export const WEB_NAME = { fontPixels: 12, maxPixels: 160, linePixels: 18, charPixels: 6.8 } as const
+export const WEB_COMPACT_NAME = { fontPixels: 10, maxPixels: 110, linePixels: 14, charPixels: 5.6 } as const
 /** Weight of a name, and of the selected skill's name. */
 export const WEB_NAME_WEIGHT = 550
 export const WEB_SELECTED_NAME_WEIGHT = 650
@@ -106,6 +119,8 @@ export interface WebName {
   offset: number
   selected: boolean
   faded: boolean
+  /** A spare name: shown because there is room, and drawn quieter than a name that is lit. */
+  quiet: boolean
 }
 
 /** Dots of one field, state and emphasis, as SVG path data in layout units: discs, and the round caps that keep them at least the smallest size on screen. */
@@ -139,6 +154,14 @@ export interface WebGraphInput {
   /** Shown is the selection's surroundings: every shown dot is named and the selection lights nothing at rest. */
   narrowed: boolean
   names: boolean
+  /**
+   * With `names` off, name as many dots as fit without overlap once the
+   * camera is still: Ready next and earned skills first, then the
+   * best-connected. The full graph's resting state; off in the compact one.
+   */
+  spareNames?: boolean
+  /** Dots named whatever the zoom, where they fit (search matches). */
+  nameIds?: ReadonlySet<string> | null
   arrows: boolean
   related: boolean
   camera: AtlasCamera | null
@@ -152,6 +175,12 @@ export interface WebGraphEvents {
   active?: (id: string | null) => void
   camera: (camera: AtlasCamera) => void
   drag: (positions: ReadonlyMap<string, WebPoint>) => void
+  /** Open the skill: a double click on its dot, or Enter on the selected dot. Without it both select. */
+  open?: (id: string) => void
+  /** A double click on the background. Without it the graph zooms in about the pointer, as a map does. */
+  openBackground?: () => void
+  /** Fit what is shown (the 0 key). Without it the graph moves its own camera to the fit. */
+  fit?: () => void
 }
 
 export function clampZoom(zoom: number): number {
@@ -293,8 +322,8 @@ export function useWebGraph(source: () => WebGraphInput, events: WebGraphEvents,
   }
   /** Dots whose names show at any zoom: the selected and the hovered or focused dot, and their neighbours. */
   const namedIds = computed(() => {
-    const selected = field('selectedId')
-    return new Set([...(selected ? neighbourhood(selected) : []), ...(transientId.value ? neighbourhood(transientId.value) : [])])
+    const selected = field('selectedId'), extra = field('nameIds')
+    return new Set([...(selected ? neighbourhood(selected) : []), ...transientIds.value, ...(extra ? [...extra].filter(id => shownSet.value.has(id)) : [])])
   })
   /**
    * The lit set; empty when nothing is lit, so nothing fades. Narrowed, the
@@ -302,17 +331,25 @@ export function useWebGraph(source: () => WebGraphInput, events: WebGraphEvents,
    * keeps nothing lit and only hover, keyboard focus or the inspector's focus
    * light a part of it.
    */
-  const litIds = computed(() => {
+  const keptIds = computed(() => {
     const focus = field('focusIds'), selected = field('selectedId'), narrowed = field('narrowed')
-    const kept = focus && focus.size > 0 ? [...focus].filter(id => shownSet.value.has(id)) : selected && !narrowed ? [...neighbourhood(selected)] : []
-    return new Set([...kept, ...(transientId.value ? neighbourhood(transientId.value) : [])])
+    return new Set(focus && focus.size > 0 ? [...focus].filter(id => shownSet.value.has(id)) : selected && !narrowed ? [...neighbourhood(selected)] : [])
   })
+  const transientIds = computed(() => transientId.value ? neighbourhood(transientId.value) : new Set<string>())
+  const litIds = computed(() => new Set([...keptIds.value, ...transientIds.value]))
   function fadedByMatch(id: string): boolean {
     const matches = field('matchIds')
     return matches !== null && !matches.has(id) && id !== field('selectedId')
   }
+  /**
+   * Hover and keyboard focus show only what they light. At rest a search or
+   * field focus decides: every match shows, whatever is selected, so a match
+   * is never hidden by the selection's own emphasis.
+   */
   function faded(id: string): boolean {
-    return (litIds.value.size > 0 && !litIds.value.has(id)) || fadedByMatch(id)
+    if (transientIds.value.size > 0) return !litIds.value.has(id)
+    if (field('matchIds')) return fadedByMatch(id) && !keptIds.value.has(id)
+    return keptIds.value.size > 0 && !keptIds.value.has(id)
   }
 
   function radiusOf(node: AtlasNode): number {
@@ -467,35 +504,96 @@ export function useWebGraph(source: () => WebGraphInput, events: WebGraphEvents,
   onBeforeUnmount(cancelBatches)
 
   const NO_NAMES: readonly WebName[] = Object.freeze([])
+  /** Where layout point 0, 0 sits on screen for a camera. */
+  function panFor(at: AtlasCamera): WebPoint {
+    return { x: size.value.width / 2 - at.x * at.zoom, y: size.value.height / 2 - at.y * at.zoom }
+  }
+  // Spare names go to the dots a learner most likely looks for: what can be
+  // started next, then what is earned (largest first), then the best-connected.
+  const dotById = computed(() => new Map(dots.value.map(dot => [dot.id, dot])))
+  const spareOrder = computed(() => {
+    const degree = new Map<string, number>()
+    for (const link of graph.value.prerequisites) for (const id of [link.prerequisite, link.skill]) degree.set(id, (degree.get(id) ?? 0) + 1)
+    const rank = (node: AtlasNode) => node.status === 'earned' ? 1 : node.readyNext ? 0 : 2
+    return [...shownNodes.value].sort((a, b) => rank(a) - rank(b) || radiusOf(b) - radiusOf(a) ||
+      (degree.get(b.skill.id) ?? 0) - (degree.get(a.skill.id) ?? 0) || compareIds(a.skill.id, b.skill.id)).map(node => node.skill.id)
+  })
   /**
-   * The names drawn, placed on screen so that no two overlap: the selected
-   * and the hovered or focused dot first, then their neighbours, then larger
-   * dots. A name with no free side moves further out from its dot; in the
-   * compact graph a neighbour's name is left out instead, while the hovered
-   * and selected names always show. Names of dots off screen are not drawn.
+   * Places the names for a camera, on screen, so that no two overlap: the
+   * selected and the hovered or focused dot first, then their neighbours,
+   * then larger dots. A name with no free side moves further out from its
+   * dot; in the compact graph a neighbour's name is left out instead, while
+   * the hovered and selected names always show. Names of dots off screen are
+   * not drawn. With `spare`, the dots that carry no name yet are tried after
+   * those, in `spareOrder`, and named only where a name is free at its dot.
    */
-  const names = computed<readonly WebName[]>(() => {
-    const labelled = dots.value.filter(dot => dot.labelled)
-    if (!labelled.length) return NO_NAMES
-    const compact = field('compact'), transient = transientId.value, { width, height } = size.value, { zoom } = camera.value, at = pan.value
+  function placeNames(at: AtlasCamera, spare: boolean): { lit: WebName[]; spare: WebName[] } {
+    const compact = field('compact'), transient = transientId.value, { width, height } = size.value, { zoom } = at, origin = panFor(at)
     const style = compact ? WEB_COMPACT_NAME : WEB_NAME
-    const screen = (dot: WebDot) => ({ x: dot.x * zoom + at.x, y: dot.y * zoom + at.y })
+    const pixels = (dot: WebDot) => Math.max(compact ? WEB_COMPACT_DOT_MIN_PIXELS : WEB_DOT_MIN_PIXELS, dot.radius * 2 * zoom)
+    const screen = (dot: WebDot) => ({ x: dot.x * zoom + origin.x, y: dot.y * zoom + origin.y })
     const near = (point: WebPoint) => point.x > -style.maxPixels && point.x < width + style.maxPixels && point.y > -style.linePixels * 2 && point.y < height + style.linePixels * 2
+    const onScreen = (point: WebPoint) => point.x >= 0 && point.x <= width && point.y >= 0 && point.y <= height
     // The selection ring reaches past the selected dot; names keep clear of it.
-    const radius = (dot: WebDot) => dotPixels(dot.radius) / 2 + (dot.selected ? WEB_SELECTION_RING_PIXELS : 0)
+    const radius = (dot: WebDot) => pixels(dot) / 2 + (dot.selected ? WEB_SELECTION_RING_PIXELS : 0)
     const rank = (dot: WebDot) => dot.selected ? 0 : dot.id === transient ? 1 : namedIds.value.has(dot.id) ? 2 : 3
-    const named = labelled.filter(dot => near(screen(dot)))
-    if (!named.length) return NO_NAMES
+    const named = dots.value.filter(dot => dot.labelled && near(screen(dot)))
     named.sort((a, b) => rank(a) - rank(b) || b.radius - a.radius || compareIds(a.id, b.id))
-    const places = webNamePlaces(named.map(dot => ({ ...screen(dot), id: dot.id, radius: radius(dot), height: style.linePixels,
-      width: nameWidth(dot.node.skill.name, dot.selected), optional: !everyName.value && !dot.selected && dot.id !== transient })),
-    { obstacles: dots.value.flatMap(dot => { const point = screen(dot); return near(point) ? [{ ...point, radius: radius(dot), firm: dot.selected }] : [] }), compact })
-    return named.flatMap((dot): WebName[] => {
+    const tried: WebDot[] = []
+    if (spare) {
+      const taken = new Set(named.map(dot => dot.id))
+      for (const id of spareOrder.value) {
+        const dot = dotById.value.get(id)
+        if (!dot || dot.faded || taken.has(id) || !onScreen(screen(dot))) continue
+        tried.push(dot)
+        if (tried.length >= WEB_SPARE_CANDIDATES) break
+      }
+    }
+    if (!named.length && !tried.length) return { lit: [], spare: [] }
+    const label = (dot: WebDot) => ({ ...screen(dot), id: dot.id, radius: radius(dot), height: style.linePixels, width: nameWidth(dot.node.skill.name, dot.selected) })
+    const places = webNamePlaces([
+      ...named.map(dot => ({ ...label(dot), optional: !everyName.value && !dot.selected && dot.id !== transient })),
+      ...tried.map(dot => ({ ...label(dot), spare: true })),
+    ], { obstacles: dots.value.flatMap(dot => { const point = screen(dot); return near(point) ? [{ ...point, radius: radius(dot), firm: dot.selected }] : [] }), compact,
+      bounds: { left: 0, top: 0, right: width, bottom: height } })
+    const drawn = (list: readonly WebDot[], quiet: boolean) => list.flatMap((dot): WebName[] => {
       const placement = places.get(dot.id)
       if (!placement) return []
-      return [{ id: dot.id, name: dot.node.skill.name, left: dot.x * zoom, top: dot.y * zoom, dot: dotPixels(dot.radius), place: placement.place,
-        offset: placement.offset + (dot.selected ? WEB_SELECTION_RING_PIXELS : 0), selected: dot.selected, faded: dot.faded }]
+      return [{ id: dot.id, name: dot.node.skill.name, left: dot.x * zoom, top: dot.y * zoom, dot: pixels(dot), place: placement.place,
+        offset: placement.offset + (dot.selected ? WEB_SELECTION_RING_PIXELS : 0), selected: dot.selected, faded: dot.faded, quiet }]
     })
+    return { lit: drawn(named, false), spare: drawn(tried, true).slice(0, WEB_SPARE_NAMES) }
+  }
+  /** The names that are lit, selected or switched on: they follow the camera as it moves. */
+  const litNames = computed<readonly WebName[]>(() => {
+    if (!dots.value.some(dot => dot.labelled)) return NO_NAMES
+    const { lit } = placeNames(camera.value, false)
+    return lit.length ? lit : NO_NAMES
+  })
+  // Spare names wait for the camera to hold still, so a pan or zoom never
+  // places them: they are placed once for the camera at rest, stay with their
+  // dots through a pan, and go while the zoom changes.
+  const calmCamera = shallowRef<AtlasCamera | null>(null)
+  let calmTimer: ReturnType<typeof setTimeout> | undefined
+  watch([camera, () => field('spareNames') === true && !field('compact')], ([at, wanted]) => {
+    if (calmTimer !== undefined) clearTimeout(calmTimer)
+    calmTimer = undefined
+    // A graph that shows no spare names keeps no timer.
+    if (!wanted) { calmCamera.value = null; return }
+    calmTimer = setTimeout(() => { calmTimer = undefined; calmCamera.value = at }, WEB_CALM_MS)
+  }, { immediate: true })
+  onBeforeUnmount(() => { if (calmTimer !== undefined) clearTimeout(calmTimer) })
+  const spareNames = computed<readonly WebName[]>(() => {
+    const calm = calmCamera.value
+    // Not while a dot is dragged: its neighbours move every frame.
+    if (!calm || !field('spareNames') || field('compact') || everyName.value || working.value) return NO_NAMES
+    const { spare } = placeNames(calm, true)
+    return spare.length ? spare : NO_NAMES
+  })
+  const names = computed<readonly WebName[]>(() => {
+    const lit = litNames.value, calm = calmCamera.value
+    const spare = calm && calm.zoom === zoom.value ? spareNames.value : NO_NAMES
+    return spare.length ? [...lit, ...spare] : lit
   })
 
   // Lines run between dot centres in layout units, under the dots, inside a
@@ -622,14 +720,39 @@ export function useWebGraph(source: () => WebGraphInput, events: WebGraphEvents,
     const at = camera.value
     setCamera({ ...at, x: at.x + dx / at.zoom, y: at.y + dy / at.zoom })
   }
-  /** The compact graph zooms with any wheel; the full graph, like the Detailed map, leaves a plain wheel to the page and zooms on a pinch (ctrl or meta + wheel). */
+  /** The wheel zooms about the pointer, as on a map, and so does a trackpad pinch (a wheel with Ctrl held). The page scrolls from anywhere outside the graph. */
   function wheel(event: WheelEvent): void {
-    if (!field('compact') && !event.ctrlKey && !event.metaKey) return
     event.preventDefault()
     const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? size.value.height : 1)
-    zoomBy(Math.exp(-pixels * WEB_WHEEL_RATE), local(event))
+    zoomBy(Math.exp(-pixels * WEB_WHEEL_RATE * (event.ctrlKey ? WEB_PINCH_RATE : 1)), local(event))
+  }
+  /** Fits what is shown: the owner's fit (a null camera, which keeps fitting as the graph resizes), or this graph's own camera. */
+  function fit(): void {
+    if (events.fit) events.fit()
+    else setCamera(fitCamera.value)
+  }
+  /**
+   * Pans, when needed, so a dot sits inside the graph's edge by a margin:
+   * keyboard focus never leaves the screen. `cover` is how many pixels of
+   * the end edge or of the bottom a panel covers (the explorer's inspector,
+   * floating beside the graph or as a sheet under it).
+   */
+  function reveal(id: string, cover: { end: number; bottom: number } = { end: 0, bottom: 0 }): void {
+    const point = positions.value.get(id)
+    if (!point) return
+    const { zoom } = camera.value, at = pan.value, { width, height } = size.value
+    const x = point.x * zoom + at.x, y = point.y * zoom + at.y
+    const marginX = Math.min(WEB_FOCUS_MARGIN, width / 4), marginY = Math.min(WEB_FOCUS_MARGIN, height / 4)
+    const rtl = cover.end > 0 && root.value !== undefined && getComputedStyle(root.value).direction === 'rtl'
+    const left = marginX + (rtl ? cover.end : 0), right = width - marginX - (rtl ? 0 : cover.end)
+    const dx = left >= right ? 0 : x < left ? x - left : x > right ? x - right : 0
+    const bottom = height - marginY - cover.bottom
+    const dy = marginY >= bottom ? 0 : y < marginY ? y - marginY : y > bottom ? y - bottom : 0
+    if (dx || dy) panBy(dx, dy)
   }
   let suppressClick = false
+  /** The dot the last click chose, and when: a double click opens it even if choosing it moved the graph under the pointer. */
+  let lastClicked: { id: string; time: number } | null = null
   function local(event: MouseEvent): WebPoint {
     const box = root.value?.getBoundingClientRect()
     return { x: event.clientX - (box?.left ?? 0), y: event.clientY - (box?.top ?? 0) }
@@ -699,7 +822,8 @@ export function useWebGraph(source: () => WebGraphInput, events: WebGraphEvents,
    * (detail 0) always pass. A real click is resolved by position: if it
    * landed on a button not yet moved after a zoom, or on the background
    * over a drawn dot whose button has not arrived, the dot under the
-   * pointer is chosen (or nothing, over the background).
+   * pointer is chosen. A click on the background away from every dot clears
+   * the selection, except in a narrowed graph, which is built around it.
    */
   function clickCapture(event: MouseEvent): void {
     if (event.detail === 0) return
@@ -709,13 +833,28 @@ export function useWebGraph(source: () => WebGraphInput, events: WebGraphEvents,
       event.preventDefault()
       return
     }
-    if (!event.isTrusted) return
-    const target = skillOf(event.target), at = dotAt(local(event))
-    // On the right button, or on the background away from any dot: as usual.
+    const target = skillOf(event.target)
+    // A synthetic click (tests, assistive tools) is taken as aimed: its target decides.
+    const at = event.isTrusted ? dotAt(local(event)) : target
+    if (at === null) {
+      if (target !== null) { event.stopPropagation(); event.preventDefault() }
+      if (field('selectedId') !== null && !field('narrowed')) events.select(null)
+      return
+    }
+    lastClicked = { id: at, time: event.timeStamp }
+    // On the right button: as usual.
     if (target === at) return
     event.stopPropagation()
     event.preventDefault()
-    if (at) events.select(at)
+    events.select(at)
+  }
+  /** A double click opens the skill under it, as it opens a file; on the background it zooms in about the pointer, as on a map, unless the owner opens something of its own. */
+  function doubleClick(event: MouseEvent): void {
+    const recent = lastClicked && event.timeStamp - lastClicked.time < 600 ? lastClicked.id : null
+    const id = (event.isTrusted ? dotAt(local(event)) : skillOf(event.target)) ?? recent
+    if (id) { if (events.open) events.open(id); else events.select(id) }
+    else if (events.openBackground) events.openBackground()
+    else zoomBy(WEB_DOUBLE_CLICK_ZOOM, local(event))
   }
   /** The shown dot under a point of the root, within its pointer target, nearest first. */
   function dotAt(point: WebPoint): string | null {
@@ -747,7 +886,13 @@ export function useWebGraph(source: () => WebGraphInput, events: WebGraphEvents,
   }
   /** Puts focus on the roving dot, such as when an owner moves focus into the graph. */
   function focus(): void {
-    if (rovingId.value) dotElement(rovingId.value)?.focus()
+    if (rovingId.value) focusDot(rovingId.value)
+  }
+  /** Puts keyboard focus on a dot and brings it on screen. The graph pans itself, so the page does not scroll to find the button. */
+  function focusDot(id: string): void {
+    activeId.value = id
+    reveal(id)
+    dotElement(id)?.focus({ preventScroll: true })
   }
   function focusIn(event: FocusEvent): void {
     const id = skillOf(event.target)
@@ -755,6 +900,8 @@ export function useWebGraph(source: () => WebGraphInput, events: WebGraphEvents,
     focusedId.value = id
     activeId.value = id
     keyboardFocus.value = !pressing
+    // Tab can land on a dot the camera has left behind.
+    if (!pressing) reveal(id)
   }
   function focusOut(event: FocusEvent): void {
     if (event.relatedTarget instanceof Node && root.value?.contains(event.relatedTarget)) return
@@ -762,23 +909,37 @@ export function useWebGraph(source: () => WebGraphInput, events: WebGraphEvents,
     keyboardFocus.value = false
   }
   const ARROWS: Record<string, WebDirection> = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' }
+  const PANS: Record<WebDirection, [number, number]> = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }
+  /**
+   * The graph's keys. Arrows move between dots, and with Shift they pan;
+   * plus and minus zoom and 0 fits; Enter or Space selects a dot, and Enter
+   * on the selected dot opens it; Escape clears the selection. Keys held
+   * with Ctrl, Alt or the Command key are left to the browser and the app.
+   */
   function keyDown(event: KeyboardEvent): void {
+    if (event.ctrlKey || event.metaKey || event.altKey) return
     const direction = ARROWS[event.key]
     if (direction) {
-      // The arrow keys rove; they never scroll the page or pan the graph.
+      // The arrow keys never scroll the page.
       event.preventDefault()
+      if (event.shiftKey) { panBy(PANS[direction][0] * WEB_KEY_PAN_PIXELS, PANS[direction][1] * WEB_KEY_PAN_PIXELS); return }
       keyboardFocus.value = true
       const from = rovingId.value
       const next = from ? webNearestInDirection(from, direction, positions.value, shownSet.value) : null
-      if (next) { activeId.value = next; dotElement(next)?.focus() }
+      if (next) focusDot(next)
+      else if (from) reveal(from)
       return
     }
+    if (event.key === '+' || event.key === '=') { event.preventDefault(); zoomBy(WEB_ZOOM_STEP); return }
+    if (event.key === '-' || event.key === '_') { event.preventDefault(); zoomBy(1 / WEB_ZOOM_STEP); return }
+    if (event.key === '0') { event.preventDefault(); fit(); return }
     const id = skillOf(event.target)
     if ((event.key === 'Enter' || event.key === ' ') && id) {
       // Handled here, so the button's own activation does not select twice.
       event.preventDefault()
       keyboardFocus.value = true
-      events.select(id)
+      if (event.key === 'Enter' && id === field('selectedId') && events.open) events.open(id)
+      else events.select(id)
     } else if (event.key === 'Escape' && field('selectedId') !== null) {
       event.stopPropagation()
       events.select(null)
@@ -793,6 +954,6 @@ export function useWebGraph(source: () => WebGraphInput, events: WebGraphEvents,
 
   return {
     size, camera, pan, dots, dotLayers, selectedDot, names, lines, graph, motionReduced, rovingId, namedIds, litIds, dotPixels, hoverId, placeAll, flushPlacement,
-    zoomBy, panBy, wheel, dotClick, pointerDown, pointerMove, pointerUp, pointerLeave, clickCapture, focus, focusIn, focusOut, keyDown, keyUp, hover, dotEnter, dotLeave, dotAt,
+    zoomBy, panBy, fit, reveal, wheel, dotClick, pointerDown, pointerMove, pointerUp, pointerLeave, clickCapture, doubleClick, focus, focusDot, focusIn, focusOut, keyDown, keyUp, hover, dotEnter, dotLeave, dotAt,
   }
 }

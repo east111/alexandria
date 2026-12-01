@@ -6,7 +6,8 @@ import { atlasFieldColor, createAtlasPresenter } from './atlasPresentation'
 import { SIMPLE_DISC_SIZE, simpleLayout } from './simpleLayout'
 import { edgePaths as sortEdgePaths, simpleArrowHead, simpleDenseIds, simpleDimmed, simpleEdgeFaded, simpleEdgeShapes as buildSimpleEdgeShapes, simpleEmphasis as emphasisAround, simpleLabelQuiet, simpleNodeBoxes, type EdgeShape, type NodeBox } from './simpleGeometry'
 import AtlasNodeLayer from './AtlasNodeLayer.vue'
-import AtlasMapTools from './AtlasMapTools.vue'
+import AtlasSearch, { type AtlasSearchResult } from './AtlasSearch.vue'
+import { vRovingToolbar } from './rovingToolbar'
 import { useExplorerWeb } from './useExplorerWeb'
 import WebGraphDot from './WebGraphDot.vue'
 import WebGraphLines from './WebGraphLines.vue'
@@ -89,6 +90,10 @@ const rawQuery = computed(() => props.view.query)
 const bloomEmphasis = computed(() => props.view.bloomEmphasis)
 const focusedFieldId = computed(() => props.view.focusedFieldId)
 const selected = computed(() => nodesById.value.get(selectedId.value ?? ''))
+// In Web the inspector floats over the map's end edge: a skill selected under it slides clear.
+watch([selectedId, () => props.view.inspectorCollapsed], ([skillId]) => {
+  if (skillId) void nextTick(() => web.revealClear(skillId, inspectorCover()))
+}, { flush: 'post' })
 const fieldFocused = computed(() => focusedFieldId.value !== null || props.view.unassignedFocused)
 const overview = computed(() => !fieldFocused.value && props.view.camera === null)
 const displayOpen = ref(false)
@@ -101,7 +106,7 @@ const viewport = ref<HTMLElement>()
 const widthProbe = ref<HTMLElement>()
 const width = ref(800)
 const height = MAP_HEIGHT
-/** How far one arrow press or pan button moves the map, in map units. */
+/** How far one arrow press moves the Detailed map, in map units. */
 const PAN_STEP = 180
 let resizeObserver: ResizeObserver | undefined
 onMounted(() => {
@@ -319,10 +324,101 @@ function listScrolled(event: Event): void {
   const target = event.currentTarget
   if (target instanceof HTMLElement && target.scrollTop + target.clientHeight >= target.scrollHeight - 200) showMoreMatches(false)
 }
+/** The search popup lists this many matches; the full list below holds the rest. */
+const SEARCH_RESULTS = 8
+/** Past this many matches a search no longer names each one on the Web graph. */
+const SEARCH_NAMED = 40
+// Names that start with the query come first, then names that hold it, then
+// matches in the description or field.
+const searchResults = computed<readonly AtlasSearchResult[]>(() => {
+  if (!query.value) return []
+  const place = (node: AtlasNode) => { const at = node.skill.name.toLocaleLowerCase().indexOf(query.value); return at === 0 ? 0 : at > 0 ? 1 : 2 }
+  return [...matches.value].sort((a, b) => place(a) - place(b)).slice(0, SEARCH_RESULTS).map(node => ({ id: node.skill.id, name: node.skill.name,
+    detail: `${fieldName(node.fieldId)} · ${present.state(node)}`, color: color(node.fieldId) }))
+})
+const search = ref<InstanceType<typeof AtlasSearch>>()
+/** A match chosen from the search: selected, brought to the middle of the map, and given keyboard focus, with the search cleared. */
+function chooseMatch(skillId: string): void {
+  update({ query: '' })
+  void nextTick(() => {
+    select(skillId, true)
+    void nextTick(() => focusNode(skillId))
+  })
+}
+/** Lights the match the search popup rests on, so the learner sees where it is before choosing. */
+function previewMatch(skillId: string | null): void { web.hover(skillId) }
+function focusNode(skillId: string): void {
+  if (web.focusDot(skillId)) return
+  nodeElements().find(item => item.dataset.skill === skillId)?.querySelector<HTMLElement>('.map-node')?.focus({ preventScroll: !simple.value })
+}
+const section = ref<HTMLElement>()
+const mapElement = ref<HTMLElement>()
+// The Web graph takes the height its scroll area has left, so the whole graph
+// and its legend fill the window or the dialog and nothing is wasted below.
+/** The least height of the Web graph, and the room kept under it for its legend, in pixels. */
+const WEB_MIN_HEIGHT = 380, WEB_BELOW = 64
+const webHeight = ref<number | null>(null)
+function scrollParent(element: HTMLElement): HTMLElement | null {
+  for (let at = element.parentElement; at; at = at.parentElement) {
+    const overflow = getComputedStyle(at).overflowY
+    if (overflow === 'auto' || overflow === 'scroll') return at
+  }
+  return null
+}
+function fitWebHeight(): void {
+  const map = mapElement.value
+  if (!webMode.value || !map || typeof map.getBoundingClientRect !== 'function') { webHeight.value = null; return }
+  const scroller = scrollParent(map), box = map.getBoundingClientRect()
+  // Where the graph starts in its scroll area, wherever that is scrolled to.
+  const top = scroller ? box.top - scroller.getBoundingClientRect().top + scroller.scrollTop : box.top + window.scrollY
+  const room = (scroller ? scroller.clientHeight : window.innerHeight) - top - WEB_BELOW
+  // Unmeasured (hidden, or in a test without layout): the stylesheet's own height stands.
+  webHeight.value = box.width > 0 && room > 0 ? Math.max(WEB_MIN_HEIGHT, Math.round(room)) : null
+}
+let heightObserver: ResizeObserver | undefined
+onMounted(() => {
+  window.addEventListener('resize', fitWebHeight)
+  if (typeof ResizeObserver !== 'undefined' && section.value) {
+    heightObserver = new ResizeObserver(fitWebHeight)
+    heightObserver.observe(section.value)
+    const scroller = scrollParent(section.value)
+    if (scroller) heightObserver.observe(scroller)
+  }
+  void nextTick(fitWebHeight)
+})
+onBeforeUnmount(() => { window.removeEventListener('resize', fitWebHeight); heightObserver?.disconnect() })
+watch([() => props.viewMode, mapElement], () => void nextTick(fitWebHeight), { flush: 'post' })
+const inspector = ref<HTMLElement>()
+/**
+ * How far the inspector reaches over the map, in pixels: from its end edge
+ * (floating beside a wide graph) or from its bottom (the sheet on a phone).
+ * A selected dot is kept clear of it.
+ */
+function inspectorCover(): { end: number; bottom: number } {
+  const map = mapElement.value?.getBoundingClientRect(), panel = inspector.value?.getBoundingClientRect()
+  if (!map || !panel || !panel.width || !panel.height || panel.top >= map.bottom || panel.bottom <= map.top || panel.left >= map.right || panel.right <= map.left) return { end: 0, bottom: 0 }
+  // A panel as wide as the map covers it from below; a narrower one from the side.
+  if (panel.width >= map.width - 16) return { end: 0, bottom: Math.max(0, map.bottom - panel.top) }
+  const rtl = getComputedStyle(mapElement.value!).direction === 'rtl'
+  return { end: Math.max(0, rtl ? panel.right - map.left : map.right - panel.left), bottom: 0 }
+}
+/** The slash key focuses the search from anywhere in this graph, or from the page when nothing else holds focus. */
+function slashKey(event: KeyboardEvent): void {
+  if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || simple.value || !search.value || !section.value) return
+  const at = document.activeElement
+  if (at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement || at instanceof HTMLSelectElement || (at instanceof HTMLElement && at.isContentEditable)) return
+  // Another graph in an open dialog (the expanded graph over the page) takes the key instead.
+  const dialog = document.querySelector('[role="dialog"]')
+  if (dialog && !dialog.contains(section.value)) return
+  if (at && at !== document.body && !section.value.contains(at) && !dialog) return
+  event.preventDefault()
+  search.value.focus()
+}
+onMounted(() => document.addEventListener('keydown', slashKey))
+onBeforeUnmount(() => document.removeEventListener('keydown', slashKey))
 const bloomMatches = computed(() => matches.value.filter(bloomMatch))
 function bloomMatch(node: AtlasNode): boolean { return detailedMode.value && bloomEmphasis.value !== null && node.earnedBloom?.rank === bloomEmphasis.value }
 const matchIds = computed(() => new Set(matches.value.map(node => node.skill.id)))
-const mapElement = ref<HTMLElement>()
 /** The Web view's names, above the canvas; the pan moves it with the canvas. */
 const webNames = ref<HTMLElement>()
 // Web: the same node elements placed by the Web graph's geometry and wearing
@@ -330,8 +426,9 @@ const webNames = ref<HTMLElement>()
 // gesture moves; each handler below delegates to it once.
 const web = useExplorerWeb({
   input: () => ({ model: props.model, view: props.view, viewMode: props.viewMode, reducedMotion: props.reducedMotion === true,
-    webPositions: props.webPositions, neighborhoodIds: neighborhoodIds.value, matchIds: matchIds.value, searching: query.value !== '' }),
-  update, dragged: positions => emit('web-drag', positions), reset: () => emit('web-reset'), whenIdle, map: mapElement,
+    webPositions: props.webPositions, neighborhoodIds: neighborhoodIds.value, matchIds: matchIds.value, searching: query.value !== '',
+    nameMatches: query.value !== '' && matches.value.length <= SEARCH_NAMED }),
+  update, dragged: positions => emit('web-drag', positions), reset: () => emit('web-reset'), open: skillId => emit('open-skill', skillId), whenIdle, map: mapElement,
   layers: () => [canvas.value, webNames.value],
 })
 function setDepth(event: Event): void {
@@ -339,7 +436,6 @@ function setDepth(event: Event): void {
   if (!isAtlasDepth(value)) return
   update({ neighborhoodDepth: value, ...web.depthPatch() })
 }
-function webPan(x: number, y: number): void { web.pan(x * PAN_STEP, y * PAN_STEP) }
 function fieldName(fieldId: string | null): string {
   return present.fieldName(props.model.fieldById.get(fieldId) ?? { id: fieldId, name: null })
 }
@@ -412,6 +508,12 @@ function select(skillId: string, fromElsewhere = false): void {
     inspectorCollapsed: false, camera: { x: point.x + NODE_WIDTH / 2, y: point.y + NODE_HEIGHT / 2, zoom: camera.value.zoom } })
   preserveOverviewFocus()
 }
+const inspectorHeading = ref<HTMLElement>()
+/** A relation chosen in the inspector: the inspector shows the new skill, and focus moves to its name instead of being lost with the row. */
+function selectRelated(skillId: string): void {
+  select(skillId, true)
+  void nextTick(() => inspectorHeading.value?.focus({ preventScroll: true }))
+}
 function focus(field: AtlasField): void {
   if (web.focusField(field)) return
   const region = layout.value.regions.find(item => item.field.id === field.id)
@@ -430,7 +532,30 @@ function dimmed(node: AtlasNode): boolean {
     (neighborhoodIds.value.size > 0 && !neighborhoodIds.value.has(node.skill.id))
 }
 function clampZoom(value: number): number { return Math.min(1.8, Math.max(1, value)) }
-function zoom(delta: number): void { update({ camera: { ...camera.value, zoom: clampZoom(camera.value.zoom + delta) } }) }
+/** Zooms the Detailed map by a factor, keeping the map point under a pointer (the middle by default) where it is. */
+function zoomDetailed(factor: number, event?: MouseEvent): void {
+  const at = camera.value, zoom = clampZoom(at.zoom * factor)
+  if (zoom === at.zoom) return
+  const rect = event && mapElement.value?.getBoundingClientRect()
+  const x = event && rect ? event.clientX - rect.left - rect.width / 2 : 0, y = event && rect ? event.clientY - rect.top - rect.height / 2 : 0
+  update({ camera: movedCamera({ x: at.x + x / at.zoom, y: at.y + y / at.zoom, zoom }, -x, -y) })
+}
+/** Zoom per pixel of wheel travel, as on the Web graph; a trackpad pinch (a wheel with Ctrl held) has small deltas and zooms faster. */
+const WHEEL_RATE = 0.002, PINCH_RATE = 10
+/** The wheel zooms a map about the pointer; in Simple, which has no camera, it scrolls the page. */
+function wheel(event: WheelEvent): void {
+  if (web.wheel(event) || !detailedMode.value) return
+  event.preventDefault()
+  const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? height : 1)
+  zoomDetailed(Math.exp(-pixels * WHEEL_RATE * (event.ctrlKey ? PINCH_RATE : 1)), event)
+}
+/** A double click opens the skill under it; on a map's background it zooms in about the pointer. */
+function doubleClick(event: MouseEvent): void {
+  if (web.doubleClick(event)) return
+  const skillId = event.target instanceof Element ? event.target.closest('.map-node-box[data-skill]')?.getAttribute('data-skill') : null
+  if (skillId) emit('open-skill', skillId)
+  else if (detailedMode.value) zoomDetailed(1.3, event)
+}
 const worldBounds = computed(() => ({
   x: Math.max(REGION_WIDTH, ...layout.value.regions.map(region => region.x + region.width)),
   y: Math.max(MAP_HEIGHT, ...layout.value.regions.map(region => region.y + region.height)),
@@ -525,7 +650,17 @@ function mapClick(event: MouseEvent): void {
 }
 function keyPan(event: KeyboardEvent): void {
   if (web.keyDown(event)) return
-  if (simple.value || event.target !== event.currentTarget) return
+  if (event.ctrlKey || event.metaKey || event.altKey) return
+  // Enter on the selected skill opens it, as a double click does; on any other it selects, as usual.
+  if (event.key === 'Enter' && event.target instanceof HTMLElement && event.target.matches('.map-node.is-selected') && selectedId.value) {
+    event.preventDefault()
+    emit('open-skill', selectedId.value)
+    return
+  }
+  if (simple.value) return
+  if (event.key === '+' || event.key === '=') { event.preventDefault(); zoomDetailed(1.2); return }
+  if (event.key === '-' || event.key === '_') { event.preventDefault(); zoomDetailed(1 / 1.2); return }
+  if (event.target !== event.currentTarget) return
   const moves: Record<string, [number, number]> = { ArrowLeft: [-PAN_STEP, 0], ArrowRight: [PAN_STEP, 0], ArrowUp: [0, -PAN_STEP], ArrowDown: [0, PAN_STEP] }
   const move = moves[event.key]
   if (move) { event.preventDefault(); pan(...move) }
@@ -687,11 +822,11 @@ function setBloom(event: Event): void {
 </script>
 
 <template>
-  <section class="atlas" :class="{ 'motion-reduced': motionReduced, 'is-web': webMode }" :aria-label="t('skills.atlas.title')" @keydown="escapeFocus">
+  <section ref="section" class="atlas" :class="{ 'motion-reduced': motionReduced, 'is-web': webMode }" :style="webHeight ? { '--web-map-height': `${webHeight}px` } : undefined" :aria-label="t('skills.atlas.title')" @keydown="escapeFocus">
     <header class="atlas-heading">
       <div><p class="atlas-eyebrow">{{ t('skills.atlas.title') }}</p><h2>{{ t('skills.atlas.fieldCounts', model.counts) }}</h2></div>
       <div class="atlas-heading-actions">
-        <div class="atlas-view-switch" role="group" :aria-label="t('skills.atlas.viewGroup')">
+        <div v-roving-toolbar class="atlas-view-switch" :aria-label="t('skills.atlas.viewGroup')">
           <button type="button" :aria-pressed="viewMode === 'web'" @click="chooseView('web')"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="3" cy="4" r="1.6" /><circle cx="12.5" cy="3" r="1.6" /><circle cx="8" cy="8.5" r="1.9" /><circle cx="3.5" cy="13" r="1.6" /><circle cx="13" cy="12.5" r="1.6" /><path d="M4.3 5l2.4 2.3M11.3 4l-2.2 3.2M6.7 9.8l-2 2M9.5 9.5l2.3 2" /></svg>{{ t('skills.atlas.viewWeb') }}</button>
           <button type="button" :aria-pressed="viewMode === 'simple'" @click="chooseView('simple')"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="3.5" cy="8" r="2.2" /><circle cx="12.5" cy="3.5" r="2.2" /><circle cx="12.5" cy="12.5" r="2.2" /><path d="M5.5 7l5-2.5M5.5 9l5 2.5" /></svg>{{ t('skills.atlas.viewSimple') }}</button>
           <button type="button" :aria-pressed="viewMode === 'detailed'" @click="chooseView('detailed')"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="1.5" y="2" width="6" height="5" rx="1.2" /><rect x="8.5" y="2" width="6" height="5" rx="1.2" /><rect x="1.5" y="9" width="6" height="5" rx="1.2" /><rect x="8.5" y="9" width="6" height="5" rx="1.2" /></svg>{{ t('skills.atlas.viewDetailed') }}</button>
@@ -703,7 +838,8 @@ function setBloom(event: Event): void {
       </div>
     </header>
     <div v-if="!simple" class="atlas-toolbar" :class="{ 'is-web': webMode, 'display-open': displayOpen }">
-      <label class="atlas-search"><span :class="{ 'sr-only': webMode }">{{ t('skills.atlas.search') }}</span><input type="search" :value="view.query" :placeholder="webMode ? t('skills.atlas.search') : undefined" @input="update({ query: ($event.target as HTMLInputElement).value })"></label>
+      <AtlasSearch ref="search" :model-value="view.query" :results="searchResults" :total="matches.length" :label="t('skills.atlas.search')" :label-hidden="webMode" shortcut="/"
+        :empty-text="t('skills.atlas.noResults')" :more-text="count => t('skills.atlas.searchMore', { count })" @update:model-value="update({ query: $event })" @choose="chooseMatch" @preview="previewMatch" />
       <button v-if="view.query" type="button" @click="update({ query: '' })">{{ t('skills.atlas.clearSearch') }}</button>
       <button class="display-toggle" type="button" :aria-expanded="displayOpen" :aria-controls="`${id}-display`" @click="displayOpen = !displayOpen">
         {{ t('skills.atlas.webDisplay') }} <span aria-hidden="true">{{ displayOpen ? '▴' : '▾' }}</span>
@@ -711,13 +847,13 @@ function setBloom(event: Event): void {
       <div :id="`${id}-display`" class="display-options">
         <label v-if="detailedMode"><span>{{ t('skills.atlas.bloomLegend') }}</span><select :value="view.bloomEmphasis ?? ''" @change="setBloom"><option value="">{{ t('skills.atlas.allBloom') }}</option><option v-for="option in bloomOptions" :key="option.rank" :value="option.rank">{{ option.label }}</option></select></label>
         <!-- Web: what the graph shows, and how. -->
-        <div v-if="webMode" class="web-tools">
-          <div class="web-tool-group" role="group" :aria-label="t('skills.atlas.webShow')">
+        <div v-if="webMode" v-roving-toolbar class="web-tools" :aria-label="t('skills.atlas.webDisplay')">
+          <div class="web-tool-group is-segmented" data-roving-group role="group" :aria-label="t('skills.atlas.webShow')">
             <button type="button" :aria-pressed="!web.narrowed.value" @click="web.narrow(false)">{{ t('skills.atlas.webWhole') }}</button>
             <button type="button" :aria-pressed="web.narrowed.value" :disabled="!selected" @click="web.narrow(true)">{{ t('skills.atlas.webAround') }}</button>
-            <label class="web-depth"><span class="sr-only">{{ t('skills.atlas.depth') }}</span><select :value="view.neighborhoodDepth" :disabled="!web.narrowed.value" @change="setDepth"><option v-for="depth in ATLAS_DEPTHS" :key="depth" :value="depth">{{ t(DEPTH_KEYS[depth]) }}</option></select></label>
           </div>
-          <div class="web-tool-group" role="group" :aria-label="t('skills.atlas.webDisplay')">
+          <label v-if="web.narrowed.value" class="web-depth"><span class="sr-only">{{ t('skills.atlas.depth') }}</span><select :value="view.neighborhoodDepth" @change="setDepth"><option v-for="depth in ATLAS_DEPTHS" :key="depth" :value="depth">{{ t(DEPTH_KEYS[depth]) }}</option></select></label>
+          <div class="web-tool-group" data-roving-group role="group" :aria-label="t('skills.atlas.webDisplay')">
             <button type="button" :aria-pressed="view.webNames" @click="update({ webNames: !view.webNames })">{{ t('skills.atlas.webNames') }}</button>
             <button type="button" :aria-pressed="view.webArrows" @click="update({ webArrows: !view.webArrows })">{{ t('skills.atlas.webArrows') }}</button>
             <button type="button" :aria-pressed="view.webRelated" @click="update({ webRelated: !view.webRelated })">{{ t('skills.atlas.webRelated') }}</button>
@@ -727,18 +863,18 @@ function setBloom(event: Event): void {
     </div>
     <p v-if="detailedMode" class="atlas-legend" :class="{ 'display-open': displayOpen }">{{ t('skills.atlas.legend') }}</p>
     <p role="status" class="atlas-feedback" :class="{ 'has-feedback': highlightedIds.length }" aria-live="polite"><template v-if="highlightedIds.length">{{ t('skills.atlas.updated') }}: {{ highlightedIds.slice(0, 3).map(skillId => nodesById.get(skillId)?.skill.name).filter(Boolean).join(', ') }}{{ highlightedIds.length > 3 ? '…' : '' }}</template><span v-else-if="viewAnnouncement" class="sr-only">{{ viewAnnouncement }}</span></p>
+    <!-- Simple keeps the field colours named, without field focus. -->
+    <p v-if="simple" class="atlas-fields">
+      <span v-for="field in model.fields" :key="field.id === null ? 'unassigned' : `field:${field.id}`" class="field-chip" :style="{ '--field': color(field.id) }"><i class="field-dot" aria-hidden="true" />{{ fieldName(field.id) }} <small>{{ t('skills.atlas.fieldEarned', { earned: field.earned, total: field.total }) }}</small></span>
+    </p>
+    <nav v-else v-roving-toolbar role="navigation" class="atlas-fields" :class="{ 'is-web': webMode }" :aria-label="t('skills.atlas.overview')">
+      <button v-if="webMode" type="button" :aria-pressed="!fieldFocused" @click="web.allFields()">{{ t('skills.atlas.webAllFields') }}</button>
+      <button v-else type="button" :aria-pressed="overview" @click="update({ focusedFieldId: null, unassignedFocused: false, camera: null, neighborhood: 'none' })">{{ t('skills.atlas.overview') }}</button>
+      <button v-for="field in model.fields" :key="field.id === null ? 'unassigned' : `field:${field.id}`" type="button" :style="{ '--field': color(field.id) }" :aria-pressed="fieldFocused && field.id === view.focusedFieldId" @click="focus(field)"><i class="field-dot" aria-hidden="true" />{{ fieldName(field.id) }} <small v-if="webMode" :title="t('skills.atlas.fieldEarned', { earned: field.earned, total: field.total })"><span aria-hidden="true">{{ field.earned }}/{{ field.total }}</span><span class="sr-only">{{ t('skills.atlas.fieldEarned', { earned: field.earned, total: field.total }) }}</span></small><small v-else>{{ t('skills.atlas.fieldEarned', { earned: field.earned, total: field.total }) }}</small></button>
+    </nav>
     <div class="atlas-workspace">
       <div class="atlas-main">
         <p v-if="detailedMode && view.bloomEmphasis !== null" class="bloom-summary" role="status">{{ t('skills.atlas.bloomSummary', { level: present.bloomLabel(BLOOM_ORDER[view.bloomEmphasis]), count: bloomMatches.length }) }}</p>
-        <!-- Simple keeps the field colours named, without field focus. -->
-        <p v-if="simple" class="atlas-fields">
-          <span v-for="field in model.fields" :key="field.id === null ? 'unassigned' : `field:${field.id}`" class="field-chip" :style="{ '--field': color(field.id) }"><i class="field-dot" aria-hidden="true" />{{ fieldName(field.id) }} <small>{{ t('skills.atlas.fieldEarned', { earned: field.earned, total: field.total }) }}</small></span>
-        </p>
-        <nav v-else class="atlas-fields" :class="{ 'is-web': webMode }" :aria-label="t('skills.atlas.overview')">
-          <button v-if="webMode" type="button" :aria-pressed="!fieldFocused" @click="web.allFields()">{{ t('skills.atlas.webAllFields') }}</button>
-          <button v-else type="button" :aria-pressed="overview" @click="update({ focusedFieldId: null, unassignedFocused: false, camera: null, neighborhood: 'none' })">{{ t('skills.atlas.overview') }}</button>
-          <button v-for="field in model.fields" :key="field.id === null ? 'unassigned' : `field:${field.id}`" type="button" :style="{ '--field': color(field.id) }" :aria-pressed="fieldFocused && field.id === view.focusedFieldId" @click="focus(field)"><i class="field-dot" aria-hidden="true" />{{ fieldName(field.id) }} <small>{{ t('skills.atlas.fieldEarned', { earned: field.earned, total: field.total }) }}</small></button>
-        </nav>
         <div ref="viewport" class="atlas-viewport">
           <div ref="widthProbe" class="atlas-width-probe" aria-hidden="true" />
           <div v-if="overview && detailedMode" class="atlas-overview">
@@ -754,14 +890,13 @@ function setBloom(event: Event): void {
             <p v-if="!model.nodes.length">{{ t('skills.atlas.empty') }}</p>
           </div>
           <template v-else>
-            <AtlasMapTools v-if="detailedMode" :percent="Math.round(camera.zoom * 100)" :can-zoom-in="camera.zoom < 1.8" :can-zoom-out="camera.zoom > 1" @zoom="direction => zoom(direction * .2)" @pan="(x, y) => pan(x * PAN_STEP, y * PAN_STEP)" />
             <div class="map-focus" :class="{ 'is-active': focusSummary }">
               <p role="status">{{ focusSummary }}</p>
               <button v-if="focusSummary" type="button" @click="update({ neighborhood: 'none' })">{{ t('skills.atlas.clearFocus') }}</button>
             </div>
             <!-- One canvas and one element per node in every view: a switch re-skins and moves them. -->
             <div class="atlas-stage">
-            <div ref="mapElement" class="atlas-map" :class="{ 'is-simple': simple, 'is-web': webMode, 'is-switching': switching }" :style="{ height: webMode ? undefined : `${simple ? simpleGeometry.height : height}px`, '--disc-size': `${SIMPLE_DISC_SIZE}px` }" :data-camera="detailedMode ? cameraLabel : undefined" :tabindex="detailedMode ? 0 : undefined" role="group" :aria-label="t('skills.atlas.map')" :aria-describedby="simple ? undefined : `${id}-map-help`" @keydown="keyPan" @keyup="web.keyUp" @focusin="web.focusIn" @focusout="web.focusOut" @wheel="web.wheel" @touchstart.passive="detailedPinch" @touchmove.passive="detailedPinch" @touchend.passive="detailedPinch" @touchcancel.passive="detailedPinch" @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerEnd" @pointercancel="pointerEnd" @lostpointercapture="pointerEnd" @pointerleave="web.pointerLeave" @click.capture="mapClick">
+            <div ref="mapElement" class="atlas-map" :class="{ 'is-simple': simple, 'is-web': webMode, 'is-switching': switching }" :style="{ height: webMode ? undefined : `${simple ? simpleGeometry.height : height}px`, '--disc-size': `${SIMPLE_DISC_SIZE}px` }" :data-camera="detailedMode ? cameraLabel : undefined" :tabindex="detailedMode ? 0 : undefined" role="group" :aria-label="t('skills.atlas.map')" :aria-describedby="simple ? undefined : `${id}-map-help`" @keydown="keyPan" @keyup="web.keyUp" @focusin="web.focusIn" @focusout="web.focusOut" @wheel="wheel" @dblclick="doubleClick" @touchstart.passive="detailedPinch" @touchmove.passive="detailedPinch" @touchend.passive="detailedPinch" @touchcancel.passive="detailedPinch" @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerEnd" @pointercancel="pointerEnd" @lostpointercapture="pointerEnd" @pointerleave="web.pointerLeave" @click.capture="mapClick">
               <svg ref="canvas" class="atlas-canvas" :viewBox="canvasBox.viewBox" :width="canvasBox.width" :height="canvasBox.height">
                 <template v-if="detailedMode">
                   <g v-for="region in layout.regions" :key="region.field.id === null ? 'unassigned' : `field:${region.field.id}`" :style="{ '--field': color(region.field.id) }">
@@ -795,10 +930,7 @@ function setBloom(event: Event): void {
               <div v-if="webMode" ref="webNames" class="atlas-web-names"><AtlasNodeLayer v-slot="{ items }" :source="web.nameLayer"><WebGraphNames v-for="names in items" :key="0" :names="names" /></AtlasNodeLayer></div>
               <div ref="grabCover" class="atlas-grab-cover" hidden />
             </div>
-            <!-- Keep the tools outside the interactive map so their taps never start a pan. -->
-            <AtlasNodeLayer v-if="webMode" v-slot="{ items }" :source="web.zoomLayer">
-              <AtlasMapTools v-for="tools in items" :key="0" overlay fit :percent="tools.percent" :can-zoom-in="tools.canZoomIn" :can-zoom-out="tools.canZoomOut" @zoom="web.zoom" @fit="web.fit()" @pan="webPan" />
-            </AtlasNodeLayer>
+            <p v-if="!simple" class="map-hint" aria-hidden="true">{{ t('skills.atlas.mapHint') }}</p>
             </div>
             <p v-if="simple && !model.nodes.length" class="simple-empty">{{ t('skills.atlas.empty') }}</p>
             <p v-if="simple" class="simple-legend">
@@ -815,23 +947,16 @@ function setBloom(event: Event): void {
               <span><svg class="legend-line" viewBox="0 0 22 6" aria-hidden="true"><path d="M 2 3 L 20 3" /></svg>{{ t('skills.atlas.webLegendRelated') }}</span>
               <span class="legend-field">{{ t('skills.atlas.legendField') }}</span>
             </p>
-            <p v-if="!simple" :id="`${id}-map-help`" class="map-help">{{ t(webMode ? 'skills.atlas.webHelp' : 'skills.atlas.mapHelp') }}</p>
+            <p v-if="!simple" :id="`${id}-map-help`" class="map-help" :class="{ 'sr-only': webMode }">{{ t(webMode ? 'skills.atlas.webHelp' : 'skills.atlas.mapHelp') }}</p>
           </template>
         </div>
-        <details class="atlas-list" open>
-          <summary>{{ t('skills.atlas.list') }} <span>{{ t('skills.atlas.results', { count: matches.length }) }}</span></summary>
-          <!-- Memoised: a pan or zoom re-renders the map, never these rows. -->
-          <ul ref="list" v-memo="[listedMatches, view.selectedSkillId, view.bloomEmphasis, simple, locale, model]" :aria-label="t('skills.atlas.list')" @scroll.passive="listScrolled"><li v-for="node in listedMatches" :key="node.skill.id"><button :class="{ 'is-bloom-match': bloomMatch(node), 'is-ready-next': node.readyNext }" type="button" :style="{ '--field': color(node.fieldId) }" :aria-label="present.accessibleName(node)" :aria-pressed="node.skill.id === view.selectedSkillId" @click="select(node.skill.id, true)"><i class="field-dot" aria-hidden="true" /><span><strong dir="auto">{{ node.skill.name }}</strong><small>{{ fieldName(node.fieldId) }}</small></span><span class="list-evidence"><span v-if="node.status === 'earned'" aria-hidden="true">✓ </span><span v-else-if="node.readyNext" aria-hidden="true">◎ </span>{{ status(node) }}</span></button></li></ul>
-          <button v-if="unlisted > 0" class="list-more" type="button" @click="showMoreMatches(true)">{{ t('skills.atlas.showMoreSkills', { count: Math.min(LIST_WINDOW, unlisted) }) }}</button>
-          <p v-if="!matches.length">{{ t('skills.atlas.noResults') }}</p>
-        </details>
       </div>
-      <aside class="atlas-inspector" :class="{ 'is-collapsed': view.inspectorCollapsed, 'has-selection': selected }" :aria-label="t('skills.atlas.inspector')">
+      <aside ref="inspector" class="atlas-inspector" :class="{ 'is-collapsed': view.inspectorCollapsed, 'has-selection': selected }" :aria-label="t('skills.atlas.inspector')">
         <header><span>{{ t('skills.atlas.inspector') }}</span><button type="button" :aria-expanded="!view.inspectorCollapsed" :aria-controls="`${id}-inspector`" @click="update({ inspectorCollapsed: !view.inspectorCollapsed })">{{ t(view.inspectorCollapsed ? 'skills.atlas.expand' : 'skills.atlas.collapse') }}</button></header>
         <div :id="`${id}-inspector`" v-show="!view.inspectorCollapsed" class="inspector-content">
           <template v-if="selected">
             <p class="inspector-field" :style="{ '--field': color(selected.fieldId) }"><i class="field-dot" aria-hidden="true" />{{ fieldName(selected.fieldId) }}</p>
-            <h2 dir="auto">{{ selected.skill.name }}</h2>
+            <h2 ref="inspectorHeading" tabindex="-1" dir="auto">{{ selected.skill.name }}</h2>
             <p class="inspector-status"><span v-if="selected.status === 'earned'" aria-hidden="true">✓ </span><span v-else-if="selected.readyNext" aria-hidden="true">◎ </span>{{ present.state(selected) }}</p>
             <p dir="auto">{{ selected.skill.description }}</p>
             <dl><template v-if="selected.status === 'earned'"><dt>{{ t('skills.atlas.currentBloom') }}</dt><dd>{{ status(selected) }}</dd></template><dt>{{ t('skills.atlas.intrinsicBloom') }}</dt><dd>{{ selected.intrinsicBloom ? t(`common.bloom.${selected.intrinsicBloom}`) : t('skills.atlas.unavailable') }}</dd></dl>
@@ -842,24 +967,31 @@ function setBloom(event: Event): void {
             <div class="neighborhood-controls"><button type="button" :aria-pressed="view.neighborhood === 'prerequisites'" @click="update({ neighborhood: view.neighborhood === 'prerequisites' ? 'none' : 'prerequisites' })">{{ t('skills.atlas.focusPrerequisites') }}</button><button type="button" :aria-pressed="view.neighborhood === 'dependents'" @click="update({ neighborhood: view.neighborhood === 'dependents' ? 'none' : 'dependents' })">{{ t('skills.atlas.focusDependents') }}</button><button v-if="view.neighborhood !== 'none'" type="button" @click="update({ neighborhood: 'none' })">{{ t('skills.atlas.allConnections') }}</button><label v-if="view.neighborhood !== 'none'"><span>{{ t('skills.atlas.depth') }}</span><select :value="view.neighborhoodDepth" @change="setDepth"><option v-for="depth in ATLAS_DEPTHS" :key="depth" :value="depth">{{ t(DEPTH_KEYS[depth]) }}</option></select></label></div>
             <section v-for="direction in (['prerequisites', 'dependents'] as const)" :key="direction" class="inspector-relations">
               <h3>{{ t(`skills.atlas.${direction}`) }} <span>{{ selected[direction].length }}</span></h3>
-              <ul><li v-for="relation in selected[direction]" :key="relation.skillId"><button v-if="relation.loaded" type="button" :aria-label="relationLabel(relation)" @click="select(relation.skillId, true)"><strong dir="auto">{{ relation.name }}</strong><small>{{ fieldName(nodesById.get(relation.skillId)?.fieldId ?? null) }} · {{ present.state(relationNode(relation)) }}</small></button><p v-else>{{ relation.name }} · {{ t('skills.atlas.notLoaded') }}</p></li></ul>
+              <ul><li v-for="relation in selected[direction]" :key="relation.skillId"><button v-if="relation.loaded" type="button" :aria-label="relationLabel(relation)" @click="selectRelated(relation.skillId)"><strong dir="auto">{{ relation.name }}</strong><small>{{ fieldName(nodesById.get(relation.skillId)?.fieldId ?? null) }} · {{ present.state(relationNode(relation)) }}</small></button><p v-else>{{ relation.name }} · {{ t('skills.atlas.notLoaded') }}</p></li></ul>
               <p v-if="!selected[direction].length" class="atlas-muted">{{ t('skills.atlas.noRelations') }}</p>
             </section>
             <section class="inspector-relations">
               <h3>{{ t('skills.atlas.relatedSkills') }} <span>{{ selected.relations.length }}</span></h3>
-              <ul><li v-for="relation in selected.relations" :key="relation.skillId"><button v-if="relation.loaded" type="button" :aria-label="`${relationLabel(relation)}, ${relationTypeText(relation.type)}`" @click="select(relation.skillId, true)"><strong dir="auto">{{ relation.name }}</strong><small>{{ fieldName(nodesById.get(relation.skillId)?.fieldId ?? null) }} · {{ present.state(relationNode(relation)) }} · {{ relationTypeText(relation.type) }}</small></button><p v-else>{{ relation.name }} · {{ t('skills.atlas.notLoaded') }} · {{ relationTypeText(relation.type) }}</p></li></ul>
+              <ul><li v-for="relation in selected.relations" :key="relation.skillId"><button v-if="relation.loaded" type="button" :aria-label="`${relationLabel(relation)}, ${relationTypeText(relation.type)}`" @click="selectRelated(relation.skillId)"><strong dir="auto">{{ relation.name }}</strong><small>{{ fieldName(nodesById.get(relation.skillId)?.fieldId ?? null) }} · {{ present.state(relationNode(relation)) }} · {{ relationTypeText(relation.type) }}</small></button><p v-else>{{ relation.name }} · {{ t('skills.atlas.notLoaded') }} · {{ relationTypeText(relation.type) }}</p></li></ul>
               <p v-if="!selected.relations.length" class="atlas-muted">{{ t('skills.atlas.noRelations') }}</p>
             </section>
           </template>
           <p v-else class="inspector-prompt">{{ t('skills.atlas.selectPrompt') }}</p>
         </div>
       </aside>
+      <details class="atlas-list" open>
+        <summary>{{ t('skills.atlas.list') }} <span>{{ t('skills.atlas.results', { count: matches.length }) }}</span></summary>
+        <!-- Memoised: a pan or zoom re-renders the map, never these rows. -->
+        <ul ref="list" v-memo="[listedMatches, view.selectedSkillId, view.bloomEmphasis, simple, locale, model]" :aria-label="t('skills.atlas.list')" @scroll.passive="listScrolled"><li v-for="node in listedMatches" :key="node.skill.id"><button :class="{ 'is-bloom-match': bloomMatch(node), 'is-ready-next': node.readyNext }" type="button" :style="{ '--field': color(node.fieldId) }" :aria-label="present.accessibleName(node)" :aria-pressed="node.skill.id === view.selectedSkillId" @click="select(node.skill.id, true)"><i class="field-dot" aria-hidden="true" /><span><strong dir="auto">{{ node.skill.name }}</strong><small>{{ fieldName(node.fieldId) }}</small></span><span class="list-evidence"><span v-if="node.status === 'earned'" aria-hidden="true">✓ </span><span v-else-if="node.readyNext" aria-hidden="true">◎ </span>{{ status(node) }}</span></button></li></ul>
+        <button v-if="unlisted > 0" class="list-more" type="button" @click="showMoreMatches(true)">{{ t('skills.atlas.showMoreSkills', { count: Math.min(LIST_WINDOW, unlisted) }) }}</button>
+        <p v-if="!matches.length">{{ t('skills.atlas.noResults') }}</p>
+      </details>
     </div>
   </section>
 </template>
 
 <style scoped>
-.atlas { color: var(--app-foreground); font-size: 14px; line-height: 1.5; min-width: 0; }
+.atlas { color: var(--app-foreground); font-size: 14px; line-height: 1.5; min-width: 0; container-type: inline-size; }
 .atlas button, .atlas input, .atlas select { font: inherit; color: inherit; }
 .atlas button { cursor: pointer; min-height: 44px; padding: 8px 12px; border: 1px solid var(--app-border); border-radius: 9px; background: var(--app-card); text-align: start; overflow-wrap: anywhere; }
 .atlas button:hover { background: var(--app-muted); }
@@ -887,11 +1019,16 @@ function setBloom(event: Event): void {
 .atlas label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--app-muted-foreground); }
 .atlas input, .atlas select { min-height: 44px; border: 1px solid var(--app-input); background: var(--app-card); border-radius: 9px; padding: 8px 12px; font-size: 14px; color: var(--app-foreground); min-width: 0; }
 .atlas-search { flex: 1; min-width: 200px; }
+.atlas-toolbar { position: relative; z-index: 3; }
 .atlas-legend { color: var(--app-muted-foreground); font-size: 12px; margin-block: 12px 18px; max-width: 85ch; }
-.atlas-workspace { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 18px; align-items: start; }
-.atlas-main { min-width: 0; }
+.atlas-workspace { display: grid; grid-template-columns: minmax(0, 1fr) 300px; grid-template-areas: "main side" "list side"; gap: 0 18px; align-items: start; }
+.atlas-main { grid-area: main; min-width: 0; }
+/* The inspector comes before the full list in the document, so Tab reaches a selected skill's actions straight after the map. */
+.atlas-inspector { grid-area: side; }
+.atlas-list { grid-area: list; min-width: 0; }
 .atlas-fields { display: flex; flex-wrap: wrap; gap: 6px; margin-block-end: 12px; }
-.atlas-fields button { font-size: 12px; display: flex; align-items: center; gap: 7px; }
+/* Positioned, so the words kept for assistive technology stay inside the chip (and inside the row when it scrolls). */
+.atlas-fields button { position: relative; font-size: 12px; display: flex; align-items: center; gap: 7px; }
 .atlas-fields small { font-size: 11px; color: var(--app-muted-foreground); }
 .field-chip { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 4px 11px 4px 9px; border: 1px solid var(--app-border); border-radius: 999px; background: var(--app-card); font-size: 12px; }
 .field-dot { display: inline-block; width: 9px; height: 9px; background: var(--field); border-radius: 50%; flex-shrink: 0; }
@@ -962,7 +1099,7 @@ function setBloom(event: Event): void {
 .node-label.is-label-quiet { opacity: 0; }
 .map-node:hover .node-label, .map-node:focus-visible .node-label { opacity: 1; }
 /* Web: the same node elements wear a dot skin, placed in screen pixels on a still canvas; the Web graph takes every gesture. */
-.atlas-map.is-web { height: min(560px, 64vh); touch-action: none; background-image: none; }
+.atlas-map.is-web { height: var(--web-map-height, min(560px, 64vh)); touch-action: none; background-image: none; }
 /*
  * In Web a node is the dot's transparent button, placed and sized by
  * useWebGraph; the dot is drawn in the canvas (WebGraphDots). Its skin shows
@@ -985,14 +1122,26 @@ function setBloom(event: Event): void {
 .atlas.is-web .atlas-heading { margin-block-end: 12px; }
 .atlas-toolbar.is-web { align-items: center; gap: 8px 12px; margin-block-end: 10px; }
 .atlas-toolbar.is-web .atlas-search { flex: 1 1 220px; min-width: 180px; }
-.atlas-toolbar.is-web input, .atlas .atlas-toolbar.is-web > button { min-height: 36px; padding: 5px 10px; font-size: 13px; }
+.atlas .atlas-toolbar.is-web > button { min-height: 36px; padding: 5px 10px; font-size: 13px; }
+.atlas-toolbar.is-web .atlas-search :deep(input) { min-height: 36px; padding-block: 5px; font-size: 13px; }
 .web-tools { display: flex; flex-wrap: nowrap; align-items: center; gap: 10px; }
 .web-tool-group { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; }
 .atlas .web-tool-group button { min-height: 36px; padding: 5px 10px; font-size: 13px; white-space: nowrap; }
+/* Whole graph or around the selection: one choice of two, drawn as one control. */
+.web-tool-group.is-segmented { gap: 0; }
+.atlas .web-tool-group.is-segmented button:first-child { border-start-end-radius: 0; border-end-end-radius: 0; }
+.atlas .web-tool-group.is-segmented button:last-child { border-start-start-radius: 0; border-end-start-radius: 0; margin-inline-start: -1px; }
+.atlas .web-tool-group.is-segmented button[aria-pressed=true] { position: relative; background: color-mix(in srgb, var(--app-primary) 10%, var(--app-card)); }
 .atlas .web-depth select { min-height: 36px; padding: 5px 8px; font-size: 13px; }
-.atlas-fields.is-web { flex-wrap: nowrap; overflow-x: auto; margin-block-end: 8px; padding-block-end: 2px; scrollbar-width: thin; }
-.atlas .atlas-fields.is-web button { flex-shrink: 0; min-height: 34px; padding: 4px 10px; white-space: nowrap; }
+/* Every field stays in sight: the chips wrap rather than scroll out of view. */
+.atlas-fields.is-web { margin-block-end: 8px; }
+.atlas .atlas-fields.is-web button { flex-shrink: 0; min-height: 30px; padding: 2px 10px; border-radius: 999px; white-space: nowrap; }
 .atlas-stage { position: relative; }
+/* How the map moves, where a learner looks first: it never takes the pointer. */
+.map-hint { position: absolute; inset-block-end: 8px; inset-inline-start: 10px; margin: 0; padding: 2px 9px; border-radius: 999px; background: color-mix(in srgb, var(--app-background) 82%, transparent); color: var(--app-muted-foreground); font-size: 11px; pointer-events: none; }
+@media (pointer: coarse) { .map-hint { display: none; } }
+.inspector-content h2:focus { outline: none; }
+.inspector-content h2:focus-visible { outline: 3px solid var(--app-ring); outline-offset: 4px; border-radius: 4px; }
 .legend-key.is-ring { border: 2px solid var(--app-muted-foreground); }
 .legend-key.is-pale { border: 0; background: color-mix(in srgb, var(--app-muted-foreground) 30%, var(--app-background)); }
 .legend-key.is-small, .legend-key.is-large { border: 0; background: var(--app-muted-foreground); }
@@ -1046,10 +1195,23 @@ function setBloom(event: Event): void {
 .inspector-relations strong { font-size: 13px; font-weight: 550; }
 .inspector-relations small, .atlas-muted, .inspector-prompt { color: var(--app-muted-foreground); font-size: 12px; }
 .inspector-relations p { font-size: 12px; margin-block-start: 8px; }
-@media (max-width: 1000px) { .atlas-workspace { grid-template-columns: minmax(0, 1fr) 270px; gap: 12px; } .atlas-overview { grid-template-columns: 1fr; padding: 14px; } }
+/*
+ * Web with room to spare: the graph takes the whole width, and the inspector
+ * floats over its end edge only while a skill is selected, so selecting never
+ * resizes the graph or moves what is under the pointer.
+ */
+@container (min-width: 860px) {
+  .atlas.is-web .atlas-workspace { grid-template-columns: minmax(0, 1fr); grid-template-areas: "main" "list"; }
+  .atlas.is-web .atlas-inspector { grid-area: main; justify-self: end; align-self: start; display: flex; flex-direction: column; width: 300px; max-height: calc(var(--web-map-height, 560px) - 24px); margin: 12px; position: relative; top: auto; z-index: 2; box-shadow: 0 8px 28px color-mix(in srgb, var(--app-foreground) 16%, transparent); }
+  .atlas.is-web .atlas-inspector:not(.has-selection) { display: none; }
+  .atlas.is-web .inspector-content { flex: 1; min-height: 0; max-height: none; }
+}
+@media (max-width: 1000px) { .atlas-workspace { grid-template-columns: minmax(0, 1fr) 270px; column-gap: 12px; } .atlas-overview { grid-template-columns: 1fr; padding: 14px; } }
 @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) and (max-width: 950px) {
   .atlas-workspace { display: flex; flex-direction: column; }
-  .atlas-main, .atlas-inspector { width: 100%; }
+  .atlas-main, .atlas-inspector, .atlas-list { width: 100%; }
+  /* On screen the inspector stays the sheet at the bottom, under the list. */
+  .atlas-inspector { order: 1; }
   .atlas-heading { flex-direction: column; align-items: stretch; gap: 12px; margin-block-end: 16px; }
   .atlas-heading h2 { font-size: 17px; }
   .atlas-heading-actions { display: grid; grid-template-columns: minmax(0, 1fr) 44px; gap: 8px; }
@@ -1065,7 +1227,8 @@ function setBloom(event: Event): void {
   .atlas-toolbar.display-open .display-options { display: grid; width: 100%; gap: 12px; padding: 12px; background: var(--app-muted); border-radius: 12px; }
   .atlas-legend.display-open { display: block; }
   .web-tools, .web-tool-group { flex-wrap: wrap; gap: 8px; }
-  .atlas .web-tool-group button, .atlas .web-depth select, .atlas .atlas-toolbar.is-web input, .atlas .atlas-fields.is-web button { min-height: 44px; }
+  .atlas .web-tool-group button, .atlas .web-depth select, .atlas .atlas-fields.is-web button { min-height: 44px; }
+  .atlas-toolbar.is-web .atlas-search :deep(input) { min-height: 44px; }
   .atlas-fields { flex-wrap: nowrap; overflow-x: auto; padding-block: 3px 6px; gap: 8px; }
   .atlas-fields button, .field-chip { flex-shrink: 0; }
   .atlas-fields button { max-width: 230px; }

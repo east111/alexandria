@@ -184,12 +184,6 @@
     "showMoreSkills": "మరో {count} నైపుణ్యాలు చూపించు",
     "map": "నైపుణ్యాల పటం",
     "mapHelp": "బాణాలు ముందుగా నేర్చుకోవాల్సిన నైపుణ్యాల నుంచి వాటిపై ఆధారపడే నైపుణ్యాల వైపు చూపుతాయి. మ్యాప్‌ను జరపడానికి లాగండి. టచ్‌స్క్రీన్‌పై జూమ్ చేయడానికి రెండు వేళ్లను దగ్గరికి లేదా దూరంగా జరపండి. పేజీని స్క్రోల్ చేయడానికి మ్యాప్ వెలుపల స్వైప్ చేయండి.",
-    "zoomIn": "పెద్దదిగా చేయండి",
-    "zoomOut": "చిన్నదిగా చేయండి",
-    "panLeft": "పటాన్ని ఎడమకు జరపండి",
-    "panRight": "పటాన్ని కుడికి జరపండి",
-    "panUp": "పటాన్ని పైకి జరపండి",
-    "panDown": "పటాన్ని కిందికి జరపండి",
     "collapse": "వివరాలను ముడుచండి",
     "expand": "వివరాలను విస్తరించండి",
     "bloomLegend": "ప్రస్తుత సంపాదిత బ్లూమ్‌ను హైలైట్ చేయండి",
@@ -235,12 +229,13 @@
     "webArrows": "Arrows",
     "webRelated": "Related",
     "webAllFields": "All fields",
-    "webFit": "Fit",
     "webLegendEarned": "Filled: earned",
     "webLegendReadyNext": "Ringed: Ready next",
     "webLegendReady": "Pale: Ready",
     "webLegendSize": "Size: the Bloom level you have earned",
     "webLegendRelated": "Dotted line: related skills",
-    "webHelp": "Lines run from what a skill builds on to what builds on it. Arrow keys move between skills and Enter selects. Drag a dot to move it, or the background to pan. Pinch, or hold Ctrl or ⌘ and scroll, to zoom."
+    "webHelp": "Lines run from what a skill builds on to what builds on it. Scroll or pinch to zoom, drag the background to pan, and drag a dot to move it. Click a skill to select it and double-click to open it. On the keyboard: arrows move between skills, Enter selects a skill and opens the selected one, Shift with an arrow pans, plus and minus zoom, 0 fits the graph, and / searches.",
+    "searchMore": "{count} more in the full list below",
+    "mapHint": "Scroll to zoom · Drag to pan · / to search"
   }
 }

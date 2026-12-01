@@ -44,6 +44,12 @@ function expandSelected(): void {
   atlas.setModalOpen(true)
 }
 function select(id: string | null): void { atlas.updateView('modal', { selectedSkillId: id }) }
+/** A double click on the graph, or Enter on its selected dot, opens the expanded graph: on that skill with its inspector showing, or as it was left. */
+function opened(id: string | null): void {
+  if (!id) { expand(); return }
+  select(id)
+  expandSelected()
+}
 
 // Field focus, shared with the expanded graph: other fields fade and this camera fits the field.
 const fieldFocused = computed(() => view.value.focusedFieldId !== null || view.value.unassignedFocused)
@@ -75,7 +81,7 @@ function fieldKey(field: AtlasField): string { return field.id ?? 'unassigned' }
         <WebGraph compact :model="model" :positions="webPositions" :label="t('skills.atlas.sidebar.graph')" :described-by="summaryId"
           :selected-id="view.selectedSkillId" :names="view.webNames" :arrows="view.webArrows" :related="view.webRelated" :camera="sidebarWebCamera"
           :match-ids="focusIds" :fit-ids="focusIds" :shown-ids="subset?.ids ?? null"
-          @select="select" @update:camera="atlas.setSidebarWebCamera" @drag="atlas.setWebPositions" />
+          @select="select" @open="opened" @update:camera="atlas.setSidebarWebCamera" @drag="atlas.setWebPositions" />
         <p :id="summaryId" class="sr-only">{{ summary }}</p>
         <button class="web-reset" type="button" :aria-label="t('skills.atlas.sidebar.resetLabel')" @click="reset">{{ t('skills.atlas.sidebar.reset') }}</button>
       </div>
