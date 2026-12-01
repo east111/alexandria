@@ -3,12 +3,12 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AppAlert, AppBadge, AppButton, AppInput, AppModal, AppSpinner } from '@/components/ui'
 import { useDisplayNames } from '@/composables/useDisplayNames'
-import { useCredentialShare, type ShareCandidate, type ShareVerdict, type WhoLine } from '@/composables/useCredentialShare'
+import { useCredentialShare, type Sentence, type ShareCandidate, type ShareVerdict, type WhoLine } from '@/composables/useCredentialShare'
 import { issuerDid, type CredentialAnchorState, type VerifiableCredential } from '@/types'
 import { anchorBadge } from './anchorStatus'
 import { credentialSummary } from './credentialSummary'
 import { kindOfType } from './credentialKind'
-import { INVALID_REASON_KEY, PENDING_REASON_KEY } from './trustSentences'
+import { INVALID_REASON_KEY } from './trustSentences'
 
 /**
  * Share one credential: choose it, see what the person checking it will see,
@@ -91,13 +91,12 @@ const reasonLine = computed(() => {
   return reason ? t('credentials.detail.trustDetail.invalid', { reasons: t(INVALID_REASON_KEY[reason]) }) : ''
 })
 
-const pendingLine = computed(() => {
-  const value = ready.value
-  if (!value || value.verdict !== 'cant_confirm' || value.issuerStatusMissing || !value.pendingReasons.length) return ''
-  return t('credentials.detail.trustDetail.pending', {
-    reasons: value.pendingReasons.map((r) => t(PENDING_REASON_KEY[r])).join(', '),
-  })
-})
+/** A sentence with its parameters, translating those that are message keys. */
+function say(sentence: Sentence): string {
+  const params: Record<string, string> = { ...sentence.params }
+  for (const [name, key] of Object.entries(sentence.keyParams ?? {})) params[name] = t(key)
+  return t(sentence.key, params)
+}
 
 async function copyLink() {
   copied.value = await flow.copyLink()
@@ -189,20 +188,16 @@ function close() {
                 :class="i === 0 ? ['font-medium', WHO_TONE[ready.who.tone]] : 'text-muted-foreground'"
                 data-share-who
               >
-                {{ $t(line.key, line.params ?? {}) }}
+                {{ say(line) }}
               </p>
             </template>
             <p v-if="statusDate" class="text-muted-foreground" data-share-status-date>
               {{ $t('credentials.share.statusAsOf', { date: statusDate }) }}
             </p>
             <p v-else-if="ready.namesNoStatusList" class="text-muted-foreground">{{ $t('credentials.share.noStatusList') }}</p>
-            <p v-if="pendingLine" class="text-foreground">{{ pendingLine }}</p>
+            <p v-if="ready.nextStep" class="text-foreground" data-share-next-step>{{ say(ready.nextStep) }}</p>
           </div>
         </section>
-
-        <AppAlert v-if="ready.issuerStatusMissing" variant="warning">
-          <span data-share-issuer-missing>{{ $t('credentials.share.issuerStatusMissing') }}</span>
-        </AppAlert>
 
         <AppAlert variant="info">
           <span data-share-warning>{{ statusDate

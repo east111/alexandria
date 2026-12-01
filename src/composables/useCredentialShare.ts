@@ -2,13 +2,17 @@ import { computed, readonly, ref, shallowRef } from 'vue'
 import { useCredentials } from './useCredentials'
 import { isMobilePlatform } from './usePlatform'
 import { downloadTextFile } from '@/utils/downloadFile'
-import type {
-  CredentialShare,
-  CredentialTrustView,
-  TrustInvalidReason,
-  VerifiableCredential,
-  VerificationPendingReason,
-  VerificationResult,
+import { errorMessage } from '@/utils/errorMessage'
+import { PENDING_REASON_KEY } from '@/components/credential/trustSentences'
+import {
+  issuerDid,
+  type CredentialShare,
+  type CredentialTrustView,
+  type LinkWithheld,
+  type TrustInvalidReason,
+  type VerifiableCredential,
+  type VerificationPendingReason,
+  type VerificationResult,
 } from '@/types'
 
 /**
@@ -18,7 +22,8 @@ import type {
  *
  * The backend builds the share and verifies it as a checker would
  * (`share_credential`); this composable only decides what the flow shows
- * from that answer. State is per instance: the share dialog owns one.
+ * from that answer, in the wording of the verification verdicts table. State
+ * is per instance: the share dialog owns one.
  */
 
 /** One row of the chooser, already worded by the view. */
@@ -49,10 +54,12 @@ export interface ShareEnvironment {
 /** The three verdicts of the verification wording table. */
 export type ShareVerdict = 'valid' | 'not_valid' | 'cant_confirm'
 
-/** An existing sentence, by key, with its parameters. */
+/** A sentence by message key. */
 export interface Sentence {
   key: string
   params?: Record<string, string>
+  /** Parameters that are message keys themselves, translated before use. */
+  keyParams?: Record<string, string>
 }
 
 /** Who stands behind the credential, in the app's provenance sentences. */
@@ -73,8 +80,10 @@ export type SharePreviewState =
       reason: TrustInvalidReason | null
       /** What is missing, for Can't confirm yet. */
       pendingReasons: VerificationPendingReason[]
-      /** The device lacks the issuer's signed status; sharing later includes it. */
+      /** Pending only for want of the issuer's signed status; sharing later includes it. */
       issuerStatusMissing: boolean
+      /** What is missing and the one thing to do, for Can't confirm yet. */
+      nextStep: Sentence | null
       /** The issuer's status date the verdict rests on (`statusValidFrom`). */
       statusDate: string | null
       /** Valid, and the credential names no status list, so it cannot be revoked. */
@@ -86,7 +95,7 @@ export type SharePreviewState =
 export interface ShareDelivery {
   link: string | null
   /** Why only the file is offered. */
-  withheld: 'no_verify_page' | 'too_long' | null
+  withheld: LinkWithheld['reason'] | null
   /** The system share sheet replaces copy and save. */
   sheet: boolean
 }
@@ -99,6 +108,10 @@ const REASON_ORDER: TrustInvalidReason[] = [
   'suspended',
   'expired',
 ]
+
+const LIST_MISSING: VerificationPendingReason[] = ['status_list_missing', 'suspension_list_missing']
+const LIST_UNAVAILABLE: VerificationPendingReason[] = ['status_list_unavailable', 'suspension_list_unavailable']
+const ISSUER_KEY: VerificationPendingReason[] = ['issuer_key_missing', 'issuer_key_unavailable']
 
 function verdictOf(result: VerificationResult): ShareVerdict {
   switch (result.acceptanceDecision) {
@@ -122,21 +135,39 @@ export function worstReason(result: VerificationResult, view: CredentialTrustVie
 }
 
 /**
- * Who stands behind the credential, in the sentences the credential view
- * already uses. `issuer` is null when the credential's issuer is its holder.
+ * The one next step for a pending result, worst first: an issuer the checker
+ * cannot identify, status information not provably the issuer's, then status
+ * the device has not received, then the plain name of anything else.
  */
-export function whoStandsBehind(view: CredentialTrustView): WhoLine | null {
-  const provenance = view.provenance
-  const signedBy: Sentence[] = view.issuer
-    ? [{ key: 'credentials.detail.trustProvenance.signedBy', params: { issuer: view.issuer } }]
-    : []
-  if (provenance?.kind === 'organisation') {
+export function nextStep(reasons: VerificationPendingReason[], issuerStatusMissing: boolean): Sentence {
+  if (reasons.some(r => ISSUER_KEY.includes(r))) return { key: 'credentials.share.next.issuerKey' }
+  if (reasons.some(r => LIST_UNAVAILABLE.includes(r))) return { key: 'credentials.share.next.listUnavailable' }
+  if (issuerStatusMissing) return { key: 'credentials.share.issuerStatusMissing' }
+  // A missing list beside another reason is not the whole story: name the other.
+  const missing = reasons.find(r => !LIST_MISSING.includes(r)) ?? reasons[0]
+  return missing
+    ? { key: 'credentials.share.next.other', keyParams: { what: PENDING_REASON_KEY[missing] } }
+    : { key: 'credentials.share.next.other', keyParams: { what: PENDING_REASON_KEY.status_list_missing } }
+}
+
+/**
+ * Who stands behind the credential, in the credential view's sentences, per
+ * the verdicts table. The trust view states no issuer or organisation while
+ * the result is pending, and reads an issuer-signed credential with no
+ * verified organisation as self-reported, so who signed it and whether that
+ * is the holder are read from the credential itself.
+ */
+export function whoStandsBehind(view: CredentialTrustView, credential: VerifiableCredential): WhoLine {
+  const signer = view.issuer ?? issuerDid(credential.issuer)
+  const selfIssued = signer === credential.credentialSubject?.id
+  const signedBy: Sentence = { key: 'credentials.detail.trustProvenance.signedBy', params: { issuer: signer } }
+  if (view.provenance?.kind === 'device_attested') {
     return {
-      tone: 'success',
-      lines: [{ key: 'credentials.detail.trustProvenance.organisation', params: { name: provenance.name, domain: provenance.domain } }],
+      tone: 'primary',
+      lines: [{ key: 'credentials.detail.trustProvenance.deviceAttested' }, ...(selfIssued ? [] : [signedBy])],
     }
   }
-  if (provenance?.kind === 'self_reported' || (!provenance && !view.issuer)) {
+  if (selfIssued) {
     return {
       tone: 'caution',
       lines: [
@@ -145,18 +176,22 @@ export function whoStandsBehind(view: CredentialTrustView): WhoLine | null {
       ],
     }
   }
-  if (provenance?.kind === 'device_attested') {
-    return { tone: 'primary', lines: [{ key: 'credentials.detail.trustProvenance.deviceAttested' }, ...signedBy] }
-  }
-  switch (view.organisation?.outcome) {
+  const organisation = view.organisation
+  switch (organisation?.outcome) {
+    case 'verified':
+      return {
+        tone: 'success',
+        lines: [{ key: 'credentials.detail.trustProvenance.organisation', params: { name: organisation.name, domain: organisation.domain } }],
+      }
     case 'key_not_listed':
-      return { tone: 'neutral', lines: [...signedBy, { key: 'credentials.detail.trustProvenance.keyNotListed' }] }
+      return { tone: 'neutral', lines: [signedBy, { key: 'credentials.detail.trustProvenance.keyNotListed' }] }
     case 'wrong_domain':
     case 'invalid_descriptor':
     case 'descriptor_not_supplied':
-      return { tone: 'neutral', lines: [...signedBy, { key: 'credentials.detail.trustProvenance.organisationUnchecked' }] }
+      return { tone: 'neutral', lines: [signedBy, { key: 'credentials.detail.trustProvenance.organisationUnchecked' }] }
+    default:
+      return { tone: 'neutral', lines: [signedBy] }
   }
-  return signedBy.length ? { tone: 'neutral', lines: signedBy } : null
 }
 
 function namesStatusList(credential: VerifiableCredential): boolean {
@@ -183,7 +218,7 @@ function defaultEnvironment(): ShareEnvironment {
   return {
     mobile: isMobilePlatform,
     navigator: typeof navigator === 'undefined' ? {} : navigator,
-    download: (name, text) => downloadTextFile(name, text),
+    download: downloadTextFile,
   }
 }
 
@@ -201,6 +236,16 @@ export function useCredentialShare(env: ShareEnvironment = defaultEnvironment())
   /** Ignores a share that answers after the learner chose another credential. */
   let generation = 0
 
+  /** Forget the current choice and its share, and any answer still on its way. */
+  function settle(row: ShareCandidate | null) {
+    generation += 1
+    chosen.value = row
+    share.value = null
+    error.value = null
+    actionError.value = null
+    loading.value = false
+  }
+
   const filtered = computed(() => {
     const q = query.value.trim().toLowerCase()
     if (!q) return candidates.value
@@ -212,22 +257,25 @@ export function useCredentialShare(env: ShareEnvironment = defaultEnvironment())
   const step = computed(() => (chosen.value ? 'preview' : 'choose'))
 
   const preview = computed((): SharePreviewState => {
-    if (!chosen.value) return { kind: 'idle' }
+    const row = chosen.value
+    if (!row) return { kind: 'idle' }
     if (loading.value) return { kind: 'loading' }
     if (error.value) return { kind: 'error', message: error.value }
     const value = share.value
     if (!value) return { kind: 'idle' }
     const { result, trust, issuer_status_missing } = value.preview
     const verdict = verdictOf(result)
+    const pending = verdict === 'cant_confirm'
     return {
       kind: 'ready',
       verdict,
       reason: verdict === 'not_valid' ? worstReason(result, trust) : null,
-      pendingReasons: verdict === 'cant_confirm' ? result.pendingReasons : [],
-      issuerStatusMissing: verdict === 'cant_confirm' && issuer_status_missing,
+      pendingReasons: pending ? result.pendingReasons : [],
+      issuerStatusMissing: pending && issuer_status_missing,
+      nextStep: pending ? nextStep(result.pendingReasons, issuer_status_missing) : null,
       statusDate: result.statusValidFrom ?? null,
-      namesNoStatusList: verdict === 'valid' && !result.statusValidFrom && !namesStatusList(chosen.value.credential),
-      who: verdict === 'not_valid' ? null : whoStandsBehind(trust),
+      namesNoStatusList: verdict === 'valid' && !result.statusValidFrom && !namesStatusList(row.credential),
+      who: verdict === 'not_valid' ? null : whoStandsBehind(trust, row.credential),
     }
   })
 
@@ -257,24 +305,16 @@ export function useCredentialShare(env: ShareEnvironment = defaultEnvironment())
 
   /** Start the flow; from a credential's detail view `preselectedId` skips the list. */
   async function open(rows: ShareCandidate[], preselectedId?: string) {
-    generation += 1
     candidates.value = rows
     query.value = ''
-    chosen.value = null
-    share.value = null
-    error.value = null
-    actionError.value = null
-    loading.value = false
+    settle(null)
     const preselected = preselectedId ? rows.find(row => row.id === preselectedId) : undefined
     if (preselected) await choose(preselected)
   }
 
   async function choose(row: ShareCandidate) {
-    const mine = ++generation
-    chosen.value = row
-    share.value = null
-    error.value = null
-    actionError.value = null
+    settle(row)
+    const mine = generation
     loading.value = true
     const value = await api.share(row.id)
     if (mine !== generation) return
@@ -284,13 +324,8 @@ export function useCredentialShare(env: ShareEnvironment = defaultEnvironment())
   }
 
   /** Back to the list. */
-  async function back() {
-    generation += 1
-    chosen.value = null
-    share.value = null
-    error.value = null
-    actionError.value = null
-    loading.value = false
+  function back() {
+    settle(null)
   }
 
   async function copyLink(): Promise<boolean> {
@@ -302,7 +337,7 @@ export function useCredentialShare(env: ShareEnvironment = defaultEnvironment())
       await clipboard.writeText(link)
       return true
     } catch (e) {
-      actionError.value = e instanceof Error ? e.message : String(e)
+      actionError.value = errorMessage(e)
       return false
     }
   }
@@ -324,7 +359,7 @@ export function useCredentialShare(env: ShareEnvironment = defaultEnvironment())
       await env.navigator.share(data)
       return true
     } catch (e) {
-      if (!isDismissal(e)) actionError.value = e instanceof Error ? e.message : String(e)
+      if (!isDismissal(e)) actionError.value = errorMessage(e)
       return false
     }
   }

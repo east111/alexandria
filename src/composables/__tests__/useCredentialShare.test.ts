@@ -2,7 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type {
   CredentialShare,
   CredentialTrustView,
+  OrganisationBacking,
   VerifiableCredential,
+  VerificationPendingReason,
   VerificationResult,
 } from '@/types'
 import type { ShareCandidate, ShareEnvironment } from '../useCredentialShare'
@@ -15,24 +17,27 @@ vi.mock('../useLocalApi', () => ({ useLocalApi: () => ({ invoke: mocks.invoke })
 
 const NOW = '2026-12-01T10:00:00Z'
 const STATUS_DATE = '2026-11-12T08:00:00Z'
+const ISSUER = 'did:key:issuer'
+const LEARNER = 'did:key:learner'
+const NOT_SUPPLIED = { outcome: 'not_supplied' } as const
 
-function credential(id: string, withStatus = true): VerifiableCredential {
+function credential(id: string, { withStatus = true, issuer = ISSUER } = {}): VerifiableCredential {
   return {
     '@context': ['https://www.w3.org/ns/credentials/v2'],
     id,
     type: ['VerifiableCredential', 'FormalCredential'],
-    issuer: 'did:key:issuer',
+    issuer,
     validFrom: '2026-11-01T00:00:00Z',
-    credentialSubject: { id: 'did:key:learner', skillId: 'rust', level: 4, score: 0.9 },
+    credentialSubject: { id: LEARNER, skillId: 'rust', level: 4, score: 0.9 },
     credentialStatus: withStatus
       ? { id: 'urn:list#1', type: 'BitstringStatusListEntry', statusPurpose: 'revocation', statusListIndex: '1', statusListCredential: 'urn:list' }
       : null,
-    proof: { type: 'DataIntegrityProof', cryptosuite: 'eddsa-jcs-2022', created: NOW, verificationMethod: 'did:key:issuer#k', proofPurpose: 'assertionMethod', proofValue: 'z' },
+    proof: { type: 'DataIntegrityProof', cryptosuite: 'eddsa-jcs-2022', created: NOW, verificationMethod: `${issuer}#k`, proofPurpose: 'assertionMethod', proofValue: 'z' },
   } as VerifiableCredential
 }
 
-function candidate(id: string, name: string, issuer = 'Alice'): ShareCandidate {
-  return { id, name, issuer, credential: credential(id) }
+function candidate(id: string, name: string, issuer = 'Alice', vc = credential(id)): ShareCandidate {
+  return { id, name, issuer, credential: vc }
 }
 
 function result(over: Partial<VerificationResult> = {}): VerificationResult {
@@ -50,23 +55,68 @@ function result(over: Partial<VerificationResult> = {}): VerificationResult {
     verificationTime: NOW,
     statusValidFrom: STATUS_DATE,
     pendingReasons: [],
-    attestation: { outcome: 'not_supplied' },
+    attestation: NOT_SUPPLIED,
     verifiedAssuranceLevel: 'local',
     acceptanceDecision: 'accept',
     ...over,
   } as VerificationResult
 }
 
-function trustView(over: Partial<CredentialTrustView> = {}): CredentialTrustView {
+function pendingResult(reasons: VerificationPendingReason[]): VerificationResult {
+  return result({ acceptanceDecision: 'pending', statusValidFrom: undefined, pendingReasons: reasons })
+}
+
+// The trust views below are what `credentials::trust::trust_view` serialises.
+
+/**
+ * Signed by another key. `provenance()` reads self-reported unless the
+ * organisation is verified, and `trust` carries the organisation only when
+ * one was judged.
+ */
+function issuerSigned(organisation: OrganisationBacking | null = null): CredentialTrustView {
   return {
-    trust: { state: 'verified_issuer_signed', issuer: 'did:key:issuer', attestation: { outcome: 'not_supplied' } },
-    provenance: null,
-    issuer: 'did:key:issuer',
+    trust: {
+      state: 'verified_issuer_signed',
+      issuer: ISSUER,
+      attestation: NOT_SUPPLIED,
+      ...(organisation ? { organisation } : {}),
+    },
+    provenance: organisation?.outcome === 'verified'
+      ? { kind: 'organisation', name: organisation.name, domain: organisation.domain }
+      : { kind: 'self_reported', attestation: NOT_SUPPLIED },
+    issuer: ISSUER,
+    organisation,
+    suspension: { state: 'not_suspended' },
+    coverage_statement: null,
+  }
+}
+
+/** The issuer is the holder: no issuer and no organisation are stated. */
+function selfClaim(): CredentialTrustView {
+  return {
+    trust: { state: 'verified_self_claim', endorsement: NOT_SUPPLIED, attestation: NOT_SUPPLIED },
+    provenance: { kind: 'self_reported', attestation: NOT_SUPPLIED },
+    issuer: null,
     organisation: null,
     suspension: { state: 'not_suspended' },
     coverage_statement: null,
-    ...over,
   }
+}
+
+/** Pending or invalid: no provenance, issuer or organisation are stated. */
+function unsettled(trust: CredentialTrustView['trust']): CredentialTrustView {
+  return {
+    trust,
+    provenance: null,
+    issuer: null,
+    organisation: null,
+    suspension: { state: 'unknown', reason: 'suspension_list_missing' },
+    coverage_statement: null,
+  }
+}
+
+function pendingView(reasons: VerificationPendingReason[]): CredentialTrustView {
+  return unsettled({ state: 'pending', reasons })
 }
 
 function share(over: Partial<CredentialShare> = {}, preview: Partial<CredentialShare['preview']> = {}): CredentialShare {
@@ -74,7 +124,7 @@ function share(over: Partial<CredentialShare> = {}, preview: Partial<CredentialS
     share_file: '{"format_version":"alexandria-credential-bundle/2.0"}',
     link: null,
     link_withheld: { reason: 'no_verify_page' },
-    preview: { result: result(), trust: trustView(), issuer_status_missing: false, ...preview },
+    preview: { result: result(), trust: issuerSigned(), issuer_status_missing: false, ...preview },
     ...over,
   }
 }
@@ -98,6 +148,11 @@ async function fresh(env: ShareEnvironment = environment()) {
   vi.resetModules()
   const module = await import('../useCredentialShare')
   return { flow: module.useCredentialShare(env), env }
+}
+
+function ready<T extends { kind: string }>(state: T): Extract<T, { kind: 'ready' }> {
+  if (state.kind !== 'ready') throw new Error(`preview is ${state.kind}`)
+  return state as Extract<T, { kind: 'ready' }>
 }
 
 const rust = candidate('urn:uuid:a', 'Rust · Level 4', 'Acme Academy')
@@ -155,7 +210,7 @@ describe('choosing the credential', () => {
     flow.open(rows)
 
     const slow = flow.choose(rust)
-    await flow.back()
+    flow.back()
     await flow.choose(speaking)
     first.resolve(share({ share_file: 'stale' }))
     await slow
@@ -179,16 +234,14 @@ describe('the preview', () => {
     expect(flow.preview.value.kind).toBe('ready')
   })
 
-  it('reads Valid with who stands behind it and the status date', async () => {
+  it('reads Valid with the organisation that stands behind it and the status date', async () => {
     mocks.invoke.mockResolvedValue(share({}, {
-      trust: trustView({ provenance: { kind: 'organisation', name: 'Acme', domain: 'acme.example' }, issuer: 'did:key:issuer' }),
+      trust: issuerSigned({ outcome: 'verified', name: 'Acme', domain: 'acme.example' }),
     }))
     const { flow } = await fresh()
     await flow.open(rows, 'urn:uuid:a')
 
-    const preview = flow.preview.value
-    expect(preview.kind).toBe('ready')
-    if (preview.kind !== 'ready') return
+    const preview = ready(flow.preview.value)
     expect(preview.verdict).toBe('valid')
     expect(preview.statusDate).toBe(STATUS_DATE)
     expect(preview.who).toEqual({
@@ -197,15 +250,48 @@ describe('the preview', () => {
     })
   })
 
-  it('marks a self-reported credential in the caution tone without changing the verdict', async () => {
-    mocks.invoke.mockResolvedValue(share({}, {
-      trust: trustView({ provenance: { kind: 'self_reported', attestation: { outcome: 'not_supplied' } }, issuer: null }),
-    }))
+  it('says only who signed a credential from another key that names no organisation', async () => {
     const { flow } = await fresh()
     await flow.open(rows, 'urn:uuid:a')
 
-    const preview = flow.preview.value
-    if (preview.kind !== 'ready') throw new Error('not ready')
+    expect(ready(flow.preview.value).who).toEqual({
+      tone: 'neutral',
+      lines: [{ key: 'credentials.detail.trustProvenance.signedBy', params: { issuer: ISSUER } }],
+    })
+  })
+
+  it('says the organisation does not stand behind it when its domain no longer lists the key', async () => {
+    mocks.invoke.mockResolvedValue(share({}, { trust: issuerSigned({ outcome: 'key_not_listed' }) }))
+    const { flow } = await fresh()
+    await flow.open(rows, 'urn:uuid:a')
+
+    expect(ready(flow.preview.value).who).toEqual({
+      tone: 'neutral',
+      lines: [
+        { key: 'credentials.detail.trustProvenance.signedBy', params: { issuer: ISSUER } },
+        { key: 'credentials.detail.trustProvenance.keyNotListed' },
+      ],
+    })
+  })
+
+  it("says the organisation could not be checked when its domain record wasn't read", async () => {
+    mocks.invoke.mockResolvedValue(share({}, { trust: issuerSigned({ outcome: 'descriptor_not_supplied' }) }))
+    const { flow } = await fresh()
+    await flow.open(rows, 'urn:uuid:a')
+
+    expect(ready(flow.preview.value).who?.lines.map(l => l.key)).toEqual([
+      'credentials.detail.trustProvenance.signedBy',
+      'credentials.detail.trustProvenance.organisationUnchecked',
+    ])
+  })
+
+  it('marks a self-claim self-reported in the caution tone without changing the verdict', async () => {
+    const own = candidate('urn:uuid:own', 'Rust · Level 4', 'You', credential('urn:uuid:own', { issuer: LEARNER }))
+    mocks.invoke.mockResolvedValue(share({}, { trust: selfClaim() }))
+    const { flow } = await fresh()
+    await flow.open([own], 'urn:uuid:own')
+
+    const preview = ready(flow.preview.value)
     expect(preview.verdict).toBe('valid')
     expect(preview.who?.tone).toBe('caution')
     expect(preview.who?.lines.map(l => l.key)).toEqual([
@@ -214,15 +300,30 @@ describe('the preview', () => {
     ])
   })
 
+  it('keeps the device-attested line', async () => {
+    mocks.invoke.mockResolvedValue(share({}, {
+      trust: { ...issuerSigned(), provenance: { kind: 'device_attested', platform: 'ios' } },
+    }))
+    const { flow } = await fresh()
+    await flow.open(rows, 'urn:uuid:a')
+
+    expect(ready(flow.preview.value).who).toEqual({
+      tone: 'primary',
+      lines: [
+        { key: 'credentials.detail.trustProvenance.deviceAttested' },
+        { key: 'credentials.detail.trustProvenance.signedBy', params: { issuer: ISSUER } },
+      ],
+    })
+  })
+
   it('says a credential that names no status list cannot be revoked', async () => {
     mocks.invoke.mockResolvedValue(share({}, { result: result({ statusValidFrom: undefined }) }))
     const { flow } = await fresh()
-    const bare = { ...rust, credential: credential('urn:uuid:a', false) }
+    const bare = { ...rust, credential: credential('urn:uuid:a', { withStatus: false }) }
     flow.open([bare])
     await flow.choose(bare)
 
-    const preview = flow.preview.value
-    if (preview.kind !== 'ready') throw new Error('not ready')
+    const preview = ready(flow.preview.value)
     expect(preview.statusDate).toBeNull()
     expect(preview.namesNoStatusList).toBe(true)
   })
@@ -230,34 +331,102 @@ describe('the preview', () => {
   it('reads Not valid with the worst reason first', async () => {
     mocks.invoke.mockResolvedValue(share({}, {
       result: result({ acceptanceDecision: 'reject', expired: true, revoked: true }),
-      trust: trustView({ trust: { state: 'invalid', reasons: ['expired', 'revoked'] } }),
+      trust: unsettled({ state: 'invalid', reasons: ['expired', 'revoked'] }),
     }))
     const { flow } = await fresh()
     await flow.open(rows, 'urn:uuid:a')
 
-    const preview = flow.preview.value
-    if (preview.kind !== 'ready') throw new Error('not ready')
+    const preview = ready(flow.preview.value)
     expect(preview.verdict).toBe('not_valid')
     expect(preview.reason).toBe('revoked')
     expect(preview.who).toBeNull()
+    expect(preview.nextStep).toBeNull()
   })
 
-  it("reads Can't confirm yet and says the issuer's status has not arrived", async () => {
+  it("reads Can't confirm yet, names the signer from the credential and says the issuer's status has not arrived", async () => {
+    const reasons: VerificationPendingReason[] = ['status_list_missing', 'suspension_list_missing']
     mocks.invoke.mockResolvedValue(share({}, {
-      result: result({ acceptanceDecision: 'pending', statusValidFrom: undefined, pendingReasons: ['status_list_missing', 'suspension_list_missing'] }),
-      trust: trustView({ trust: { state: 'pending', reasons: ['status_list_missing', 'suspension_list_missing'] } }),
+      result: pendingResult(reasons),
+      trust: pendingView(reasons),
       issuer_status_missing: true,
     }))
     const { flow } = await fresh()
     await flow.open(rows, 'urn:uuid:a')
 
-    const preview = flow.preview.value
-    if (preview.kind !== 'ready') throw new Error('not ready')
+    const preview = ready(flow.preview.value)
     expect(preview.verdict).toBe('cant_confirm')
     expect(preview.issuerStatusMissing).toBe(true)
-    expect(preview.pendingReasons).toEqual(['status_list_missing', 'suspension_list_missing'])
+    expect(preview.pendingReasons).toEqual(reasons)
     expect(preview.statusDate).toBeNull()
     expect(preview.namesNoStatusList).toBe(false)
+    expect(preview.who).toEqual({
+      tone: 'neutral',
+      lines: [{ key: 'credentials.detail.trustProvenance.signedBy', params: { issuer: ISSUER } }],
+    })
+    expect(preview.nextStep).toEqual({ key: 'credentials.share.issuerStatusMissing' })
+  })
+
+  it('reads a pending self-claim as self-reported, from the credential', async () => {
+    const own = candidate('urn:uuid:own', 'Rust · Level 4', 'You', credential('urn:uuid:own', { issuer: LEARNER }))
+    mocks.invoke.mockResolvedValue(share({}, {
+      result: pendingResult(['status_list_missing']),
+      trust: pendingView(['status_list_missing']),
+      issuer_status_missing: true,
+    }))
+    const { flow } = await fresh()
+    await flow.open([own], 'urn:uuid:own')
+
+    expect(ready(flow.preview.value).who?.tone).toBe('caution')
+  })
+
+  it('names unprovable status information and says to share again later', async () => {
+    mocks.invoke.mockResolvedValue(share({}, {
+      result: pendingResult(['status_list_unavailable']),
+      trust: pendingView(['status_list_unavailable']),
+    }))
+    const { flow } = await fresh()
+    await flow.open(rows, 'urn:uuid:a')
+
+    const preview = ready(flow.preview.value)
+    expect(preview.issuerStatusMissing).toBe(false)
+    expect(preview.nextStep).toEqual({ key: 'credentials.share.next.listUnavailable' })
+  })
+
+  it('says the issuer cannot be identified before anything else', async () => {
+    const reasons: VerificationPendingReason[] = ['status_list_unavailable', 'issuer_key_missing']
+    mocks.invoke.mockResolvedValue(share({}, { result: pendingResult(reasons), trust: pendingView(reasons) }))
+    const { flow } = await fresh()
+    await flow.open(rows, 'urn:uuid:a')
+
+    expect(ready(flow.preview.value).nextStep).toEqual({ key: 'credentials.share.next.issuerKey' })
+  })
+
+  it('names what else is missing when a missing list is not the only reason', async () => {
+    const reasons: VerificationPendingReason[] = ['status_list_missing', 'integrity_anchor_unavailable']
+    mocks.invoke.mockResolvedValue(share({}, { result: pendingResult(reasons), trust: pendingView(reasons) }))
+    const { flow } = await fresh()
+    await flow.open(rows, 'urn:uuid:a')
+
+    const preview = ready(flow.preview.value)
+    expect(preview.issuerStatusMissing).toBe(false)
+    expect(preview.nextStep).toEqual({
+      key: 'credentials.share.next.other',
+      keyParams: { what: 'credentials.detail.trustPending.anchorUnavailable' },
+    })
+  })
+
+  it("gives every Can't confirm yet a next step", async () => {
+    const all: VerificationPendingReason[] = [
+      'issuer_key_missing', 'issuer_key_unavailable', 'status_list_missing', 'status_list_unavailable',
+      'suspension_list_missing', 'suspension_list_unavailable', 'supersession_state_unavailable',
+      'integrity_anchor_unavailable',
+    ]
+    for (const reason of all) {
+      mocks.invoke.mockResolvedValue(share({}, { result: pendingResult([reason]), trust: pendingView([reason]) }))
+      const { flow } = await fresh()
+      await flow.open(rows, 'urn:uuid:a')
+      expect(ready(flow.preview.value).nextStep, reason).toBeTruthy()
+    }
   })
 
   it('shows the error when the share fails', async () => {
