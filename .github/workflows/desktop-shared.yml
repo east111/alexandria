@@ -1096,6 +1096,9 @@ jobs:
   # The browser build of the verifier, for the website's verify page. The
   # website pins a release and the archive's checksum, and fetches
   # alexandria-verify-wasm-<tag without v>.tar.gz from it at build time.
+  # Finalize does not wait for it: a failed browser build must not hold back
+  # the desktop release. It uploads by tag, so the archive lands on the same
+  # release whether finalize has published it yet or not.
   build-verify-wasm:
     name: Build browser verifier (wasm32)
     needs: prepare
@@ -1154,7 +1157,6 @@ jobs:
       - build-linux-x64
       - build-linux-arm64
       - build-windows
-      - build-verify-wasm
     runs-on: ubuntu-latest
     if: |
       inputs.mode == 'release' &&
@@ -1162,8 +1164,7 @@ jobs:
       !cancelled() &&
       (inputs.include_macos != true || needs.build-macos.result == 'success') &&
       (inputs.include_linux != true || needs.build-linux-x64.result == 'success') &&
-      (inputs.include_windows != true || needs.build-windows.result == 'success') &&
-      needs.build-verify-wasm.result == 'success'
+      (inputs.include_windows != true || needs.build-windows.result == 'success')
     steps:
       # Aggregate every platform's signed updater artifact into one `latest.json`.
       # Each build (mac/win/linux) that ran with the signing key uploaded its
