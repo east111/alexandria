@@ -93,7 +93,8 @@ pub enum InputError {
 }
 
 impl InputError {
-    fn throw(&self) -> String {
+    /// The JSON both calls throw for this error.
+    fn to_thrown_json(&self) -> String {
         serde_json::to_string(self).expect("an error code serialises")
     }
 }
@@ -385,7 +386,7 @@ fn run(
 /// [`InputError`] as JSON.
 #[wasm_bindgen]
 pub fn inspect(input: &str) -> Result<String, String> {
-    let (kind, opened) = open(input).map_err(|e| e.throw())?;
+    let (kind, opened) = open(input).map_err(|e| e.to_thrown_json())?;
     let dns_names: BTreeSet<String> = opened
         .credentials()
         .iter()
@@ -431,7 +432,7 @@ pub fn verify(
         trust.as_deref(),
         &NullStore,
     )
-    .map_err(|e| e.throw())?;
+    .map_err(|e| e.to_thrown_json())?;
     Ok(serde_json::to_string(&verification).expect("a verification serialises"))
 }
 

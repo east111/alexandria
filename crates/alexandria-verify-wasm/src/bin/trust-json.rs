@@ -31,7 +31,8 @@ fn run() -> Result<String, String> {
         _ => return Err("usage: trust-json [<profile.json> <tauri.conf.json>]".into()),
     };
     let trust =
-        alexandria_verify_wasm::trust_inputs::from_sources(&read(&profile)?, &read(&tauri_conf)?)?;
+        alexandria_verify_wasm::trust_inputs::from_sources(&read(&profile)?, &read(&tauri_conf)?)
+            .map_err(|e| e.to_string())?;
     serde_json::to_string_pretty(&trust).map_err(|e| e.to_string())
 }
 

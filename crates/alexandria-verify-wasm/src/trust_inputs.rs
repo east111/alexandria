@@ -27,28 +27,46 @@ use alexandria_verify::attestation::{
     AppleTrust, AttestationTrust, PlayIntegrityKeys, PlayIntegrityTrust, APPLE_APP_ATTEST_ROOT_PEM,
 };
 
+/// Why the trust inputs could not be derived. The release build stops on
+/// any of these rather than ship inputs the app would not use.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TrustInputsError {
+    /// `tauri.conf.json` lacks a string at this JSON pointer.
+    #[error("tauri.conf.json has no {0}")]
+    MissingInConf(&'static str),
+    /// The profile document has no `network_id`.
+    #[error("the network profile has no network_id")]
+    NotAProfile,
+    /// `play_integrity_response_keys` is neither `null` nor the keys.
+    #[error("play_integrity_response_keys: {0}")]
+    PlayIntegrityKeys(String),
+}
+
 /// The trust inputs for the network `profile` (the app's
 /// `resources/networks/*.json`) and the app's `tauri.conf.json`.
-pub fn from_sources(profile: &Value, tauri_conf: &Value) -> Result<AttestationTrust, String> {
-    let text = |value: &Value, path: &str| -> Result<String, String> {
-        value
+pub fn from_sources(
+    profile: &Value,
+    tauri_conf: &Value,
+) -> Result<AttestationTrust, TrustInputsError> {
+    let text = |path: &'static str| -> Result<String, TrustInputsError> {
+        tauri_conf
             .pointer(path)
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
             .map(str::to_string)
-            .ok_or_else(|| format!("tauri.conf.json has no {path}"))
+            .ok_or(TrustInputsError::MissingInConf(path))
     };
-    let bundle_id = text(tauri_conf, "/identifier")?;
-    let team_id = text(tauri_conf, "/bundle/iOS/developmentTeam")?;
+    let bundle_id = text("/identifier")?;
+    let team_id = text("/bundle/iOS/developmentTeam")?;
     if profile.get("network_id").and_then(Value::as_str).is_none() {
-        return Err("the network profile has no network_id".into());
+        return Err(TrustInputsError::NotAProfile);
     }
     let play_integrity = match profile.get("play_integrity_response_keys") {
         None | Some(Value::Null) => None,
         Some(keys) => Some(PlayIntegrityTrust {
             package_name: bundle_id.clone(),
             keys: serde_json::from_value::<PlayIntegrityKeys>(keys.clone())
-                .map_err(|e| format!("play_integrity_response_keys: {e}"))?,
+                .map_err(|e| TrustInputsError::PlayIntegrityKeys(e.to_string()))?,
         }),
     };
     Ok(AttestationTrust {
@@ -82,7 +100,7 @@ mod tests {
         CredentialSubject, IntegrityAssertion, Proof, VerifiableCredential,
     };
 
-    use super::from_sources;
+    use super::{from_sources, TrustInputsError};
 
     const NOW: &str = "2026-06-01T00:00:00Z";
     const SESSION: &str = "isess_trust";
@@ -157,11 +175,28 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("developmentTeam");
-        assert!(from_sources(&profile(), &no_team).is_err());
-        assert!(from_sources(&json!({}), &conf).is_err());
+        assert_eq!(
+            from_sources(&profile(), &no_team),
+            Err(TrustInputsError::MissingInConf(
+                "/bundle/iOS/developmentTeam"
+            ))
+        );
+        let mut no_identifier = conf.clone();
+        no_identifier["identifier"] = json!("");
+        assert_eq!(
+            from_sources(&profile(), &no_identifier),
+            Err(TrustInputsError::MissingInConf("/identifier"))
+        );
+        assert_eq!(
+            from_sources(&json!({}), &conf),
+            Err(TrustInputsError::NotAProfile)
+        );
         let mut bad_keys = profile();
         bad_keys["play_integrity_response_keys"] = json!({"decryption_key_b64": "x"});
-        assert!(from_sources(&bad_keys, &conf).is_err());
+        assert!(matches!(
+            from_sources(&bad_keys, &conf),
+            Err(TrustInputsError::PlayIntegrityKeys(_))
+        ));
     }
 
     fn integrity() -> IntegrityAssertion {
