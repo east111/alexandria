@@ -1,6 +1,6 @@
 # 01. Share one credential: file, link and preview from the backend
 
-Triage: ready-for-agent
+Triage: done
 Part of: docs/credential-share-spec.md
 Type: task
 
@@ -21,3 +21,7 @@ One backend command takes a credential identifier and returns the share file, th
 ## Not in this ticket
 
 The share flow in the interface, its copy, and the enterprise-boundary row (ticket 02).
+
+## Notes
+
+- **2026-12-01, closed.** Implemented on the spec's integration branch.

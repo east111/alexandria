@@ -1,6 +1,6 @@
 # 02. The share flow in the app
 
-Triage: ready-for-agent
+Triage: done
 Part of: docs/credential-share-spec.md
 Blocked by: docs/credential-share/01-share-command.md
 Type: task
@@ -17,3 +17,7 @@ Type: task
 - On a phone, the system share sheet replaces copy and save where the platform offers it from the web view. Where it does not, the flow keeps copy and save, and the gap is recorded in the spec's `## Notes`.
 - All new copy exists in every locale the app ships.
 - The composable driving the flow has unit tests for the chosen credential, the preview state and the absent-link case.
+
+## Notes
+
+- **2026-12-01, closed.** Implemented on the spec's integration branch.
