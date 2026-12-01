@@ -196,7 +196,10 @@ pub struct OfflineVerification {
     pub results: Vec<VerificationResult>,
     /// True when verification had no revocation context: a bare credential
     /// carries no status list, so "not revoked" means "not known to be
-    /// revoked". A bundle carries its own, and is therefore conclusive.
+    /// revoked". A bundle carries its own lists, so this is false for one,
+    /// but it is still not conclusive: a credential whose list is absent or
+    /// does not count is pending, and a signed list proves the status only
+    /// as of its `validFrom` (each result's `status_valid_from`).
     pub revocation_unknown: bool,
     /// What the bundle view states about each credential, in the order of
     /// `results`: provenance, suspension and coverage statement
