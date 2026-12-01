@@ -1,6 +1,6 @@
 # 04. The verify page gets its own policy and loads the browser build
 
-Triage: ready-for-agent
+Triage: done
 Part of: docs/verification-verdicts-spec.md
 Repos: website
 Type: task
@@ -18,3 +18,7 @@ The website serves `/verify` with its own content security policy and no analyti
 - The build fetches the release archive named by a pinned version and checksum and fails on a mismatch. A local override lets development and tests use a locally built archive before the first release carries one.
 - A scheduled job reports when a newer release exists.
 - The website docs (`deployment.md`, `analytics.md`) say what changed.
+
+## Notes
+
+- **2026-12-01, closed.** Implemented on the spec's integration branches (app and website).

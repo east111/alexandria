@@ -1,6 +1,6 @@
 # 01. Browser build of the verifier, attached to releases
 
-Triage: ready-for-agent
+Triage: done
 Part of: docs/verification-verdicts-spec.md
 Repos: alexandria
 Type: task
@@ -21,3 +21,7 @@ Finish the wrapper crate from the spike so it matches the spec, and attach its b
 ## Not in this ticket
 
 The website (tickets 04 and 05), the CLI (ticket 02), the presentation rule (ticket 03).
+
+## Notes
+
+- **2026-12-01, closed.** Implemented on the spec's integration branches (app and website).

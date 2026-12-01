@@ -1,6 +1,6 @@
 # 05. The verify page shows verdicts from the reference verifier
 
-Triage: ready-for-agent
+Triage: done
 Part of: docs/verification-verdicts-spec.md
 Blocked by: docs/verification-verdicts/01-browser-build-release.md, docs/verification-verdicts/04-verify-page-policy.md
 Repos: website
@@ -19,3 +19,7 @@ The verify page reads a share link, a dropped or pasted file or a bare credentia
 - The sample is a share file with signed lists made with a throwaway key.
 - The privacy note says what leaves the browser and to whom.
 - Copy follows the website's content policy.
+
+## Notes
+
+- **2026-12-01, closed.** Implemented on the spec's integration branches (app and website).

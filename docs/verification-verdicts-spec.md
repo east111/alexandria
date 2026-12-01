@@ -1,8 +1,8 @@
 # Verification verdicts people can read
 
-Status: active
+Status: implemented
 Updated: 2026-12-01
-Triage: ready-for-agent
+Triage: done
 Repos: alexandria, website
 Blocked by: alexandria/docs/status-list-authenticity-spec.md
 
@@ -201,3 +201,5 @@ A good test here gives a tool an input and a time and asserts the decision, or g
   5. **Attestation checking: pass, on a toolchain condition.** `getrandom` 0.2.17 comes in through `aes-gcm`'s default `getrandom` feature and through `ring` 0.17.14 (`x509-parser`'s `verify`). The wrapper enables getrandom's `js` feature on wasm32. Verification draws no random numbers, and the built module imports nothing from getrandom. The next blocker is ring's C code. It needs a clang with the wasm32 backend (Apple clang 21 has one) and an archiver that indexes wasm objects. With macOS `ar` the build succeeds, but ring's C functions are left as imports from `env` and the module will not load. Setting `AR_wasm32_unknown_unknown` to `llvm-ar` fixes it. Nothing else fails: `x509-parser`, `time`, `p256`, `aes`, `aes-gcm` and `minicbor` compile as they are. All 13 attestation vectors give the reference outcome in the built module. The cost is about 127 KB gzip, 95 KB brotli. Untried alternative: drop `x509-parser`'s `verify` and check the chain signatures with `p256`, which removes ring and the C toolchain.
   - Build (needs `wasm-bindgen-cli` at the lockfile's `wasm-bindgen` version, 0.2.108): `AR_wasm32_unknown_unknown=llvm-ar cargo build -p alexandria-verify-wasm --target wasm32-unknown-unknown --profile wasm-release --features attestation`, then `wasm-bindgen --target web --out-dir pkg target/wasm32-unknown-unknown/wasm-release/alexandria_verify_wasm.wasm`. Use a full path to `llvm-ar` where it is not on `PATH`.
   - Trust inputs come from the caller as JSON (`AttestationTrust`). The page needs the same Apple root, app id and Play Integrity keys the app reads from its network profile. Decide how the website gets them when the release asset is built.
+
+- **2026-12-01, closed.** All five tickets implemented, code-reviewed on two axes and fixed. Landing order: an app release must carry the browser-build archive before the website can pin it and merge; the website branch fails its build until then by design. A domain with no Alexandria record reads "does not list this key" here and "could not be checked" in the app; malformed or duplicate records read "could not be checked" in both.

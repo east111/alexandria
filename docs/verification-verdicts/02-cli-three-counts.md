@@ -1,6 +1,6 @@
 # 02. The CLI reports three counts
 
-Triage: ready-for-agent
+Triage: done
 Part of: docs/verification-verdicts-spec.md
 Repos: alexandria
 Type: task
@@ -13,3 +13,7 @@ The CLI's offline verification summary counts accepted, can't-confirm and reject
 
 - Spec section: **CLI**, and the CLI bullet under **Testing Decisions**.
 - Exit status and machine-readable output keep their meaning.
+
+## Notes
+
+- **2026-12-01, closed.** Implemented on the spec's integration branches (app and website).

@@ -1,6 +1,6 @@
 # 03. The presentation rule and glossary entries
 
-Triage: ready-for-agent
+Triage: done
 Part of: docs/verification-verdicts-spec.md
 Repos: alexandria
 Type: task
@@ -13,3 +13,7 @@ The protocol specification gains the presentation rule as a normative requiremen
 
 - Spec sections: **The rule**, **Wording table**, and the app-repo bullets under **Documentation**.
 - The wording table lives in the protocol specification so later surfaces can point at it.
+
+## Notes
+
+- **2026-12-01, closed.** Implemented on the spec's integration branches (app and website).
