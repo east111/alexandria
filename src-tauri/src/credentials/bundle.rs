@@ -107,34 +107,17 @@ pub fn export(
     serde_json_canonicalizer::to_string(&bundle).map_err(CredentialError::Canonicalize)
 }
 
-/// The signed document of `list_id` to export, if this device has one.
+/// The signed document of `list_id` to export, if this device has one: its
+/// own list signed for the export
+/// ([`super::status_list::export_document`]), else the document its issuer
+/// signed, kept verbatim when it arrived.
 fn list_document(
     conn: &Connection,
     list_id: &str,
     signer: &Issuer,
     now: &str,
 ) -> Result<Option<VerifiableCredential>, CredentialError> {
-    let own: Option<(String, Vec<u8>)> = conn
-        .query_row(
-            "SELECT status_purpose, bits FROM credential_status_lists \
-             WHERE list_id = ?1 AND issued_here = 1 AND issuer_did = ?2",
-            rusqlite::params![list_id, signer.did().as_str()],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
-    if let Some((status_purpose, bits)) = own {
-        let document = alexandria_verify::vc::status::status_list_credential(
-            list_id,
-            signer.did(),
-            &status_purpose,
-            &bits,
-            now,
-            signer.key(),
-        )
-        .map_err(|source| CredentialError::SignStatusList {
-            list_id: list_id.to_string(),
-            source,
-        })?;
+    if let Some(document) = super::status_list::export_document(conn, signer, list_id, now)? {
         return Ok(Some(document));
     }
     let kept: Option<String> = conn
@@ -536,6 +519,57 @@ mod tests {
             report.results[0].status_valid_from.as_deref(),
             Some("2026-04-13T00:00:00Z")
         );
+    }
+
+    /// The `validFrom` of the exported document of `list_id`.
+    fn exported_valid_from(json: &str, list_id: &str) -> String {
+        let bundle: CredentialBundle = serde_json::from_str(json).unwrap();
+        bundle
+            .status_list_credentials
+            .into_iter()
+            .find(|list| list.id.as_deref() == Some(list_id))
+            .unwrap()
+            .valid_from
+    }
+
+    /// A revocation exported in the same second its list was last signed is
+    /// dated after that signing, so a verifier holding both copies takes the
+    /// revoked one.
+    #[test]
+    fn an_export_signs_a_changed_list_after_its_last_signing() {
+        let (db, key, issuer, subject) = setup();
+        let vc = credentials::issue(db.conn(), &key, &sample_request(subject), NOW).unwrap();
+        crate::credentials::status_list::sign_changed(db.conn(), &key, NOW).unwrap();
+        lifecycle::revoke(db.conn(), &issuer, vc.id.as_deref().unwrap(), "test", NOW).unwrap();
+
+        let json = export_all(&db, &key).unwrap();
+        let list_id = &vc
+            .status_entry("revocation")
+            .unwrap()
+            .status_list_credential;
+        assert_eq!(exported_valid_from(&json, list_id), "2026-04-13T00:00:01Z");
+    }
+
+    /// The export's signing becomes the stored copy, so the next signing of
+    /// the list is dated after the exported one.
+    #[test]
+    fn a_signing_after_an_export_is_dated_after_the_exported_copy() {
+        let (db, key, issuer, subject) = setup();
+        let vc = credentials::issue(db.conn(), &key, &sample_request(subject), NOW).unwrap();
+        crate::credentials::status_list::sign_changed(db.conn(), &key, NOW).unwrap();
+        let later = "2026-04-13T00:05:00Z";
+        export(
+            db.conn(),
+            &all_credential_ids(db.conn()).unwrap(),
+            &key,
+            later,
+        )
+        .unwrap();
+
+        lifecycle::revoke(db.conn(), &issuer, vc.id.as_deref().unwrap(), "test", later).unwrap();
+        let signed = crate::credentials::status_list::sign_changed(db.conn(), &key, later).unwrap();
+        assert_eq!(signed.len(), 1);
+        assert_eq!(signed[0].valid_from, "2026-04-13T00:05:01Z");
     }
 
     /// A holder that never received a credential's lists exports it

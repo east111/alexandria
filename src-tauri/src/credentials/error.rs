@@ -89,6 +89,9 @@ pub enum CredentialError {
     ListNotHosted,
     #[error("list belongs to another issuer")]
     ListOfAnotherIssuer,
+    /// A status list's signing time is not an RFC 3339 instant in range.
+    #[error("status list signing time {0}")]
+    SigningTime(String),
     #[error("sign status list {list_id}: {source}")]
     SignStatusList {
         list_id: String,

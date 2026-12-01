@@ -11,7 +11,7 @@
 //! version the host has not acknowledged is [`pending`] until [`push`]
 //! delivers it and [`mark_published`] records that.
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use super::{CredentialError, Issuer};
 use crate::clock::now_rfc3339;
@@ -194,18 +194,13 @@ pub fn pending(
 /// since it was last signed, keep it, and return the new documents to gossip.
 ///
 /// A list is unsigned when [`ensure`] creates it and again whenever a bit
-/// changes, so this signs each change once. Each signing of a list is dated
-/// after the previous one, a second later if both fall in the same second:
-/// a list's signed `validFrom` is the only ordering between its copies, so it
-/// must strictly increase or a holder would keep the earlier copy.
+/// changes, so this signs each change once, dated as [`signing_second`] says.
 pub fn sign_changed(
     conn: &Connection,
     issuer: &Issuer,
     now: &str,
 ) -> Result<Vec<VerifiableCredential>, CredentialError> {
-    let now = chrono::DateTime::parse_from_rfc3339(now)
-        .map_err(|e| CredentialError::Envelope(format!("signing time {now:?}: {e}")))?
-        .timestamp();
+    let now = seconds(now)?;
     let unsigned: Vec<(String, String, Vec<u8>, Option<i64>)> = {
         let mut stmt = conn.prepare(
             "SELECT list_id, status_purpose, bits, valid_from FROM credential_status_lists \
@@ -218,22 +213,8 @@ pub fn sign_changed(
     };
     let mut signed = Vec::with_capacity(unsigned.len());
     for (list_id, status_purpose, bits, last) in unsigned {
-        let at = last.map_or(now, |last| now.max(last + 1));
-        let created = chrono::DateTime::from_timestamp(at, 0)
-            .ok_or_else(|| CredentialError::Envelope(format!("signing time {at} is out of range")))?
-            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-        let document = alexandria_verify::vc::status::status_list_credential(
-            &list_id,
-            issuer.did(),
-            &status_purpose,
-            &bits,
-            &created,
-            issuer.key(),
-        )
-        .map_err(|source| CredentialError::SignStatusList {
-            list_id: list_id.clone(),
-            source,
-        })?;
+        let at = signing_second(now, last);
+        let document = sign_document(issuer, &list_id, &status_purpose, &bits, at)?;
         conn.execute(
             "UPDATE credential_status_lists SET document = ?2, valid_from = ?3 \
              WHERE list_id = ?1 AND document IS NULL",
@@ -242,6 +223,90 @@ pub fn sign_changed(
         signed.push(document);
     }
     Ok(signed)
+}
+
+/// The signed document of a list `issuer` issues here, for an export as of
+/// `now`; `None` when `list_id` is not such a list.
+///
+/// A list already signed at or after `now` goes as that copy: its bits are
+/// current. Otherwise the list is signed again, dated as [`signing_second`]
+/// says, so the copy carries the export date. A signed list's new signing is
+/// kept as its stored copy, so later signings are dated after it. A list with
+/// an unsigned change is not kept: [`sign_changed`] still signs and gossips
+/// that change, dated after the list's last kept signing.
+pub(crate) fn export_document(
+    conn: &Connection,
+    issuer: &Issuer,
+    list_id: &str,
+    now: &str,
+) -> Result<Option<VerifiableCredential>, CredentialError> {
+    let row: Option<(String, Vec<u8>, Option<i64>, Option<String>)> = conn
+        .query_row(
+            "SELECT status_purpose, bits, valid_from, document FROM credential_status_lists \
+             WHERE list_id = ?1 AND issued_here = 1 AND issuer_did = ?2",
+            params![list_id, issuer.did().as_str()],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?;
+    let Some((status_purpose, bits, last, kept)) = row else {
+        return Ok(None);
+    };
+    let now = seconds(now)?;
+    if let (Some(kept), Some(last)) = (&kept, last) {
+        if last >= now {
+            return Ok(Some(serde_json::from_str(kept)?));
+        }
+    }
+    let at = signing_second(now, last);
+    let document = sign_document(issuer, list_id, &status_purpose, &bits, at)?;
+    if kept.is_some() {
+        conn.execute(
+            "UPDATE credential_status_lists SET document = ?2, valid_from = ?3 \
+             WHERE list_id = ?1 AND document IS NOT NULL",
+            params![list_id, serde_json::to_string(&document)?, at],
+        )?;
+    }
+    Ok(Some(document))
+}
+
+/// The second a list last signed at `last` is next signed at: `now`, or a
+/// second after `last` when `now` is not later. A list's signed `validFrom`
+/// is the only ordering between its copies, so it must strictly increase or
+/// a holder would keep the earlier copy.
+fn signing_second(now: i64, last: Option<i64>) -> i64 {
+    last.map_or(now, |last| now.max(last + 1))
+}
+
+/// Seconds since the epoch of an RFC 3339 signing time.
+fn seconds(now: &str) -> Result<i64, CredentialError> {
+    chrono::DateTime::parse_from_rfc3339(now)
+        .map(|t| t.timestamp())
+        .map_err(|e| CredentialError::SigningTime(format!("{now:?}: {e}")))
+}
+
+/// Sign `list_id`'s `BitstringStatusListCredential` as `issuer`, dated `at`.
+fn sign_document(
+    issuer: &Issuer,
+    list_id: &str,
+    status_purpose: &str,
+    bits: &[u8],
+    at: i64,
+) -> Result<VerifiableCredential, CredentialError> {
+    let created = chrono::DateTime::from_timestamp(at, 0)
+        .ok_or_else(|| CredentialError::SigningTime(format!("{at} is out of range")))?
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    alexandria_verify::vc::status::status_list_credential(
+        list_id,
+        issuer.did(),
+        status_purpose,
+        bits,
+        &created,
+        issuer.key(),
+    )
+    .map_err(|source| CredentialError::SignStatusList {
+        list_id: list_id.to_string(),
+        source,
+    })
 }
 
 /// Record that a host acknowledged `version` of each list.
