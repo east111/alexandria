@@ -161,7 +161,7 @@ fn bounded_credentials(
 /// issuer signed it. `None` means the payload is not a bundle; an unsupported
 /// format version, a malformed bundle or an over-limit credential entry is an
 /// error.
-fn open_bundle(
+pub(super) fn open_bundle(
     value: &serde_json::Value,
 ) -> Result<Option<alexandria_verify::bundle::OpenedBundle>, CredentialError> {
     use alexandria_verify::bundle::{open_value, BundleError};
@@ -320,8 +320,15 @@ fn invalid_attestation_reason(
 
 /// This build's attestation trust inputs, so offline verification checks a
 /// credential's device evidence exactly as the app does everywhere else.
-fn attestation_trust() -> &'static alexandria_verify::attestation::AttestationTrust {
+pub(super) fn attestation_trust() -> &'static alexandria_verify::attestation::AttestationTrust {
     crate::sentinel::attestation::profile_trust_inputs()
+}
+
+/// The network the embedded profile names, for trust classification.
+pub(super) fn network_id() -> String {
+    crate::network_profile::embedded_preprod()
+        .map(|profile| profile.network_id.clone())
+        .unwrap_or_default()
 }
 
 /// Verify a bundle, a single credential, or an array of credentials.
@@ -342,9 +349,7 @@ pub fn verify_offline(json: &str, now: &str) -> Result<OfflineVerification, Cred
     };
 
     let policy = VerificationPolicy::default();
-    let network_id = crate::network_profile::embedded_preprod()
-        .map(|profile| profile.network_id.clone())
-        .unwrap_or_default();
+    let network_id = network_id();
     let view = |store: &dyn VerificationStore, vc: &VerifiableCredential| {
         super::trust::trust_view(store, attestation_trust(), vc, now, &network_id, None, None)
     };
