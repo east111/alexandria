@@ -438,13 +438,13 @@ fn run_verify(bundle_path: &Path, at: Option<&str>) -> Result<()> {
     }
     if !summary.not_valid.is_empty() {
         output::header("Not valid");
-        for (id, sentence) in &summary.not_valid {
+        for VerdictLine { id, sentence } in &summary.not_valid {
             output::error(&format!("{id}: {sentence}"));
         }
     }
     if !summary.cant_confirm.is_empty() {
         output::header("Can't confirm yet");
-        for (id, sentence) in &summary.cant_confirm {
+        for VerdictLine { id, sentence } in &summary.cant_confirm {
             output::pending(&format!("{id}: {sentence}"));
         }
     }
@@ -459,7 +459,7 @@ fn run_verify(bundle_path: &Path, at: Option<&str>) -> Result<()> {
     }
 
     output::blank();
-    if summary.valid == summary.total {
+    if summary.overall() == Verdict::Valid {
         output::success(&summary.closing());
     } else {
         output::warning(&summary.closing());
@@ -547,10 +547,28 @@ const SECOND_DEVICE_LINE: &str = "Whether a second device or person helped:";
 pub(crate) struct VerdictSummary {
     pub total: usize,
     pub valid: usize,
-    /// Pending credentials by id: what is missing and one next step.
-    pub cant_confirm: Vec<(String, String)>,
-    /// Rejected credentials by id: one reason, worst first.
-    pub not_valid: Vec<(String, String)>,
+    /// Pending credentials: what is missing and one next step.
+    pub cant_confirm: Vec<VerdictLine>,
+    /// Rejected credentials: one reason, worst first.
+    pub not_valid: Vec<VerdictLine>,
+}
+
+/// One credential that is not valid, or can't be confirmed yet, and the
+/// sentence that says why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct VerdictLine {
+    /// The credential's id, or a placeholder when it has none.
+    pub id: String,
+    pub sentence: String,
+}
+
+/// The three verdicts, worst last. A surface colours its headline by the
+/// worst one present, and gives can't confirm yet its own colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    Valid,
+    CantConfirm,
+    NotValid,
 }
 
 impl VerdictSummary {
@@ -563,9 +581,21 @@ impl VerdictSummary {
         ]
     }
 
+    /// The worst verdict present: the headline's. Valid when every
+    /// credential is (or there are none).
+    pub fn overall(&self) -> Verdict {
+        if !self.not_valid.is_empty() {
+            Verdict::NotValid
+        } else if !self.cant_confirm.is_empty() {
+            Verdict::CantConfirm
+        } else {
+            Verdict::Valid
+        }
+    }
+
     /// The last line of the summary.
     pub fn closing(&self) -> String {
-        if self.valid == self.total {
+        if self.overall() == Verdict::Valid {
             "Every credential is valid.".to_string()
         } else {
             format!(
@@ -595,12 +625,14 @@ pub(crate) fn verdict_summary(
         let id = credential_label(&result.credential_id);
         match result.acceptance_decision {
             AcceptanceDecision::Accept => summary.valid += 1,
-            AcceptanceDecision::Pending => summary
-                .cant_confirm
-                .push((id, pending_sentence(&result.pending_reasons))),
-            AcceptanceDecision::Reject => summary
-                .not_valid
-                .push((id, rejection_sentence(result, report.trust.get(index)))),
+            AcceptanceDecision::Pending => summary.cant_confirm.push(VerdictLine {
+                id,
+                sentence: pending_sentence(&result.pending_reasons),
+            }),
+            AcceptanceDecision::Reject => summary.not_valid.push(VerdictLine {
+                id,
+                sentence: rejection_sentence(result, report.trust.get(index)),
+            }),
         }
     }
     summary
@@ -642,33 +674,52 @@ fn pending_sentence(reasons: &[app_lib::domain::vc::VerificationPendingReason]) 
     format!("{missing} {USE_APP}")
 }
 
-/// Not valid reasons, worst first, as the verdicts table orders them:
-/// signature, issuer, revoked, suspended, expired, then the rest.
-const REJECTION_ORDER: [app_lib::domain::credential_trust::TrustInvalidReason; 17] = {
+/// Each reason's place in the worst-first order (lower is worse) and its
+/// sentence. The order follows the verdicts table: signature, issuer,
+/// revoked, suspended, expired, then the rest. The match is exhaustive, so a
+/// reason added to the verifier does not compile until it has both.
+fn rejection_reason(
+    reason: app_lib::domain::credential_trust::TrustInvalidReason,
+) -> (u8, &'static str) {
     use app_lib::domain::credential_trust::TrustInvalidReason as R;
-    [
-        R::InvalidSignature,
-        R::IssuerUnresolved,
-        R::Revoked,
-        R::Suspended,
-        R::Expired,
-        R::InvalidAttestation,
-        R::SubjectNotBound,
-        R::InvalidStatusReference,
-        R::Superseded,
-        R::IntegrityAnchorMissing,
-        R::TypeNotAllowed,
-        R::IssuerCustodySelfIssued,
-        R::IssuerCustodyUnproven,
-        R::HostedAttemptSelfIssued,
-        R::HostedAttemptInvalid,
-        R::HostedAttemptCustodyMismatch,
-        R::InconsistentVerificationResult,
-    ]
-};
+    match reason {
+        R::InvalidSignature => (0, "The signature does not match the issuer's key."),
+        R::IssuerUnresolved => (
+            1,
+            "The issuer could not be identified, so the signature was not checked.",
+        ),
+        R::Revoked => (2, "Revoked by its issuer."),
+        R::Suspended => (3, "Suspended by its issuer, who may reinstate it."),
+        R::Expired => (4, "Expired."),
+        R::InvalidAttestation => (5, "Its device attestation evidence is invalid."),
+        R::SubjectNotBound => (6, "It is not bound to a person: its subject is not a DID."),
+        R::InvalidStatusReference => (7, "Its status reference is invalid."),
+        R::Superseded => (8, "A newer credential replaces it."),
+        R::IntegrityAnchorMissing => (9, "A required public record is missing."),
+        R::TypeNotAllowed => (10, "This kind of credential is not accepted."),
+        R::IssuerCustodySelfIssued => (
+            11,
+            "It says the issuer held the answers, but it is self-issued.",
+        ),
+        R::IssuerCustodyUnproven => (
+            12,
+            "It says the issuer held the answers, but names no hosted attempt.",
+        ),
+        R::HostedAttemptSelfIssued => (13, "It names a hosted attempt, but it is self-issued."),
+        R::HostedAttemptInvalid => (14, "Its hosted attempt record is invalid."),
+        R::HostedAttemptCustodyMismatch => (
+            15,
+            "Its hosted attempt record contradicts who it says held the answers.",
+        ),
+        R::InconsistentVerificationResult => {
+            (16, "The check result does not match this credential.")
+        }
+    }
+}
 
-/// The one reason sentence for a rejected credential, worst first, from the
-/// verifier result and the trust view's classification together.
+/// The one reason sentence for a rejected credential, worst first. The
+/// reasons are the trust view's classification, which the verifier derives
+/// from the result's checks under the default policy.
 fn rejection_sentence(
     result: &app_lib::domain::vc::VerificationResult,
     view: Option<&app_lib::domain::credential_trust::CredentialTrustView>,
@@ -681,68 +732,29 @@ fn rejection_sentence(
         Some(CredentialTrust::Invalid { reasons }) => reasons.clone(),
         _ => Vec::new(),
     };
-    let flags = [
-        (!result.valid_signature, R::InvalidSignature),
-        (!result.issuer_resolved, R::IssuerUnresolved),
-        (result.revoked, R::Revoked),
-        (result.suspended, R::Suspended),
-        (result.expired, R::Expired),
-        (!result.subject_bound, R::SubjectNotBound),
-        (!result.status_valid, R::InvalidStatusReference),
-        (result.superseded, R::Superseded),
-        (
-            matches!(result.attestation, AttestationOutcome::Invalid { .. }),
-            R::InvalidAttestation,
-        ),
-    ];
-    reasons.extend(flags.into_iter().filter(|(set, _)| *set).map(|(_, r)| r));
     // An issuer that could not be resolved means the signature was never
     // checked: report the issuer, not a signature failure that did not happen.
     if reasons.contains(&R::IssuerUnresolved) {
         reasons.retain(|r| *r != R::InvalidSignature);
     }
 
-    let Some(worst) = REJECTION_ORDER.into_iter().find(|r| reasons.contains(r)) else {
+    let Some(worst) = reasons
+        .into_iter()
+        .min_by_key(|reason| rejection_reason(*reason).0)
+    else {
         return if result.coverage_statement_mismatch {
             "Its coverage statement does not match the integrity assertion.".to_string()
         } else {
             "It fails verification.".to_string()
         };
     };
-    let sentence = match worst {
-        R::InvalidSignature => "The signature does not match the issuer's key.",
-        R::IssuerUnresolved => {
-            "The issuer could not be identified, so the signature was not checked."
-        }
-        R::Revoked => "Revoked by its issuer.",
-        R::Suspended => "Suspended by its issuer, who may reinstate it.",
-        R::Expired => "Expired.",
-        R::InvalidAttestation => {
-            return match &result.attestation {
-                AttestationOutcome::Invalid { reason } => format!(
-                    "Its device attestation evidence is invalid ({}).",
-                    reason.as_str()
-                ),
-                _ => "Its device attestation evidence is invalid.".to_string(),
-            };
-        }
-        R::SubjectNotBound => "It is not bound to a person: its subject is not a DID.",
-        R::InvalidStatusReference => "Its status reference is invalid.",
-        R::Superseded => "A newer credential replaces it.",
-        R::IntegrityAnchorMissing => "A required public record is missing.",
-        R::TypeNotAllowed => "This kind of credential is not accepted.",
-        R::IssuerCustodySelfIssued => "It says the issuer held the answers, but it is self-issued.",
-        R::IssuerCustodyUnproven => {
-            "It says the issuer held the answers, but names no hosted attempt."
-        }
-        R::HostedAttemptSelfIssued => "It names a hosted attempt, but it is self-issued.",
-        R::HostedAttemptInvalid => "Its hosted attempt record is invalid.",
-        R::HostedAttemptCustodyMismatch => {
-            "Its hosted attempt record contradicts who it says held the answers."
-        }
-        R::InconsistentVerificationResult => "The check result does not match this credential.",
-    };
-    sentence.to_string()
+    match (worst, &result.attestation) {
+        (R::InvalidAttestation, AttestationOutcome::Invalid { reason }) => format!(
+            "Its device attestation evidence is invalid ({}).",
+            reason.as_str()
+        ),
+        _ => rejection_reason(worst).1.to_string(),
+    }
 }
 
 #[cfg(test)]
@@ -976,18 +988,20 @@ mod tests {
         );
         assert_eq!(
             summary.cant_confirm,
-            vec![(
-                "urn:uuid:pending".to_string(),
-                "Status information is missing. Ask the holder for a new share file.".to_string()
-            )]
+            vec![VerdictLine {
+                id: "urn:uuid:pending".to_string(),
+                sentence: "Status information is missing. Ask the holder for a new share file."
+                    .to_string()
+            }]
         );
         assert_eq!(
             summary.not_valid,
-            vec![(
-                "urn:uuid:revoked".to_string(),
-                "Revoked by its issuer.".to_string()
-            )]
+            vec![VerdictLine {
+                id: "urn:uuid:revoked".to_string(),
+                sentence: "Revoked by its issuer.".to_string()
+            }]
         );
+        assert_eq!(summary.overall(), Verdict::NotValid);
         assert_eq!(
             summary.closing(),
             "1 of 3 valid; 1 can't confirm yet, 1 not valid."
@@ -1009,13 +1023,105 @@ mod tests {
         assert_eq!(all_valid.closing(), "Every credential is valid.");
     }
 
+    /// The headline takes the worst verdict present; can't confirm yet is
+    /// worse than valid and never as bad as not valid.
+    #[test]
+    fn the_overall_verdict_is_the_worst_present() {
+        let overall = |entries| verdict_summary(&report(entries)).overall();
+        assert_eq!(overall(vec![]), Verdict::Valid);
+        assert_eq!(overall(vec![valid("urn:uuid:v")]), Verdict::Valid);
+        assert_eq!(
+            overall(vec![
+                valid("urn:uuid:v"),
+                pending("urn:uuid:p", &["status_list_missing"])
+            ]),
+            Verdict::CantConfirm
+        );
+        assert_eq!(
+            overall(vec![
+                pending("urn:uuid:p", &["status_list_missing"]),
+                rejected("urn:uuid:r", serde_json::json!({}), &["expired"]),
+            ]),
+            Verdict::NotValid
+        );
+    }
+
+    /// Every reason the verifier can give, read from the names its JSON
+    /// accepts, so a reason added to the library is covered here unasked.
+    fn every_rejection_reason() -> Vec<app_lib::domain::credential_trust::TrustInvalidReason> {
+        let refusal =
+            serde_json::from_value::<app_lib::domain::credential_trust::TrustInvalidReason>(
+                serde_json::json!("?"),
+            )
+            .unwrap_err()
+            .to_string();
+        let names = refusal
+            .split("expected one of ")
+            .nth(1)
+            .unwrap_or_else(|| panic!("unexpected serde message: {refusal}"));
+        names
+            .split(", ")
+            .map(|name| {
+                let name = name.trim_matches(|c: char| c == '\x60' || c.is_whitespace());
+                serde_json::from_value(serde_json::json!(name))
+                    .unwrap_or_else(|e| panic!("{name}: {e}"))
+            })
+            .collect()
+    }
+
+    /// Each reason has its own place in the worst-first order and its own
+    /// sentence; the order starts as the verdicts table does.
+    #[test]
+    fn every_rejection_reason_has_its_own_place_and_sentence() {
+        use app_lib::domain::credential_trust::TrustInvalidReason as R;
+
+        let every = every_rejection_reason();
+        assert!(every.len() >= 17, "read {} reasons", every.len());
+        let mut ranks: Vec<u8> = every.iter().map(|r| rejection_reason(*r).0).collect();
+        ranks.sort_unstable();
+        ranks.dedup();
+        assert_eq!(ranks.len(), every.len(), "two reasons share a place");
+        let mut sentences: Vec<&str> = every.iter().map(|r| rejection_reason(*r).1).collect();
+        sentences.sort_unstable();
+        sentences.dedup();
+        assert_eq!(sentences.len(), every.len(), "two reasons share a sentence");
+
+        let mut ordered = every.clone();
+        ordered.sort_by_key(|r| rejection_reason(*r).0);
+        assert_eq!(
+            ordered[..5],
+            [
+                R::InvalidSignature,
+                R::IssuerUnresolved,
+                R::Revoked,
+                R::Suspended,
+                R::Expired
+            ]
+        );
+    }
+
+    #[test]
+    fn an_invalid_attestation_names_its_reason() {
+        let summary = verdict_summary(&report(vec![rejected(
+            "urn:uuid:a",
+            serde_json::json!({
+                "attestation": { "outcome": "invalid", "reason": "wrong_nonce" }
+            }),
+            &["invalid_attestation"],
+        )]));
+        assert_eq!(
+            summary.not_valid[0].sentence,
+            "Its device attestation evidence is invalid (wrong_nonce)."
+        );
+    }
+
     /// Not valid gives one reason, worst first: signature, issuer, revoked,
     /// suspended, expired, then the rest.
     #[test]
     fn a_rejection_names_its_worst_reason() {
         let sentence = |flags: serde_json::Value, reasons: &[&str]| {
             let summary = verdict_summary(&report(vec![rejected("urn:uuid:r", flags, reasons)]));
-            summary.not_valid[0].1.clone()
+            summary.not_valid[0].sentence.clone()
         };
         assert_eq!(
             sentence(
@@ -1065,7 +1171,7 @@ mod tests {
     fn each_pending_reason_has_one_next_step() {
         let sentence = |reasons: &[&str]| {
             let summary = verdict_summary(&report(vec![pending("urn:uuid:p", reasons)]));
-            summary.cant_confirm[0].1.clone()
+            summary.cant_confirm[0].sentence.clone()
         };
         let missing = "Status information is missing. Ask the holder for a new share file.";
         let unavailable = "The status information supplied is not provably the issuer's. \

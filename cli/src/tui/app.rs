@@ -269,14 +269,10 @@ pub struct VerifyOutcome {
     pub tone: VerifyTone,
 }
 
-/// The colour of a verification headline. A can't-confirm-yet result has
-/// its own, neither the acceptance colour nor the rejection colour.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum VerifyTone {
-    Valid,
-    CantConfirm,
-    NotValid,
-}
+/// The colour of a verification headline: the worst verdict present. A
+/// can't-confirm-yet result has its own, neither the acceptance colour nor
+/// the rejection colour.
+pub use crate::commands::credentials::Verdict as VerifyTone;
 
 pub(crate) use crate::commands::doctor::Section as DoctorSection;
 
@@ -1550,11 +1546,14 @@ impl App {
         for (verdict, count) in summary.counts() {
             lines.push((verdict.into(), count.to_string()));
         }
-        for (id, sentence) in &summary.not_valid {
-            lines.push((id.clone(), format!("Not valid. {sentence}")));
+        for line in &summary.not_valid {
+            lines.push((line.id.clone(), format!("Not valid. {}", line.sentence)));
         }
-        for (id, sentence) in &summary.cant_confirm {
-            lines.push((id.clone(), format!("Can't confirm yet. {sentence}")));
+        for line in &summary.cant_confirm {
+            lines.push((
+                line.id.clone(),
+                format!("Can't confirm yet. {}", line.sentence),
+            ));
         }
 
         // Each credential's provenance and suspension, in plain words.
@@ -1574,18 +1573,11 @@ impl App {
             ));
         }
 
-        let tone = if !summary.not_valid.is_empty() {
-            VerifyTone::NotValid
-        } else if !summary.cant_confirm.is_empty() {
-            VerifyTone::CantConfirm
-        } else {
-            VerifyTone::Valid
-        };
         self.verify_result = Some(VerifyOutcome {
             title: kind.to_string(),
             lines,
             headline: summary.closing(),
-            tone,
+            tone: summary.overall(),
         });
 
         Ok(summary.closing())
