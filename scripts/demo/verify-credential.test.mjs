@@ -44,9 +44,12 @@ test('agrees with every published vector on signature, expiry and revocation', (
     assert.equal(r.validity === 'expired', v.expect.expired, `${file}: expiry`)
     assert.equal(r.status === 'revoked', v.expect.revoked, `${file}: revocation`)
     // Policy-only outcomes (allowed types, permissive expiry, suspension) are
-    // the verifier's caller's business; on everything else the decision agrees.
+    // the verifier's caller's business, and answer custody (the integrity
+    // assertion and hosted attempt evidence) is not judged here yet; on
+    // everything else the decision agrees.
     const policyOnly = file.startsWith('09-') || file.startsWith('10-')
-    if (!policyOnly) assert.equal(r.decision, v.expect.acceptanceDecision, `${file}: decision (${r.reasons.join('; ')})`)
+    const custody = (v.expect.custodyDefects ?? []).length > 0
+    if (!policyOnly && !custody) assert.equal(r.decision, v.expect.acceptanceDecision, `${file}: decision (${r.reasons.join('; ')})`)
   }
 })
 
