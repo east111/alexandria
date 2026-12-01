@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { AppBadge, AppButton, AppAlert } from '@/components/ui'
 import { useCredentials } from '@/composables/useCredentials'
 import { anchorBadge } from '@/components/credential/anchorStatus'
+import { INVALID_REASON_KEY, PENDING_REASON_KEY } from '@/components/credential/trustSentences'
 import { explorerTxUrl } from '@/utils/cardanoExplorer'
 import CoverageStatementView from '@/components/integrity/CoverageStatementView.vue'
 import { secondDeviceLine } from '@/utils/sentinel/secondDevice'
@@ -127,38 +128,11 @@ async function revoke() {
 }
 
 function invalidReasonLabel(reason: TrustInvalidReason): string {
-  switch (reason) {
-    case 'inconsistent_verification_result': return t('credentials.detail.trustReason.inconsistent')
-    case 'issuer_unresolved': return t('credentials.detail.trustReason.issuerUnresolved')
-    case 'invalid_signature': return t('credentials.detail.trustReason.invalidSignature')
-    case 'subject_not_bound': return t('credentials.detail.trustReason.subjectNotBound')
-    case 'invalid_status_reference': return t('credentials.detail.trustReason.invalidStatusReference')
-    case 'revoked': return t('credentials.detail.trustReason.revoked')
-    case 'expired': return t('credentials.detail.trustReason.expired')
-    case 'suspended': return t('credentials.detail.trustReason.suspended')
-    case 'superseded': return t('credentials.detail.trustReason.superseded')
-    case 'integrity_anchor_missing': return t('credentials.detail.trustReason.anchorMissing')
-    case 'type_not_allowed': return t('credentials.detail.trustReason.typeNotAllowed')
-    case 'invalid_attestation': return t('credentials.detail.trustReason.invalidAttestation')
-    case 'issuer_custody_self_issued': return t('credentials.detail.trustReason.issuerCustodySelfIssued')
-    case 'issuer_custody_unproven': return t('credentials.detail.trustReason.issuerCustodyUnproven')
-    case 'hosted_attempt_self_issued': return t('credentials.detail.trustReason.hostedAttemptSelfIssued')
-    case 'hosted_attempt_invalid': return t('credentials.detail.trustReason.hostedAttemptInvalid')
-    case 'hosted_attempt_custody_mismatch': return t('credentials.detail.trustReason.hostedAttemptCustodyMismatch')
-  }
+  return t(INVALID_REASON_KEY[reason])
 }
 
 function pendingReasonLabel(reason: VerificationPendingReason): string {
-  switch (reason) {
-    case 'issuer_key_missing': return t('credentials.detail.trustPending.issuerKeyMissing')
-    case 'issuer_key_unavailable': return t('credentials.detail.trustPending.issuerKeyUnavailable')
-    case 'status_list_missing': return t('credentials.detail.trustPending.statusListMissing')
-    case 'status_list_unavailable': return t('credentials.detail.trustPending.statusListUnavailable')
-    case 'suspension_list_missing': return t('credentials.detail.trustPending.suspensionListMissing')
-    case 'suspension_list_unavailable': return t('credentials.detail.trustPending.suspensionListUnavailable')
-    case 'supersession_state_unavailable': return t('credentials.detail.trustPending.supersessionUnavailable')
-    case 'integrity_anchor_unavailable': return t('credentials.detail.trustPending.anchorUnavailable')
-  }
+  return t(PENDING_REASON_KEY[reason])
 }
 
 function mismatchLabel(reason: EndorsementMismatch): string {

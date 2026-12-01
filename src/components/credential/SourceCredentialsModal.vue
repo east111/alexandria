@@ -5,12 +5,12 @@ import { AppBadge, AppModal, AppInput } from '@/components/ui'
 import { useDisplayNames } from '@/composables/useDisplayNames'
 import {
   extractSkillClaim,
-  extractRoleClaim,
   issuerDid,
   type CredentialAnchorState,
   type VerifiableCredential,
 } from '@/types'
 import { anchorBadge } from './anchorStatus'
+import { credentialSummary } from './credentialSummary'
 import {
   kindOfType,
   classNameOf,
@@ -80,11 +80,7 @@ function scoreOf(c: VerifiableCredential): number | null {
 }
 
 function summaryOf(c: VerifiableCredential): string {
-  const skill = extractSkillClaim(c.credentialSubject)
-  if (skill) return `${skill.skillId} · L${skill.level} · ${(skill.score * 100).toFixed(0)}%`
-  const role = extractRoleClaim(c.credentialSubject)
-  if (role) return role.role + (role.scope ? ` · ${role.scope}` : '')
-  return t('credentials.sources.customClaim')
+  return credentialSummary(c, t('credentials.sources.customClaim'))
 }
 
 // Which classes actually appear — only show those filter chips.
