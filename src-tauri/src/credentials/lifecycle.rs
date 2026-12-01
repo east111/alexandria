@@ -66,7 +66,8 @@ pub fn revoke(
     transaction
         .execute(
             "UPDATE credential_status_lists \
-         SET bits = ?2, version = version + 1, updated_at = ?3 \
+         SET bits = ?2, version = version + 1, updated_at = ?3, \
+             document = NULL, issued_here = 1 \
          WHERE list_id = ?1 AND issuer_did = ?4",
             params![list_id, bits, now, issuer_did.as_str()],
         )
@@ -242,7 +243,8 @@ fn suspension_slot(
 }
 
 /// Set or clear one bit in a list `issuer_did` owns, bumping its version
-/// when the bit changes so the host learns of it.
+/// so the host learns of it and clearing its signed document so the change
+/// is signed and gossiped ([`super::status_list::sign_changed`]).
 fn write_bit(
     conn: &Connection,
     issuer_did: &Did,
@@ -271,7 +273,8 @@ fn write_bit(
         .map_err(CredentialError::StatusBit)?;
     conn.execute(
         "UPDATE credential_status_lists \
-         SET bits = ?2, version = version + 1, updated_at = ?3 \
+         SET bits = ?2, version = version + 1, updated_at = ?3, \
+             document = NULL, issued_here = 1 \
          WHERE list_id = ?1 AND issuer_did = ?4",
         params![list_id, bits, now, issuer_did.as_str()],
     )
@@ -542,10 +545,10 @@ mod tests {
         served: &mut Served,
     ) {
         use crate::credentials::status_list;
+        status_list::sign_changed(db.conn(), key, NOW).unwrap();
         for list in status_list::pending(db.conn(), issuer).unwrap() {
-            let document = status_list::signed(&list, key, NOW).unwrap();
             let bits = alexandria_verify::vc::status::verify_fetched_list(
-                &document,
+                &list.document,
                 &list.list_id,
                 issuer,
                 &list.status_purpose,
