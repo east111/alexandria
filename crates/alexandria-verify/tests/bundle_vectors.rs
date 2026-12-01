@@ -743,7 +743,7 @@ fn a_wrong_shaped_optional_field_is_absent_never_an_error() {
         )
     };
 
-    let mut value = bundle_v2(&[credential.clone()], &[list]);
+    let mut value = bundle_v2(std::slice::from_ref(&credential), &[list]);
     value["anchor_receipts"] = "not a list".into();
     value["coverage_statements"] = serde_json::json!({ "not": "a list" });
     assert_eq!(decide(&value), (AcceptanceDecision::Accept, vec![]));

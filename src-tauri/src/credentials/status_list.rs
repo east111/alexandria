@@ -246,7 +246,9 @@ pub(crate) fn export_document(
     list_id: &str,
     now: &str,
 ) -> Result<Option<VerifiableCredential>, CredentialError> {
-    let row: Option<(String, Vec<u8>, Option<i64>, Option<String>)> = conn
+    /// Purpose, bits, last signing and the stored signed copy.
+    type Held = (String, Vec<u8>, Option<i64>, Option<String>);
+    let row: Option<Held> = conn
         .query_row(
             "SELECT status_purpose, bits, valid_from, document FROM credential_status_lists \
              WHERE list_id = ?1 AND issued_here = 1 AND issuer_did = ?2",
