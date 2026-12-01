@@ -127,7 +127,7 @@ pub fn kv(key: &str, value: &str) {
     if is_json() {
         return;
     }
-    eprintln!("  {:>16}  {}", key.dimmed(), value);
+    eprintln!("  {:>17}  {}", key.dimmed(), value);
 }
 
 /// Print a blank line to stderr
