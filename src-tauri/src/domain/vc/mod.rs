@@ -47,6 +47,42 @@ impl VerificationStore for SqliteVerificationStore<'_> {
         }
     }
 
+    /// The list `entry` names, counted only when it is held under the
+    /// credential's `issuer`: a list held under anyone else says nothing
+    /// about this credential. The date is the `validFrom` of the stored
+    /// signed document, when one covers the bits held; a list this device
+    /// issues has none between a change and its next signing.
+    fn status_list(
+        &self,
+        entry: &CredentialStatus,
+        issuer: &Did,
+    ) -> StoreLookup<alexandria_verify::StatusListEvidence> {
+        type Held = (String, Vec<u8>, Option<String>);
+        let row = self
+            .0
+            .query_row(
+                "SELECT issuer_did, bits, document FROM credential_status_lists \
+                 WHERE list_id = ?1",
+                rusqlite::params![entry.status_list_credential],
+                |r| Ok::<Held, _>((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional();
+        match row {
+            Ok(Some((holder, bits, document))) if holder == issuer.as_str() => {
+                let valid_from = document.and_then(|document| {
+                    serde_json::from_str::<serde_json::Value>(&document)
+                        .ok()?
+                        .get("validFrom")?
+                        .as_str()
+                        .map(str::to_string)
+                });
+                StoreLookup::Found(alexandria_verify::StatusListEvidence { bits, valid_from })
+            }
+            Ok(_) => StoreLookup::Missing,
+            Err(_) => StoreLookup::Unavailable,
+        }
+    }
+
     fn is_superseded(&self, credential_id: &str) -> StoreLookup<bool> {
         match self.0.query_row(
             "SELECT COUNT(*) FROM credentials WHERE supersedes = ?1",
@@ -128,6 +164,56 @@ mod tests {
         assert_eq!(
             available.is_superseded("missing"),
             StoreLookup::Found(false)
+        );
+    }
+
+    /// The app's own verification says when the status it read was signed:
+    /// the signed `validFrom` of the stored list document, the earlier of a
+    /// credential's two lists.
+    #[test]
+    fn local_verification_carries_the_date_its_status_was_signed() {
+        use crate::credentials::fixtures::{sample_request, setup, NOW};
+        use crate::credentials::{self, lifecycle, status_list};
+        let (db, key, issuer, subject) = setup();
+        let vc = credentials::issue(db.conn(), &key, &sample_request(subject), NOW).unwrap();
+        let policy = VerificationPolicy::default();
+        // Not yet signed: the bits are known, the date is not.
+        let unsigned = verify_credential_db(db.conn(), &vc, NOW, &policy);
+        assert_eq!(unsigned.acceptance_decision, AcceptanceDecision::Accept);
+        assert_eq!(unsigned.status_valid_from, None);
+
+        status_list::sign_changed(db.conn(), &key, NOW).unwrap();
+        lifecycle::revoke(db.conn(), &issuer, vc.id.as_deref().unwrap(), "t", NOW).unwrap();
+        status_list::sign_changed(db.conn(), &key, "2026-04-13T01:00:00Z").unwrap();
+        let result = verify_credential_db(db.conn(), &vc, NOW, &policy);
+        assert!(result.revoked);
+        assert_eq!(
+            result.status_valid_from.as_deref(),
+            Some("2026-04-13T00:00:00Z")
+        );
+    }
+
+    /// A list held under another issuer says nothing about this
+    /// credential, so its bits are not read for it.
+    #[test]
+    fn a_list_held_under_another_issuer_does_not_count() {
+        use crate::credentials::fixtures::{sample_request, setup, NOW};
+        let (db, key, _, subject) = setup();
+        let vc = crate::credentials::issue(db.conn(), &key, &sample_request(subject), NOW).unwrap();
+        db.conn()
+            .execute(
+                "UPDATE credential_status_lists SET issuer_did = 'did:key:z6MkOther'",
+                [],
+            )
+            .unwrap();
+        let result = verify_credential_db(db.conn(), &vc, NOW, &VerificationPolicy::default());
+        assert_eq!(result.acceptance_decision, AcceptanceDecision::Pending);
+        assert_eq!(
+            result.pending_reasons,
+            vec![
+                VerificationPendingReason::StatusListMissing,
+                VerificationPendingReason::SuspensionListMissing
+            ]
         );
     }
 }
