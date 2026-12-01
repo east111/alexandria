@@ -37,12 +37,7 @@ pub fn handle_status_message(
             "status list has no id".into(),
         ));
     };
-    let Some(status_purpose) = document
-        .credential_subject
-        .properties
-        .get("statusPurpose")
-        .and_then(|purpose| purpose.as_str())
-    else {
+    let Some(status_purpose) = alexandria_verify::vc::status::status_purpose(&document) else {
         return Ok(StatusIngest::IgnoredUnverified(
             "status list has no purpose".into(),
         ));

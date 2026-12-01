@@ -17,11 +17,11 @@ use crate::domain::vc::{
     status, VerifiableCredential, STATUS_PURPOSE_REVOCATION, STATUS_PURPOSE_SUSPENSION,
 };
 
-/// Ceiling on a decoded status bitmap.
+/// Ceiling on a decoded status bitmap: the verification library's.
 ///
 /// 1 MiB is 8.4 million credentials in one list, far past any real issuer,
 /// and the list arrives from the network with nothing else bounding it.
-pub(crate) const MAX_BITS_BYTES: usize = 1024 * 1024;
+pub(crate) const MAX_BITS_BYTES: usize = status::MAX_DECODED_BYTES;
 
 /// What the list is supposed to be: the list a credential's status entry
 /// names, or, for a gossiped list with no credential behind it, what the
@@ -48,28 +48,6 @@ pub enum StatusIngest {
     /// issuer, altered, not the list referenced, a purpose this device does
     /// not recognise, or over the size cap.
     IgnoredUnverified(String),
-}
-
-/// Whether `list_id` names `issuer`'s own list: the hosted URL form
-/// `{host}/status-lists/{issuer}/{n}` or the URN form
-/// `urn:alexandria:status-list:{issuer}:{n}`.
-///
-/// A signature only proves who wrote a document; this is what stops a peer
-/// signing for its own DID from writing its bits over someone else's list.
-pub(crate) fn list_names_issuer(list_id: &str, issuer: &Did) -> bool {
-    if let Some(location) = status::parse_list_url(list_id) {
-        return &location.issuer == issuer;
-    }
-    list_id
-        .strip_prefix("urn:alexandria:status-list:")
-        .and_then(|rest| rest.rsplit_once(':'))
-        .is_some_and(|(named, number)| {
-            named == issuer.as_str()
-                && !number.is_empty()
-                && !number.starts_with('0')
-                && number.len() <= 9
-                && number.chars().all(|c| c.is_ascii_digit())
-        })
 }
 
 /// Check `document` against `reference` and, if it is the issuer's and newer
@@ -102,7 +80,7 @@ pub fn apply(
             "status purpose {status_purpose:?} is not one a status list may carry"
         )));
     }
-    if !list_names_issuer(list_id, issuer) {
+    if !status::list_names_issuer(list_id, issuer) {
         return Ok(StatusIngest::IgnoredForeignList);
     }
     if is_local(conn, issuer, local)? {

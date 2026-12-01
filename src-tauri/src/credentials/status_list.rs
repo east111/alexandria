@@ -100,10 +100,7 @@ pub fn ensure(conn: &Connection, issuer_did: &Did) -> Result<StatusLists, Creden
     let ensure_one = |number: u32, purpose: &str| -> Result<String, CredentialError> {
         let list_id = match &origin {
             Some(origin) => alexandria_verify::vc::status::list_url(origin, issuer_did, number),
-            None => format!(
-                "urn:alexandria:status-list:{}:{number}",
-                issuer_did.as_str()
-            ),
+            None => alexandria_verify::vc::status::list_urn(issuer_did, number),
         };
         let exists: i64 = conn.query_row(
             "SELECT COUNT(*) FROM credential_status_lists WHERE list_id = ?1",

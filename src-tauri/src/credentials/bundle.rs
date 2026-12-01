@@ -1248,8 +1248,7 @@ mod tests {
         let purposes: Vec<_> = bundle
             .status_list_credentials
             .iter()
-            .filter_map(|list| list.credential_subject.properties.get("statusPurpose"))
-            .filter_map(serde_json::Value::as_str)
+            .filter_map(alexandria_verify::vc::status::status_purpose)
             .collect();
         assert_eq!(purposes, ["revocation", "suspension"]);
         // No integrity assertion, no coverage statement.

@@ -36,7 +36,7 @@ use crate::did::{Did, KeyRegistryEntry};
 use crate::json::{parse_untrusted, JsonLimits, UntrustedJsonError};
 use crate::time::rfc3339_to_unix;
 use crate::vc::anchor::{receipt_root, AnchorEvidence, AnchorReceipt};
-use crate::vc::status::{verify_fetched_list, MAX_DECODED_BYTES};
+use crate::vc::status::{status_purpose, verify_fetched_list, MAX_DECODED_BYTES};
 use crate::vc::verify::verify_credential_with_attestation;
 use crate::vc::{
     decode_credential, CredentialStatus, VerifiableCredential, VerificationPolicy,
@@ -239,12 +239,7 @@ impl SignedList {
         let Ok(document) = serde_json::from_value::<VerifiableCredential>(entry.clone()) else {
             return bad();
         };
-        let Some(purpose) = document
-            .credential_subject
-            .properties
-            .get("statusPurpose")
-            .and_then(Value::as_str)
-        else {
+        let Some(purpose) = status_purpose(&document) else {
             return bad();
         };
         let Some(signed_at) = rfc3339_to_unix(&document.valid_from) else {

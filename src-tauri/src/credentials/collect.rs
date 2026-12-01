@@ -124,7 +124,9 @@ pub async fn fetch(
         let issuer = credential.issuer.id();
         for entry in credential.status_entries() {
             let url = &entry.status_list_credential;
-            if !names_own_list(url, issuer) || !same_origin(url, &directory.url) {
+            // A hosted list URL naming the issuer, on the directory's origin.
+            let hosted = status::parse_list_url(url).is_some_and(|at| &at.issuer == issuer);
+            if !hosted || !same_origin(url, &directory.url) {
                 continue;
             }
             if !seen.insert(url.clone()) {
@@ -206,11 +208,6 @@ pub(crate) async fn run(
             },
         )
         .await
-}
-
-/// Whether `url` is a hosted status list URL whose path names `issuer`.
-fn names_own_list(url: &str, issuer: &Did) -> bool {
-    status::parse_list_url(url).is_some_and(|location| &location.issuer == issuer)
 }
 
 fn same_origin(a: &str, b: &str) -> bool {
