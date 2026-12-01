@@ -391,6 +391,29 @@ pub(crate) struct Publication {
     pub signed: Vec<VerifiableCredential>,
 }
 
+/// The local half of a publication pass, run inside one database job: lift
+/// the timed suspensions `issuer` set that have come due, so the lists
+/// signed carry the cleared bits; sign every changed list ([`sign_changed`]);
+/// and read what is [`pending`] for a host. A suspension that cannot be
+/// lifted is logged and the rest still goes ahead.
+pub(crate) fn prepare(
+    conn: &Connection,
+    issuer: &Issuer,
+    now: &str,
+) -> Result<(Vec<VerifiableCredential>, Vec<PendingStatusList>), CredentialError> {
+    match super::lifecycle::lift_expired_suspensions(conn, issuer.did(), now) {
+        Ok(lifted) => {
+            for error in &lifted.errors {
+                log::warn!("timed suspension not lifted: {error}");
+            }
+        }
+        Err(e) => log::warn!("timed suspensions: {e}"),
+    }
+    let signed = sign_changed(conn, issuer, now)?;
+    let pending = pending(conn, issuer.did())?;
+    Ok((signed, pending))
+}
+
 /// Sign every changed list `issuer` issues here, push every pending one to
 /// its host, and record what landed.
 ///
@@ -410,17 +433,7 @@ pub(crate) async fn publish(
             DatabaseWorkload::Instructor,
             lease.clone(),
             "credentials.status_lists.pending",
-            move |db| {
-                let lifted =
-                    super::lifecycle::lift_expired_suspensions(db.conn(), signer.did(), &now)
-                        .map_err(|e| e.to_string())?;
-                for error in &lifted.errors {
-                    log::warn!("timed suspension not lifted: {error}");
-                }
-                let signed = sign_changed(db.conn(), &signer, &now).map_err(|e| e.to_string())?;
-                let pending = pending(db.conn(), signer.did()).map_err(|e| e.to_string())?;
-                Ok((signed, pending))
-            },
+            move |db| prepare(db.conn(), &signer, &now).map_err(|e| e.to_string()),
         )
         .await
         .map_err(CredentialError::Profile)?;

@@ -1234,44 +1234,27 @@ pub fn run() {
                                     let (signed, pending) = {
                                         let guard = db_for_queue.lock();
                                         match guard.as_deref() {
-                                            Ok(Some(db)) => {
-                                                let now = crate::clock::now_rfc3339();
-                                                match credentials::lifecycle::lift_expired_suspensions(
-                                                    db.conn(),
-                                                    issuer.did(),
-                                                    &now,
-                                                ) {
-                                                    Ok(report) => {
-                                                        for error in report.errors {
-                                                            log::warn!("timed suspension not lifted: {error}");
-                                                        }
-                                                    }
-                                                    Err(e) => log::warn!("timed suspensions: {e}"),
-                                                }
-                                                let signed = credentials::status_list::sign_changed(
-                                                    db.conn(),
-                                                    issuer,
-                                                    &now,
-                                                )
-                                                .unwrap_or_else(|e| {
-                                                    log::warn!("status lists not signed: {e}");
-                                                    Vec::new()
-                                                });
-                                                let pending = credentials::status_list::pending(
-                                                    db.conn(),
-                                                    issuer.did(),
-                                                )
-                                                .unwrap_or_default();
-                                                (signed, pending)
-                                            }
+                                            Ok(Some(db)) => credentials::status_list::prepare(
+                                                db.conn(),
+                                                issuer,
+                                                &crate::clock::now_rfc3339(),
+                                            )
+                                            .unwrap_or_else(|e| {
+                                                log::warn!("status lists not signed: {e}");
+                                                (Vec::new(), Vec::new())
+                                            }),
                                             _ => (Vec::new(), Vec::new()),
                                         }
                                     };
-                                    if let (false, Some(wallet)) = (signed.is_empty(), wallet.as_ref()) {
+                                    if let (false, Some(wallet)) =
+                                        (signed.is_empty(), wallet.as_ref())
+                                    {
                                         let node_guard = node_for_sync.lock().await;
                                         if let Some(node) = node_guard.as_ref() {
-                                            p2p::vc_status::publish_documents(node, wallet, &signed)
-                                                .await;
+                                            p2p::vc_status::publish_documents(
+                                                node, wallet, &signed,
+                                            )
+                                            .await;
                                         }
                                     }
                                     if !pending.is_empty() {
