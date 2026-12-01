@@ -14,6 +14,10 @@ publish = false
 # caller does the one network request (the organisation TXT lookup) and hands
 # the answers in.
 
+# Built for the browser by `scripts/build-verify-wasm.sh`, which packs the
+# module, its JavaScript glue and `trust.json` (written by the `trust-json`
+# binary from the network profile) into the archive attached to app releases.
+
 [lib]
 crate-type = ["cdylib", "rlib"]
 
@@ -33,7 +37,7 @@ getrandom = { version = "0.2", features = ["js"], optional = true }
 [features]
 default = []
 # Check device attestation evidence. Without it the evidence verifies as
-# `unverifiable`.
+# `unverifiable`. The release archive is built with it.
 attestation = ["alexandria-verify/attestation", "dep:getrandom"]
 
 [dev-dependencies]
