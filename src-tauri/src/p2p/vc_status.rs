@@ -60,9 +60,39 @@ pub fn handle_status_message(
     )
     .map_err(|e| e.to_string())?;
     if let StatusIngest::IgnoredUnverified(why) = &outcome {
-        log::warn!("vc-status: status list {list_id} dropped: {why}");
+        log::debug!("vc-status: status list {list_id} dropped: {why}");
     }
     Ok(outcome)
+}
+
+/// Gossip the signed list documents this device just signed
+/// ([`crate::credentials::status_list::sign_changed`]).
+///
+/// Best effort: a document that does not go out now is still kept, and its
+/// list still reaches holders through its host or an exported bundle.
+pub async fn publish_documents(
+    node: &crate::p2p::network::P2pNode,
+    wallet: &crate::crypto::wallet::Wallet,
+    documents: &[VerifiableCredential],
+) {
+    for document in documents {
+        let payload = match serde_json::to_vec(document) {
+            Ok(payload) => payload,
+            Err(e) => {
+                log::warn!("vc-status: serialise status list: {e}");
+                continue;
+            }
+        };
+        if let Err(e) = node
+            .publish_vc_status(payload, &wallet.signing_key, &wallet.stake_address)
+            .await
+        {
+            log::debug!(
+                "vc-status: status list {} not gossiped: {e}",
+                document.id.as_deref().unwrap_or_default()
+            );
+        }
+    }
 }
 
 #[cfg(test)]

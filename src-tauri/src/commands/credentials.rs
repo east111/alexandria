@@ -27,10 +27,54 @@ pub(crate) async fn publish_status_lists_quietly(
     issuer: &Issuer,
     after: &str,
 ) {
-    match status_list::publish(&state.db_executor, &state.profile_lease(), issuer).await {
+    match publish_and_gossip(state, issuer).await {
         Ok(report) if report.errors.is_empty() => {}
         Ok(report) => log::warn!("status list publication {after}: {:?}", report.errors),
         Err(e) => log::warn!("status list publication {after}: {e}"),
+    }
+}
+
+/// Sign every changed list, gossip the signed documents and push pending
+/// ones to their host.
+async fn publish_and_gossip(
+    state: &State<'_, AppState>,
+    issuer: &Issuer,
+) -> Result<status_list::StatusPublishReport, String> {
+    let publication = status_list::publish(&state.db_executor, &state.profile_lease(), issuer)
+        .await
+        .map_err(|e| e.to_string())?;
+    if !publication.signed.is_empty() {
+        gossip_status_lists(state, &publication.signed).await;
+    }
+    Ok(publication.report)
+}
+
+/// Gossip signed status list documents, when the vault is unlocked and the
+/// node is running. A list not gossiped now still travels by its host or in
+/// an exported bundle.
+async fn gossip_status_lists(state: &State<'_, AppState>, documents: &[VerifiableCredential]) {
+    let wallet = {
+        let guard = state.keystore.lock().await;
+        let Some(keystore) = guard.as_ref() else {
+            return;
+        };
+        match keystore.retrieve_mnemonic() {
+            Ok(mnemonic) => crate::crypto::wallet::wallet_from_mnemonic(&mnemonic),
+            Err(e) => {
+                log::debug!("status lists not gossiped: {e}");
+                return;
+            }
+        }
+    };
+    let wallet = match wallet {
+        Ok(wallet) => wallet,
+        Err(e) => {
+            log::debug!("status lists not gossiped: {e}");
+            return;
+        }
+    };
+    if let Some(node) = state.p2p_node.lock().await.as_ref() {
+        crate::p2p::vc_status::publish_documents(node, &wallet, documents).await;
     }
 }
 
@@ -139,9 +183,7 @@ pub async fn publish_status_lists(
     let issuer = Issuer::from_keystore(&state.keystore)
         .await
         .map_err(|e| e.to_string())?;
-    status_list::publish(&state.db_executor, &state.profile_lease(), &issuer)
-        .await
-        .map_err(|e| e.to_string())
+    publish_and_gossip(&state, &issuer).await
 }
 
 #[tauri::command]
