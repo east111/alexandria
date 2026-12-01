@@ -2881,8 +2881,24 @@ export interface CredentialBundle {
   credentials: VerifiableCredential[]
   /** The issuer's signed list document for each status list the credentials name and the exporter holds. */
   status_list_credentials: VerifiableCredential[]
+  /** Anchor receipts for the credentials, where the exporter holds one. */
+  anchor_receipts?: AnchorReceipt[]
   /** The coverage statements the credentials' integrity assertions name. */
   coverage_statements?: CoverageStatement[]
+}
+
+/** Proof that a credential is a leaf of an anchored batch (verification library `AnchorReceipt`). */
+export interface AnchorReceipt {
+  v: number
+  /** The leaf's position in the batch, from 0. */
+  leaf_index: number
+  leaf_count: number
+  /** RFC 9162 audit path, leaf to root, hex. */
+  path: string[]
+  /** The batch root, hex. */
+  root: string
+  tx_hash: string
+  issuer_did: string
 }
 
 // --- Selective-disclosure presentations (§18) ----------------------------
