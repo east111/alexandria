@@ -4,7 +4,7 @@ import type { AtlasField, AtlasModel, AtlasNode } from '@/utils/skillAtlas'
 import type { AtlasCamera, AtlasViewState } from '@/utils/skillAtlasView'
 import { webLayoutEntry, webNarrowedIds, type WebPoint } from '@/utils/webGeometry'
 import type { NodeBox } from './simpleGeometry'
-import { useWebGraph, WEB_MAX_ZOOM, WEB_MIN_ZOOM, WEB_ZOOM_STEP, type WebDot } from './useWebGraph'
+import { useWebGraph, type WebDot } from './useWebGraph'
 
 /** What the explorer's Web view reads from the explorer, through getters so it sees changes. */
 export interface ExplorerWebInput {
@@ -19,6 +19,8 @@ export interface ExplorerWebInput {
   /** Skills matching the search (every skill without a query), and whether there is a query. */
   matchIds: ReadonlySet<string>
   searching: boolean
+  /** The search has few enough matches to name each one on the graph. */
+  nameMatches: boolean
 }
 
 export interface ExplorerWebOptions {
@@ -27,6 +29,8 @@ export interface ExplorerWebOptions {
   update: (patch: Partial<AtlasViewState>) => void
   dragged: (positions: ReadonlyMap<string, WebPoint>) => void
   reset: () => void
+  /** Opens a skill: a double click on its dot, or Enter on the selected dot. */
+  open: (skillId: string) => void
   /** Runs a task when the main thread is idle; the explorer cancels what is left when it goes. */
   whenIdle: (run: () => void) => void
   map: Readonly<Ref<HTMLElement | undefined>>
@@ -42,7 +46,7 @@ export interface ExplorerWebOptions {
  * event, so the explorer delegates to it once per handler. Everything the Web
  * graph reads is empty outside Web, so the other views never pay for it.
  */
-export function useExplorerWeb({ input: source, update, dragged, reset: resetOwner, whenIdle, map, layers }: ExplorerWebOptions) {
+export function useExplorerWeb({ input: source, update, dragged, reset: resetOwner, open, whenIdle, map, layers }: ExplorerWebOptions) {
   // Read once per change of the explorer's state, never once per dot or per frame.
   const current = computed(source)
   const input = (): ExplorerWebInput => current.value
@@ -81,11 +85,13 @@ export function useExplorerWeb({ input: source, update, dragged, reset: resetOwn
     shownIds: shownIds.value,
     fitIds: active.value ? fieldIds.value : null,
     narrowed: narrowed.value,
-    names: view.value.webNames, arrows: view.value.webArrows, related: view.value.webRelated,
+    names: view.value.webNames, spareNames: active.value, nameIds: active.value && input().nameMatches ? matchIds.value : null,
+    arrows: view.value.webArrows, related: view.value.webRelated,
     camera: view.value.webCamera, compact: false, reducedMotion: input().reducedMotion,
   }), {
     select: skillId => { if (skillId) select(skillId); else clearSelection() },
     camera: cameraMoved,
+    open, fit,
     drag: next => {
       if (!input().webPositions) ownDragged.value = { model: input().model, positions: next }
       dragged(next)
@@ -109,23 +115,18 @@ export function useExplorerWeb({ input: source, update, dragged, reset: resetOwn
     const { width, height } = graph.size.value
     return { viewBox: `0 0 ${width} ${height}`, width, height }
   })
-  // The lines, names and zoom tools follow the camera. Read through getters
+  // The lines and names follow the camera. Read through getters
   // by layers of their own, so a camera move re-renders them, not the explorer.
   const lineLayer = { get items() { return active.value ? [graph.lines.value] : [] } }
   const nameLayer = { get items() { return active.value ? [graph.names.value] : [] } }
   const dotLayer = { get items() { return active.value ? [{ layers: graph.dotLayers.value, selected: graph.selectedDot.value }] : [] } }
-  const zoomLayer = { get items() {
-    if (!active.value) return []
-    const zoom = graph.camera.value.zoom
-    return [{ percent: Math.round(zoom * 100), canZoomIn: zoom < WEB_MAX_ZOOM, canZoomOut: zoom > WEB_MIN_ZOOM }]
-  } }
   /** The Web camera on the map element, for checks that follow it, set directly so a pan renders nothing else. */
   watch(() => active.value ? graph.camera.value : null, at => {
     if (at && map.value) map.value.dataset.camera = `${at.x} ${at.y} ${at.zoom}`
   }, { flush: 'post' })
 
   // The graph draws a moved camera at once; the view hears of it when the
-  // gesture ends (or when idle, for the wheel and the zoom buttons), so a pan
+  // gesture ends (or when idle, for the wheel and the keys), so a pan
   // re-renders the graph and not the explorer and its owner on every frame.
   let pendingCamera: AtlasCamera | null = null
   /** Pointers pressed on the map. */
@@ -219,17 +220,34 @@ export function useExplorerWeb({ input: source, update, dragged, reset: resetOwn
   function keyUp(event: KeyboardEvent): void { if (active.value) graph.keyUp(event) }
   function focusIn(event: FocusEvent): void { if (active.value) graph.focusIn(event) }
   function focusOut(event: FocusEvent): void { if (active.value) graph.focusOut(event) }
-  function wheel(event: WheelEvent): void { if (active.value) graph.wheel(event) }
+  function wheel(event: WheelEvent): boolean {
+    if (!active.value) return false
+    graph.wheel(event)
+    return true
+  }
+  function doubleClick(event: MouseEvent): boolean {
+    if (!active.value) return false
+    graph.doubleClick(event)
+    return true
+  }
+  /** Pans, when needed, so a dot is clear of a panel covering this many pixels of the graph's end edge or of its bottom. */
+  function revealClear(skillId: string, cover: { end: number; bottom: number }): void {
+    if (active.value && (cover.end > 0 || cover.bottom > 0)) graph.reveal(skillId, cover)
+  }
+  /** Gives a dot keyboard focus and brings it on screen. */
+  function focusDot(skillId: string): boolean {
+    if (!active.value) return false
+    graph.focusDot(skillId)
+    return true
+  }
   function hover(skillId: string | null): void { if (active.value) graph.hover(skillId) }
   function dotEnter(event: PointerEvent, skillId: string): void { if (active.value) graph.dotEnter(event, skillId) }
   function dotLeave(event: PointerEvent): void { if (active.value) graph.dotLeave(event) }
   function pointerLeave(event: PointerEvent): void { if (active.value) graph.pointerLeave(event) }
-  function zoom(direction: 1 | -1): void { graph.zoomBy(direction > 0 ? WEB_ZOOM_STEP : 1 / WEB_ZOOM_STEP) }
-  function pan(dx: number, dy: number): void { graph.panBy(dx, dy) }
 
   return {
-    active, narrowed, nodes, nodeBoxes, canvasBox, dot, lineLayer, nameLayer, dotLayer, zoomLayer, withPendingCamera,
-    select, focusField, allFields, narrow, depthPatch, fit, reset, zoom, pan,
-    pointerDown, pointerMove, pointerEnd, pointerLeave, click, keyDown, keyUp, focusIn, focusOut, wheel, hover, dotEnter, dotLeave,
+    active, narrowed, nodes, nodeBoxes, canvasBox, dot, lineLayer, nameLayer, dotLayer, withPendingCamera,
+    select, focusField, allFields, narrow, depthPatch, fit, reset, focusDot, revealClear,
+    pointerDown, pointerMove, pointerEnd, pointerLeave, click, doubleClick, keyDown, keyUp, focusIn, focusOut, wheel, hover, dotEnter, dotLeave,
   }
 }

@@ -184,12 +184,6 @@
     "showMoreSkills": "आणखी {count} कौशल्ये दाखवा",
     "map": "कौशल्यांचा नकाशा",
     "mapHelp": "बाण आवश्यक कौशल्यांकडून त्यांवर अवलंबून असलेल्या कौशल्यांकडे निर्देश करतात. नकाशा हलवण्यासाठी तो ओढा. टचस्क्रीनवर झूम करण्यासाठी दोन बोटे जवळ आणा किंवा दूर करा. पृष्ठ स्क्रोल करण्यासाठी नकाशाबाहेर स्वाइप करा.",
-    "zoomIn": "मोठे करा",
-    "zoomOut": "लहान करा",
-    "panLeft": "नकाशा डावीकडे हलवा",
-    "panRight": "नकाशा उजवीकडे हलवा",
-    "panUp": "नकाशा वर हलवा",
-    "panDown": "नकाशा खाली हलवा",
     "collapse": "निरीक्षक मिटवा",
     "expand": "निरीक्षक विस्तार करा",
     "bloomLegend": "सध्याचे मिळवलेले ब्लूम ठळक करा",
@@ -235,12 +229,13 @@
     "webArrows": "Arrows",
     "webRelated": "Related",
     "webAllFields": "All fields",
-    "webFit": "Fit",
     "webLegendEarned": "Filled: earned",
     "webLegendReadyNext": "Ringed: Ready next",
     "webLegendReady": "Pale: Ready",
     "webLegendSize": "Size: the Bloom level you have earned",
     "webLegendRelated": "Dotted line: related skills",
-    "webHelp": "Lines run from what a skill builds on to what builds on it. Arrow keys move between skills and Enter selects. Drag a dot to move it, or the background to pan. Pinch, or hold Ctrl or ⌘ and scroll, to zoom."
+    "webHelp": "Lines run from what a skill builds on to what builds on it. Scroll or pinch to zoom, drag the background to pan, and drag a dot to move it. Click a skill to select it and double-click to open it. On the keyboard: arrows move between skills, Enter selects a skill and opens the selected one, Shift with an arrow pans, plus and minus zoom, 0 fits the graph, and {key} searches.",
+    "searchMore": "{count} more in the full list below",
+    "mapHint": "Scroll to zoom · Drag to pan · {key} to search"
   }
 }

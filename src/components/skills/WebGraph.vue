@@ -3,8 +3,10 @@
  * The Web graph: every skill as a dot laid out by attraction and repulsion,
  * prerequisite lines and dotted relation lines, names for what is lit, hover
  * and keyboard emphasis, one Tab stop with arrow-key roving, dot drag with a
- * live force run, wheel and pinch zoom and background pan. It owns no tools:
- * search, narrowing, the toggles, zoom buttons and Reset belong to the owner,
+ * live force run, wheel and pinch zoom and background pan. A double click or
+ * Enter on the selected dot asks the owner to open the skill; plus, minus and
+ * 0 zoom and fit, and Shift with an arrow pans. It owns no tools:
+ * search, narrowing, the toggles and Reset belong to the owner,
  * which passes their state in and stores what the graph emits.
  *
  * How the work is split, so the sidebar and the explorer cannot drift apart:
@@ -33,8 +35,9 @@
  *   `aria-pressed`, click, pointerenter and pointerleave on the node; key,
  *   focus, pointer, pointerleave, click-capture and wheel handlers on the
  *   root). It draws `WebGraphLines` and `WebGraphDots` in its canvas and
- *   `WebGraphNames` in its names layer. `zoomBy` and `panBy` serve its zoom and pan
- *   buttons (`AtlasMapTools`); a null camera fits what is shown.
+ *   `WebGraphNames` in its names layer. Neither surface has zoom or pan
+ *   buttons: the wheel, a pinch, a drag, a double click and the keys move
+ *   the camera, and a null camera fits what is shown.
  * - The memoised Web graph and layout of a model come from `webLayoutEntry`
  *   (`@/utils/webGeometry`), computed once per model for every surface.
  *
@@ -78,6 +81,8 @@ const emit = defineEmits<{
   active: [id: string | null]
   'update:camera': [camera: AtlasCamera]
   drag: [positions: ReadonlyMap<string, WebPoint>]
+  /** A double click on a dot, or Enter on the selected dot; in compact form also a double click on the background, with no skill. */
+  open: [id: string | null]
 }>()
 const { t, locale } = useI18n()
 const present = createAtlasPresenter(t)
@@ -86,10 +91,12 @@ const layer = ref<HTMLElement>()
 const web = useWebGraph(() => ({
   model: props.model, graph: webLayoutEntry(props.model).graph, positions: props.positions, selectedId: props.selectedId, focusIds: props.focusIds, matchIds: props.matchIds,
   shownIds: props.shownIds, fitIds: props.fitIds, narrowed: props.narrowed, names: props.names, arrows: props.arrows, related: props.related,
-  camera: props.camera, compact: props.compact, reducedMotion: props.reducedMotion,
+  camera: props.camera, compact: props.compact, reducedMotion: props.reducedMotion, spareNames: !props.compact,
 }), {
   select: id => emit('select', id), active: id => emit('active', id),
-  camera: camera => emit('update:camera', camera), drag: positions => emit('drag', positions),
+  camera: camera => emit('update:camera', camera), drag: positions => emit('drag', positions), open: id => emit('open', id),
+  // The compact graph is a preview: a double click anywhere opens the full one, so its background does not zoom.
+  openBackground: props.compact ? () => emit('open', null) : undefined,
 }, root, () => [layer.value])
 const { dots, dotLayers, selectedDot, names, lines, hoverId } = web
 /** Accessible names, once per model and language: a pan or zoom only looks them up. */
@@ -100,7 +107,7 @@ const accessibleNames = computed(() => {
 </script>
 
 <template>
-  <div ref="root" class="web-graph" :class="{ 'is-compact': compact, 'is-over-dot': hoverId !== null }" role="group" :aria-label="label" :aria-describedby="describedBy" @keydown="web.keyDown" @keyup="web.keyUp" @focusin="web.focusIn" @focusout="web.focusOut" @pointerdown="web.pointerDown" @pointermove="web.pointerMove" @pointerup="web.pointerUp" @pointercancel="web.pointerUp" @lostpointercapture="web.pointerUp" @pointerleave="web.pointerLeave" @click.capture="web.clickCapture" @wheel="web.wheel">
+  <div ref="root" class="web-graph" :class="{ 'is-compact': compact, 'is-over-dot': hoverId !== null }" role="group" :aria-label="label" :aria-describedby="describedBy" @keydown="web.keyDown" @keyup="web.keyUp" @focusin="web.focusIn" @focusout="web.focusOut" @pointerdown="web.pointerDown" @pointermove="web.pointerMove" @pointerup="web.pointerUp" @pointercancel="web.pointerUp" @lostpointercapture="web.pointerUp" @pointerleave="web.pointerLeave" @click.capture="web.clickCapture" @dblclick="web.doubleClick" @wheel="web.wheel">
     <div ref="layer" class="web-layer">
       <svg class="web-canvas" width="1" height="1" aria-hidden="true"><WebGraphLines :lines="lines" :compact="compact" /><WebGraphDots :layers="dotLayers" :selected="selectedDot" :compact="compact" /></svg>
       <button v-for="dot in dots" :key="dot.id" class="web-node" :class="{ 'is-faded': dot.faded }" type="button" :data-skill="dot.id" :tabindex="dot.roving ? 0 : -1" :aria-label="accessibleNames.get(dot.id)" :aria-pressed="dot.selected" @click="web.dotClick(dot.id)" @pointerenter="web.dotEnter($event, dot.id)" @pointerleave="web.dotLeave($event)" />
