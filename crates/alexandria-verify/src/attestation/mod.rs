@@ -40,8 +40,6 @@ pub mod app_attest;
 pub mod play_integrity;
 #[cfg(any(feature = "test-support", all(test, feature = "attestation")))]
 pub mod test_support;
-#[cfg(feature = "attestation")]
-mod time;
 
 use base64::Engine as _;
 use ed25519_dalek::Verifier as _;
@@ -935,7 +933,7 @@ mod checks {
             .integrity
             .as_ref()
             .ok_or_else(|| invalid(R::MissingIntegrityAssertion))?;
-        let at_unix = super::time::rfc3339_to_unix(&integrity.generated_at)
+        let at_unix = crate::time::rfc3339_to_unix(&integrity.generated_at)
             .ok_or_else(|| invalid(R::MalformedEvidence))?;
         let root = integrity.commitment_root.as_deref();
         let session = session_nonce(&integrity.session_id, &evidence.session_started_at);

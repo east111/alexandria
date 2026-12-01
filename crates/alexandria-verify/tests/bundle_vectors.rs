@@ -725,6 +725,118 @@ fn a_list_entry_that_is_not_a_list_is_pending_never_an_error() {
     );
 }
 
+/// An optional field of the wrong shape is read as absent, so the bundle
+/// still opens and its credentials still verify.
+#[test]
+fn a_wrong_shaped_optional_field_is_absent_never_an_error() {
+    let m = Material::new();
+    let id = "urn:uuid:bundle-credential-odd-fields";
+    let credential = m.credential(id, vec![Material::entry("revocation", REVOCATION_LIST, 1)]);
+    let list = m.list(REVOCATION_LIST, "revocation", &[], REVOCATION_SIGNED);
+    let decide = |value: &serde_json::Value| {
+        let results = open_json(value)
+            .expect("a wrong-shaped optional field does not refuse the bundle")
+            .verify(NOW, &VerificationPolicy::default());
+        (
+            results[0].acceptance_decision,
+            results[0].pending_reasons.clone(),
+        )
+    };
+
+    let mut value = bundle_v2(&[credential.clone()], &[list]);
+    value["anchor_receipts"] = "not a list".into();
+    value["coverage_statements"] = serde_json::json!({ "not": "a list" });
+    assert_eq!(decide(&value), (AcceptanceDecision::Accept, vec![]));
+    value["anchor_receipts"] = serde_json::json!([42]);
+    value["coverage_statements"] = serde_json::json!([42]);
+    assert_eq!(decide(&value), (AcceptanceDecision::Accept, vec![]));
+
+    let mut value = bundle_v2(&[credential], &[]);
+    value["status_list_credentials"] = "not a list".into();
+    assert_eq!(
+        decide(&value),
+        (
+            AcceptanceDecision::Pending,
+            vec![VerificationPendingReason::StatusListMissing]
+        )
+    );
+}
+
+/// Copies are ordered by the instants their `validFrom` names, not by the
+/// text: an offset time can sort before a `Z` time it follows.
+#[test]
+fn copies_are_ordered_by_instant_not_by_text() {
+    let m = Material::new();
+    let id = "urn:uuid:bundle-credential-offset-times";
+    // 23:00 at -02:00 the day before is 01:00Z, after the revoked copy's 00:00Z,
+    // though its text sorts first.
+    let later_clear = "2026-05-19T23:00:00-02:00";
+    let value = bundle_v2(
+        &[m.credential(id, vec![Material::entry("revocation", REVOCATION_LIST, 4)])],
+        &[
+            m.list(REVOCATION_LIST, "revocation", &[4], REVOCATION_SIGNED),
+            m.list(REVOCATION_LIST, "revocation", &[], later_clear),
+        ],
+    );
+    let results = open_json(&value)
+        .expect("opens")
+        .verify(NOW, &VerificationPolicy::default());
+    assert_eq!(
+        Expected::of(&results[0]),
+        expected(
+            id,
+            AcceptanceDecision::Accept,
+            vec![],
+            false,
+            Some(later_clear)
+        )
+    );
+
+    // The status is as current as the earliest list read, by instant: 01:00
+    // at +05:00 is 20:00Z the day before, earlier than the revocation list.
+    let id = "urn:uuid:bundle-credential-earliest-offset";
+    let suspension_signed = "2026-05-20T01:00:00+05:00";
+    let value = bundle_v2(
+        &[m.credential(
+            id,
+            vec![
+                Material::entry("revocation", REVOCATION_LIST, 3),
+                Material::entry("suspension", SUSPENSION_LIST, 3),
+            ],
+        )],
+        &[
+            m.list(REVOCATION_LIST, "revocation", &[], REVOCATION_SIGNED),
+            m.list(SUSPENSION_LIST, "suspension", &[], suspension_signed),
+        ],
+    );
+    let results = open_json(&value)
+        .expect("opens")
+        .verify(NOW, &VerificationPolicy::default());
+    assert_eq!(
+        results[0].status_valid_from.as_deref(),
+        Some(suspension_signed)
+    );
+}
+
+/// A list whose `validFrom` is not a time cannot be ordered against another
+/// copy, so it does not count.
+#[test]
+fn a_list_whose_valid_from_is_not_a_time_does_not_count() {
+    let m = Material::new();
+    let id = "urn:uuid:bundle-credential-undated-list";
+    let value = bundle_v2(
+        &[m.credential(id, vec![Material::entry("revocation", REVOCATION_LIST, 1)])],
+        &[m.list(REVOCATION_LIST, "revocation", &[], "yesterday")],
+    );
+    let results = open_json(&value)
+        .expect("opens")
+        .verify(NOW, &VerificationPolicy::default());
+    assert_eq!(
+        results[0].pending_reasons,
+        vec![VerificationPendingReason::StatusListUnavailable]
+    );
+}
+
 /// The files on disk are byte for byte what the generator writes, so a hand
 /// edit to a vector cannot drift from the cases stated above.
 #[test]
