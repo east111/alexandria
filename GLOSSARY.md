@@ -176,3 +176,15 @@ _Avoid_: Status row, list snapshot
 **Credential bundle**:
 One exported file of credentials with the signed list documents they name, checkable with nothing else to hand. It comes from the person presenting it, so a list in it counts for a credential only when that credential's issuer signed it.
 _Avoid_: Export file, survivability package
+
+**Share file**:
+A credential bundle of one credential: the form a holder shares, as a file or inside a share link. It shows that the credential is genuine and what its status was, not who holds it.
+_Avoid_: Share bundle, export, presentation
+
+**Acceptance decision**:
+The verifier's one answer for a credential: `accept`, `pending` or `reject`. Every surface derives its headline from it (Valid, Can't confirm yet, Not valid), and a pending decision is never shown as acceptance.
+_Avoid_: Verification status, pass or fail
+
+**Pending reason**:
+A stable code naming evidence that verification needed and could not read, such as a missing status list or an unavailable issuer-key lookup. Any one makes the decision pending, never a rejection; a surface shows it as what is missing and one next step.
+_Avoid_: Warning, soft failure, unknown status
