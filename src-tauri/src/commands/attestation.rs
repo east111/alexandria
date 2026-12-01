@@ -69,9 +69,8 @@ pub fn credential_trust_impl(
     )))
 }
 
-/// The domain a stored credential's issuer names, if any.
 /// The domain a stored credential's issuer names, with the issuer's key.
-fn stored_issuer_domain(
+pub(crate) fn stored_issuer_domain(
     conn: &Connection,
     credential_id: &str,
 ) -> Result<Option<(String, String)>, String> {

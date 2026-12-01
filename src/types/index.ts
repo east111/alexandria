@@ -2887,6 +2887,33 @@ export interface CredentialBundle {
   coverage_statements?: CoverageStatement[]
 }
 
+// --- Sharing one credential (§14.20.5) ------------------------------------
+
+/** Mirrors `domain::credential_share::LinkWithheld`: why a share offers the file and no link. */
+export type ShareLinkWithheld =
+  | { reason: 'no_verify_page' }
+  | { reason: 'too_long'; length: number; limit: number }
+
+/** Mirrors `domain::credential_share::SharePreview`: the share file verified as a checker would. */
+export interface SharePreview {
+  /** The verdict, pending reasons and status date (`statusValidFrom`). */
+  result: VerificationResult
+  /** Who stands behind the credential, read from the same share file. */
+  trust: CredentialTrustView
+  /** Pending because the device does not yet hold the issuer's signed status. */
+  issuer_status_missing: boolean
+}
+
+/** Mirrors `domain::credential_share::CredentialShare`, what `share_credential` returns. */
+export interface CredentialShare {
+  /** A credential bundle holding the one credential, JCS-canonical. */
+  share_file: string
+  /** The verify page's address, `#`, then the encoded share file; `null` when withheld. */
+  link: string | null
+  link_withheld: ShareLinkWithheld | null
+  preview: SharePreview
+}
+
 /** Proof that a credential is a leaf of an anchored batch (verification library `AnchorReceipt`). */
 export interface AnchorReceipt {
   v: number

@@ -484,6 +484,7 @@ export const TAURI_COMMANDS = [
   "set_username",
   "set_video_chapters",
   "set_visibility",
+  "share_credential",
   "sign_course_completion_endorsement",
   "sign_talent_index_record",
   "snapshot_reputation",
