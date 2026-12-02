@@ -9,7 +9,7 @@ Status: live
 > it with `--check` to see whether this file is stale.
 
 **Engine**: SQLCipher (rusqlite, `bundled-sqlcipher`) — each profile is its own encrypted database, opened with `PRAGMA key`.
-**Schema**: 55 migrations from a baseline, family `alexandria.profile`, epoch 1.
+**Schema**: 56 migrations from a baseline, family `alexandria.profile`, epoch 1.
 **Objects**: 159 tables, 141 indexes, 1 view, 10 triggers.
 
 ---
@@ -78,6 +78,7 @@ and requires a database's history to be an exact prefix of this list:
 53. `guardian_approvals`
 54. `guardian_approval_subjects`
 55. `unit_statement_outbox`
+56. `status_list_documents`
 
 A database is stamped with its schema family before any normal query runs:
 
@@ -337,7 +338,7 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `id` TEXT PK
 - `chapter_id` TEXT NOT NULL → `course_chapters.id`
 - `title` TEXT NOT NULL
-- `element_type` TEXT NOT NULL — renderer key: video|text|pdf|quiz|assessment|interactive|plugin|package|…; full list in src/components/course/elementRegistry.ts
+- `element_type` TEXT NOT NULL — video|text|quiz|interactive|assessment
 - `content_cid` TEXT — content ID (BLAKE3 hash) of element content
 - `position` INTEGER NOT NULL default `0`
 - `duration_seconds` INTEGER
@@ -738,15 +739,15 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 
 - `list_id` TEXT PK — issuer's list identifier
 - `issuer_did` TEXT NOT NULL
-- `version` INTEGER NOT NULL default `1` — local change counter for lists issued here
+- `version` INTEGER NOT NULL default `1` — monotonic; older versions ignored
 - `status_purpose` TEXT NOT NULL default `'revocation'`
 - `bits` BLOB NOT NULL — Bitstring Status List bitmap, most significant bit first
 - `bit_length` INTEGER NOT NULL default `0`
-- `document` TEXT — the issuer's signed BitstringStatusListCredential for these bits; NULL until signed or received
-- `issued_here` INTEGER NOT NULL default `1` — 0 for a list received by gossip or fetch
 - `updated_at` TEXT NOT NULL default `datetime('now')`
 - `published_version` INTEGER NOT NULL default `0`
 - `valid_from` INTEGER
+- `document` TEXT
+- `issued_here` INTEGER NOT NULL default `1`
 
 #### `credentials`
 
