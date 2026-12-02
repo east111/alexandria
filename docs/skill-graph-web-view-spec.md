@@ -1,11 +1,11 @@
 # Skill graph: Web view, three view modes and the prerequisite model
 
 Status: implemented
-Updated: 2026-11-22
+Updated: 2026-12-01
 Triage: done
 Repos: alexandria
 
-Follows the implemented [Simple and Detailed view modes](skill-graph-view-modes-spec.md) spec, which is frozen; this spec carries the change. Reference research: [skill graph UI research](skill-graph-ui-research.md) and the earlier [skill graph visual research](skill-graph-visual-research.md).
+Follows the implemented [Simple and Detailed view modes](skill-graph-view-modes-spec.md) spec, which is frozen; this spec carries the change. The later [navigation spec](skill-graph-navigation-spec.md) replaces what this one says about the camera (wheel, zoom and pan buttons), the Web tools, when names show and where the inspector sits. Reference research: [skill graph UI research](skill-graph-ui-research.md) and the earlier [skill graph visual research](skill-graph-visual-research.md).
 
 Interactive preview of the Web view: [skill-graph-web-view-preview.html](skill-graph-web-view-preview.html) (the bundled public taxonomy with an invented learner, both themes). The preview is inspiration for layout, encoding and emphasis; the decisions below and the parent specs win where they differ.
 

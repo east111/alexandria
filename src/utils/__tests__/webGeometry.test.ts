@@ -349,6 +349,39 @@ describe('Placing Web names', () => {
     expect(places.get('small')!.offset).toBeGreaterThan(0)
   })
 
+  it('names a spare dot only where its name is free at the dot: clear of names and dots, and inside the bounds', () => {
+    const spare = (id: string, x: number, y: number) => ({ ...label(id, x, y), spare: true })
+    const bounds = { left: 0, top: 0, right: 400, bottom: 300 }
+    // Free on every side: under its dot, as usual.
+    expect(webNamePlaces([spare('free', 200, 150)], { bounds }).get('free')).toEqual({ place: 'below', offset: 0 })
+    // In a crowd some go without rather than move further out, and none overlaps another.
+    const crowd = [label('lit', 200, 150), ...Array.from({ length: 8 }, (_, index) => spare(`s${index}`, 190 + index * 5, 152))]
+    const places = webNamePlaces(crowd, { bounds })
+    expect(places.get('lit')).toEqual({ place: 'below', offset: 0 })
+    expect(places.size).toBeLessThan(crowd.length)
+    expect([...places.values()].every(placement => placement.offset === 0)).toBe(true)
+    expect(overlapping(boxes(crowd, places))).toBe(false)
+    // A dot in the way of every side leaves a spare name out; a name that must show settles for covering one.
+    const hemmed = { obstacles: [[60, 0], [-60, 0], [0, 14], [0, -14]].map(([dx, dy]) => ({ x: 200 + dx!, y: 150 + dy!, radius: 5 })), bounds }
+    expect(webNamePlaces([spare('hemmed', 200, 150)], hemmed).size).toBe(0)
+    expect(webNamePlaces([label('hemmed', 200, 150)], hemmed).size).toBe(1)
+  })
+
+  it('keeps a name inside the bounds where a side allows it, so a name at the edge is not cut off', () => {
+    const bounds = { left: 0, top: 0, right: 400, bottom: 300 }
+    // At the bottom edge the name goes above; in the corner, to the side that fits.
+    expect(webNamePlaces([label('low', 200, 296)], { bounds }).get('low')).toEqual({ place: 'above', offset: 0 })
+    expect(webNamePlaces([label('corner', 396, 20)], { bounds }).get('corner')).toEqual({ place: 'left', offset: 0 })
+    // In a crowd at the edge it would rather cover a dot than be cut off: the selected name in the small graph.
+    const crowd = { bounds, obstacles: Array.from({ length: 40 }, (_, index) => ({ x: 300 + (index % 8) * 12, y: 120 + Math.floor(index / 8) * 12, radius: 4 })) }
+    const edge = webNamePlaces([label('edge', 392, 150)], crowd).get('edge')!
+    expect(boxes([label('edge', 392, 150)], new Map([['edge', edge]]))[0]!.right).toBeLessThanOrEqual(400)
+    // Without bounds it sits under its dot as before.
+    expect(webNamePlaces([label('low', 200, 296)]).get('low')).toEqual({ place: 'below', offset: 0 })
+    // A dot off screen does not drag its name about.
+    expect(webNamePlaces([label('away', 200, 500)], { bounds }).get('away')).toEqual({ place: 'below', offset: 0 })
+  })
+
   it('in compact placement leaves out an optional name with no free side, and still moves out a required one', () => {
     const crowd = [label('hovered', 0, 0), label('kept', 200, 0, 80, true), ...Array.from({ length: 6 }, (_, index) => label(`n${index}`, index * 6, 4, 80, true))]
     const places = webNamePlaces(crowd, { compact: true })
