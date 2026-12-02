@@ -254,6 +254,7 @@ pub(crate) async fn fetch_descriptor(domain: &str) -> Result<OrgDescriptor, Stri
     let records = txt_records(&name).await?;
     org::descriptor_from_txt(domain, &records).map_err(|e| match e {
         OrgError::BadDescriptor(why) => format!("{domain}: {why} ({name})"),
+        OrgError::NoRecord => format!("{domain}: {e} ({name})"),
         other => other.to_string(),
     })
 }

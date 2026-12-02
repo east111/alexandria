@@ -54,6 +54,11 @@ longer clear their own revocation with a list they wrote.
   `StatusListEvidence` (bits and an optional `valid_from`). Its default calls
   `status_list_bits` with no date, so an existing store behaves as before; a
   store that overrides `status_list` decides per credential which list counts.
+- **A domain with no Alexandria record is its own error.**
+  `org::descriptor_from_txt` returns `OrgError::NoRecord` when none of the TXT
+  records is ours, apart from `BadDescriptor` for a record that cannot be read
+  or appears twice. A domain that says nothing lists no key; an unreadable
+  record leaves the key unchecked.
 
 ### Added
 
