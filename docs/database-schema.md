@@ -694,11 +694,11 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `status_purpose` TEXT NOT NULL default `'revocation'`
 - `bits` BLOB NOT NULL — Bitstring Status List bitmap, most significant bit first
 - `bit_length` INTEGER NOT NULL default `0`
-- `document` TEXT — the issuer's signed `BitstringStatusListCredential` for these bits, kept verbatim; NULL until signed or received. A list held without one is left out of an export
-- `issued_here` INTEGER NOT NULL default `1` — 0 for a list received by gossip or fetch; a list issued here is never replaced from the network
+- `document` TEXT — the issuer's signed BitstringStatusListCredential for these bits; NULL until signed or received
+- `issued_here` INTEGER NOT NULL default `1` — 0 for a list received by gossip or fetch
 - `updated_at` TEXT NOT NULL default `datetime('now')`
 - `published_version` INTEGER NOT NULL default `0`
-- `valid_from` INTEGER — the document's signed `validFrom` (unix seconds), the only ordering between copies
+- `valid_from` INTEGER
 
 #### `credentials`
 
