@@ -1,7 +1,7 @@
 # Network Profiles
 
 Status: live
-Updated: 2026-11-14
+Updated: 2026-12-01
 
 The version-1 preprod profile is implemented in the main app. Moving the
 remaining wire protocol IDs under the namespace is still to do (see
@@ -39,6 +39,7 @@ opens the profile manager or activates a user profile.
 | `signed_bootstrap_registry_identity` | Expected schema and SHA-256 of the bundled signed registry | Bound to `bootstrap_registry.json` |
 | `subject_qualification_policy_digests` | SHA-256 digests of the exact canonical subject qualification policies this network pins; each needs its document embedded in the build, and app setup refuses a missing, extra or overlapping policy | One pinned demo policy (`demo-opinions-policy.json`) |
 | `cloud_https_origin` / `cloud_service_id` | Optional Alexandria Cloud identity | Disabled (`null`) |
+| `verify_page_https_url` | Optional public verify page a share link points at: the link is this address, `#`, then the share file (protocol specification §14.20.5). An HTTPS address with an optional path and no query or fragment; when absent, Share offers the file only | Absent, until the verify page reads share links |
 | `governance_locator` / committee fields | Optional governance/committee service identity | Disabled |
 | `protocol_namespace` | Namespace intended for all network protocols | `/alexandria/preprod` |
 | `optional_governance_anchor_address` | Optional Cardano governance anchor | Disabled |
@@ -62,6 +63,8 @@ The parser rejects:
 - duplicate relay, receipt-issuer, or founder identities;
 - relay receipt issuers that are not configured relays;
 - invalid DNS names, zero ports, non-public fallback IPs, or non-HTTPS origins;
+- a verify page address that is not HTTPS or carries credentials, a query or
+  a fragment;
 - a protocol namespace other than `/alexandria/<network_id>`;
 - partially configured cloud or governance service groups;
 - placeholder values; and

@@ -161,7 +161,7 @@ fn bounded_credentials(
 /// issuer signed it. `None` means the payload is not a bundle; an unsupported
 /// format version, a malformed bundle or an over-limit credential entry is an
 /// error.
-fn open_bundle(
+pub(super) fn open_bundle(
     value: &serde_json::Value,
 ) -> Result<Option<alexandria_verify::bundle::OpenedBundle>, CredentialError> {
     use alexandria_verify::bundle::{open_value, BundleError};
@@ -320,8 +320,15 @@ fn invalid_attestation_reason(
 
 /// This build's attestation trust inputs, so offline verification checks a
 /// credential's device evidence exactly as the app does everywhere else.
-fn attestation_trust() -> &'static alexandria_verify::attestation::AttestationTrust {
+pub(super) fn attestation_trust() -> &'static alexandria_verify::attestation::AttestationTrust {
     crate::sentinel::attestation::profile_trust_inputs()
+}
+
+/// The network the embedded profile names, for trust classification.
+pub(super) fn network_id() -> String {
+    crate::network_profile::embedded_preprod()
+        .map(|profile| profile.network_id.clone())
+        .unwrap_or_default()
 }
 
 /// Verify a bundle, a single credential, or an array of credentials.
@@ -342,9 +349,7 @@ pub fn verify_offline(json: &str, now: &str) -> Result<OfflineVerification, Cred
     };
 
     let policy = VerificationPolicy::default();
-    let network_id = crate::network_profile::embedded_preprod()
-        .map(|profile| profile.network_id.clone())
-        .unwrap_or_default();
+    let network_id = network_id();
     let view = |store: &dyn VerificationStore, vc: &VerifiableCredential| {
         super::trust::trust_view(store, attestation_trust(), vc, now, &network_id, None, None)
     };
@@ -451,39 +456,10 @@ pub fn verify_bundle_offline(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::credentials::fixtures::{sample_request, setup, NOW};
+    use crate::credentials::fixtures::{gossip_to, holder_of, sample_request, setup, NOW};
     use crate::credentials::{self, lifecycle, CredentialError};
     use crate::domain::vc::AcceptanceDecision;
     use alexandria_verify::json::UntrustedJsonError;
-
-    /// Hand `document` to a holder's gossip handler.
-    fn gossip_to(holder: &crate::db::Database, document: &VerifiableCredential) {
-        let message = crate::p2p::vc_status::stub_msg(&serde_json::to_vec(document).unwrap());
-        assert_eq!(
-            crate::p2p::vc_status::handle_status_message(holder, &message).unwrap(),
-            crate::credentials::received_list::StatusIngest::Applied
-        );
-    }
-
-    /// A holder with the issuer's signed lists for `vc`, received by gossip,
-    /// and `vc` itself, received once those lists let it verify.
-    fn holder_of(
-        db: &crate::db::Database,
-        key: &Issuer,
-        vc: &VerifiableCredential,
-    ) -> crate::db::Database {
-        let holder = crate::db::Database::open_in_memory().unwrap();
-        holder.run_migrations().unwrap();
-        for document in crate::credentials::status_list::sign_changed(db.conn(), key, NOW).unwrap()
-        {
-            gossip_to(&holder, &document);
-        }
-        assert_eq!(
-            crate::credentials::receive::receive(holder.conn(), vc, NOW).unwrap(),
-            crate::credentials::receive::Receipt::Stored
-        );
-        holder
-    }
 
     /// The spec's round trip: an issuer revokes, the signed list reaches a
     /// holder by gossip, the holder exports, and the export opens as

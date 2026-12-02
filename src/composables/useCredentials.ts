@@ -6,6 +6,7 @@ import type {
   CreatePresentationRequest,
   CredentialAnchorState,
   CredentialBundle,
+  CredentialShare,
   CredentialTrustView,
   DerivedSkillState,
   IssueCredentialRequest,
@@ -148,6 +149,15 @@ export function useCredentials() {
     return run(() => invoke<string>('export_credentials_bundle'))
   }
 
+  /**
+   * Share one credential: its share file, the share link when one can be
+   * offered (else `link_withheld` says why), and the share file verified as
+   * a checker would.
+   */
+  async function share(credentialId: string) {
+    return run(() => invoke<CredentialShare>('share_credential', { credentialId }))
+  }
+
   // --- Selective-disclosure presentations ---
 
   async function createPresentation(req: CreatePresentationRequest) {
@@ -238,6 +248,7 @@ export function useCredentials() {
     verify,
     trust,
     exportBundle,
+    share,
     coverageStatement,
 
     // integrity anchors

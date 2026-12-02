@@ -10,10 +10,11 @@ use crate::profile::scope::ProfileState as State;
 
 use crate::cardano::anchor_queue;
 use crate::credentials::{
-    self, bundle, lifecycle, status_list, store, IssueCredentialRequest, Issuer,
+    self, bundle, lifecycle, share, status_list, store, IssueCredentialRequest, Issuer,
 };
 use crate::db::executor::DatabaseWorkload;
 use crate::domain::credential_anchor::CredentialAnchorState;
+use crate::domain::credential_share::CredentialShare;
 use crate::domain::vc::{VerifiableCredential, VerificationResult};
 use crate::AppState;
 
@@ -388,6 +389,52 @@ pub async fn export_credentials_bundle(state: State<'_, AppState>) -> Result<Str
             state.profile_lease(),
             "credentials.export-bundle",
             move |db| bundle::export_all(db.conn(), &issuer, &now).map_err(|e| e.to_string()),
+        )
+        .await
+}
+
+/// Share one credential: its share file, the share link when the network
+/// profile names a verify page and the link fits, and the share file
+/// verified as a checker would ([`share::share`]). When the issuer names a
+/// domain, its descriptor is refreshed first so the preview states
+/// organisation backing as a checker that looks the domain up would.
+#[tauri::command]
+pub async fn share_credential(
+    state: State<'_, AppState>,
+    credential_id: String,
+) -> Result<CredentialShare, String> {
+    let issuer = Issuer::from_keystore(&state.keystore)
+        .await
+        .map_err(|e| e.to_string())?;
+    let verify_page = crate::network_profile::embedded_preprod()
+        .map_err(|e| e.to_string())?
+        .verify_page_https_url
+        .clone();
+    let domain = crate::org_trust::refresh_issuer_descriptor(&state, &credential_id).await?;
+    let now = now_rfc3339();
+    let unix_now = chrono::Utc::now().timestamp();
+    state
+        .db_executor
+        .execute(
+            DatabaseWorkload::Learner,
+            state.profile_lease(),
+            "credentials.share",
+            move |db| {
+                let conn = db.conn();
+                let descriptor = match &domain {
+                    Some(domain) => crate::org_trust::fresh_descriptor(conn, domain, unix_now)?,
+                    None => None,
+                };
+                share::share(
+                    conn,
+                    &credential_id,
+                    &issuer,
+                    &now,
+                    verify_page.as_deref(),
+                    descriptor.as_ref(),
+                )
+                .map_err(|e| e.to_string())
+            },
         )
         .await
 }

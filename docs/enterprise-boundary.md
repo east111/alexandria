@@ -1,7 +1,7 @@
 # The enterprise boundary
 
 Status: live
-Updated: 2026-11-21
+Updated: 2026-12-01
 
 Alexandria is AGPL-3.0-or-later in full. The commercial Enterprise Edition is a **shell
 around** this application, in a separate repository, and nothing here references
@@ -58,6 +58,7 @@ If yes, it is core, and it is AGPL. There is no third category.
 | Credential issuance, holding, presentation | **Core** | The product |
 | Credential verification logic | **Core**, and permissively licensed | Permanently — see the guarantee above. `alexandria-verify` is I/O-free and MIT OR Apache-2.0, so anyone may embed it, including in closed software. An AGPL verifier would make checking a credential legally expensive for the registrars and employers the guarantee exists for |
 | Selective disclosure | **Core** | Every learner gets it |
+| Sharing one credential as a link or a file | **Core** | A learner handing their own credential to someone. The file is the bundle any copy of the verifier checks offline; the link only carries that file to the public verify page, which needs no account |
 | Sentinel on-device integrity | **Core** | Runs on the learner's machine |
 | Telling a learner they were flagged | **Core** | An accusation the subject cannot see is not something they can answer |
 | Appeal-evidence retention and its consent prompt | **Core** | It decides what is kept about a learner, on their device, by their choice |

@@ -2094,6 +2094,19 @@ refused. The reference implementation is `alexandria_verify::bundle::open`;
 `crates/alexandria-verify/tests/vectors/bundles/` holds the conformance
 vectors.
 
+A bundle of one credential is the form a holder shares (a share file). It
+carries no signature by the holder, so it shows that the credential is genuine
+and what its status was, not who holds it. A share link carries a share file in
+the part of an address after `#`: the verify page's address (the network
+profile's `verify_page_https_url`), `#`, the version tag `v1.`, then the share
+file compressed as raw DEFLATE (RFC 1951) and encoded as base64url without
+padding (RFC 4648 §5). A browser inflates it with
+`DecompressionStream('deflate-raw')`. A decoder refuses any other tag, padding
+or characters outside that alphabet, bytes after the end of the compressed
+stream, and output over the bundle size limit, so a short link cannot exhaust
+its memory. The decoded bytes are then opened as any other bundle. The
+reference implementation is `alexandria_verify::share_link`.
+
 A bundle proves each status as of when its issuer signed it, and nothing later.
 A presenter can still hand over an older, genuinely signed copy made before a
 revocation; `statusValidFrom` (§14.13.1) shows its date, and a list URL

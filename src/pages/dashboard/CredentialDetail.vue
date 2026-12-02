@@ -5,8 +5,11 @@ import { useRoute, useRouter } from 'vue-router'
 import { AppBadge, AppButton, AppAlert } from '@/components/ui'
 import { useCredentials } from '@/composables/useCredentials'
 import { anchorBadge } from '@/components/credential/anchorStatus'
+import { INVALID_REASON_KEY, PENDING_REASON_KEY } from '@/components/credential/trustSentences'
 import { explorerTxUrl } from '@/utils/cardanoExplorer'
 import CoverageStatementView from '@/components/integrity/CoverageStatementView.vue'
+import ShareCredentialModal from '@/components/credential/ShareCredentialModal.vue'
+import SelectiveShareModal from '@/components/credential/SelectiveShareModal.vue'
 import { secondDeviceLine } from '@/utils/sentinel/secondDevice'
 import { gradedBy } from '@/utils/hostedEvidence'
 import type {
@@ -46,6 +49,13 @@ const statusPublish = ref<{ variant: 'success' | 'warning'; message: string } | 
 const revokeReason = ref('')
 const showRevoke = ref(false)
 const error = ref<string | null>(null)
+const shareOpen = ref(false)
+const selectiveOpen = ref(false)
+
+function openAdvanced() {
+  shareOpen.value = false
+  selectiveOpen.value = true
+}
 
 onMounted(async () => {
   loading.value = true
@@ -127,38 +137,11 @@ async function revoke() {
 }
 
 function invalidReasonLabel(reason: TrustInvalidReason): string {
-  switch (reason) {
-    case 'inconsistent_verification_result': return t('credentials.detail.trustReason.inconsistent')
-    case 'issuer_unresolved': return t('credentials.detail.trustReason.issuerUnresolved')
-    case 'invalid_signature': return t('credentials.detail.trustReason.invalidSignature')
-    case 'subject_not_bound': return t('credentials.detail.trustReason.subjectNotBound')
-    case 'invalid_status_reference': return t('credentials.detail.trustReason.invalidStatusReference')
-    case 'revoked': return t('credentials.detail.trustReason.revoked')
-    case 'expired': return t('credentials.detail.trustReason.expired')
-    case 'suspended': return t('credentials.detail.trustReason.suspended')
-    case 'superseded': return t('credentials.detail.trustReason.superseded')
-    case 'integrity_anchor_missing': return t('credentials.detail.trustReason.anchorMissing')
-    case 'type_not_allowed': return t('credentials.detail.trustReason.typeNotAllowed')
-    case 'invalid_attestation': return t('credentials.detail.trustReason.invalidAttestation')
-    case 'issuer_custody_self_issued': return t('credentials.detail.trustReason.issuerCustodySelfIssued')
-    case 'issuer_custody_unproven': return t('credentials.detail.trustReason.issuerCustodyUnproven')
-    case 'hosted_attempt_self_issued': return t('credentials.detail.trustReason.hostedAttemptSelfIssued')
-    case 'hosted_attempt_invalid': return t('credentials.detail.trustReason.hostedAttemptInvalid')
-    case 'hosted_attempt_custody_mismatch': return t('credentials.detail.trustReason.hostedAttemptCustodyMismatch')
-  }
+  return t(INVALID_REASON_KEY[reason])
 }
 
 function pendingReasonLabel(reason: VerificationPendingReason): string {
-  switch (reason) {
-    case 'issuer_key_missing': return t('credentials.detail.trustPending.issuerKeyMissing')
-    case 'issuer_key_unavailable': return t('credentials.detail.trustPending.issuerKeyUnavailable')
-    case 'status_list_missing': return t('credentials.detail.trustPending.statusListMissing')
-    case 'status_list_unavailable': return t('credentials.detail.trustPending.statusListUnavailable')
-    case 'suspension_list_missing': return t('credentials.detail.trustPending.suspensionListMissing')
-    case 'suspension_list_unavailable': return t('credentials.detail.trustPending.suspensionListUnavailable')
-    case 'supersession_state_unavailable': return t('credentials.detail.trustPending.supersessionUnavailable')
-    case 'integrity_anchor_unavailable': return t('credentials.detail.trustPending.anchorUnavailable')
-  }
+  return t(PENDING_REASON_KEY[reason])
 }
 
 function mismatchLabel(reason: EndorsementMismatch): string {
@@ -359,7 +342,7 @@ const decisionVariant = computed(() => {
     <AppAlert v-else-if="error" variant="error" :message="error" />
 
     <template v-else-if="credential">
-      <div class="mb-6 flex items-start justify-between gap-4">
+      <div class="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div class="min-w-0">
           <h1
             class="text-2xl font-bold text-foreground truncate"
@@ -374,7 +357,8 @@ const decisionVariant = computed(() => {
             </AppBadge>
           </div>
         </div>
-        <div class="flex gap-2 flex-shrink-0">
+        <div class="flex flex-wrap justify-end gap-2 flex-shrink-0">
+          <AppButton v-if="credential.id" @click="shareOpen = true">{{ $t('credentials.page.share') }}</AppButton>
           <AppButton variant="outline" :loading="verifying" @click="reverify">
             {{ $t('credentials.detail.recheck') }}
           </AppButton>
@@ -614,6 +598,20 @@ const decisionVariant = computed(() => {
           <pre class="mt-3 max-h-96 overflow-auto rounded-md bg-muted/30 p-3 text-xs font-mono">{{ JSON.stringify(credential, null, 2) }}</pre>
         </details>
       </section>
+
+      <ShareCredentialModal
+        :open="shareOpen"
+        :credentials="[credential]"
+        :preselected-id="credential.id"
+        @close="shareOpen = false"
+        @advanced="openAdvanced"
+      />
+
+      <SelectiveShareModal
+        :open="selectiveOpen"
+        :credential-id="credential.id"
+        @close="selectiveOpen = false"
+      />
 
       <!-- Revoke confirm -->
       <div

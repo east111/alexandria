@@ -2174,6 +2174,7 @@ pub fn run() {
             commands::credentials::get_credential_anchor,
             commands::credentials::retry_credential_anchor,
             commands::credentials::export_credentials_bundle,
+            commands::credentials::share_credential,
             commands::talent_index::get_talent_index_preview,
             commands::talent_index::set_talent_index_consent,
             commands::talent_index::sign_talent_index_record,

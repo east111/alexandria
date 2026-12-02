@@ -133,6 +133,48 @@ pub(crate) async fn refresh_descriptor(
     .await
 }
 
+/// The domain a stored credential's issuer names, with the issuer's key;
+/// `None` when the credential is not stored or its issuer names no domain.
+pub(crate) fn stored_issuer_domain(
+    conn: &Connection,
+    credential_id: &str,
+) -> Result<Option<(String, String)>, String> {
+    Ok(crate::credentials::store::get(conn, credential_id)
+        .map_err(|e| e.to_string())?
+        .and_then(|credential| {
+            let domain = credential.issuer.domain()?.to_string();
+            Some((domain, credential.issuer.as_str().to_string()))
+        }))
+}
+
+/// Refresh the descriptor of the domain a stored credential's issuer names,
+/// so a following [`fresh_descriptor`] read states organisation backing as a
+/// checker that looks the domain up would. Returns that domain, `None` when
+/// the issuer names none. A domain that cannot be resolved now is left
+/// uncached and reads as `descriptor_not_supplied`.
+pub(crate) async fn refresh_issuer_descriptor(
+    state: &State<'_, AppState>,
+    credential_id: &str,
+) -> Result<Option<String>, String> {
+    let lookup = credential_id.to_string();
+    let issuer = state
+        .db_executor
+        .execute(
+            DatabaseWorkload::Learner,
+            state.profile_lease(),
+            "org.issuer_domain",
+            move |db| stored_issuer_domain(db.conn(), &lookup),
+        )
+        .await?;
+    let Some((domain, key)) = issuer else {
+        return Ok(None);
+    };
+    if let Err(error) = refresh_descriptor(state, &domain, &[key.as_str()]).await {
+        log::debug!("issuer descriptor for {domain}: {error}");
+    }
+    Ok(Some(domain))
+}
+
 /// [`refresh_descriptor`] for callers outside a command, such as the
 /// background pass, which hold the executor and a lease themselves.
 pub(crate) async fn refresh_descriptor_for(
