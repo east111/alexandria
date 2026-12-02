@@ -34,6 +34,7 @@ use super::{
 };
 use crate::attestation::{AttestationOutcome, AttestationTrust, VerifiedAssuranceLevel};
 use crate::did::{parse_did_key, resolve_did_key, Did, DidError};
+use crate::time::rfc3339_to_unix;
 use crate::{StoreLookup, VerificationStore};
 
 /// Verification algorithm per spec §13.2, steps 1–11, with no attestation
@@ -85,6 +86,7 @@ pub fn verify_credential_with_attestation(
         coverage_statement_mismatch: false,
         custody_defects: Vec::new(),
         verification_time: verification_time.to_string(),
+        status_valid_from: None,
         pending_reasons: Vec::new(),
         attestation: AttestationOutcome::NotSupplied,
         verified_assurance_level: VerifiedAssuranceLevel::Local,
@@ -121,6 +123,7 @@ pub fn verify_credential_with_attestation(
     // purpose reads its own list, so a revocation bit never reads as a
     // suspension or the reverse. Entries of other purposes are not ours to
     // interpret and are skipped.
+    let mut earliest_status_at: Option<i64> = None;
     for status in credential.status_entries() {
         let (flag, missing, unavailable) = match status.status_purpose.as_str() {
             super::STATUS_PURPOSE_REVOCATION => (
@@ -136,12 +139,22 @@ pub fn verify_credential_with_attestation(
             _ => continue,
         };
         let pending = match status.status_list_index.parse::<usize>() {
-            Ok(idx) => match db.status_list_bits(&status.status_list_credential) {
+            Ok(idx) => match db.status_list(status, credential.issuer.id()) {
                 // Bitstring Status List: most significant bit first.
-                StoreLookup::Found(bits) => {
-                    match super::status::get_bit(&bits, idx) {
+                StoreLookup::Found(list) => {
+                    match super::status::get_bit(&list.bits, idx) {
                         Some(set) => *flag |= set,
                         None => result.status_valid = false,
+                    }
+                    // Ordered by instant; a date that is not a time is not
+                    // one the status can be said to be as of.
+                    if let Some(signed) = list.valid_from {
+                        if let Some(at) = rfc3339_to_unix(&signed) {
+                            if earliest_status_at.is_none_or(|earliest| at < earliest) {
+                                earliest_status_at = Some(at);
+                                result.status_valid_from = Some(signed);
+                            }
+                        }
                     }
                     None
                 }

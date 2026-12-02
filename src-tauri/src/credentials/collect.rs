@@ -22,6 +22,7 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use super::receive::{self, Receipt};
+use super::received_list::{self, ListReference, StatusIngest};
 use crate::cloud::Directory;
 use crate::crypto::did::Did;
 use crate::db::executor::{DatabaseExecutor, DatabaseWorkload};
@@ -123,7 +124,9 @@ pub async fn fetch(
         let issuer = credential.issuer.id();
         for entry in credential.status_entries() {
             let url = &entry.status_list_credential;
-            if !names_own_list(url, issuer) || !same_origin(url, &directory.url) {
+            // A hosted list URL naming the issuer, on the directory's origin.
+            let hosted = status::parse_list_url(url).is_some_and(|at| &at.issuer == issuer);
+            if !hosted || !same_origin(url, &directory.url) {
                 continue;
             }
             if !seen.insert(url.clone()) {
@@ -205,11 +208,6 @@ pub(crate) async fn run(
             },
         )
         .await
-}
-
-/// Whether `url` is a hosted status list URL whose path names `issuer`.
-fn names_own_list(url: &str, issuer: &Did) -> bool {
-    status::parse_list_url(url).is_some_and(|location| &location.issuer == issuer)
 }
 
 fn same_origin(a: &str, b: &str) -> bool {
@@ -326,65 +324,28 @@ fn collect_one(
 
 /// Apply one fetched status list to the local store.
 ///
-/// The list must name its issuer in its URL, be the list it was fetched as,
-/// be signed by that issuer and carry the purpose the credential used it for
-/// ([`status::verify_fetched_list`]). A list `holder` issues is never written
-/// from a fetch: this profile's own bits are the source of truth for it, and
-/// a genuine older copy it once pushed to its host could otherwise be
-/// replayed over a later revocation. Fetched copies are ordered by their own
-/// signed `validFrom` against the `valid_from` of the copy held, never
-/// against the `version` counter, so a replayed older list cannot undo a
-/// revocation. A row held under another issuer is never overwritten.
+/// The check a gossiped list gets ([`received_list::apply`]), with `holder`
+/// as this profile, held to the list the credential named: the list names
+/// its issuer, who is not `holder`, is the list it was fetched as, is signed
+/// by that issuer for the purpose the credential used it for, and is newer
+/// by its signed `validFrom` than the copy held.
 fn apply_list(
     conn: &Connection,
     holder: &Did,
     list: &FetchedList,
     now: &str,
 ) -> Result<(), String> {
-    if &list.issuer == holder {
-        return Err("the list is one this profile issues".into());
+    let reference = ListReference {
+        list_id: &list.url,
+        issuer: &list.issuer,
+        status_purpose: &list.status_purpose,
+    };
+    match received_list::apply(conn, reference, &list.document, Some(holder), now)
+        .map_err(|e| e.to_string())?
+    {
+        StatusIngest::Applied => Ok(()),
+        ignored => Err(format!("{ignored:?}")),
     }
-    if !names_own_list(&list.url, &list.issuer) {
-        return Err("the list URL does not name the credential's issuer".into());
-    }
-    let bits = status::verify_fetched_list(
-        &list.document,
-        &list.url,
-        &list.issuer,
-        &list.status_purpose,
-    )
-    .map_err(|e| e.to_string())?;
-    if bits.len() > crate::p2p::vc_status::MAX_BITS_BYTES {
-        return Err("status list bitmap is over the cap".into());
-    }
-    let valid_from = chrono::DateTime::parse_from_rfc3339(&list.document.valid_from)
-        .map_err(|e| format!("status list validFrom: {e}"))?
-        .timestamp();
-    conn.execute(
-        "INSERT INTO credential_status_lists \
-         (list_id, issuer_did, version, status_purpose, bits, bit_length, updated_at, valid_from) \
-         VALUES (?1, ?2, 1, ?3, ?4, ?5, ?6, ?7) \
-         ON CONFLICT(list_id) DO UPDATE SET \
-            status_purpose = excluded.status_purpose, \
-            bits = excluded.bits, \
-            bit_length = excluded.bit_length, \
-            updated_at = excluded.updated_at, \
-            valid_from = excluded.valid_from \
-         WHERE credential_status_lists.issuer_did = excluded.issuer_did \
-           AND (credential_status_lists.valid_from IS NULL \
-                OR excluded.valid_from > credential_status_lists.valid_from)",
-        rusqlite::params![
-            list.url,
-            list.issuer.as_str(),
-            list.status_purpose,
-            bits,
-            (bits.len() as i64) * 8,
-            now,
-            valid_from,
-        ],
-    )
-    .map_err(|e| e.to_string())?;
-    Ok(())
 }
 
 #[cfg(test)]
@@ -921,49 +882,57 @@ mod tests {
         assert_eq!(list_bits(&db, &list_id), both);
     }
 
-    /// A row a gossiped list wrote carries the issuer's own counter in
-    /// `version`, which says nothing about a fetched copy's age: a fetched
-    /// copy is ordered against the stored `validFrom` alone, so a large
-    /// counter cannot pin the list against the issuer's later copies.
+    /// Gossip and fetch are two routes to the same signed document, so a
+    /// copy from either is ordered against a copy from the other by
+    /// `validFrom` alone.
     #[test]
-    fn a_fetched_copy_is_not_ordered_against_a_gossip_version_counter() {
+    fn gossiped_and_fetched_copies_are_ordered_by_valid_from() {
         let db = open_db();
         let origin = "https://cloud.example.org";
         let org = org_key();
         let list_id = status::list_url(origin, &derive_did_key(&org), 1);
-        let gossiped = crate::p2p::vc_status::build_signed_status_document(
-            &org,
-            Some(&list_id),
-            STATUS_PURPOSE_REVOCATION,
-            4_000_000_000,
-            &[0u8; 16],
-        )
-        .unwrap();
-        let envelope = crate::p2p::types::SignedGossipMessage {
-            topic: "/alexandria/vc-status/1.0".into(),
-            payload: gossiped,
-            signature: vec![0u8; 64],
-            public_key: vec![0u8; 32],
-            stake_address: String::new(),
-            timestamp: 0,
-            encrypted: false,
-            key_id: None,
+        let gossip = |bits: &[u8], valid_from: &str| {
+            let document = status::status_list_credential(
+                &list_id,
+                &derive_did_key(&org),
+                STATUS_PURPOSE_REVOCATION,
+                bits,
+                valid_from,
+                &org,
+            )
+            .unwrap();
+            let envelope = crate::p2p::vc_status::stub_msg(&serde_json::to_vec(&document).unwrap());
+            crate::p2p::vc_status::handle_status_message(&db, &envelope).unwrap()
         };
-        crate::p2p::vc_status::handle_status_message(&db, &envelope).unwrap();
-
         let mut revoked = vec![0u8; 16];
         revoked[0] = 0x80;
+
+        gossip(&revoked, "2026-11-16T10:00:00Z");
         store_lists(
             &db,
             vec![fetched_list(
                 origin,
                 &org,
                 1,
-                &revoked,
+                &[0u8; 16],
+                "2026-11-16T09:00:00Z",
+            )],
+        );
+        assert_eq!(list_bits(&db, &list_id)[..16], revoked[..]);
+
+        store_lists(
+            &db,
+            vec![fetched_list(
+                origin,
+                &org,
+                1,
+                &[0u8; 16],
                 "2026-11-16T11:00:00Z",
             )],
         );
-        assert_eq!(list_bits(&db, &list_id), revoked);
+        assert_eq!(list_bits(&db, &list_id)[..16], [0u8; 16]);
+        gossip(&revoked, "2026-11-16T10:30:00Z");
+        assert_eq!(list_bits(&db, &list_id)[..16], [0u8; 16]);
     }
 
     /// A credential cannot name another issuer's list and have its own

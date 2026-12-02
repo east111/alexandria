@@ -227,11 +227,12 @@ fn credential(db: &Database, id: &str) -> VerifiableCredential {
 /// Issuing into an existing list changes no bit, so nothing may be pending.
 async fn publish_lists(db: &Database, issuer: &Issuer) {
     let did = issuer.did();
+    status_list::sign_changed(db.conn(), issuer, &now_rfc3339()).unwrap();
     let pending = status_list::pending(db.conn(), did).unwrap();
     if pending.is_empty() {
         return;
     }
-    let (accepted, errors) = status_list::push(&pending, issuer, &now_rfc3339()).await;
+    let (accepted, errors) = status_list::push(&pending, issuer).await;
     assert!(errors.is_empty(), "{errors:?}");
     status_list::mark_published(db.conn(), &accepted).unwrap();
     assert!(status_list::pending(db.conn(), did).unwrap().is_empty());
@@ -306,6 +307,7 @@ async fn the_whole_demo_path_works_against_a_live_cloud() {
         .cloned()
         .expect("status reference");
     assert_eq!(reference.status_list_credential, list_url);
+    status_list::sign_changed(db.conn(), &issuer, &now_rfc3339()).unwrap();
     assert_eq!(
         status_list::pending(db.conn(), &did).unwrap().len(),
         2,
@@ -650,6 +652,7 @@ async fn the_whole_demo_path_works_against_a_live_cloud() {
 
     // ── 8. Revoke: the hosted list flips, the verifier sees it ────────
     lifecycle::revoke(db.conn(), &did, &first_id, "live rehearsal", &now_rfc3339()).unwrap();
+    status_list::sign_changed(db.conn(), &issuer, &now_rfc3339()).unwrap();
     assert_eq!(
         status_list::pending(db.conn(), &did).unwrap().len(),
         1,
@@ -660,7 +663,7 @@ async fn the_whole_demo_path_works_against_a_live_cloud() {
     assert_eq!(exit, 3, "{out}");
     assert!(out.contains("status     revoked"), "{out}");
     // And the exported bundle still verifies on its own, revocation included.
-    let bundle = bundle::export_signed(db.conn(), Some(&issuer)).unwrap();
+    let bundle = bundle::export_all(db.conn(), &issuer, &now_rfc3339()).unwrap();
     let (accepted, total) = bundle::verify_bundle_offline(&bundle, &now_rfc3339()).unwrap();
     assert_eq!(
         (accepted, total),

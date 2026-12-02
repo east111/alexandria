@@ -1,7 +1,7 @@
 # Alexandria app
 
 Status: live
-Updated: 2026-11-21
+Updated: 2026-12-01
 
 The desktop and mobile app: learning, assessment, credentials and the integrity checks behind them. This glossary holds the app's domain vocabulary; terms enter it as they are settled.
 
@@ -168,3 +168,11 @@ _Avoid_: Online attempt, remote assessment
 **Suspension list**:
 The issuer's published status list of suspended credentials, read by every verifier; suspension is reversible, revocation is not.
 _Avoid_: Suspension flag, hold list
+
+**Signed list document**:
+The issuer's signed and dated `BitstringStatusListCredential` for one status list: the only form in which a list is served, gossiped, kept for export or carried in a bundle.
+_Avoid_: Status row, list snapshot
+
+**Credential bundle**:
+One exported file of credentials with the signed list documents they name, checkable with nothing else to hand. It comes from the person presenting it, so a list in it counts for a credential only when that credential's issuer signed it.
+_Avoid_: Export file, survivability package

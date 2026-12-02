@@ -370,11 +370,10 @@ fn run_import(ctx: &ProjectContext, password_file: Option<&Path>, file: &Path) -
 fn run_export(ctx: &ProjectContext, password_file: Option<&Path>, out: &Path) -> Result<()> {
     output::header("Export bundle");
     output::kv("Output", &out.display().to_string());
-    let conn = vault::open_db(ctx, password_file)?;
-
-    let bundle_json = app_lib::credentials::bundle::export(&conn)
-        .map_err(|e| anyhow::anyhow!(e))
-        .context("credentials::bundle::export failed")?;
+    // The issuer key signs this identity's own lists again as of now, as the
+    // app's "Export all" does.
+    let signer = vault::unlock(ctx, password_file)?;
+    let bundle_json = export_all(&signer, &vault::now_rfc3339())?;
 
     if let Some(parent) = out.parent() {
         if !parent.as_os_str().is_empty() {
@@ -388,6 +387,14 @@ fn run_export(ctx: &ProjectContext, password_file: Option<&Path>, out: &Path) ->
     output::success(&format!("Wrote {bytes} bytes"));
 
     output::emit(&json!({ "path": out.display().to_string(), "bytes": bytes }))
+}
+
+/// "Export all": a bundle of every credential in the vault, signed as of
+/// `now`.
+pub(crate) fn export_all(signer: &vault::Signer, now: &str) -> Result<String> {
+    app_lib::credentials::bundle::export_all(&signer.conn, &signer.issuer, now)
+        .map_err(|e| anyhow::anyhow!(e))
+        .context("credentials::bundle::export_all failed")
 }
 
 fn run_verify(bundle_path: &Path, at: Option<&str>) -> Result<()> {

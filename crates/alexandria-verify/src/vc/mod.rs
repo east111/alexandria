@@ -823,6 +823,11 @@ pub struct VerificationResult {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub custody_defects: Vec<crate::custody::CustodyDefect>,
     pub verification_time: String,
+    /// The earliest `validFrom` among the signed status lists read for this
+    /// credential: how current its revocation and suspension state is. Absent
+    /// when no list was read or none carried a date.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_valid_from: Option<String>,
     #[serde(default)]
     pub pending_reasons: Vec<VerificationPendingReason>,
     /// What the credential's device attestation evidence proved under the

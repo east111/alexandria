@@ -89,6 +89,9 @@ pub enum CredentialError {
     ListNotHosted,
     #[error("list belongs to another issuer")]
     ListOfAnotherIssuer,
+    /// A status list's signing time is not an RFC 3339 instant in range.
+    #[error("status list signing time {0}")]
+    SigningTime(String),
     #[error("sign status list {list_id}: {source}")]
     SignStatusList {
         list_id: String,
@@ -145,21 +148,9 @@ pub enum CredentialError {
     NotABundle,
     #[error("unsupported bundle format_version: {0}")]
     UnsupportedBundleVersion(String),
-    #[error("bundle credentials are not a list")]
-    BundleCredentialsNotAList,
-    #[error("status list credential has no id")]
-    StatusListWithoutId,
-    #[error("status list issuer: {0}")]
-    StatusListIssuer(#[source] alexandria_verify::did::DidError),
-    /// A signed status list in a bundle did not verify.
-    #[error("status list {list_id}: {source}")]
-    StatusListInvalid {
-        list_id: String,
-        #[source]
-        source: alexandria_verify::vc::VcError,
-    },
-    #[error("decode list bits: {0}")]
-    ListBits(#[from] base64::DecodeError),
+    /// A known bundle version whose fields do not have the shape it defines.
+    #[error("malformed bundle: {0}")]
+    MalformedBundle(String),
     #[error("canonicalize bundle: {0}")]
     Canonicalize(#[source] serde_json::Error),
     #[error("read anchor receipt: {0}")]

@@ -17,6 +17,15 @@ use app_lib::credentials::{self, lifecycle, IssueCredentialRequest};
 use app_lib::crypto::did::derive_did_key;
 use app_lib::domain::vc::{Claim, CredentialType, SkillClaim};
 
+fn issuer() -> app_lib::credentials::Issuer {
+    app_lib::credentials::Issuer::from_key(test_key("issuer-survival"))
+}
+
+/// "Export all", signed by the issuer, as of the test clock.
+fn export_all(db: &app_lib::db::Database) -> String {
+    bundle::export_all(db.conn(), &issuer(), TEST_NOW).expect("export")
+}
+
 fn issue_one(db: &app_lib::db::Database, skill: &str) -> (app_lib::crypto::did::Did, String) {
     let issuer_key = test_key("issuer-survival");
     let issuer = derive_did_key(&issuer_key);
@@ -56,7 +65,7 @@ async fn exported_bundle_verifies_with_offline_tooling() {
     // shared state), no Alexandria services running.
     let db = new_test_db();
     let _ = issue_one(&db, "skill_survival_offline");
-    let bundle = bundle::export(db.conn()).expect("export");
+    let bundle = export_all(&db);
     let (accepted, total) = bundle::verify_bundle_offline(&bundle, TEST_NOW).expect("verify");
     assert_eq!(total, 1);
     assert_eq!(
@@ -72,7 +81,7 @@ async fn exported_bundle_propagates_revocation_to_offline_verifier() {
     let db = new_test_db();
     let (issuer, cred_id) = issue_one(&db, "skill_survival_revoked");
     lifecycle::revoke(db.conn(), &issuer, &cred_id, "test", TEST_NOW).expect("revoke");
-    let bundle = bundle::export(db.conn()).expect("export");
+    let bundle = export_all(&db);
     let (accepted, total) = bundle::verify_bundle_offline(&bundle, TEST_NOW).expect("verify");
     assert_eq!(total, 1);
     assert_eq!(accepted, 0, "revoked credential MUST NOT verify offline");
@@ -85,8 +94,8 @@ async fn export_bundle_is_deterministic() {
     // (content-addressed by the bundle bytes).
     let db = new_test_db();
     let _ = issue_one(&db, "skill_survival_determinism");
-    let a = bundle::export(db.conn()).expect("first export");
-    let b = bundle::export(db.conn()).expect("second export");
+    let a = export_all(&db);
+    let b = export_all(&db);
     assert_eq!(
         a, b,
         "bundle MUST be byte-identical across repeated exports"

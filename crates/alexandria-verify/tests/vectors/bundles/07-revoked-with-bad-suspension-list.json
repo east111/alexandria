@@ -1,0 +1,132 @@
+{
+  "description": "The issuer's signed revocation list has the credential's bit set; the suspension list document was altered after signing. A conclusive revocation outranks the unknown suspension state: the credential is rejected, and still reports suspension_list_unavailable.",
+  "verificationTime": "2026-06-01T00:00:00Z",
+  "policy": {
+    "reject_expired": true,
+    "require_integrity_anchor": false,
+    "allowed_types": [
+      "FormalCredential",
+      "AssessmentCredential",
+      "AttestationCredential",
+      "RoleCredential",
+      "DerivedCredential",
+      "SelfAssertion"
+    ],
+    "reject_suspended": true,
+    "reject_superseded": true
+  },
+  "bundle": {
+    "credentials": [
+      {
+        "@context": [
+          "https://www.w3.org/ns/credentials/v2"
+        ],
+        "credentialStatus": [
+          {
+            "id": "urn:uuid:bundle-revocation-list#revocation-5",
+            "statusListCredential": "urn:uuid:bundle-revocation-list",
+            "statusListIndex": "5",
+            "statusPurpose": "revocation",
+            "type": "BitstringStatusListEntry"
+          },
+          {
+            "id": "urn:uuid:bundle-suspension-list#suspension-5",
+            "statusListCredential": "urn:uuid:bundle-suspension-list",
+            "statusListIndex": "5",
+            "statusPurpose": "suspension",
+            "type": "BitstringStatusListEntry"
+          }
+        ],
+        "credentialSubject": {
+          "evidenceRefs": [],
+          "id": "did:key:z6MknENeHzKx2gvkZPqYvz8B7xCyTeJHfH6FvnHSBJAEeagD",
+          "level": 3,
+          "score": 0.9,
+          "skillId": "skill_vector"
+        },
+        "id": "urn:uuid:bundle-credential-revoked-bad-suspension",
+        "issuer": "did:key:z6MkvwtuLDu19TcdGubq4U8c81JmgULwCSrdExbBCCZ6oVQT",
+        "proof": {
+          "created": "2026-01-01T00:00:00Z",
+          "cryptosuite": "eddsa-jcs-2022",
+          "proofPurpose": "assertionMethod",
+          "proofValue": "zzEZzs78pSJvYLxFEHvRcNGGS2bMdLERZQh9ADDdFD5UBTdkNw8v4DNUwTRqv9DQXDRr71B171JZmjhaP7yhkL87",
+          "type": "DataIntegrityProof",
+          "verificationMethod": "did:key:z6MkvwtuLDu19TcdGubq4U8c81JmgULwCSrdExbBCCZ6oVQT#z6MkvwtuLDu19TcdGubq4U8c81JmgULwCSrdExbBCCZ6oVQT"
+        },
+        "type": [
+          "VerifiableCredential",
+          "FormalCredential"
+        ],
+        "validFrom": "2026-01-01T00:00:00Z"
+      }
+    ],
+    "format_version": "alexandria-credential-bundle/2.0",
+    "status_list_credentials": [
+      {
+        "@context": [
+          "https://www.w3.org/ns/credentials/v2"
+        ],
+        "credentialSubject": {
+          "encodedList": "uH4sIAAAAAAAA_-3AIQEAAAACIIP_NzvDAg0AAAAAAAAAAAAAAAAAAADwNrl-g7AAQAAA",
+          "id": "urn:uuid:bundle-revocation-list#list",
+          "statusPurpose": "revocation",
+          "type": "BitstringStatusList"
+        },
+        "id": "urn:uuid:bundle-revocation-list",
+        "issuer": "did:key:z6MkvwtuLDu19TcdGubq4U8c81JmgULwCSrdExbBCCZ6oVQT",
+        "proof": {
+          "created": "2026-05-20T00:00:00Z",
+          "cryptosuite": "eddsa-jcs-2022",
+          "proofPurpose": "assertionMethod",
+          "proofValue": "z5nGiiFSXMPhda9ovKVFL1kB9G444m2jRuyKVQxjjgF1SFEuqj41uEMVu5CYJWW5eDLvaEguWkYzTPpaeZUX6j5s",
+          "type": "DataIntegrityProof",
+          "verificationMethod": "did:key:z6MkvwtuLDu19TcdGubq4U8c81JmgULwCSrdExbBCCZ6oVQT#z6MkvwtuLDu19TcdGubq4U8c81JmgULwCSrdExbBCCZ6oVQT"
+        },
+        "type": [
+          "VerifiableCredential",
+          "BitstringStatusListCredential"
+        ],
+        "validFrom": "2026-05-20T00:00:00Z"
+      },
+      {
+        "@context": [
+          "https://www.w3.org/ns/credentials/v2"
+        ],
+        "credentialSubject": {
+          "encodedList": "uH4sIAAAAAAAA_-3AIQEAAAACIIP_NzvDAg0AAAAAAAAAAAAAAAAAAADwNrl-g7AAQAAA",
+          "id": "urn:uuid:bundle-suspension-list#list",
+          "statusPurpose": "suspension",
+          "type": "BitstringStatusList"
+        },
+        "id": "urn:uuid:bundle-suspension-list",
+        "issuer": "did:key:z6MkvwtuLDu19TcdGubq4U8c81JmgULwCSrdExbBCCZ6oVQT",
+        "proof": {
+          "created": "2026-05-10T00:00:00Z",
+          "cryptosuite": "eddsa-jcs-2022",
+          "proofPurpose": "assertionMethod",
+          "proofValue": "z55t2WJ5jzQZvgbicP6J1ty36i2n6RE8d4dYpwYKY7Yp7HFsoaoKifs15gAx482peTWTH8PGfb51whynnBa3F4TLt",
+          "type": "DataIntegrityProof",
+          "verificationMethod": "did:key:z6MkvwtuLDu19TcdGubq4U8c81JmgULwCSrdExbBCCZ6oVQT#z6MkvwtuLDu19TcdGubq4U8c81JmgULwCSrdExbBCCZ6oVQT"
+        },
+        "type": [
+          "VerifiableCredential",
+          "BitstringStatusListCredential"
+        ],
+        "validFrom": "2026-05-10T00:00:00Z"
+      }
+    ]
+  },
+  "expect": [
+    {
+      "credentialId": "urn:uuid:bundle-credential-revoked-bad-suspension",
+      "acceptanceDecision": "reject",
+      "pendingReasons": [
+        "suspension_list_unavailable"
+      ],
+      "revoked": true,
+      "suspended": false,
+      "statusValidFrom": "2026-05-20T00:00:00Z"
+    }
+  ]
+}

@@ -1367,8 +1367,11 @@ impl App {
     }
 
     fn export_bundle(&mut self, path: &str) -> Result<String> {
-        let conn = self.conn().ok_or_else(|| anyhow::anyhow!("vault locked"))?;
-        let bundle = app_lib::credentials::bundle::export(conn).map_err(|e| anyhow::anyhow!(e))?;
+        let signer = self
+            .signer
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("vault locked"))?;
+        let bundle = crate::commands::credentials::export_all(signer, &vault::now_rfc3339())?;
         std::fs::write(path, &bundle)?;
         Ok(format!("Wrote {} bytes to {path}", bundle.len()))
     }

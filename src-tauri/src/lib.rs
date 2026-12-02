@@ -1223,43 +1223,43 @@ pub fn run() {
                                     }
                                 }
 
-                                // Status lists a host has not yet seen. Every
+                                // Status lists changed but not yet signed, and
+                                // signed lists a host has not yet seen. Every
                                 // issuance site creates or changes a list; the
                                 // commands that do so publish inline, and this
                                 // pass catches the rest and any push that failed.
                                 // Timed suspensions that have come due are
-                                // lifted first, so the lists pushed carry it.
+                                // lifted first, so the lists signed carry it.
                                 if let Some(issuer) = issuer.as_ref() {
-                                    let pending = {
+                                    let (signed, pending) = {
                                         let guard = db_for_queue.lock();
                                         match guard.as_deref() {
-                                            Ok(Some(db)) => {
-                                                match credentials::lifecycle::lift_expired_suspensions(
-                                                    db.conn(),
-                                                    issuer.did(),
-                                                    &crate::clock::now_rfc3339(),
-                                                ) {
-                                                    Ok(report) => {
-                                                        for error in report.errors {
-                                                            log::warn!("timed suspension not lifted: {error}");
-                                                        }
-                                                    }
-                                                    Err(e) => log::warn!("timed suspensions: {e}"),
-                                                }
-                                                credentials::status_list::pending(
-                                                    db.conn(),
-                                                    issuer.did(),
-                                                )
-                                                .unwrap_or_default()
-                                            }
-                                            _ => Vec::new(),
+                                            Ok(Some(db)) => credentials::status_list::prepare(
+                                                db.conn(),
+                                                issuer,
+                                                &crate::clock::now_rfc3339(),
+                                            )
+                                            .unwrap_or_else(|e| {
+                                                log::warn!("status lists not signed: {e}");
+                                                (Vec::new(), Vec::new())
+                                            }),
+                                            _ => (Vec::new(), Vec::new()),
                                         }
                                     };
+                                    if let (false, Some(wallet)) =
+                                        (signed.is_empty(), wallet.as_ref())
+                                    {
+                                        let node_guard = node_for_sync.lock().await;
+                                        if let Some(node) = node_guard.as_ref() {
+                                            p2p::vc_status::publish_documents(
+                                                node, wallet, &signed,
+                                            )
+                                            .await;
+                                        }
+                                    }
                                     if !pending.is_empty() {
-                                        let now = crate::clock::now_rfc3339();
                                         let (accepted, errors) =
-                                            credentials::status_list::push(&pending, issuer, &now)
-                                                .await;
+                                            credentials::status_list::push(&pending, issuer).await;
                                         if !errors.is_empty() {
                                             log::debug!("status list publication: {errors:?}");
                                         }

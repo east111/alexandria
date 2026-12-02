@@ -1,7 +1,7 @@
 # Alexandria Protocol Specification
 
 Status: live
-Updated: 2026-11-21
+Updated: 2026-12-01
 Category: Standards Track
 
 ---
@@ -394,7 +394,7 @@ Seven base libp2p protocols plus six request-response protocols (§6.5) compose 
 | `/alexandria/opinions/1.0` | Qualified field commentary and signed discussion threads/interactions |
 | `/alexandria/peer-exchange/1.0` | Known peer address propagation |
 | `/alexandria/vc-did/1.0` | DID announcements (§14.5); a `did:key` announcement registers nothing and only retries credentials from that issuer still pending verification |
-| `/alexandria/vc-status/1.0` | Bitstring Status List snapshots and deltas (§14.11.2) |
+| `/alexandria/vc-status/1.0` | The issuer's signed status list documents (§14.11.2) |
 | `/alexandria/vc-presentation/1.0` | Opt-in selective-disclosure presentation envelopes (§14.18) |
 | `/alexandria/pinboard/1.0` | PinBoard pinning-commitment observations (§14.12, §14.20.4) |
 | `/alexandria/plugins/1.0` | Community plugin announcements (manifest CID + metadata) |
@@ -815,7 +815,7 @@ The §14 Verifiable Credentials path anchors credential integrity on Cardano in 
 
 The key of the issuer's `did:key` MUST be a required signer of the anchor transaction, however it is funded, so the anchor is attributable to the DID itself. Only the issuer's own node anchors; a credential received from elsewhere is never anchored by its holder. A node flushes a batch once its oldest queued credential was issued six hours ago, or once 256 are queued. A batch is bound to its exact signed bytes before it is sent and is never rebuilt. It is replaced by a new batch only when it failed on chain or can no longer be included (the tip has passed its validity interval by a margin).
 
-Each credential in a confirmed batch gets an **anchor receipt** (§14.12.3), kept beside the credential and exported in credential bundles (§20.4). A holder's node keeps the receipts that arrive with a bundle and looks their transactions up on the ledger.
+Each credential in a confirmed batch gets an **anchor receipt** (§14.12.3), kept beside the credential and exported in credential bundles (§14.20.5). A holder's node keeps the receipts that arrive with a bundle and looks their transactions up on the ledger.
 
 **Funding.** The fee is paid by the **anchor sponsor** when the network profile names one, and by the issuer's wallet otherwise. The sponsor is a Plutus V3 spending validator (`anchor_sponsor`) holding the Alexandria treasury's anchoring funds, split across many UTxOs, so no node needs a treasury key. It is parameterised by a fee cap, a rate-limit window, a maximum validity-interval width (smaller than the window) and an m-of-n reclaim multisig. Its inline datum is `next_allowed` (POSIX ms). Its `Sponsor` redeemer passes only when:
 
@@ -1426,8 +1426,10 @@ bit position in the issuer's list, counted from the most significant bit of
 each byte, and `statusListCredential` names the list. An Alexandria credential
 carries two entries at the same index: `revocation` into the issuer's list
 number 1 and `suspension` into list number 2 (§14.11.3). Lists are at least
-131,072 bits. The credential bundle (§14.20) carries each list this node issues as a signed
-`BitstringStatusListCredential`. Only the credential issuer may publish or
+131,072 bits. A list travels in one signed form everywhere: the issuer's
+`BitstringStatusListCredential`, which is dated by its `validFrom`. A status
+host serves it, gossip carries it, and a credential bundle (§14.20.5) carries it
+for every list its credentials name. Only the credential issuer may publish or
 apply a status change for that credential. The implementation checks that the caller-derived DID matches both
 the credential issuer and status-list issuer before changing the bitmap or
 denormalized row.
@@ -1451,16 +1453,27 @@ signature is the authorisation, so any party may relay an issuer's list and no
 party may forge one. A verifier that fetches a list MUST apply the same checks
 to what it receives before reading a bit; a list that fails them is not
 evidence about the credential. A credential whose reference is a `urn:` names a
-list that travels only in the credential bundle. Both forms verify offline from a
-bundle; only the URL form verifies from the credential alone.
+list that travels only between nodes, by gossip and in credential bundles. Both
+forms verify offline from a bundle; only the URL form verifies from the
+credential alone.
 
-**Gossip and fetched copies.** A list gossiped on `vc-status` carries a
-detached signature over `(list_id, issuer, purpose, version, bits)`; the
-canonical bytes are tagged `alexandria-status-list-v2`, so a list's purpose
-is signed. A node applies a gossiped list only when its `list_id` names the
-signing issuer (URL or URN form) and never over a row held under another
-issuer. A node that fetches lists orders copies by their signed `validFrom`
-and never writes a list its own profile issues from a fetch.
+**Gossip and received copies.** The payload gossiped on `vc-status` is the
+issuer's signed `BitstringStatusListCredential` itself. The issuing node signs a
+list's document when it creates the list and again after any of its bits
+change, once per change, keeps it, and gossips it. Each signing of a list is
+dated after the one before, a second later if both fall in the same second,
+because a list's signed `validFrom` is the only ordering between its copies.
+
+A node applies a list document, whether gossiped or fetched, only when all of
+these hold: its `id` names the issuer that signed it (URL or URN form), its
+proof verifies against that issuer's key, its subject is a `revocation` or
+`suspension` list, its decoded bitmap is at most 1 MiB, and its `validFrom` is
+later than the copy already held. It never replaces a list held under another
+issuer, and never replaces from the network a list its own profile issues. It
+keeps the document verbatim beside the decoded bits, so the proof survives for
+export. The detached signature over `(list_id, issuer, purpose, version, bits)`
+that earlier builds gossiped is retired; those builds and this one do not read
+each other's payloads.
 
 #### 14.11.3 Suspension
 
@@ -1565,8 +1578,11 @@ confirmed missing list are distinct pending reasons.
 Whether an organisation stands behind the key needs its domain descriptor
 (§14.5.3), which the verifier resolves itself.
 
-A credential bundle (§14.20) carries the status lists alongside the
-credentials, so it verifies entirely offline. A bare credential can still have
+A credential bundle (§14.20.5) carries the status lists alongside the
+credentials, so it verifies entirely offline. The bundle comes from the person
+presenting it, so a list in it counts for a credential only as a document that
+credential's issuer signed; anything else leaves the credential pending, as if
+the list were not there. A bare credential can still have
 its signature and signed claims checked, but a status-bearing credential
 remains pending until its lists are supplied. Neither fact requires contacting
 Alexandria: the lists come from the bundle or the issuer's status host, and the
@@ -1591,6 +1607,7 @@ The verifier MUST output a structured result:
   "suspended": false,
   "superseded": false,
   "verificationTime": "2026-04-13T00:00:00Z",
+  "statusValidFrom": "2026-04-12T09:30:00Z",
   "pendingReasons": [],
   "attestation": { "outcome": "verified_credential_bound", "platform": "ios" },
   "verifiedAssuranceLevel": "device_attested",
@@ -1620,6 +1637,10 @@ stating `issuer`). Trust classification (`alexandria_verify::trust`,
 calculation version 6) recomputes them and calls a result that disagrees
 inconsistent. `statusValid` is false when a present status
 reference is malformed or its bit index lies outside the supplied list.
+`statusValidFrom` is the earliest `validFrom` among the signed status lists
+read for the credential: how current its revocation and suspension state is.
+It is omitted when no list was read or none carried a date. A signed list
+proves the status when it was signed and nothing later.
 `integrity_anchor_unavailable` is reported only when the policy requires an
 integrity anchor and the anchor lookup failed.
 
@@ -2023,6 +2044,61 @@ Therefore, revocation and aggregation SHOULD be designed to be reproducible by t
 #### 14.20.4 Strong Survivability Rule
 
 No credential issued under this protocol SHALL require Alexandria-controlled infrastructure as the sole means of later verification.
+
+#### 14.20.5 Credential Bundles
+
+A credential bundle is one JCS-canonical JSON document that carries
+credentials together with what a verifier needs to check them with nothing else
+to hand. Format `alexandria-credential-bundle/2.0` has four fields:
+`credentials`, `status_list_credentials` (the signed
+`BitstringStatusListCredential` of every status list the credentials name and
+the exporter holds), `anchor_receipts` (§14.12.3) and `coverage_statements`
+(§14.7). Issuer keys are not carried: a `did:key` is its key.
+
+An export takes a set of credentials; "export all" is every credential the
+node holds. A list the exporting profile issues is signed again at export time,
+so the copy carries the export date. Any other list goes as the document its
+issuer signed, kept verbatim when it arrived (§14.11.2). A list the node does
+not hold, or holds without its document, is left out and never synthesised; a
+verifier then reports its credentials pending.
+
+The bundle comes from the person presenting it, who is the party with a motive
+to hide a revocation. A verifier therefore counts a list in it for a credential
+only when all of these hold:
+
+1. the list document's proof verifies against the key its issuer's `did:key`
+   names;
+2. its issuer is the credential's issuer;
+3. its `id` is the list the credential's status entry names;
+4. its `statusPurpose` is the entry's purpose.
+
+A list document that is present under the named `id` but fails any of these is
+left out, and the credential is pending with `status_list_unavailable` (or
+`suspension_list_unavailable`). A list that is absent is pending with
+`status_list_missing` (or `suspension_list_missing`). Neither is an error: one
+bad list does not hide the results of credentials that do not depend on it, and
+a reject, such as a set revocation bit on a good list, still outranks a pending
+reason (§14.13.3). When two good copies of one list are present, the later
+`validFrom` counts.
+
+The earlier format, `alexandria-credential-bundle/1.0`, still opens and its
+credentials still verify, but its unsigned `status_lists` rows are never read:
+a list it carries only as a row is absent. Signed documents in it count like any
+other. A bundle is refused as a whole only when it is not a bundle, exceeds the
+structural limits of `alexandria_verify::bundle`, carries a credential over the
+single-credential limits, holds a credential entry that does not decode, or
+declares a format version the verifier does not know. An optional field of the
+wrong shape is read as absent, and a list document that does not decode is left
+out, so the credentials that need it are pending rather than the bundle
+refused. The reference implementation is `alexandria_verify::bundle::open`;
+`crates/alexandria-verify/tests/vectors/bundles/` holds the conformance
+vectors.
+
+A bundle proves each status as of when its issuer signed it, and nothing later.
+A presenter can still hand over an older, genuinely signed copy made before a
+revocation; `statusValidFrom` (§14.13.1) shows its date, and a list URL
+(§14.11.2) lets a verifier fetch the current copy from a source the presenter
+does not control.
 
 ### 14.21 System Interfaces
 

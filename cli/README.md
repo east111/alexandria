@@ -70,7 +70,7 @@ alexandria credentials revoke urn:uuid:… --reason "issued in error"
 alexandria credentials suspend urn:uuid:… --until 2026-12-01T00:00:00Z [--reason …]
 alexandria credentials reinstate urn:uuid:…
 
-alexandria credentials export --out bundle.json       # §20.4 survivability bundle
+alexandria credentials export --out bundle.json       # survivability bundle (unlocks the vault)
 alexandria credentials verify bundle.json             # offline; `-` reads stdin
 alexandria credentials verify bundle.json --at 2026-01-01T00:00:00Z
 ```
@@ -82,7 +82,15 @@ alexandria credentials verify bundle.json --at 2026-01-01T00:00:00Z
   integrity binding and policy) stays expressible. It unlocks the vault for the
   issuer signing key, so a credential minted here is indistinguishable from one
   the app mints.
-- `verify` prints the failing checks of each rejected credential, then one
+- `export` writes a format 2.0 bundle of every credential in the vault, as the
+  app's **Export all** does. It unlocks the vault: the issuer key signs this
+  identity's own status lists again as of now. Other issuers' lists go as the
+  signed documents kept when they arrived; a list held without one is left
+  out, and a verifier reports its credentials pending. The TUI's export is the
+  same.
+- `verify` opens a bundle through the verification library: a status list in
+  it counts for a credential only when that credential's issuer signed it, and
+  anything else leaves the credential pending. It prints the failing checks of each rejected credential, then one
   line per credential: where it came from (issued by a named organisation,
   device-attested, or self-reported) and its suspension state. The JSON gains
   `trust`. Suspension is read from the bundle's suspension lists.

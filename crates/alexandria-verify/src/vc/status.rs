@@ -161,6 +161,45 @@ pub fn parse_list_url(url: &str) -> Option<ListLocation> {
     })
 }
 
+/// Prefix of the id of a list named by no host: `{prefix}{issuer}:{n}`.
+pub const STATUS_LIST_URN_PREFIX: &str = "urn:alexandria:status-list:";
+
+/// The id of issuer `issuer`'s list `number` when no host serves it.
+pub fn list_urn(issuer: &Did, number: u32) -> String {
+    format!("{STATUS_LIST_URN_PREFIX}{}:{number}", issuer.as_str())
+}
+
+/// Whether `list_id` names `issuer`'s own list: the hosted URL form
+/// ([`list_url`]) or the URN form ([`list_urn`]).
+///
+/// A signature only proves who wrote a document; this is what stops a signer
+/// speaking for its own DID from writing its bits over someone else's list.
+pub fn list_names_issuer(list_id: &str, issuer: &Did) -> bool {
+    if let Some(location) = parse_list_url(list_id) {
+        return &location.issuer == issuer;
+    }
+    list_id
+        .strip_prefix(STATUS_LIST_URN_PREFIX)
+        .and_then(|rest| rest.rsplit_once(':'))
+        .is_some_and(|(named, number)| {
+            named == issuer.as_str()
+                && !number.is_empty()
+                && !number.starts_with('0')
+                && number.len() <= 9
+                && number.chars().all(|c| c.is_ascii_digit())
+        })
+}
+
+/// A status list document's `credentialSubject.statusPurpose`, if it states
+/// one as a string.
+pub fn status_purpose(document: &VerifiableCredential) -> Option<&str> {
+    document
+        .credential_subject
+        .properties
+        .get("statusPurpose")
+        .and_then(serde_json::Value::as_str)
+}
+
 /// Check a status list document a verifier fetched against the reference that
 /// led to it, and return its bitstring.
 ///
@@ -189,11 +228,7 @@ pub fn verify_fetched_list(
     let key = crate::did::resolve_did_key(issuer)
         .map_err(|e| VcError::InvalidCredential(format!("status list issuer: {e}")))?;
     let bits = verify_status_list_credential(document, &key)?;
-    let purpose = document
-        .credential_subject
-        .properties
-        .get("statusPurpose")
-        .and_then(|p| p.as_str());
+    let purpose = self::status_purpose(document);
     if purpose != Some(status_purpose) {
         return Err(VcError::InvalidCredential(format!(
             "status list purpose {purpose:?} is not {status_purpose:?}"
@@ -391,7 +426,7 @@ mod tests {
         assert_eq!(local.origin, "http://127.0.0.1:8080");
         assert_eq!(local.number, 12);
         for bad in [
-            format!("urn:alexandria:status-list:{}:1", issuer.as_str()),
+            list_urn(&issuer, 1),
             format!("http://cloud.example/status-lists/{}/1", issuer.as_str()),
             format!("https://cloud.example/lists/{}/1", issuer.as_str()),
             format!("https://cloud.example/status-lists/{}/0", issuer.as_str()),
@@ -408,6 +443,27 @@ mod tests {
             "https://cloud.example/status-lists/did:web:x/1".into(),
         ] {
             assert!(parse_list_url(&bad).is_none(), "{bad} should not parse");
+        }
+    }
+
+    #[test]
+    fn a_list_id_names_its_issuer_in_url_or_urn_form_only() {
+        let issuer = derive_did_key(&SigningKey::from_bytes(&[7; 32]));
+        let other = derive_did_key(&SigningKey::from_bytes(&[9; 32]));
+        assert!(list_names_issuer(&list_urn(&issuer, 1), &issuer));
+        assert!(list_names_issuer(
+            &list_url("https://cloud.example", &issuer, 2),
+            &issuer
+        ));
+        for not_named in [
+            list_urn(&other, 1),
+            list_url("https://cloud.example", &other, 1),
+            format!("{STATUS_LIST_URN_PREFIX}{}:0", issuer.as_str()),
+            format!("{STATUS_LIST_URN_PREFIX}{}:01", issuer.as_str()),
+            format!("{STATUS_LIST_URN_PREFIX}{}:", issuer.as_str()),
+            format!("urn:uuid:{}", issuer.as_str()),
+        ] {
+            assert!(!list_names_issuer(&not_named, &issuer), "{not_named}");
         }
     }
 

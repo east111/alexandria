@@ -148,10 +148,10 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
     // bound to an identifier that is not self-resolving, with no validity
     // window or rotated-by link, and refuses a row without a key.
     (41, "key_registry_lookup_only", include_str!("key_registry_lookup_only.sql")),
-    // A status list fetched from where a credential names it is ordered by
-    // its own signed `validFrom` (unix seconds), never by `version`, which
-    // is the issuer's counter for lists it holds or gossips. NULL for a list
-    // that did not arrive by fetch.
+    // A status list's copies are ordered by their own signed `validFrom`
+    // (unix seconds), never by `version`, which is this device's change
+    // counter for lists it issues. Set when a list is signed here or
+    // received by gossip or fetch; NULL until then.
     (42, "status_list_valid_from", "ALTER TABLE credential_status_lists ADD COLUMN valid_from INTEGER;"),
     // Credential requests as verified when pulled, and the request's issuance
     // policy on an attempt started from one, so its floor and probe policy
@@ -652,11 +652,12 @@ CREATE TABLE credential_anchors (
 CREATE TABLE credential_status_lists (
     list_id TEXT PRIMARY KEY,                            -- issuer's list identifier
     issuer_did TEXT NOT NULL,
-    version INTEGER NOT NULL DEFAULT 1,                  -- monotonic; older versions ignored
+    version INTEGER NOT NULL DEFAULT 1,                  -- local change counter for lists issued here
     status_purpose TEXT NOT NULL DEFAULT 'revocation',
     bits BLOB NOT NULL,                                  -- Bitstring Status List bitmap, most significant bit first
     bit_length INTEGER NOT NULL DEFAULT 0,
-    signature TEXT,                                      -- issuer signature over (list_id, version, bits)
+    document TEXT,                                       -- the issuer's signed BitstringStatusListCredential for these bits; NULL until signed or received
+    issued_here INTEGER NOT NULL DEFAULT 1 CHECK (issued_here IN (0, 1)), -- 0 for a list received by gossip or fetch
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 

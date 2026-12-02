@@ -1,7 +1,7 @@
 # Alexandria — Architecture
 
 Status: live
-Updated: 2026-11-21
+Updated: 2026-12-01
 
 > Offline-first, trustless, multi-platform.
 
@@ -463,7 +463,7 @@ path within the same process hangs indefinitely.
 | Opinions | `/alexandria/opinions/1.0` | Subjective ratings on courses, peers |
 | Peer Exchange | `/alexandria/peer-exchange/1.0` | Known peer address propagation |
 | VC DID | `/alexandria/vc-did/1.0` | DID announcements; a `did:key` announcement registers nothing |
-| VC Status | `/alexandria/vc-status/1.0` | Bitstring Status List snapshots and deltas |
+| VC Status | `/alexandria/vc-status/1.0` | The issuer's signed status list documents |
 | VC Presentation | `/alexandria/vc-presentation/1.0` | Opt-in selective-disclosure presentation envelopes |
 | PinBoard | `/alexandria/pinboard/1.0` | PinBoard pinning commitment observations |
 | Plugins | `/alexandria/plugins/1.0` | Community plugin announcements |
@@ -806,8 +806,10 @@ Alexandria infrastructure (§20.4 survivability).
    W3C Data Integrity `eddsa-jcs-2022` proofs over JCS-canonical
    bytes (`domain::vc`, PR 4). Stored in `credentials` (PR 5).
 3. **Status** — Bitstring Status List bitmaps per issuer in
-   `credential_status_lists`: list 1 for revocation, list 2 for suspension. Versioned to prevent rollback on
-   gossip propagation. PR 5 + PR 9.
+   `credential_status_lists`: list 1 for revocation, list 2 for suspension.
+   Each list is kept beside the issuer's signed list document; copies are
+   ordered by its signed `validFrom`, so an older copy never replaces a newer
+   one. PR 5 + PR 9.
 4. **Anchoring** — Batched integrity anchors
    (`cardano::anchor_queue`). The issuer's node anchors one Merkle
    root over its queued credentials' BLAKE3(JCS) hashes per batch
@@ -842,13 +844,20 @@ count as accepted inputs.
 
 ### Survivability (§20.4)
 
-The `commands::credentials::export_credentials_bundle` IPC produces
-a JCS-canonical JSON bundle with credentials + key registry +
-status lists. `verify_bundle_offline_impl` re-loads the bundle
-through an in-memory `VerificationStore` adapter and runs the shared §13.2
-verification pipeline without opening a database. A bare status-bearing
-credential can prove its signature but remains pending without the referenced
-list; the bundle supplies that missing evidence. PR 12.
+The `commands::credentials::export_credentials_bundle` IPC ("Export all")
+produces a JCS-canonical format 2.0 bundle (protocol §14.20.5): the
+credentials, the issuer's signed `BitstringStatusListCredential` for every
+status list they name and the device holds, anchor receipts and coverage
+statements. It unlocks the issuer key so this profile's own lists are signed
+again as of the export; other issuers' lists go as the documents kept when
+they arrived, and a list held without one is left out. The CLI's
+`credentials export` and the TUI export the same way.
+`credentials::bundle::verify_offline` opens a bundle through
+`alexandria_verify::bundle`, which counts a list for a credential only when
+that credential's issuer signed it, and runs the shared verification without
+opening a database. A bare status-bearing credential can prove its signature
+but remains pending without the referenced list; the bundle supplies that
+evidence, and a list the presenter could have written does not count.
 
 Imported and verified payloads are parsed before typed decoding. The parser
 enforces explicit structural limits and refuses duplicate keys, unsafe
@@ -871,7 +880,7 @@ resolution, so an author cannot publish a document other nodes would refuse.
 
 Four new gossip topics carry VC-layer messages:
 - `/alexandria/vc-did/1.0` → DID announcements
-- `/alexandria/vc-status/1.0` → status list snapshots / deltas
+- `/alexandria/vc-status/1.0` → the issuer's signed status list documents
 - `/alexandria/vc-presentation/1.0` → opt-in selective presentations
 - `/alexandria/pinboard/1.0` → PinBoard pinning commitments
 

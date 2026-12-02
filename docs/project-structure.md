@@ -152,7 +152,7 @@ src-tauri/
     │   ├── opinions.rs     # Opinions topic handler
     │   ├── sync.rs         # Cross-device sync
     │   ├── vc_did.rs       # DID announcement gossip
-    │   ├── vc_status.rs    # Status-list snapshots/deltas
+    │   ├── vc_status.rs    # Status-list gossip: the issuer's signed list document
     │   ├── vc_fetch.rs     # `/alexandria/vc-fetch/1.0` pull protocol
     │   ├── graph_fetch.rs  # Public skill-graph fetch protocol
     │   ├── profile_fetch.rs # Public profile fetch protocol

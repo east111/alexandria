@@ -487,8 +487,10 @@ mod tests {
         let (db, key, _, subject) = setup();
         let w = attested_session(db.conn());
         let issued = issue_on_session((&db, &key, &subject), &FakePhone(&w), trust(&w));
-        let bundle: serde_json::Value =
-            serde_json::from_str(&crate::credentials::bundle::export(db.conn()).unwrap()).unwrap();
+        let bundle: serde_json::Value = serde_json::from_str(
+            &crate::credentials::bundle::export_all(db.conn(), &key, NOW).unwrap(),
+        )
+        .unwrap();
         let bundled: crate::domain::vc::VerifiableCredential =
             serde_json::from_value(bundle["credentials"][0].clone()).unwrap();
         assert_eq!(bundled.evidence, issued.credential.evidence);

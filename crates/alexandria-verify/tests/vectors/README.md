@@ -77,8 +77,10 @@ against `id`.
 document in front of you. Status does not: a credential names its revocation
 and suspension lists; it does not carry them. That needs no contact with
 Alexandria, only having been given the lists, which is what a credential
-*bundle* is for: it carries the status lists next to the credentials, and
-verifies entirely offline. A status
+*bundle* is for: it carries the issuer's signed status list documents next to
+the credentials, and verifies entirely offline. A list in a bundle counts only
+when the credential's issuer signed it; see [Bundle vectors](#bundle-vectors).
+A status
 list named by an `https` URL (`{origin}/status-lists/{issuer}/{n}`) can also be
 fetched from that URL: the document served there is the signed
 `BitstringStatusListCredential` whose `id` is the URL. A verifier that fetches
@@ -229,6 +231,43 @@ signature, expiry, subject-binding, revocation, suspension, type-policy,
 coverage-statement, answer-custody, organisation-backing and missing-evidence
 outcomes.
 
+## Bundle vectors
+
+`bundles/` holds whole credential bundles, as a presenter would hand them
+over. Each file is a `description`, a `verificationTime`, a `policy`, the
+`bundle`, and `expect`: one entry per credential, in bundle order, with
+`credentialId`, `acceptanceDecision`, `pendingReasons`, `revoked`, `suspended`
+and, when a dated list was read, `statusValidFrom`.
+
+A bundle comes from the person presenting it, so a list in its
+`status_list_credentials` counts for a credential only when all four hold: its
+proof verifies against its issuer's `did:key`, its issuer is the credential's
+issuer, its `id` is the list the credential's status entry names, and its
+`statusPurpose` is the entry's purpose. A list document present under that
+`id` that fails any of them is pending with `status_list_unavailable`
+(`suspension_list_unavailable`); an absent list, including one carried only as
+an unsigned `status_lists` row in a format 1.0 bundle, is pending with
+`status_list_missing` (`suspension_list_missing`). A reject still outranks a
+pending reason. `statusValidFrom` is the earliest `validFrom` among the lists
+read for the credential.
+
+| Vector | Asserts |
+|---|---|
+| `01-signed-lists-clear` | Both lists signed by the issuer, neither bit set; accepted, dated by the earlier list |
+| `02-signed-revocation-set` | The signed revocation list has the bit set; rejected |
+| `03-legacy-unsigned-row` | Format 1.0, the list only as an unsigned row clearing a revoked credential; pending with `status_list_missing` |
+| `04-altered-bits` | The list's `encodedList` replaced after signing; pending with `status_list_unavailable` |
+| `05-list-from-another-issuer` | The list is genuinely signed, by another issuer under its own DID; pending with `status_list_unavailable` |
+| `06-list-of-the-wrong-purpose` | The issuer's list, but a suspension list where a revocation list is named; pending with `status_list_unavailable` |
+| `07-revoked-with-bad-suspension-list` | Revoked on a good list, suspension list altered; rejected, still reporting `suspension_list_unavailable` |
+| `08-one-bad-list-among-several` | Three credentials, one naming an altered list; only that one is pending |
+| `09-list-signed-by-another-key` | The list names the credential's issuer but another key signed it; pending with `status_list_unavailable` |
+| `10-legacy-signed-document` | Format 1.0 with a clearing row and the issuer's signed document with the bit set; the row is not read, rejected |
+
+`tests/bundle_vectors.rs` runs them against `alexandria_verify::bundle`, and
+the app's demo verifier (`scripts/demo/verify-credential.test.mjs`) must agree.
+The independent verifier below does not check this set.
+
 ## Attestation vectors
 
 `attestation/` holds credentials with and without a `DeviceAttestationEvidence`
@@ -371,6 +410,7 @@ ALEXANDRIA_REGENERATE_VECTORS=1 cargo test -p alexandria-verify --test vectors
 ALEXANDRIA_REGENERATE_VECTORS=1 cargo test -p alexandria-verify --test limit_vectors
 ALEXANDRIA_REGENERATE_VECTORS=1 cargo test -p alexandria-verify --test endorsement_vectors
 ALEXANDRIA_REGENERATE_VECTORS=1 cargo test -p alexandria-verify --test policy_vectors
+ALEXANDRIA_REGENERATE_VECTORS=1 cargo test -p alexandria-verify --test bundle_vectors
 ALEXANDRIA_REGENERATE_VECTORS=1 cargo test -p alexandria-verify --features attestation --test attestation_vectors
 ```
 

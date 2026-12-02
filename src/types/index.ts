@@ -2707,6 +2707,8 @@ export interface VerificationResult {
   /** What is wrong with the credential's answer custody; any one rejects. Omitted while empty. */
   custodyDefects?: CustodyDefect[]
   verificationTime: string
+  /** Earliest `validFrom` among the signed status lists read; omitted when none was read. */
+  statusValidFrom?: string
   pendingReasons: VerificationPendingReason[]
   /** What the credential's device attestation evidence proved. */
   attestation: AttestationOutcome
@@ -2873,22 +2875,30 @@ export interface CredentialTrustView {
 
 // --- Survivability bundle (§20.4) ----------------------------------------
 
-export interface StatusListRow {
-  list_id: string
-  issuer_did: string
-  version: number
-  status_purpose: string
-  bits_b64: string
-  bit_length: number
-}
-
 export interface CredentialBundle {
+  /** `alexandria-credential-bundle/2.0` as written; `/1.0` still opens. */
   format_version: string
   credentials: VerifiableCredential[]
-  status_lists: StatusListRow[]
-  status_list_credentials?: VerifiableCredential[]
+  /** The issuer's signed list document for each status list the credentials name and the exporter holds. */
+  status_list_credentials: VerifiableCredential[]
+  /** Anchor receipts for the credentials, where the exporter holds one. */
+  anchor_receipts?: AnchorReceipt[]
   /** The coverage statements the credentials' integrity assertions name. */
   coverage_statements?: CoverageStatement[]
+}
+
+/** Proof that a credential is a leaf of an anchored batch (verification library `AnchorReceipt`). */
+export interface AnchorReceipt {
+  v: number
+  /** The leaf's position in the batch, from 0. */
+  leaf_index: number
+  leaf_count: number
+  /** RFC 9162 audit path, leaf to root, hex. */
+  path: string[]
+  /** The batch root, hex. */
+  root: string
+  tx_hash: string
+  issuer_did: string
 }
 
 // --- Selective-disclosure presentations (§18) ----------------------------
