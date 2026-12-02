@@ -184,12 +184,6 @@
     "showMoreSkills": "আরও {count} দক্ষতা দেখান",
     "map": "দক্ষতার মানচিত্র",
     "mapHelp": "তীরগুলি পূর্বশর্ত দক্ষতা থেকে সেগুলির ওপর নির্ভরশীল দক্ষতার দিকে যায়। মানচিত্র সরাতে টেনে নিন। টাচস্ক্রিনে জুম করতে দুই আঙুল কাছে আনুন বা দূরে সরান। পৃষ্ঠা স্ক্রোল করতে মানচিত্রের বাইরে সোয়াইপ করুন।",
-    "zoomIn": "বড় করুন",
-    "zoomOut": "ছোট করুন",
-    "panLeft": "মানচিত্র বামে সরান",
-    "panRight": "মানচিত্র ডানে সরান",
-    "panUp": "মানচিত্র উপরে সরান",
-    "panDown": "মানচিত্র নিচে সরান",
     "collapse": "বিবরণ সংকুচিত করুন",
     "expand": "বিবরণ প্রসারিত করুন",
     "bloomLegend": "বর্তমান অর্জিত ব্লুম তুলে ধরুন",
@@ -235,12 +229,13 @@
     "webArrows": "Arrows",
     "webRelated": "Related",
     "webAllFields": "All fields",
-    "webFit": "Fit",
     "webLegendEarned": "Filled: earned",
     "webLegendReadyNext": "Ringed: Ready next",
     "webLegendReady": "Pale: Ready",
     "webLegendSize": "Size: the Bloom level you have earned",
     "webLegendRelated": "Dotted line: related skills",
-    "webHelp": "Lines run from what a skill builds on to what builds on it. Arrow keys move between skills and Enter selects. Drag a dot to move it, or the background to pan. Pinch, or hold Ctrl or ⌘ and scroll, to zoom."
+    "webHelp": "Lines run from what a skill builds on to what builds on it. Scroll or pinch to zoom, drag the background to pan, and drag a dot to move it. Click a skill to select it and double-click to open it. On the keyboard: arrows move between skills, Enter selects a skill and opens the selected one, Shift with an arrow pans, plus and minus zoom, 0 fits the graph, and {key} searches.",
+    "searchMore": "{count} more in the full list below",
+    "mapHint": "Scroll to zoom · Drag to pan · {key} to search"
   }
 }

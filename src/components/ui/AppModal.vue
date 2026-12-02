@@ -39,20 +39,20 @@ function onBackdropClick(e: MouseEvent) {
         data-modal-layer
         :style="{ '--modal-depth': layer }"
         :class="{ 'modal-fullscreen': mobileFullscreen }"
-        class="modal-backdrop fixed inset-0 flex items-center justify-center p-4"
+        class="modal-backdrop fixed inset-0 flex items-center justify-center p-4 md:p-8"
         @click="onBackdropClick"
       >
           <div
             v-if="open"
             ref="dialog"
-            class="modal-surface-card card p-6 w-full flex flex-col max-h-[calc(100dvh-2rem)]"
+            class="modal-surface-card card p-6 w-full flex flex-col max-h-[calc(100dvh-2rem)] md:max-h-[calc(100dvh-4rem)]"
             :style="{ maxWidth }"
             role="dialog"
             aria-modal="true"
             :aria-labelledby="title || $slots.header ? titleId : undefined"
             tabindex="-1"
           >
-            <div v-if="title || $slots.header" class="flex shrink-0 items-center justify-between gap-3 mb-4">
+            <div v-if="title || $slots.header" class="modal-header flex shrink-0 items-center justify-between gap-3 mb-4">
               <div :id="titleId" class="min-w-0 break-words">
                 <slot name="header">
                   <h2 class="text-base font-semibold">{{ title }}</h2>
@@ -84,8 +84,18 @@ function onBackdropClick(e: MouseEvent) {
 </template>
 
 <style scoped>
-.modal-backdrop { background: rgb(8 12 22 / 58%); }
-.modal-surface-card { box-shadow: var(--shadow-lg); }
+/*
+ * A dialog must read as a separate surface, in light and in dark: the page
+ * behind is dimmed and blurred, so it is plainly out of reach, and the card
+ * is lifted off it with a firm edge and a deep shadow. Dark needs a darker
+ * scrim and a lighter edge, because a dark page barely dims.
+ */
+.modal-backdrop { background: rgb(8 12 22 / 62%); -webkit-backdrop-filter: blur(6px) saturate(0.8); backdrop-filter: blur(6px) saturate(0.8); }
+.modal-surface-card { border-color: color-mix(in srgb, var(--app-foreground) 14%, var(--app-border)); box-shadow: 0 0 0 1px rgb(0 0 0 / 5%), 0 10px 28px -8px rgb(0 0 0 / 28%), 0 32px 80px -16px rgb(0 0 0 / 48%); }
+:root.dark .modal-backdrop { background: rgb(0 0 0 / 72%); }
+:root.dark .modal-surface-card { border-color: color-mix(in srgb, var(--app-foreground) 24%, var(--app-border)); box-shadow: 0 0 0 1px rgb(255 255 255 / 7%), 0 10px 28px -8px rgb(0 0 0 / 60%), 0 32px 80px -12px rgb(0 0 0 / 80%); }
+/* The title bar is set off from the content, as the footer is. */
+.modal-header { padding-block-end: 0.75rem; border-block-end: 1px solid var(--app-border); }
 .modal-close { min-width: 44px; min-height: 44px; display: grid; place-items: center; }
 @media (max-width: 700px), (pointer: coarse) and (max-height: 500px) and (max-width: 950px) {
   .modal-fullscreen { padding: 0; }
@@ -95,6 +105,7 @@ function onBackdropClick(e: MouseEvent) {
     padding: max(6px, var(--sat, env(safe-area-inset-top))) max(12px, var(--sar, env(safe-area-inset-right))) max(8px, var(--sab, env(safe-area-inset-bottom))) max(12px, var(--sal, env(safe-area-inset-left)));
     border: 0;
     border-radius: 0;
+    box-shadow: none;
   }
 }
 .modal-surface-enter-active { transition: opacity var(--transition-base); }

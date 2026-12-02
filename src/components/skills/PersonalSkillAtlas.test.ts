@@ -140,7 +140,7 @@ it('keeps browse filters separate and restores graph selection, camera and contr
   await wrapper!.get('input').setValue('impossible browse query')
   await click('My Graph')
   expect(wrapper!.text()).toContain('Visibility & teaching')
-  // Search and the map tools belong to the Detailed view.
+  // Search and the map's camera belong to the Detailed view.
   await click('Detailed')
   // The list shows every loaded skill in its count and renders its first window.
   expect(wrapper!.find('.atlas-list summary').text()).toContain('114 matching skills')
@@ -148,7 +148,8 @@ it('keeps browse filters separate and restores graph selection, camera and contr
   await wrapper!.get('input[type="search"]').setValue('Big-O')
   // The sidebar names its earned preview the same way, so pick from the page's list.
   await click('Big-O Analysis, earned, Bloom level 2 Understand', document.querySelector('[aria-label="Full-label skill list"]')!)
-  await click('Zoom in')
+  map(page()).dispatchEvent(new KeyboardEvent('keydown', { key: '+', bubbles: true }))
+  await flushPromises()
   await click('Focus dependents')
   const saved = structuredClone(JSON.parse(JSON.stringify(atlas.pageView.value)))
   expect(router.currentRoute.value.path).toBe('/skills')
@@ -177,7 +178,8 @@ it('returns to the expanded context once, releases scroll locks and does not reo
   input.dispatchEvent(new Event('input', { bubbles: true }))
   await flushPromises()
   await click('Big-O Analysis, earned, Bloom level 2 Understand', dialog)
-  await click('Zoom in', dialog)
+  map(dialog).dispatchEvent(new KeyboardEvent('keydown', { key: '+', bubbles: true }))
+  await flushPromises()
   const saved = JSON.parse(JSON.stringify(atlas.modalView.value))
   expect(document.body.style.overflow).toBe('hidden')
   await click('Open skill', dialog)
