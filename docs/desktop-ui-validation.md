@@ -1,7 +1,7 @@
 # Desktop UI validation
 
 Status: live
-Updated: 2026-11-21
+Updated: 2026-12-01
 
 Desktop changes need both automated regressions and a native package check. The
 browser fixture uses production Vue components, onboarding, and theme CSS. It stubs
@@ -40,6 +40,13 @@ screenshots, and traces for 14 days. The suite checks:
 - Home's Add a goal action opening goal selection, with dismissal returning to Goals.
 - The course player's chapter sheet: full width on a phone, a centred card at the
   900-pixel minimum Mac window width.
+- The skill graph by keyboard alone: the Tab stops to reach it, the search key,
+  jumping to a match, and opening a skill from its dot.
+- The skill graph under the mouse in both themes: wheel zoom with the page held
+  still, double click, the floating inspector, names that never overlap, and no
+  zoom or pan buttons. On a phone: tap, background tap, and the inspector sheet.
+- The sidebar graph's double click and floating expand control, and a dialog's
+  scrim, blur and margin in both themes.
 
 Chromium and Playwright WebKit are regression coverage, not a substitute for the
 installed Windows WebView2 or Linux WebKitGTK package. Native decorations, GPU
@@ -58,6 +65,8 @@ commit, OS/architecture, display scale, and evidence with each pass.
   player, empty/error states, search, and dialogs in both themes.
 - Resize to a short/tiled window and check scrolling, clipped controls, overflow,
   and navigation access. Check keyboard use and OS display scaling.
+- Try new keyboard shortcuts in the app itself. The browser fixtures do not load
+  the app shell, so a clash with an app-wide shortcut only shows here.
 - Verify native window controls, file dialogs, and close/relaunch behavior.
 
 ## Regressions addressed in October 2026

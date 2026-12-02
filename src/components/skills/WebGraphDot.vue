@@ -22,7 +22,7 @@ defineProps<{ state: WebDotState; selected: boolean; faded: boolean; compact?: b
 
 <style scoped>
 .web-skin { display: grid; place-items: center; width: calc(100% - 10px); height: calc(100% - 10px); pointer-events: none; transition: opacity var(--transition-base); }
-.web-skin.is-faded { opacity: .16; }
+.web-skin.is-faded { opacity: .3; }
 .web-dot { box-sizing: border-box; width: 100%; height: 100%; border-radius: 50%; background: color-mix(in srgb, var(--field) 30%, var(--app-background)); }
 /* The small graph's pale dots take a stronger tint, so field colour reads at a few pixels. */
 .web-skin.is-compact .web-dot { background: color-mix(in srgb, var(--field) 48%, var(--app-background)); }

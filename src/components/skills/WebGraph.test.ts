@@ -269,13 +269,15 @@ describe('Web graph', () => {
     await pointer(canvas, 'pointerup', 140, 80)
     expect(wrapper.props('camera')).toEqual({ x: 10, y: 70, zoom: 1 })
     expect(wrapper.emitted('drag')).toBeUndefined()
-    // In the full graph a plain wheel scrolls the page; a pinch on a trackpad (ctrl + wheel) zooms.
+    // The wheel zooms, as on a map, and so does a pinch on a trackpad (ctrl + wheel, whose small deltas count for more).
     const wheel = (options: WheelEventInit) => { const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: 400, clientY: 260, ...options }); canvas.dispatchEvent(event); return event }
-    expect(wheel({ deltaY: -100 }).defaultPrevented).toBe(false)
-    expect(wheel({ deltaY: -100, ctrlKey: true }).defaultPrevented).toBe(true)
+    expect(wheel({ deltaY: -100 }).defaultPrevented).toBe(true)
+    await nextTick()
+    expect((wrapper.props('camera') as AtlasCamera).zoom).toBeCloseTo(Math.exp(0.2))
+    expect(wheel({ deltaY: -10, ctrlKey: true }).defaultPrevented).toBe(true)
     await nextTick()
     const zoomed = wrapper.props('camera') as AtlasCamera
-    expect(zoomed.zoom).toBeGreaterThan(1)
+    expect(zoomed.zoom).toBeCloseTo(Math.exp(0.4))
     // The point under the pointer (the centre) stays put.
     expect(zoomed.x).toBeCloseTo(10)
     expect(zoomed.y).toBeCloseTo(70)
@@ -343,11 +345,153 @@ describe('Web graph', () => {
   it('fades dots outside a search or field match, and lights an owner-given neighbourhood in place of the selection', async () => {
     const wrapper = setup({ matchIds: new Set(['a', 'b']) })
     expect(faded(wrapper)).toEqual(['c', 'd', 'e'])
-    // The selection never fades, even when it does not match.
+    // The selection never fades, even when it does not match, and it never hides a match.
     await wrapper.setProps({ selectedId: 'e' })
-    expect(faded(wrapper)).toEqual(['a', 'b', 'c', 'd'])
+    expect(faded(wrapper)).toEqual(['c', 'd'])
     await wrapper.setProps({ matchIds: null, selectedId: 'c', focusIds: new Set(['a', 'b', 'c']) })
     expect(faded(wrapper)).toEqual(['d', 'e'])
     expect(segments(wrapper, '.web-line.is-lit')).toBe(2)
+  })
+
+  it('names the resting graph where names fit, once the camera is still: Ready next and earned skills first, quieter than lit names', async () => {
+    vi.useFakeTimers()
+    const quiet = (wrapper: VueWrapper) => wrapper.findAll('.web-name-box.is-quiet').map(item => item.attributes('data-name-for'))
+    const wrapper = setup()
+    await nextTick()
+    // Nothing is placed while the camera may still be moving.
+    expect(quiet(wrapper)).toEqual([])
+    await vi.advanceTimersByTimeAsync(200)
+    // Bridges is Ready next, Algebra earned; the rest follow.
+    expect(quiet(wrapper).slice(0, 2)).toEqual(['b', 'a'])
+    expect([...quiet(wrapper)].sort()).toEqual(['a', 'b', 'c', 'd', 'e'])
+    // A lit name is not a spare one, and a faded dot carries none.
+    await dot(wrapper, CALCULUS).trigger('pointerenter')
+    expect(quiet(wrapper)).toEqual([])
+    expect(wrapper.findAll('.web-name-box').map(item => item.attributes('data-name-for')).sort()).toEqual(['b', 'c'])
+    await dot(wrapper, CALCULUS).trigger('pointerleave')
+    expect(quiet(wrapper)).toHaveLength(5)
+    // They go while the zoom changes and come back when it rests.
+    wrapper.get('[role="group"]').element.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -50, clientX: 400, clientY: 260 }))
+    await nextTick()
+    await nextTick()
+    expect(quiet(wrapper)).toEqual([])
+    await vi.advanceTimersByTimeAsync(200)
+    expect(quiet(wrapper)).toHaveLength(5)
+    // The small graph stays clean, and with Names on every name is a full one.
+    const compact = setup({ compact: true, camera: null })
+    const named = setup({ names: true })
+    await vi.advanceTimersByTimeAsync(200)
+    expect(quiet(compact)).toEqual([])
+    expect(quiet(named)).toEqual([])
+    expect(named.findAll('.web-name-box')).toHaveLength(5)
+  })
+
+  it('moves with the keyboard: Shift and an arrow pans, plus and minus zoom, 0 fits, and focus that leaves the screen pulls the camera after it', async () => {
+    const wrapper = setup()
+    const camera = () => wrapper.props('camera') as AtlasCamera
+    const press = async (name: string, init: KeyboardEventInit = {}) => {
+      const event = new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...init })
+      document.activeElement!.dispatchEvent(event)
+      await nextTick()
+      return event
+    }
+    ;(dot(wrapper, ALGEBRA).element as HTMLElement).focus()
+    await press('ArrowRight', { shiftKey: true })
+    expect(camera()).toEqual({ x: 130, y: 50, zoom: 1 })
+    expect(focusedSkill()).toBe('a')
+    await press('ArrowUp', { shiftKey: true })
+    expect(camera()).toEqual({ x: 130, y: -30, zoom: 1 })
+    await press('+')
+    expect(camera().zoom).toBeCloseTo(1.25)
+    await press('-')
+    expect(camera().zoom).toBeCloseTo(1)
+    // The browser keeps its own zoom keys.
+    expect((await press('+', { metaKey: true })).defaultPrevented).toBe(false)
+    expect(camera().zoom).toBeCloseTo(1)
+    // 0 fits every dot: the camera returns to the middle of them.
+    await press('0')
+    expect(camera().x).toBeCloseTo(50)
+    expect(camera().y).toBeCloseTo(50)
+    // Zoomed far in, Calculus is off the right edge: roving to it brings it inside the edge by the margin.
+    await wrapper.setProps({ camera: { x: 50, y: 0, zoom: 6 } })
+    await press('ArrowRight')
+    await press('ArrowRight')
+    expect(focusedSkill()).toBe('c')
+    expect((200 - camera().x) * 6 + 400).toBeCloseTo(800 - 48)
+    expect(camera().zoom).toBe(6)
+  })
+
+  it('opens a skill on a double click or on Enter on the selected dot, and a double click on the background zooms in about the pointer', async () => {
+    const wrapper = setup()
+    await dot(wrapper, BRIDGES).trigger('dblclick')
+    expect(wrapper.emitted('open')).toEqual([['b']])
+    // Enter selects first; on the selected dot it opens.
+    ;(dot(wrapper, ALGEBRA).element as HTMLElement).focus()
+    await key(wrapper, 'Enter')
+    expect(wrapper.emitted('select')).toEqual([['a']])
+    await nextTick()
+    await key(wrapper, 'Enter')
+    expect(wrapper.emitted('open')).toEqual([['b'], ['a']])
+    expect(wrapper.emitted('select')).toEqual([['a']])
+    const root = wrapper.get('[role="group"]').element
+    root.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 400, clientY: 260 }))
+    await nextTick()
+    const zoomed = wrapper.props('camera') as AtlasCamera
+    expect(zoomed.zoom).toBeCloseTo(1.6)
+    expect(zoomed.x).toBeCloseTo(50)
+    expect(wrapper.emitted('open')).toHaveLength(2)
+  })
+
+  it('in compact form a double click anywhere asks to open: on a dot with its skill, on the background with none', async () => {
+    const wrapper = setup({ compact: true, camera: null })
+    const before = wrapper.emitted('update:camera')?.length ?? 0
+    wrapper.get('[role="group"]').element.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }))
+    await dot(wrapper, DATA).trigger('dblclick')
+    expect(wrapper.emitted('open')).toEqual([[null], ['d']])
+    // The preview does not zoom under a double click.
+    expect(wrapper.emitted('update:camera')?.length ?? 0).toBe(before)
+  })
+
+  it('clears the selection on a click on the background, except in a narrowed graph', async () => {
+    const wrapper = setup({ selectedId: 'a' })
+    const root = wrapper.get('[role="group"]').element
+    const click = async () => { root.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: 5, clientY: 5 })); await nextTick() }
+    await click()
+    expect(wrapper.emitted('select')).toEqual([[null]])
+    // With nothing selected a background click does nothing.
+    await nextTick()
+    await click()
+    expect(wrapper.emitted('select')).toHaveLength(1)
+    await wrapper.setProps({ selectedId: 'a', narrowed: true })
+    await click()
+    expect(wrapper.emitted('select')).toHaveLength(1)
+  })
+
+  it('leaves the double click to the mouse: two quick taps on a touch screen select once and neither open nor zoom', async () => {
+    const wrapper = setup()
+    const root = wrapper.get('[role="group"]').element
+    // Vue ignores an event that arrives in the same millisecond its listener was attached: let one pass.
+    await new Promise(resolve => setTimeout(resolve, 5))
+    const tap = async (target: Element, x: number, y: number) => {
+      await pointer(target, 'pointerdown', x, y, 1, 'touch')
+      await pointer(target, 'pointerup', x, y, 1, 'touch')
+      target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: x, clientY: y }))
+      await nextTick()
+    }
+    const bridges = dot(wrapper, BRIDGES).element
+    await tap(bridges, 0, 0)
+    await tap(bridges, 0, 0)
+    // Some browsers follow two taps with a double click of their own.
+    bridges.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 0, clientY: 0 }))
+    await nextTick()
+    expect(last(wrapper.emitted('select') ?? [])).toEqual(['b'])
+    expect(wrapper.emitted('open')).toBeUndefined()
+    await tap(root, 700, 500)
+    await tap(root, 700, 500)
+    root.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 700, clientY: 500 }))
+    await nextTick()
+    expect(last(wrapper.emitted('select') ?? [])).toEqual([null])
+    expect((wrapper.props('camera') as AtlasCamera).zoom).toBe(1)
+    expect(wrapper.emitted('open')).toBeUndefined()
   })
 })

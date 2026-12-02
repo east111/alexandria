@@ -4,6 +4,7 @@ import { nextTick } from 'vue'
 import { createI18n } from 'vue-i18n'
 import en from '@/locales/en'
 import { buildSkillAtlas } from '@/utils/skillAtlas'
+import { webGraphFromAtlas, webLayout } from '@/utils/webGeometry'
 import type { SkillInfo, VerifiableCredential } from '@/types'
 import type { AtlasViewState } from '@/composables/useSkillAtlas'
 import type { SkillGraphView } from '@/composables/useSkillGraphView'
@@ -71,7 +72,7 @@ describe('Simple and Detailed views', () => {
     expect(pressed(wrapper, 'Detailed')).toBe('false')
     expect(pressed(wrapper, 'Web')).toBe('false')
     // Web, Simple and Detailed in that order, each with its glyph.
-    const views = wrapper.get('[role="group"][aria-label="Graph view"]').findAll('button')
+    const views = wrapper.get('[role="toolbar"][aria-label="Graph view"]').findAll('button')
     expect(views.map(item => item.text())).toEqual(['Web', 'Simple', 'Detailed'])
     expect(views.every(item => item.find('svg[aria-hidden="true"]').exists())).toBe(true)
     expect([...mapNames(wrapper)].sort()).toEqual([ALGEBRA, BRIDGES, CRAFT].sort())
@@ -109,8 +110,6 @@ describe('Simple and Detailed views', () => {
     expect(wrapper.findAll('button').map(item => item.text())).not.toContain('Field overview')
     expect(wrapper.find('.atlas-overview').exists()).toBe(false)
     expect(wrapper.find('.region-heading').exists()).toBe(false)
-    expect(() => button(wrapper, 'Zoom in')).toThrow()
-    expect(() => button(wrapper, 'Move map left')).toThrow()
     expect(wrapper.text()).not.toContain('Emphasizing')
     // The list holds every skill: the hidden query does not filter it.
     expect(wrapper.findAll('.atlas-list li button').map(item => item.attributes('aria-label'))).toEqual([ALGEBRA, BRIDGES, CRAFT])
@@ -468,8 +467,9 @@ describe('personal atlas explorer public interactions', () => {
     const wrapper = setup()
     await button(wrapper, 'Explore Engineering').trigger('click')
     await button(wrapper, BRIDGES).trigger('click')
-    await button(wrapper, 'Zoom in').trigger('click')
-    await button(wrapper, 'Move map right').trigger('click')
+    // The map's own keys: plus zooms a step, an arrow pans.
+    await wrapper.get('[role="group"][aria-label="Skill map"]').trigger('keydown', { key: '+' })
+    await wrapper.get('[role="group"][aria-label="Skill map"]').trigger('keydown', { key: 'ArrowRight' })
     await wrapper.get('select').setValue('3')
     await button(wrapper, 'Focus dependents').trigger('click')
     await button(wrapper, 'Collapse inspector').trigger('click')
@@ -957,7 +957,7 @@ describe('Web view', () => {
     expect(fadedSkills(wrapper)).toEqual(['a', 'b', 'c', 'd', 'f'])
     expect(wrapper.findAll('.atlas-list li button').map(item => item.attributes('aria-label'))).toEqual([W_ESSAYS])
     await wrapper.get('input[type="search"]').setValue('')
-    await button(wrapper, 'writing 0/2 earned').trigger('click')
+    await wrapper.findAll('.atlas-fields button').find(item => item.text().startsWith('writing'))!.trigger('click')
     expect(fadedSkills(wrapper)).toEqual(['a', 'b', 'c', 'd'])
     expect(wrapper.props('view')).toMatchObject({ focusedFieldId: 'writing', webCamera: null })
     expect(pressed(wrapper, 'All fields')).toBe('false')
@@ -1073,6 +1073,128 @@ describe('Web view', () => {
     }
     expect(wrapper.text()).not.toContain('Field color identifies membership')
     expect(wrapper.get('.atlas-map').attributes('aria-describedby')).toBe(wrapper.get('.map-help').attributes('id'))
-    expect(wrapper.get('.map-help').text()).toContain('Arrow keys move between skills')
+    expect(wrapper.get('.map-help').text()).toContain('arrows move between skills')
+    // Where a learner looks first: how the map moves, with no zoom or pan buttons.
+    expect(wrapper.get('.map-hint').text()).toBe('Scroll to zoom · Drag to pan · / to search')
+    for (const name of ['Zoom in', 'Zoom out', 'Fit', 'Move map left']) expect(() => button(wrapper, name)).toThrow()
+  })
+
+  it('finds a skill from the search: the popup lists matches, the arrow keys preview one, and Enter jumps to it', async () => {
+    const wrapper = await web()
+    const input = wrapper.get('input[type="search"]')
+    expect(input.attributes('role')).toBe('combobox')
+    expect(input.attributes('aria-expanded')).toBe('false')
+    await input.trigger('focus')
+    await input.setValue('br')
+    // A name that starts with the query comes first; each row says its field and state.
+    expect(input.attributes('aria-expanded')).toBe('true')
+    const options = () => wrapper.findAll('[role="option"]')
+    expect(options().map(item => item.find('.result-name').text())).toEqual(['Bridges', 'Algebra'])
+    expect(options()[0]!.text()).toContain('math · Ready next')
+    // Few matches: each is named on the graph, and none is hidden by fading.
+    expect(namedSkills(wrapper)).toEqual(expect.arrayContaining(['a', 'b']))
+    expect(fadedSkills(wrapper)).toEqual(['c', 'd', 'e', 'f'])
+    await input.trigger('keydown', { key: 'ArrowDown' })
+    await input.trigger('keydown', { key: 'ArrowDown' })
+    expect(options()[1]!.attributes('aria-selected')).toBe('true')
+    expect(input.attributes('aria-activedescendant')).toBe(options()[1]!.attributes('id'))
+    // The match the popup rests on is lit like a hovered dot: Algebra with Bridges, and Essays, which goes well with it.
+    expect(fadedSkills(wrapper)).toEqual(['c', 'd', 'f'])
+    await input.trigger('keydown', { key: 'Enter' })
+    await nextTick()
+    await nextTick()
+    await nextTick()
+    const at = webLayout(webGraphFromAtlas(webModel)).get('a')!
+    expect(wrapper.props('view')).toMatchObject({ selectedSkillId: 'a', query: '', inspectorCollapsed: false, webCamera: { x: at.x, y: at.y, zoom: 1 } })
+    expect(wrapper.find('[role="option"]').exists() && wrapper.get('.search-popup').isVisible()).toBe(false)
+    // Focus goes to the dot, so the arrow keys carry on from it.
+    expect(document.activeElement).toBe(node(wrapper, W_ALGEBRA).element)
+    // Enter on the selected dot opens the skill, as a double click does.
+    await node(wrapper, W_ALGEBRA).trigger('keydown', { key: 'Enter' })
+    await node(wrapper, W_BRIDGES).trigger('dblclick')
+    expect(wrapper.emitted('open-skill')).toEqual([['a'], ['b']])
+  })
+
+  it('closes the search popup on Escape, clears the query on the next, and focuses the search on the slash key', async () => {
+    const wrapper = await web()
+    const input = wrapper.get('input[type="search"]')
+    ;(node(wrapper, W_ALGEBRA).element as HTMLElement).focus()
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }))
+    expect(document.activeElement).toBe(input.element)
+    await input.setValue('brid')
+    expect(input.attributes('aria-expanded')).toBe('true')
+    const outside = vi.fn()
+    document.body.addEventListener('keydown', outside)
+    await input.trigger('keydown', { key: 'Escape' })
+    expect(input.attributes('aria-expanded')).toBe('false')
+    expect(wrapper.props('view').query).toBe('brid')
+    await input.trigger('keydown', { key: 'Escape' })
+    expect(wrapper.props('view').query).toBe('')
+    // Neither Escape reaches a dialog around the graph.
+    expect(outside).not.toHaveBeenCalled()
+    document.body.removeEventListener('keydown', outside)
+    // A slash typed into the field is text.
+    const slash = new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true })
+    input.element.dispatchEvent(slash)
+    expect(slash.defaultPrevented).toBe(false)
+    // With focus outside the graph the key is not this search's: the app-wide search takes it.
+    ;(document.activeElement as HTMLElement).blur()
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }))
+    expect(document.activeElement).not.toBe(input.element)
+  })
+
+  it('keeps each row of tools to one Tab stop, and puts the inspector straight after the map', async () => {
+    const wrapper = await web({ ...initialView(), ...AT_REST, selectedSkillId: 'b' })
+    const stops = (selector: string) => wrapper.findAll(`${selector} button`).filter(item => item.attributes('tabindex') === '0').map(item => item.text())
+    expect(stops('.atlas-view-switch')).toEqual(['Web'])
+    expect(stops('.web-tools')).toEqual(['Whole graph'])
+    expect(stops('.atlas-fields')).toEqual(['All fields'])
+    expect(wrapper.get('.atlas-view-switch').attributes('role')).toBe('toolbar')
+    // Right moves along the row and wraps; the row keeps the stop where focus was.
+    const tools = wrapper.findAll('.web-tools button')
+    ;(tools[0]!.element as HTMLElement).focus()
+    for (const expected of ['Around selection', 'Names', 'Arrows', 'Related', 'Whole graph']) {
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
+      expect((document.activeElement as HTMLElement).textContent).toBe(expected)
+    }
+    await tools[0]!.trigger('keydown', { key: 'End' })
+    expect(stops('.web-tools')).toEqual(['Related'])
+    // No zoom or pan buttons stand between the map and the inspector, and the full list comes after both.
+    const order = [...wrapper.element.querySelectorAll('.atlas-map, .atlas-inspector, .atlas-list')].map(item => item.className.split(' ')[0])
+    expect(order).toEqual(['atlas-map', 'atlas-inspector', 'atlas-list'])
+    // A relation chosen in the inspector keeps focus there, on the new skill's name.
+    const relation = wrapper.findAll('.inspector-relations button').find(item => item.text().startsWith('Calculus'))!
+    ;(relation.element as HTMLElement).focus()
+    await relation.trigger('click')
+    await nextTick()
+    expect(wrapper.props('view').selectedSkillId).toBe('c')
+    expect(document.activeElement).toBe(wrapper.get('.inspector-content h2').element)
+    expect(wrapper.get('.inspector-content h2').text()).toBe('Calculus')
+  })
+})
+
+describe('Detailed map without zoom or pan buttons', () => {
+  it('zooms with the wheel about the pointer and with plus and minus, opens the selected card on Enter, and opens any card on a double click', async () => {
+    const wrapper = setup(initialView(), true, null, document.body)
+    await button(wrapper, 'Explore Engineering').trigger('click')
+    const map = wrapper.get('[role="group"][aria-label="Skill map"]')
+    const before = wrapper.props('view').camera!
+    const wheel = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -100 })
+    map.element.dispatchEvent(wheel)
+    await nextTick()
+    // The wheel zooms the map instead of scrolling the page.
+    expect(wheel.defaultPrevented).toBe(true)
+    expect(wrapper.props('view').camera!.zoom).toBeCloseTo(before.zoom * Math.exp(0.2))
+    await map.trigger('keydown', { key: '-' })
+    await map.trigger('keydown', { key: '-' })
+    expect(wrapper.props('view').camera!.zoom).toBe(1)
+    await map.trigger('keydown', { key: '+' })
+    expect(wrapper.props('view').camera!.zoom).toBeCloseTo(1.2)
+    for (const name of ['Zoom in', 'Zoom out', 'Move map left']) expect(() => button(wrapper, name)).toThrow()
+    await button(wrapper, BRIDGES).trigger('click')
+    expect(wrapper.emitted('open-skill')).toBeUndefined()
+    await button(wrapper, BRIDGES).trigger('keydown', { key: 'Enter' })
+    await button(wrapper, BRIDGES).trigger('dblclick')
+    expect(wrapper.emitted('open-skill')).toEqual([['b'], ['b']])
   })
 })

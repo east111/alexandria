@@ -511,9 +511,11 @@ export interface WebNameObstacle { x: number; y: number; radius: number; firm?: 
 /**
  * A name to place: its dot's centre and radius and the name's size, all in
  * screen pixels. An optional name (a neighbour's, in the compact graph) may
- * be left out when it has no free place.
+ * be left out when it has no free place. A `spare` name (one shown only
+ * because there is room for it) is left out unless it is free right at its
+ * dot: clear of every name and dot, and inside the `bounds`.
  */
-export interface WebNameLabel { id: string; x: number; y: number; radius: number; width: number; height: number; optional?: boolean }
+export interface WebNameLabel { id: string; x: number; y: number; radius: number; width: number; height: number; optional?: boolean; spare?: boolean }
 export interface WebNamePlaceOptions {
   /** Dots names keep off where they can. */
   obstacles?: readonly WebNameObstacle[]
@@ -522,6 +524,11 @@ export interface WebNamePlaceOptions {
    * side at the usual gap is left out rather than moved further out.
    */
   compact?: boolean
+  /**
+   * The visible area, in the same pixels. A name whose dot is inside it
+   * prefers a side that keeps it inside, so names at the edge are not cut off.
+   */
+  bounds?: { left: number; top: number; right: number; bottom: number }
 }
 /** Space between a dot's edge and its name, below or above, and beside it. */
 export const WEB_NAME_GAP = 3
@@ -542,7 +549,8 @@ const PLACES: readonly WebNamePlace[] = ['below', 'above', 'right', 'left']
  * left, keeping off the `obstacles` (the dots) where it can. When no side is
  * free it moves further out from its dot, a step at a time, until one is, so
  * every name is shown and none covers another. In compact placement an
- * optional name with no free side at the usual gap is left out instead.
+ * optional name with no free side at the usual gap is left out instead, and
+ * a spare name is always left out unless it is free at its dot.
  */
 export function webNamePlaces(labels: readonly WebNameLabel[], options: WebNamePlaceOptions = {}): Map<string, WebNamePlacement> {
   type Box = { left: number; top: number; right: number; bottom: number }
@@ -566,15 +574,28 @@ export function webNamePlaces(labels: readonly WebNameLabel[], options: WebNameP
     const top = place === 'below' ? y + under : place === 'above' ? y - under - height : y - height / 2
     return { left, top, right: left + width, bottom: top + height }
   }
+  const bounds = options.bounds
+  const inside = (box: Box) => !bounds || (box.left >= bounds.left && box.right <= bounds.right && box.top >= bounds.top && box.bottom <= bounds.bottom)
   const clear = (box: Box, ofDots: boolean) => !hits(names, box, WEB_NAME_MARGIN) && !(ofDots && hits(dots, box, 0))
-  /** The nearest free placement: clear of names and dots for the first steps out, then clear of names alone. */
+  /**
+   * The nearest free placement: inside the bounds for the first steps out
+   * (clear of names and dots, then of names alone: a name over a dot can be
+   * read, a name cut off at the edge cannot), then clear of names and dots,
+   * then clear of names alone. A spare name takes only the first.
+   */
   const find = (label: WebNameLabel, maxSteps: number): WebNamePlacement | null => {
-    for (const ofDots of [true, false]) {
-      const steps = ofDots ? Math.min(maxSteps, NAME_CLEAR_OF_DOTS_STEPS) : maxSteps
+    const near = Math.min(maxSteps, NAME_CLEAR_OF_DOTS_STEPS)
+    const kept = bounds !== undefined && label.x >= bounds.left && label.x <= bounds.right && label.y >= bounds.top && label.y <= bounds.bottom
+    const passes: { ofDots: boolean; within: boolean; steps: number }[] = label.spare
+      ? [{ ofDots: true, within: true, steps: 0 }]
+      : [...(kept ? [{ ofDots: true, within: true, steps: near }, { ofDots: false, within: true, steps: near }] : []),
+        { ofDots: true, within: false, steps: near }, { ofDots: false, within: false, steps: maxSteps }]
+    for (const { ofDots, within, steps } of passes) {
       for (let step = 0; step <= steps; step++) {
         for (const place of PLACES) {
           const placement = { place, offset: step * WEB_NAME_OFFSET_STEP }
-          if (clear(boxAt(label, placement), ofDots)) return placement
+          const box = boxAt(label, placement)
+          if ((!within || inside(box)) && clear(box, ofDots)) return placement
         }
       }
     }
