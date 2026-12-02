@@ -1,7 +1,7 @@
 # Learning standards conformance statement
 
 Status: active
-Updated: 2026-11-21
+Updated: 2026-12-02
 
 What Alexandria claims about SCORM, cmi5 and xAPI, with the evidence for each claim and what it does not meet. Built by [learning-standards-spec.md](learning-standards-spec.md); this page is the conformance statement its "What conformance means here" section asks for. Hand it to a procurement reviewer as it stands: every number below comes from a test that runs in continuous integration, or is marked as not yet run.
 
@@ -140,7 +140,7 @@ The 45 sequencing failures are in the vendored library. They are to be fixed ups
 
 - `scripts/xapi-conformance.sh` fetches ADL's `lrs-conformance-test-suite` at a pinned commit (`5bc232d3`) with its packages from a lock file, serves the record store on a loopback port with a fresh organisation and interface credential per version, and fails on any failed test or a run that stops early. The CI job "xAPI conformance and load" runs it on every change. Result: xAPI 1.0.3 1365 of 1365, xAPI 2.0 1435 of 1435, under Node 22 (the CI version) and Node 26. A wrong credential turns it red.
 - Integration tests against Postgres for each resource in both versions, tenant isolation, read and write scope, share-scope enforcement at ingest, deletion on revoke, the end-of-enrolment rule, access logging, forwarding and retry.
-- Load test (`scripts/xapi-load.sh`, `tests/xapi_load.rs`, run in release in CI too): 1,000,998 statements across 20 organisations, the measured one holding 500,500 from 5,000 learners in 40 courses; Postgres 16 with default settings on a laptop, release build. Slowest of five runs per query through the HTTP interface: 20.5 ms (activities resource); every statement query 15.0 ms or less, paging through `more` 11.7 ms per page. The test fails if any query takes over 500 ms or any statement query's plan scans the statements table; CI repeats it at 200,000 statements. Writes: 516 statements per second in batches of 100, recorded, not bounded. With shared records in the mix at 200,000 statements, the slowest query took 13.6 ms.
+- Load test (`scripts/xapi-load.sh`, `tests/xapi_load.rs`, run in release in CI too): 1,000,998 statements across 20 organisations, the measured one holding 500,500 from 5,000 learners in 40 courses; Postgres 16 with default settings on a laptop, release build. Slowest of five runs per query through the HTTP interface: 20.5 ms (activities resource); every statement query 15.0 ms or less, paging through `more` 11.7 ms per page. The test fails if any query takes over 500 ms or any statement query's plan scans the statements table; CI repeats it at 200,000 statements. Writes: 516 statements per second in batches of 100, recorded, not bounded. With shared records in the mix at 200,000 statements, the slowest query took 13.6 ms. The service now develops and tests on Postgres 19; a one-run comparison against 16 at 1,000,998 statements on the same machine (recorded in that repository's `docs/postgres-19-spec.md`) seeded 4.3 times faster and wrote twice as fast, with read times unchanged within noise.
 
 **Resources:** statements (PUT, POST, GET with every query filter, paging, voiding, attachments, signed statements, the 1.0.3 alternate request syntax), activity state, activity profile and agent profile documents with ETag concurrency control, agents, activities and about. One endpoint base per organisation, HTTP Basic interface credentials with read or write scope, tenant isolation by row-level security in the data layer.
 
