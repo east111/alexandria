@@ -1,7 +1,7 @@
 # Assessment → credential → Cloud demo: setup
 
 Status: live
-Updated: 2026-10-27
+Updated: 2026-12-02
 
 The demo runs Alexandria and Alexandria Cloud side by side on one machine. It
 shows:
@@ -71,7 +71,10 @@ The launcher keeps Postgres in the `alexandria-assessment-demo-db` Docker
 container on loopback port 5544. The database `alexandria_demo` is separate
 from `alexandria_demo_test`. Local session configuration and the taxonomy
 export live under the ignored `.demo/` directory. Stopping the server or
-container keeps the demo data; no other development database is reset.
+container keeps the demo data; no other development database is reset. When
+the container was made from a different Postgres image than the launcher pins
+(for example after the move from 16 to 19), the launcher replaces it, says so,
+and the demo starts with a fresh database.
 
 To rehearse the whole path in one command, and the optional Cloud console
 walkthrough, see [runbook §0](runbook.md#0-before-the-audience-arrives-10-minutes).
