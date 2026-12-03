@@ -114,10 +114,12 @@ pub fn validate(manifest: &PluginManifest) -> Result<(), String> {
     // We don't reject the manifest here — the *load* path is the
     // right place to decide what a Phase-1 host will actually run.
 
-    if manifest.authoring
-        && (manifest.kinds != [PluginKind::Interactive] || manifest.grader.is_some())
-    {
-        return Err("visual authoring requires an interactive-only plugin".into());
+    // A visual editor runs in the plugin's screen, so it needs one. A graded
+    // plugin may have one too: its saved configuration is public (published
+    // by hash), so it must hold nothing the grader keeps secret. The host
+    // refuses an `author_config` carrying `grader_private`.
+    if manifest.authoring && !manifest.kinds.contains(&PluginKind::Interactive) {
+        return Err("visual authoring requires an interactive plugin".into());
     }
 
     // Platforms must be a subset of the known set.
@@ -473,5 +475,25 @@ mod tests {
         assert!(parse(serde_json::json!({"test_record": "  "})).is_err());
         let long = "x".repeat(MAX_TEST_RECORD_LEN + 1);
         assert!(parse(serde_json::json!({ "test_record": long })).is_err());
+    }
+
+    #[test]
+    fn visual_authoring_needs_an_interactive_screen_and_may_be_graded() {
+        let grader = format!(
+            r#""grader": {{ "cid": "{0}", "blake3": "{0}", "entrypoint": "alex_grade" }},"#,
+            "a".repeat(64)
+        );
+        let with = |kinds: &str, grader: &str| {
+            sample_manifest_json("1").replace(
+                "\"kinds\": [\"interactive\"],",
+                &format!("\"kinds\": {kinds}, \"authoring\": true, {grader}"),
+            )
+        };
+        assert!(parse_and_validate(with(r#"["interactive"]"#, "").as_bytes()).is_ok());
+        let graded = parse_and_validate(with(r#"["graded", "interactive"]"#, &grader).as_bytes())
+            .expect("an interactive challenge with a grader can carry an editor");
+        assert!(graded.authoring && graded.grader.is_some());
+        // An editor needs a screen to run in: a grader alone has none.
+        assert!(parse_and_validate(with(r#"["graded"]"#, &grader).as_bytes()).is_err());
     }
 }

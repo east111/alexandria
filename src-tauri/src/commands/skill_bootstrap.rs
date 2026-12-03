@@ -106,21 +106,19 @@ fn suggest_from_text(conn: &Connection, text: &str) -> Result<Vec<SkillSuggestio
 // ---- Tauri commands -----------------------------------------------------
 
 /// Extract plain text from an uploaded document's bytes for skill matching.
-/// PDFs are parsed on-device; other bytes are treated as UTF-8 text. Operates
-/// only on bytes the caller already holds — it is not a file-read primitive.
+/// PDFs are parsed on-device; other bytes must be UTF-8 text. A document over
+/// [`MAX_DOCUMENT_BYTES`](crate::document_text::MAX_DOCUMENT_BYTES), or one whose parse fails or passes the time limit,
+/// returns an error; a scanned PDF returns empty text. Either way the screen
+/// asks the user to paste the text. Operates only on bytes the caller already
+/// holds — it is not a file-read primitive.
 #[tauri::command]
 pub async fn bootstrap_extract_text(
     _profile: crate::profile::scope::ProfileLease,
     data: Vec<u8>,
 ) -> Result<String, String> {
-    if data.starts_with(b"%PDF") {
-        // Text-based PDFs extract cleanly; scanned/image PDFs yield little —
-        // the user can still paste in that case.
-        pdf_extract::extract_text_from_mem(&data)
-            .map_err(|e| format!("couldn't read text from this PDF: {e}"))
-    } else {
-        Ok(String::from_utf8_lossy(&data).into_owned())
-    }
+    crate::document_text::extract_document_text(data)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// Extract candidate skills from document text (the frontend supplies the text

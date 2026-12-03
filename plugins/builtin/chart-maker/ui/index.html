@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <title>Chart Maker</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <main class="app" id="app" data-mode="normal">
+      <header class="top">
+        <div class="seg" id="modes" role="tablist" aria-label="Calculator">
+          <button type="button" role="tab" data-mode="normal" aria-selected="true">Normal</button>
+          <button type="button" role="tab" data-mode="scientific" aria-selected="false">Scientific</button>
+        </div>
+        <p class="status" id="status" aria-live="polite"></p>
+      </header>
+      <div class="body">
+        <section class="chart" aria-label="Chart">
+          <canvas id="chart" aria-label="Chart of your functions. Drag to move, pinch or scroll to zoom, tap to read a point."></canvas>
+          <button type="button" class="reset" id="reset">Reset</button>
+        </section>
+        <section class="side" id="side">
+          <div class="task" id="task" hidden>
+            <p>Type a function that draws the target graph.</p>
+            <p class="legend"><span class="dot target"></span>Target <span class="dot"></span>Yours</p>
+          </div>
+          <div class="rows" id="rows"></div>
+          <button type="button" class="add" id="add">+ Add function</button>
+          <div class="options" id="options">
+            <div class="chips" role="group" aria-label="Options">
+              <button type="button" class="chip" data-angle="rad" aria-pressed="true">Radians</button>
+              <button type="button" class="chip" data-angle="deg" aria-pressed="false">Degrees</button>
+              <button type="button" class="chip" data-panel="ranges" aria-expanded="false" aria-controls="ranges">Axis ranges</button>
+              <button type="button" class="chip" data-panel="table" aria-expanded="false" aria-controls="values">Table</button>
+            </div>
+            <div class="ranges" id="ranges" hidden>
+              <label>x min<input inputmode="decimal" data-range="xMin" /></label>
+              <label>x max<input inputmode="decimal" data-range="xMax" /></label>
+              <label>y min<input inputmode="decimal" data-range="yMin" /></label>
+              <label>y max<input inputmode="decimal" data-range="yMax" /></label>
+            </div>
+            <table class="values" id="values" hidden></table>
+          </div>
+          <div class="keys" id="keys"></div>
+          <div class="check" id="check" hidden>
+            <button type="button" class="primary" id="submit">Check my function</button>
+            <p class="result" id="result" role="status"></p>
+          </div>
+        </section>
+        <form class="author" id="author" aria-label="Lesson settings" hidden>
+          <fieldset>
+            <legend>Starting functions</legend>
+            <p class="hint">Learners start with these and can change them.</p>
+            <div class="field"><label class="fx"><span class="dot"></span><span class="lbl">y₁ =</span><input data-fn="0" aria-label="y₁ =" /></label><p class="err" hidden></p></div>
+            <div class="field"><label class="fx"><span class="dot"></span><span class="lbl">y₂ =</span><input data-fn="1" aria-label="y₂ =" /></label><p class="err" hidden></p></div>
+            <div class="field"><label class="fx"><span class="dot"></span><span class="lbl">y₃ =</span><input data-fn="2" aria-label="y₃ =" /></label><p class="err" hidden></p></div>
+            <div class="field"><label class="fx"><span class="dot"></span><span class="lbl">y₄ =</span><input data-fn="3" aria-label="y₄ =" /></label><p class="err" hidden></p></div>
+          </fieldset>
+          <fieldset>
+            <legend>Challenge</legend>
+            <div class="field">
+              <label class="fx target"><span class="dot target"></span><span class="lbl">Target =</span><input id="a-target" aria-label="Target graph" aria-describedby="a-target-hint" /></label>
+              <p class="err" hidden></p>
+              <p class="hint" id="a-target-hint">Leave empty to let learners plot freely. With a target, learners type one function that draws the same graph, and it is graded.</p>
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>Angles</legend>
+            <div class="opts">
+              <label class="opt"><input type="radio" name="a-angle" value="rad" checked />Radians</label>
+              <label class="opt"><input type="radio" name="a-angle" value="deg" />Degrees</label>
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>Axis ranges</legend>
+            <p class="hint">Leave empty to frame the graph automatically. A challenge is graded across the x range, or −10 to 10.</p>
+            <div class="field"><div class="ranges"><label>x min<input inputmode="decimal" data-bound="x_min" /></label><label>x max<input inputmode="decimal" data-bound="x_max" /></label></div><p class="err" hidden></p></div>
+            <div class="field"><div class="ranges"><label>y min<input inputmode="decimal" data-bound="y_min" /></label><label>y max<input inputmode="decimal" data-bound="y_max" /></label></div><p class="err" hidden></p></div>
+          </fieldset>
+          <fieldset>
+            <legend>Mode</legend>
+            <label class="opt"><input type="checkbox" id="a-lock" />Normal mode only</label>
+          </fieldset>
+          <p class="hint" id="a-status" role="status"></p>
+        </form>
+      </div>
+    </main>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

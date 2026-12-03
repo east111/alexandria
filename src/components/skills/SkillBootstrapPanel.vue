@@ -29,6 +29,8 @@ const suggestions = ref<SkillSuggestion[]>([])
 const chosen = ref<Set<string>>(new Set())
 const busy = ref(false)
 const error = ref('')
+/** The picked file gave no text (too large, too slow, unreadable or scanned). */
+const noTextFromFile = ref(false)
 
 watch(text, () => { suggestions.value = []; chosen.value = new Set() })
 
@@ -37,11 +39,13 @@ async function chooseFile() {
   const path = await pickFile()
   if (!path) return
   busy.value = true
+  noTextFromFile.value = false
   try {
     const picked = await readFile(path)
     contentHash.value = picked.hash
     fileName.value = path.split('/').pop() ?? path
     if (picked.text.trim()) text.value = picked.text
+    else noTextFromFile.value = true
   } catch (err) {
     error.value = String(err)
   } finally {
@@ -79,6 +83,7 @@ async function claim() {
     suggestions.value = []
     text.value = ''
     fileName.value = ''
+    noTextFromFile.value = false
     emit('claimed', n)
   } catch (err) {
     error.value = String(err)
@@ -107,6 +112,13 @@ async function claim() {
       <AppButton variant="outline" :loading="busy" @click="chooseFile">{{ $t('skills.bootstrap.chooseFile') }}</AppButton>
       <span class="text-muted-foreground">{{ fileName || $t('skills.bootstrap.filePlaceholder') }}</span>
     </div>
+    <p
+      v-if="noTextFromFile"
+      role="status"
+      class="-mt-2 rounded-md border border-warning/25 bg-warning/10 px-3 py-2 text-sm text-foreground"
+    >
+      {{ $t('skills.bootstrap.noTextFromFile') }}
+    </p>
     <textarea
       v-model="text"
       rows="6"

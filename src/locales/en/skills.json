@@ -95,6 +95,7 @@
     "docCredentialHint": "Accredited — higher confidence",
     "chooseFile": "Choose file",
     "filePlaceholder": "PDF, image, or text — stored as evidence",
+    "noTextFromFile": "We couldn't read text from this file. Paste the text in the box below instead.",
     "textPlaceholder": "Paste the document text here (required for PDFs / images)…",
     "findSkills": "Find skills",
     "noSkillsFound": "No matching skills found — try adding more detail.",

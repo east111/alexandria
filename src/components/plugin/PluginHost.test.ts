@@ -129,6 +129,41 @@ it('routes public configuration only to the visual authoring editor', async () =
   }
 })
 
+it('keeps answers out of an authored configuration, which is published as is', async () => {
+  invoke.mockImplementation(async command => {
+    if (command === 'plugin_get_manifest') return { ...manifest, authoring: true, kinds: ['graded', 'interactive'] }
+    if (command === 'plugin_list_permissions') return []
+    if (command === 'plugin_resolve') return resolved
+    return null
+  })
+  const wrapper = mount(PluginHost, { props: { element, mode: 'author' }, global: { mocks: { $t: (key: string) => key } } })
+  await flushPromises()
+  const frame = wrapper.findComponent(PluginIframe)
+  frame.vm.$emit('emit-event', 3, 'author_config', { target: 'x', grader_private: { answer: 'x' } })
+  frame.vm.$emit('emit-event', 4, 'author_config', { target: 'x' })
+  expect(wrapper.emitted('author-config')).toEqual([[JSON.stringify({ target: 'x' })]])
+  wrapper.unmount()
+})
+
+it('grades an authored activity from a published course against its published configuration', async () => {
+  const published = JSON.stringify({ target: '2sin(x)', x_min: -5, x_max: 5 })
+  invoke.mockImplementation(async (command, args) => {
+    if (command === 'plugin_get_manifest') return { ...manifest, authoring: true, kinds: ['graded', 'interactive'] }
+    if (command === 'plugin_list_permissions') return []
+    if (command === 'plugin_resolve') return resolved
+    if (command === 'content_resolve_text') return args?.identifier === 'a'.repeat(64) ? published : null
+    if (command === 'plugin_submit_and_grade') return { version: '1', score: 1, details: null }
+    return null
+  })
+  const fromCourse = { ...element, content_inline: null, content_cid: 'a'.repeat(64) } as unknown as Element
+  const wrapper = mount(PluginHost, { props: { element: fromCourse, enrollmentId: 'enr-1' }, global: { mocks: { $t: (key: string) => key } } })
+  await flushPromises()
+  wrapper.getComponent(PluginIframe).vm.$emit('submit', 5, { expression: 'sin(x)+sin(x)' }, null)
+  await flushPromises()
+  expect(invoke).toHaveBeenCalledWith('plugin_submit_and_grade', expect.objectContaining({ contentJson: published }))
+  wrapper.unmount()
+})
+
 it('plays a lesson in the installed version it resolves to and grades by the plugin name', async () => {
   backend(() => Promise.resolve({ version: '1', score: 1, details: null }))
   const wrapper = mount(PluginHost, { props: { element, enrollmentId: 'enr-1' }, global: { mocks: { $t: (key: string) => key } } })

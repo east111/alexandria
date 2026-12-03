@@ -9,11 +9,20 @@ import type { SkillSuggestion } from '@/types'
 
 export type DocType = 'resume' | 'transcript' | 'accredited_credential'
 
+/**
+ * Largest document the app reads (20 MiB); a larger file is neither read,
+ * stored nor parsed. The limit is owned by `MAX_DOCUMENT_BYTES` in
+ * `src-tauri/src/document_text.rs`, which also words the size error; keep the
+ * two equal.
+ */
+export const MAX_DOCUMENT_BYTES = 20 * 1024 * 1024
+
 export interface PickedFile {
   path: string
-  hash: string
+  /** Content hash of the stored evidence; absent when the file is over the size limit. */
+  hash?: string
   size: number
-  /** Decoded text (empty for binary formats like PDF). */
+  /** Extracted text; empty when none came back (too large, too slow, unreadable or scanned). */
   text: string
 }
 
@@ -33,22 +42,27 @@ export function useSkillBootstrap() {
 
   /**
    * Read a picked file via the scope-checked fs plugin, store its bytes in the
-   * content store (evidence), and decode text when it's plain text. Reads are
-   * gated by the fs capability scope — the app never exposes arbitrary-path
-   * read over IPC.
+   * content store (evidence), and extract its text on-device. Reads are gated
+   * by the fs capability scope — the app never exposes arbitrary-path read
+   * over IPC. A file over {@link MAX_DOCUMENT_BYTES} comes back with no text
+   * and no hash; one within the limit is stored even when no text came back.
    */
   async function readFile(path: string): Promise<PickedFile> {
-    const { readFile: fsReadFile } = await import('@tauri-apps/plugin-fs')
-    const bytes = await fsReadFile(path) // Uint8Array, scope-enforced
+    const fs = await import('@tauri-apps/plugin-fs')
+    // Size first, so an oversized file is never read. Some picked paths (e.g.
+    // Android content URIs) cannot be stat'ed; the byte count below covers them.
+    const statSize = await fs.stat(path).then((info) => info.size, () => null)
+    if (statSize !== null && statSize > MAX_DOCUMENT_BYTES) return { path, size: statSize, text: '' }
+    const bytes = await fs.readFile(path) // Uint8Array, scope-enforced
+    if (bytes.length > MAX_DOCUMENT_BYTES) return { path, size: bytes.length, text: '' }
     const data = Array.from(bytes)
     const { hash, size } = await invoke<{ hash: string; size: number }>('content_add', { data })
-    // Extract text on-device (PDFs parsed server-side; text passed through).
-    // Empty ⇒ scanned/image doc; the user pastes the text in that case.
+    // Empty text (scanned PDF, unreadable or slow file) ⇒ the user pastes it.
     let text = ''
     try {
       text = await invoke<string>('bootstrap_extract_text', { data })
     } catch {
-      /* unreadable (e.g. scanned PDF) — leave blank, user pastes */
+      /* no text came back — the screen asks the user to paste it */
     }
     return { path, hash, size, text }
   }

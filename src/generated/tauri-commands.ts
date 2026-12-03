@@ -260,6 +260,7 @@ export const TAURI_COMMANDS = [
   "interview_generate_summary",
   "interview_get",
   "interview_list",
+  "interview_panel_check_link",
   "interview_panel_open",
   "interview_panel_scorecard",
   "interview_panel_set_room",

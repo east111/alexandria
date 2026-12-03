@@ -15,6 +15,7 @@ pub mod credentials;
 pub mod crypto;
 pub mod db;
 pub mod diag;
+pub mod document_text;
 pub mod domain;
 pub mod enrollment;
 pub mod evidence;
@@ -2216,6 +2217,7 @@ pub fn run() {
             commands::organisations::org_grant_revoke,
             commands::organisations::org_grant_narrow_records,
             commands::organisations::org_sync_now,
+            commands::interview_panel::interview_panel_check_link,
             commands::interview_panel::interview_panel_open,
             commands::interview_panel::interview_panel_status,
             commands::interview_panel::interview_panel_set_room,
