@@ -277,6 +277,59 @@ async fn link_for(state: &State<'_, AppState>, session_id: &str) -> Result<Panel
         .await
 }
 
+/// What a join link names, read without contacting its server.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PanelLinkCheck {
+    /// The host (and port, when one is given) opening the link would contact.
+    pub host: String,
+    /// The local session already attached to this seat on this server.
+    pub session_id: Option<String>,
+}
+
+/// The host a link's server is reached at, and any local session for the
+/// same seat on the same server.
+pub fn check_link(conn: &Connection, link: &PanelLink) -> Result<PanelLinkCheck, String> {
+    let url = reqwest::Url::parse(&link.cloud).map_err(|_| "not an interview link".to_string())?;
+    let host = url
+        .host_str()
+        .ok_or_else(|| "not an interview link".to_string())?;
+    let host = match url.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host.to_string(),
+    };
+    let session_id = conn
+        .query_row(
+            "SELECT id FROM interview_sessions
+              WHERE cloud_interview_id = ?1 AND cloud_panelist_id = ?2 AND cloud_url = ?3",
+            params![link.interview_id, link.panelist_id, link.cloud],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    Ok(PanelLinkCheck { host, session_id })
+}
+
+/// Read a join link without contacting its server: the host it names and
+/// whether this device already holds that panel seat. The deep-link handler
+/// asks before opening a link whose seat is not here yet.
+#[tauri::command]
+pub async fn interview_panel_check_link(
+    state: State<'_, AppState>,
+    link: String,
+) -> Result<PanelLinkCheck, String> {
+    let link = parse_panel_link(&link)?;
+    state
+        .db_executor
+        .execute(
+            DatabaseWorkload::Instructor,
+            state.profile_lease(),
+            "interview.panel.check_link",
+            move |db| check_link(db.conn(), &link),
+        )
+        .await
+}
+
 /// Open a panelist's join link: fetch the interview and attach a local session.
 #[tauri::command]
 pub async fn interview_panel_open(
@@ -478,6 +531,26 @@ mod tests {
         assert_eq!(bundle.participants.len(), 3);
         assert!(!bundle.session.sentinel_enabled);
         assert_eq!(stored_link(db.conn(), &first).unwrap(), parsed);
+    }
+
+    #[test]
+    fn a_link_check_names_the_host_and_finds_only_the_same_seat() {
+        let db = Database::open_in_memory().unwrap();
+        db.run_migrations().unwrap();
+        let parsed = parse_panel_link(&link("https://cloud.example:8443")).unwrap();
+        let fresh = check_link(db.conn(), &parsed).unwrap();
+        assert_eq!(fresh.host, "cloud.example:8443");
+        assert_eq!(fresh.session_id, None);
+
+        let id = attach_session(db.conn(), &parsed, &interview(), "2026-10-12T00:00:00Z").unwrap();
+        assert_eq!(check_link(db.conn(), &parsed).unwrap().session_id, Some(id));
+
+        // The same seat named on another server is not the session this
+        // device already opened.
+        let other = parse_panel_link(&link("https://other.example")).unwrap();
+        let elsewhere = check_link(db.conn(), &other).unwrap();
+        assert_eq!(elsewhere.host, "other.example");
+        assert_eq!(elsewhere.session_id, None);
     }
 
     #[test]
