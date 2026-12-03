@@ -399,4 +399,8 @@ pub struct PluginCatalogEntry {
     pub source: String,
     pub announced_at: String,
     pub last_seen_at: String,
+    /// The author is a first-party publisher
+    /// ([`crate::plugins::publisher::is_first_party`]). Derived on read, not
+    /// stored; only as trustworthy as the entry's `author_did`.
+    pub first_party: bool,
 }

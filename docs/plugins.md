@@ -222,7 +222,14 @@ publishing the course makes the configuration available to learners by hash.
 
 Declarable in v1: `microphone`, `camera`, `midi`, `fullscreen`,
 `clipboard`, `storage`, `ml_inference`, `instructor_review`. Consent is per-plugin with scope
-`once` / `session` / `always`; `always` persists in `plugin_permissions`.
+`once` / `session` / `always`; `always` persists in `plugin_permissions`,
+keyed by manifest id and capability, so it carries to newer versions. The
+host applies only grants the mounted version declares: a version that adds a
+capability is asked for it, and an undeclared request is refused unprompted.
+
+A plugin is first-party when its author DID is in the network profile's
+`first_party_plugin_publishers` (`plugins::publisher::is_first_party`); the
+built-ins' publisher is listed there.
 
 ### Theming
 
@@ -271,7 +278,7 @@ Markdown (`utils/markdown.ts` + DOMPurify). Relative image references
 DIDs are opaque, so author / learner / reviewer identities render as
 usernames via the `useDisplayNames` composable (backed by
 `resolve_display_names`): the active profile's own DID → its display name,
-built-in authors → "Alexandria", everything else → a short-DID fallback.
+first-party publishers → "Alexandria", everything else → a short-DID fallback.
 See [`settings.md`](settings.md) — usernames are mandatory for every
 profile.
 

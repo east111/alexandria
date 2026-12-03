@@ -55,6 +55,9 @@ pub struct NetworkProfile {
     pub stake_registry_founder_keys: Vec<NamedVerifyingKey>,
     pub signed_bootstrap_registry_identity: ResourceIdentity,
     pub subject_qualification_policy_digests: Vec<String>,
+    /// `did:key` DIDs whose plugins are first-party (the built-ins' publisher).
+    /// Read through [`crate::plugins::publisher::is_first_party`].
+    pub first_party_plugin_publishers: Vec<String>,
     #[serde(default)]
     pub default_governance_anchor: Option<GovernanceAnchorIdentity>,
     pub cloud_https_origin: Option<String>,
@@ -330,6 +333,22 @@ impl NetworkProfile {
             "subject qualification policy digest",
             &self.subject_qualification_policy_digests,
         )?;
+        if self.first_party_plugin_publishers.is_empty() {
+            return invalid("at least one first-party plugin publisher is required");
+        }
+        let mut publishers = HashSet::new();
+        for publisher in &self.first_party_plugin_publishers {
+            alexandria_verify::did::parse_did_key(publisher).map_err(|e| {
+                NetworkProfileError::Invalid(format!(
+                    "invalid first-party plugin publisher {publisher}: {e}"
+                ))
+            })?;
+            if !publishers.insert(publisher.as_str()) {
+                return invalid(format!(
+                    "duplicate first-party plugin publisher: {publisher}"
+                ));
+            }
+        }
         if let Some(anchor) = &self.default_governance_anchor {
             decode_32_byte_hex("default governance DAO id", &anchor.dao_id)?;
             decode_32_byte_hex(
@@ -685,6 +704,25 @@ mod tests {
         assert_eq!(profile.protocol_namespace, "/alexandria/preprod");
         assert!(profile.cloud_https_origin.is_none());
         assert!(profile.committee_instance_id.is_none());
+    }
+
+    #[test]
+    fn first_party_publishers_must_be_unique_did_keys() {
+        let profile = valid_profile();
+        assert!(!profile.first_party_plugin_publishers.is_empty());
+
+        let mut empty = profile.clone();
+        empty.first_party_plugin_publishers.clear();
+        assert!(empty.validate().is_err());
+
+        let mut malformed = profile.clone();
+        malformed.first_party_plugin_publishers = vec!["did:web:example.com".into()];
+        assert!(malformed.validate().is_err());
+
+        let mut duplicated = profile.clone();
+        let publisher = duplicated.first_party_plugin_publishers[0].clone();
+        duplicated.first_party_plugin_publishers.push(publisher);
+        assert!(duplicated.validate().is_err());
     }
 
     #[test]

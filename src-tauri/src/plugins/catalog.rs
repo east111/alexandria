@@ -157,11 +157,13 @@ fn row_to_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<PluginCatalogEntry>
     let capabilities: Vec<PluginCapability> = serde_json::from_str(&caps_json).unwrap_or_default();
     let subject_tags: Vec<String> = serde_json::from_str(&tags_json).unwrap_or_default();
     let platforms: Vec<String> = serde_json::from_str(&plat_json).unwrap_or_default();
+    let author_did: String = row.get(3)?;
     Ok(PluginCatalogEntry {
+        first_party: crate::plugins::publisher::is_first_party(&author_did),
         plugin_cid: row.get(0)?,
         name: row.get(1)?,
         version: row.get(2)?,
-        author_did: row.get(3)?,
+        author_did,
         description: row.get(4)?,
         api_version: row.get(5)?,
         kinds,
@@ -216,6 +218,22 @@ mod tests {
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].plugin_cid, "cid-a");
         assert_eq!(list[0].source, "gossip");
+    }
+
+    #[test]
+    fn an_entry_is_first_party_by_its_publisher_not_its_source() {
+        let db = test_db();
+        let publisher = crate::network_profile::embedded_preprod()
+            .unwrap()
+            .first_party_plugin_publishers[0]
+            .clone();
+        let mut ours = sample_announcement("cid-ours");
+        ours.author_did = publisher;
+        upsert_announcement(&db, &ours, "local").unwrap();
+        upsert_announcement(&db, &sample_announcement("cid-theirs"), "builtin").unwrap();
+
+        assert!(get_entry(&db, "cid-ours").unwrap().unwrap().first_party);
+        assert!(!get_entry(&db, "cid-theirs").unwrap().unwrap().first_party);
     }
 
     #[test]

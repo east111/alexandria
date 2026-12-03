@@ -1586,6 +1586,31 @@ mod tests {
     }
 
     #[test]
+    fn camera_consent_survives_a_version_bump_and_the_old_version_leaving() {
+        let db = test_db();
+        let plugins_dir = TempDir::new().unwrap();
+        let author = SigningKey::generate(&mut OsRng);
+        let old_src = TempDir::new().unwrap();
+        let id = build_versioned(old_src.path(), &author, "camera", "1.0.0", &[]);
+        let old = install_from_directory(&db, plugins_dir.path(), old_src.path()).unwrap();
+        grant_capability(&db, &id, PluginCapability::Camera, "always", None).unwrap();
+
+        let new_src = TempDir::new().unwrap();
+        build_versioned(new_src.path(), &author, "camera", "1.1.0", &[]);
+        install_from_directory(&db, plugins_dir.path(), new_src.path()).unwrap();
+        uninstall(&db, plugins_dir.path(), &old.plugin_cid).unwrap();
+
+        let grants: Vec<String> = list_permissions(&db, &id)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.capability)
+            .collect();
+        // The camera grant carries; the microphone was never granted, so a
+        // version that adds it is asked.
+        assert_eq!(grants, vec!["camera".to_string()]);
+    }
+
+    #[test]
     fn install_with_satisfied_dependency_records_edges() {
         let db = test_db();
         let plugins_dir = TempDir::new().unwrap();

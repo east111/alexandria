@@ -3245,6 +3245,8 @@ export interface PluginCatalogEntry {
   source: string
   announced_at: string
   last_seen_at: string
+  /** The author is a first-party publisher (network profile trust roots). */
+  first_party: boolean
 }
 
 
