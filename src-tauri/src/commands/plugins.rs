@@ -341,7 +341,7 @@ fn available_plugins(db: &Database) -> Result<Vec<AvailablePlugin>, String> {
 /// Install a built-in plugin and anything it depends on, unless it is already
 /// here. Returns whether this call stored anything new. A plugin the app does
 /// not ship is left alone: the caller reports it as not installed.
-fn ensure_installed(
+pub(crate) fn ensure_installed(
     db: &Database,
     plugins_dir: &std::path::Path,
     plugin_cid: &str,

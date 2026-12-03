@@ -5,13 +5,15 @@
 //! the screen. Item text goes from the service to the screen and nowhere
 //! else.
 //!
-//! A plugin item is shown in the bundled plugin it names; that plugin is
-//! installed from the app's own bundle before the item reaches the screen
-//! ([`with_plugin_installed`]).
+//! A plugin item is shown in the bundled plugin it names; that plugin and
+//! the plugins it depends on are installed from the app's own bundle before
+//! the item reaches the screen ([`with_plugin_installed`]).
 //!
 //! Errors read `hosted_attempt:<code>: <message>`
 //! ([`HostedError::into_command_error`]), except the verified-device refusal,
 //! which keeps its own `verified_device_required:` form.
+
+use std::path::Path;
 
 use serde::Serialize;
 
@@ -25,6 +27,7 @@ use crate::assessment::hosted::{
 use crate::credentials::collect::Outcome;
 use crate::credentials::Issuer;
 use crate::db::executor::DatabaseWorkload;
+use crate::db::Database;
 use crate::profile::scope::ProfileState as State;
 use crate::AppState;
 
@@ -77,23 +80,14 @@ fn platform() -> &'static dyn PlatformKey {
     }
 }
 
-/// Install the bundled plugin a plugin item names, from this app's own bundle,
-/// when it is not installed yet, so the screen can show the item in it. The
-/// client has already refused a plugin the app does not bundle.
+/// Install the bundled plugin a plugin item names, and the plugins it depends
+/// on, from this app's own bundle when they are not installed yet, so the
+/// screen can show the item in it. The client has already refused a plugin
+/// the app does not bundle.
 async fn with_plugin_installed(
     state: &State<'_, AppState>,
     attempt: AttemptState,
 ) -> Result<AttemptState, String> {
-    let Some(cid) = attempt
-        .item
-        .as_ref()
-        .and_then(|i| i.plugin.as_ref())
-        .map(|p| p.cid.clone())
-    else {
-        return Ok(attempt);
-    };
-    let bundle = crate::plugins::builtins::find_bundle_by_cid(&cid)
-        .ok_or_else(|| HostedError::PluginNotBundled.into_command_error())?;
     let plugins_dir = state.plugins_dir()?;
     state
         .db_executor
@@ -101,15 +95,25 @@ async fn with_plugin_installed(
             DatabaseWorkload::Learner,
             state.profile_lease(),
             "hosted_attempt.plugin",
-            move |db| {
-                if crate::plugins::registry::get_installed(db, &cid)?.is_none() {
-                    crate::plugins::registry::install_builtin(db, &plugins_dir, bundle)?;
-                }
-                Ok(())
-            },
+            move |db| install_item_plugin(db, &plugins_dir, &attempt).map(|()| attempt),
         )
-        .await?;
-    Ok(attempt)
+        .await
+}
+
+/// Store the plugin the attempt's current item names, if any. A plugin the
+/// app does not ship is refused as `plugin_not_bundled`.
+fn install_item_plugin(
+    db: &Database,
+    plugins_dir: &Path,
+    attempt: &AttemptState,
+) -> Result<(), String> {
+    let Some(plugin) = attempt.item.as_ref().and_then(|i| i.plugin.as_ref()) else {
+        return Ok(());
+    };
+    if crate::plugins::builtins::find_bundle_by_cid(&plugin.cid).is_none() {
+        return Err(HostedError::PluginNotBundled.into_command_error());
+    }
+    super::plugins::ensure_installed(db, plugins_dir, &plugin.cid).map(|_| ())
 }
 
 /// The terms of a hosted attempt from the request `request_id`: what goes to
@@ -334,4 +338,73 @@ async fn collect(
             Outcome::Pending { .. } => "pending".into(),
             Outcome::Rejected { .. } => "rejected".into(),
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plugins::{builtins, registry, verifier};
+
+    fn fresh() -> (Database, tempfile::TempDir) {
+        let db = Database::open_in_memory().unwrap();
+        db.run_migrations().unwrap();
+        (db, tempfile::tempdir().unwrap())
+    }
+
+    fn cid(slug: &str) -> String {
+        let bundle = builtins::BUILTIN_PLUGINS
+            .iter()
+            .find(|b| b.slug == slug)
+            .unwrap();
+        verifier::compute_plugin_cid(bundle.manifest_json)
+    }
+
+    fn attempt_on_plugin(plugin_cid: &str) -> AttemptState {
+        serde_json::from_value(serde_json::json!({
+            "attempt": {
+                "id": "a1", "status": "open", "opened_at": "2026-12-03T00:00:00Z",
+                "items": 1, "answered": 0, "max_probes": 0,
+                "requires_attested": false, "ready_to_close": false
+            },
+            "item": {
+                "seq": 1, "probe": false, "kind": "plugin", "question": "Write it",
+                "options": [], "select": "submission", "time_limit_ms": 60000,
+                "sent_at": "2026-12-03T00:00:00Z", "remaining_ms": 60000,
+                "plugin": { "cid": plugin_cid, "starter": "" }
+            }
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn an_item_in_the_editors_collection_brings_every_language_editor() {
+        let (db, dir) = fresh();
+        install_item_plugin(&db, dir.path(), &attempt_on_plugin(&cid("editors"))).unwrap();
+        for slug in [
+            "editors",
+            "editor-javascript",
+            "editor-typescript",
+            "editor-cpp",
+            "editor-python",
+        ] {
+            assert!(
+                registry::get_installed(&db, &cid(slug)).unwrap().is_some(),
+                "{slug} not installed"
+            );
+        }
+    }
+
+    #[test]
+    fn an_item_in_a_plugin_the_app_does_not_ship_is_refused() {
+        let (db, dir) = fresh();
+        let error =
+            install_item_plugin(&db, dir.path(), &attempt_on_plugin(&"0".repeat(64))).unwrap_err();
+        assert_eq!(
+            error,
+            HostedError::PluginNotBundled.into_command_error(),
+            "got {error}"
+        );
+        assert!(error.starts_with("hosted_attempt:plugin_not_bundled:"));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
 }
