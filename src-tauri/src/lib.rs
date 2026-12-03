@@ -15,6 +15,7 @@ pub mod credentials;
 pub mod crypto;
 pub mod db;
 pub mod diag;
+pub mod document_text;
 pub mod domain;
 pub mod enrollment;
 pub mod evidence;
