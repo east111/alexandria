@@ -47,6 +47,7 @@ pub fn upsert_announcement(
                platforms_json = excluded.platforms_json, \
                has_grader = excluded.has_grader, \
                grader_cid = excluded.grader_cid, \
+               source = excluded.source, \
                announced_at = CASE \
                  WHEN excluded.announced_at > plugin_catalog.announced_at \
                  THEN excluded.announced_at ELSE plugin_catalog.announced_at END, \
@@ -70,6 +71,21 @@ pub fn upsert_announcement(
         )
         .map_err(|e| format!("failed to upsert plugin catalog row: {e}"))?;
     Ok(())
+}
+
+/// Delete `source = 'builtin'` rows whose CID is not in `keep_cids`. A
+/// builtin's CID changes with its manifest, so rows for manifests this binary
+/// no longer ships would otherwise linger as duplicates in Browse. Rows from
+/// any other source are never touched.
+pub fn prune_builtins_except(db: &Database, keep_cids: &[String]) -> Result<usize, String> {
+    let keep_json = serde_json::to_string(keep_cids).map_err(|e| e.to_string())?;
+    db.conn()
+        .execute(
+            "DELETE FROM plugin_catalog WHERE source = 'builtin' \
+             AND plugin_cid NOT IN (SELECT value FROM json_each(?1))",
+            params![keep_json],
+        )
+        .map_err(|e| format!("failed to prune plugin catalog rows: {e}"))
 }
 
 /// Convenience: build an announcement from an installed plugin's parsed
@@ -200,6 +216,17 @@ mod tests {
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].plugin_cid, "cid-a");
         assert_eq!(list[0].source, "gossip");
+    }
+
+    #[test]
+    fn upsert_updates_source() {
+        let db = test_db();
+        let a = sample_announcement("cid-a");
+        upsert_announcement(&db, &a, "gossip").unwrap();
+        upsert_announcement(&db, &a, "builtin").unwrap();
+
+        let entry = get_entry(&db, "cid-a").unwrap().unwrap();
+        assert_eq!(entry.source, "builtin");
     }
 
     #[test]

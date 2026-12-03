@@ -660,8 +660,8 @@ pub(crate) fn install_builtin_prepared(
     if let Some(existing) = get_installed(db, &plugin_cid)? {
         // Dev iteration: the manifest (and therefore the CID) often stays
         // stable across edits to ui/*.js / *.html / README, so the early
-        // return would leave stale files on disk. Refresh the embedded
-        // bytes every startup for builtins — they're authoritative.
+        // return would leave stale files on disk. Refresh the embedded bytes;
+        // they are authoritative. Startup only gets here when the build changed.
         refresh_builtin_files(plugins_dir, &plugin_cid, bundle, prepared)?;
         resolve_and_record_dependencies(db, &plugin_cid, &manifest.dependencies)?;
         return Ok(existing);
