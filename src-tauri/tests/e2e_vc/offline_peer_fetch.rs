@@ -45,7 +45,7 @@ async fn blob_survives_origin_offline_via_pinner() {
 
     // ── 2. Pinner P replicates H from A over iroh ──────────────────────────
     let (pinner, _tmp_p) = start_node().await;
-    fetch::fetch_from_peer(&pinner, addr_a, hash)
+    fetch::fetch_from_peer(&pinner, addr_a, hash, fetch::UNSTATED_SIZE_MAX_BYTES)
         .await
         .expect("P fetches H from A");
     assert!(
@@ -67,9 +67,14 @@ async fn blob_survives_origin_offline_via_pinner() {
             .expect("B has-check"),
         "B must start without the blob"
     );
-    let served_by = fetch::fetch_from_any(&node_b, std::slice::from_ref(&addr_p), hash)
-        .await
-        .expect("B fetches H from the pinner while A is offline");
+    let served_by = fetch::fetch_from_any(
+        &node_b,
+        std::slice::from_ref(&addr_p),
+        hash,
+        fetch::UNSTATED_SIZE_MAX_BYTES,
+    )
+    .await
+    .expect("B fetches H from the pinner while A is offline");
 
     // ── 5. B's bytes match the original ────────────────────────────────────
     let got = content::get_bytes(&node_b, &added.hash)

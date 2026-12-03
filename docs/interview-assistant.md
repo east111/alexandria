@@ -1,7 +1,7 @@
 # Interview Assistant
 
 Status: live
-Updated: 2026-11-21
+Updated: 2026-12-03
 
 > Local-first support for planning, conducting, transcribing, and reviewing
 > structured interviews — for instructors, and for panelists on an
@@ -81,6 +81,15 @@ alexandria://interview/join?cloud=<Cloud origin>&id=<interview>&panelist=<seat>&
 The token is the seat's only credential, so the link is accepted only on the
 custom scheme (never an `https` URL that browsers and servers log), and its
 Cloud origin must be `https`, or `http` on loopback for local testing.
+
+**Asking first.** Opening a link contacts the Cloud it names, so a link that
+arrives from outside the app asks before anything is fetched. The app reads
+the link with `interview_panel_check_link`, which contacts no server: it
+returns the host the link would contact and whether this device already holds
+that seat on that Cloud. Unless it does, the app's confirmation dialog names
+the host and says the app will contact it, with *Open interview* and *Cancel*;
+Cancel fetches nothing and creates no session. A link pasted under Settings →
+Organisations opens without the question. See [Deep linking](deeplink/README.md).
 
 **Opening the link.** The desktop app (as a deep link, or pasted under
 Settings → Organisations → *On an interview panel?*) hands the link to
@@ -276,8 +285,9 @@ integrity result they sent. Migration 37 (`interview_criterion_followups`) adds
 
 The `commands/interview.rs` module exposes create/list/get, consent, transcript,
 follow-up, criterion, note, lifecycle, summary/review, deletion, and expiry-purge
-operations. `commands/interview_panel.rs` adds `interview_panel_open`,
-`interview_panel_status`, `interview_panel_set_room` and
+operations. `commands/interview_panel.rs` adds `interview_panel_check_link`
+(read-only: parses a join link and looks up the local seat, contacting no
+server), `interview_panel_open`, `interview_panel_status`, `interview_panel_set_room` and
 `interview_panel_scorecard`; the candidate's `hiring_interview_room`,
 `hiring_interview_integrity_send` and `hiring_interview_integrity_sent` are in
 `commands/hiring.rs`. See [Database Schema](database-schema.md) for the table summary and

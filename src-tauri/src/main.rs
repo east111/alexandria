@@ -2,6 +2,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
+    // A PDF's text is read by a second copy of this executable; in that mode
+    // it does the extraction and exits here, before anything else starts.
+    #[cfg(desktop)]
+    app_lib::document_text::run_child_if_requested();
+
     #[cfg(target_os = "linux")]
     {
         // linuxdeploy's GTK hook pins a startup-only light/dark variant, which

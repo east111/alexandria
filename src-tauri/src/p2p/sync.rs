@@ -1119,6 +1119,22 @@ pub fn complete_pairing(conn: &Connection, code: &PairingCode) -> Result<(), Str
     Ok(())
 }
 
+/// PeerIds of every paired remote device, for the swarm's connection-limit
+/// exemptions.
+pub fn paired_peer_ids(conn: &Connection) -> Result<Vec<String>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT peer_id FROM devices \
+             WHERE paired = 1 AND is_local = 0 AND peer_id IS NOT NULL",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
+}
+
 /// Fetch the shared sync key for a paired peer (by libp2p PeerId).
 pub fn get_pair_key(conn: &Connection, peer_id: &str) -> Result<Option<[u8; 32]>, String> {
     let blob: Option<Vec<u8>> = conn
@@ -1176,6 +1192,30 @@ mod tests {
                 [],
             )
             .unwrap();
+    }
+
+    #[test]
+    fn paired_peer_ids_lists_only_paired_remote_devices() {
+        let db = test_db();
+        setup_identity(&db);
+        super::register_local_device(db.conn(), Some("This Mac"), "macos").unwrap();
+        super::register_remote_device(db.conn(), "seen-only", None, None, Some("12D3Unpaired"))
+            .unwrap();
+        let code = crate::crypto::pairing::PairingCode {
+            peer_id: "12D3Paired".into(),
+            addresses: vec![],
+            shared_key: [7u8; 32],
+            stake_address: "stake_test1ulearner".into(),
+            device_id: "phone".into(),
+            device_name: Some("Phone".into()),
+            platform: "ios".into(),
+        };
+        super::complete_pairing(db.conn(), &code).unwrap();
+
+        assert_eq!(
+            super::paired_peer_ids(db.conn()).unwrap(),
+            vec!["12D3Paired".to_string()]
+        );
     }
 
     #[test]

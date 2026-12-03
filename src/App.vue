@@ -29,6 +29,7 @@ import SentinelLiveIndicator from '@/components/integrity/SentinelLiveIndicator.
 import InstallCliDialog from '@/components/developer/InstallCliDialog.vue'
 import DiagnosticsControls from '@/components/developer/DiagnosticsControls.vue'
 import UpdateBanner from '@/components/update/UpdateBanner.vue'
+import InterviewLinkConfirm from '@/components/organisations/InterviewLinkConfirm.vue'
 
 const { invoke } = useLocalApi()
 
@@ -316,4 +317,5 @@ onUnmounted(() => {
   <InstallCliDialog v-if="!showLockScreen && diagnostics.enabled.value" />
 
   <DiagnosticsControls v-if="isUnlocked" />
+  <InterviewLinkConfirm v-if="isUnlocked" />
 </template>
