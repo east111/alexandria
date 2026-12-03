@@ -126,6 +126,7 @@ impl DeviceStore {
     fn put(&self, blake3: &str, bytes: &[u8]) -> io::Result<()> {
         let partial = self.partial_path(blake3);
         std::fs::write(&partial, bytes)?;
+        set_read_only(&partial)?;
         std::fs::rename(&partial, self.path_of(blake3))
     }
 
@@ -166,6 +167,20 @@ impl DeviceStore {
         }
         Ok(())
     }
+}
+
+/// Stored files are read-only: profiles hold hard links to them, so a write
+/// through a profile's copy would otherwise change every profile's file.
+/// Unix only; on Windows a read-only file also refuses deletion.
+#[cfg(unix)]
+fn set_read_only(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o444))
+}
+
+#[cfg(not(unix))]
+fn set_read_only(_path: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 /// Make sure the store holds every one of `files`, fetching what is missing.
@@ -351,6 +366,31 @@ pub fn available_bytes(path: &Path) -> Option<u64> {
 #[cfg(not(unix))]
 pub fn available_bytes(_path: &Path) -> Option<u64> {
     None
+}
+
+/// A device store for tests holding every indexed screen file of this
+/// build, copied from `plugins/builtin/`. Shared by the whole
+/// test binary.
+#[cfg(test)]
+pub fn test_store() -> &'static DeviceStore {
+    static STORE: std::sync::LazyLock<DeviceStore> = std::sync::LazyLock::new(|| {
+        let dir = tempfile::TempDir::new().expect("temp dir").keep();
+        let store = DeviceStore::open(&dir).expect("open test store");
+        let builtin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/builtin");
+        for file in screen_index::all() {
+            let dest = store.path_of(&file.blake3);
+            if dest.exists() {
+                continue;
+            }
+            // Copied, never linked: a test that writes into an installed file
+            // must not reach the source tree.
+            let src = builtin.join(&file.slug).join(&file.path);
+            std::fs::copy(&src, &dest).expect("copy screen file into test store");
+            set_read_only(&dest).expect("store files are read-only");
+        }
+        store
+    });
+    &STORE
 }
 
 #[cfg(test)]

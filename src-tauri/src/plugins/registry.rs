@@ -19,7 +19,9 @@ use crate::db::Database;
 use crate::domain::plugin::{
     InstalledPlugin, PluginCapability, PluginManifest, PluginPermissionRecord,
 };
+use crate::plugins::files::DeviceStore;
 use crate::plugins::identity::PluginRef;
+use crate::plugins::screen_index::{self, ScreenFile};
 use crate::plugins::{manifest, verifier};
 
 const MANIFEST_FILENAME: &str = "manifest.json";
@@ -665,29 +667,33 @@ pub fn install_from_directory(
 ///  * Source is recorded as `SOURCE_BUILTIN` so the UI can distinguish.
 ///
 /// Idempotent: same `plugin_cid` (BLAKE3 of manifest bytes) → no-op.
+/// Install a built-in. Its screen files must already be in `store`
+/// (fetched with [`crate::plugins::files::fetch_files`]); MCQ's are embedded.
 pub fn install_builtin(
     db: &Database,
     plugins_dir: &Path,
+    store: &DeviceStore,
     bundle: &BuiltinBundle<'_>,
 ) -> Result<InstalledPlugin, String> {
-    install_builtin_prepared(db, plugins_dir, bundle, None)
+    install_builtin_prepared(db, plugins_dir, store, bundle, None)
 }
 
 pub(crate) fn install_builtin_prepared(
     db: &Database,
     plugins_dir: &Path,
+    store: &DeviceStore,
     bundle: &BuiltinBundle<'_>,
     prepared: Option<&PreparedGrader>,
 ) -> Result<InstalledPlugin, String> {
     let manifest = manifest::parse_and_validate(bundle.manifest_json)?;
     let plugin_cid = verifier::compute_plugin_cid(bundle.manifest_json);
+    let screens = builtin_screen_files(&manifest);
 
     if let Some(existing) = get_installed(db, &plugin_cid)? {
-        // Dev iteration: the manifest (and therefore the CID) often stays
-        // stable across edits to ui/*.js / *.html / README, so the early
-        // return would leave stale files on disk. Refresh the embedded bytes;
-        // they are authoritative. Startup only gets here when the build changed.
-        refresh_builtin_files(plugins_dir, &plugin_cid, bundle, prepared)?;
+        // The manifest (and therefore the CID) often stays the same across
+        // screen edits, so the early return would leave stale files on
+        // disk. Startup only gets here when the build changed.
+        refresh_builtin_files(plugins_dir, &plugin_cid, bundle, &screens, store, prepared)?;
         resolve_and_record_dependencies(db, &plugin_cid, &manifest.dependencies)?;
         return Ok(existing);
     }
@@ -723,18 +729,13 @@ pub(crate) fn install_builtin_prepared(
         write_builtin_grader(&dest_dir, grader_bytes, prepared)?;
     }
 
-    for (rel_path, bytes) in bundle.ui_files {
-        let dest_path = dest_dir.join(rel_path);
-        if let Some(parent) = dest_path.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("failed to create builtin ui subdir: {e}"))?;
-        }
-        // Same path-traversal guard as install_from_directory.
-        if rel_path.starts_with('/') || rel_path.contains("..") {
-            return Err(format!("invalid builtin ui path '{rel_path}'"));
-        }
-        fs::write(&dest_path, bytes)
-            .map_err(|e| format!("failed to write builtin ui file '{rel_path}': {e}"))?;
+    if let Err(e) = write_embedded_ui(&dest_dir, bundle) {
+        let _ = fs::remove_dir_all(&dest_dir);
+        return Err(e);
+    }
+    if let Err(e) = store.link_into(&screens, &dest_dir) {
+        let _ = fs::remove_dir_all(&dest_dir);
+        return Err(format!("plugin '{}' screen: {e}", bundle.slug));
     }
 
     let record = InstalledPlugin {
@@ -794,6 +795,8 @@ fn refresh_builtin_files(
     plugins_dir: &Path,
     plugin_cid: &str,
     bundle: &BuiltinBundle<'_>,
+    screens: &[&ScreenFile],
+    store: &DeviceStore,
     prepared: Option<&PreparedGrader>,
 ) -> Result<(), String> {
     let dest_dir = plugins_dir.join(plugin_cid);
@@ -822,7 +825,26 @@ fn refresh_builtin_files(
         }
     }
 
+    write_embedded_ui(&dest_dir, bundle)?;
+    // A downloaded screen is replaced only once every file of this build's
+    // screen is in the store; until then the installed one keeps working.
+    if screens.iter().all(|file| store.has(file)) {
+        store
+            .link_into(screens, &dest_dir)
+            .map_err(|e| format!("plugin '{}' screen: {e}", bundle.slug))?;
+    } else {
+        log::info!(
+            "builtin '{}': this build's screen is not downloaded yet; keeping the installed one",
+            bundle.slug
+        );
+    }
+    Ok(())
+}
+
+/// Write the screen files embedded in the binary (MCQ's).
+fn write_embedded_ui(dest_dir: &Path, bundle: &BuiltinBundle<'_>) -> Result<(), String> {
     for (rel_path, bytes) in bundle.ui_files {
+        // Same path-traversal guard as install_from_directory.
         if rel_path.starts_with('/') || rel_path.contains("..") {
             return Err(format!("invalid builtin ui path '{rel_path}'"));
         }
@@ -832,7 +854,7 @@ fn refresh_builtin_files(
                 .map_err(|e| format!("failed to create builtin ui subdir: {e}"))?;
         }
         fs::write(&dest_path, bytes)
-            .map_err(|e| format!("failed to refresh builtin ui file '{rel_path}': {e}"))?;
+            .map_err(|e| format!("failed to write builtin ui file '{rel_path}': {e}"))?;
     }
     Ok(())
 }
@@ -889,7 +911,16 @@ pub struct BuiltinBundle<'a> {
     pub slug: &'a str,
     pub manifest_json: &'a [u8],
     pub grader_wasm: Option<&'a [u8]>,
+    /// Screen files embedded in the binary. Only MCQ has any; every other
+    /// built-in's screen is in [`screen_index`] and comes from the device
+    /// store ([`builtin_screen_files`]).
     pub ui_files: &'a [(&'a str, &'a [u8])],
+}
+
+/// The screen files this binary indexes for a built-in manifest: none for
+/// MCQ (embedded) or for a manifest version this build does not ship.
+pub fn builtin_screen_files(manifest: &PluginManifest) -> Vec<&'static ScreenFile> {
+    screen_index::files_of(&manifest.id, &manifest.version).collect()
 }
 
 /// The plugins a course's lessons name, one reference per plugin. Where two
@@ -1977,7 +2008,14 @@ mod tests {
         let wasm = bundle.grader_wasm.unwrap();
         let prepared = prepare_grader(wasm);
         let expected = prepared.compiled.as_ref().unwrap().clone();
-        let installed = install_builtin_prepared(&db, dir.path(), bundle, Some(&prepared)).unwrap();
+        let installed = install_builtin_prepared(
+            &db,
+            dir.path(),
+            crate::plugins::files::test_store(),
+            bundle,
+            Some(&prepared),
+        )
+        .unwrap();
         let cwasm = Path::new(&installed.install_path).join(grader_cwasm_filename());
         assert_eq!(fs::read(&cwasm).unwrap(), expected);
         assert_eq!(
@@ -2001,7 +2039,14 @@ mod tests {
                 .to_string(),
             compiled: Err("test compilation failure".into()),
         };
-        let installed = install_builtin_prepared(&db, dir.path(), bundle, Some(&prepared)).unwrap();
+        let installed = install_builtin_prepared(
+            &db,
+            dir.path(),
+            crate::plugins::files::test_store(),
+            bundle,
+            Some(&prepared),
+        )
+        .unwrap();
         assert!(!Path::new(&installed.install_path)
             .join(grader_cwasm_filename())
             .exists());
@@ -2150,7 +2195,8 @@ mod tests {
             &crate::plugins::builtins::mcq_plugin_cid(),
         )
         .unwrap();
-        let installed = install_builtin(&db, dir.path(), bundle).unwrap();
+        let installed =
+            install_builtin(&db, dir.path(), crate::plugins::files::test_store(), bundle).unwrap();
         let bundle_dir = Path::new(&installed.install_path);
         fs::write(bundle_dir.join(GRADER_FILENAME), b"\0asm planted").unwrap();
 
@@ -2163,7 +2209,7 @@ mod tests {
         assert_eq!(&*bytes, bundle.grader_wasm.unwrap());
 
         // A later startup refresh clears the stray file away.
-        install_builtin(&db, dir.path(), bundle).unwrap();
+        install_builtin(&db, dir.path(), crate::plugins::files::test_store(), bundle).unwrap();
         assert!(!bundle_dir.join(GRADER_FILENAME).exists());
     }
 

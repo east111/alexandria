@@ -1977,7 +1977,8 @@ mod tests {
             .iter()
             .find(|b| b.slug == "mcq")
             .expect("mcq builtin");
-        registry::install_builtin(&db, dir.path(), mcq).expect("install mcq");
+        registry::install_builtin(&db, dir.path(), crate::plugins::files::test_store(), mcq)
+            .expect("install mcq");
 
         db.conn()
             .execute_batch(

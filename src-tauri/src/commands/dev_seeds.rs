@@ -418,12 +418,19 @@ pub(super) fn install(
     plugins_dir: &std::path::Path,
     item: &SeedResource,
 ) -> Result<(), String> {
-    install_prepared(db, plugins_dir, item, None)
+    install_prepared(
+        db,
+        plugins_dir,
+        crate::plugins::files::test_store(),
+        item,
+        None,
+    )
 }
 
 fn install_prepared(
     db: &Database,
     plugins_dir: &std::path::Path,
+    store: &crate::plugins::files::DeviceStore,
     item: &SeedResource,
     prepared: Option<&PreparedGrader>,
 ) -> Result<(), String> {
@@ -440,7 +447,13 @@ fn install_prepared(
                 .iter()
                 .find(|b| b.slug == id)
                 .ok_or("Unknown plugin")?;
-            crate::plugins::registry::install_builtin_prepared(db, plugins_dir, bundle, prepared)?;
+            crate::plugins::registry::install_builtin_prepared(
+                db,
+                plugins_dir,
+                store,
+                bundle,
+                prepared,
+            )?;
             let manifest = crate::plugins::manifest::parse_and_validate(bundle.manifest_json)?;
             let cid = crate::plugins::verifier::compute_plugin_cid(bundle.manifest_json);
             let announcement = crate::plugins::catalog::announcement_from_manifest(
@@ -549,6 +562,7 @@ pub async fn dev_seed_run(
         )
         .await?;
     let plugins_dir = state.plugins_dir()?;
+    let store = super::plugins::device_store(&state)?;
     let mut results = vec![];
     let mut failed = BTreeSet::new();
     let total = items.len();
@@ -590,6 +604,7 @@ pub async fn dev_seed_run(
                 if existing {
                     return Ok("kept".to_string());
                 }
+                super::plugins::fetch_screen(&state, bundle).await?;
                 if let Some(bytes) = bundle.grader_wasm {
                     report(results.len(), SeedPhase::Compiling);
                     let lease = state.profile_lease();
@@ -636,6 +651,7 @@ pub async fn dev_seed_run(
                 }
             }
             let dir = plugins_dir.clone();
+            let store = store.clone();
             let item = item.clone();
             state
                 .db_executor
@@ -650,7 +666,7 @@ pub async fn dev_seed_run(
                             .ok_or("Resource no longer available")?
                             .installed;
                         if !existing {
-                            install_prepared(db, &dir, &item, prepared.as_ref())?;
+                            install_prepared(db, &dir, &store, &item, prepared.as_ref())?;
                         }
                         Ok(if existing { "kept" } else { "added" }.to_string())
                     },

@@ -629,12 +629,17 @@ impl AppState {
         {
             let guard = self.db.lock().map_err(|e| e.to_string())?;
             if let Some(db) = guard.as_ref() {
-                let stats = plugins::builtins::install_all(db, &paths.plugins_dir);
-                log::info!(
-                    "builtin plugins: installed={} failed={}",
-                    stats.installed,
-                    stats.failed
-                );
+                match plugins::files::DeviceStore::open(&self.app_data_dir) {
+                    Ok(store) => {
+                        let stats = plugins::builtins::install_all(db, &paths.plugins_dir, &store);
+                        log::info!(
+                            "builtin plugins: installed={} failed={}",
+                            stats.installed,
+                            stats.failed
+                        );
+                    }
+                    Err(e) => log::error!("builtin plugins: plugin file store unavailable: {e}"),
+                }
 
                 // Tutoring presence reconciles after reconnecting; a profile
                 // restart alone must not end a room that peers still occupy.
