@@ -5,16 +5,45 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Music Instrument Trainer</title>
     <style>
+      /* Colours come from the host's --theme-* tokens (bootstrap.js copies
+         them onto <html> from init.payload.theme); the fallbacks only show
+         when the page is opened outside the app. */
       :root {
         color-scheme: light dark;
+        --fb-bg: #fff;
+        --fb-fg: #14181d;
+        --fb-soft: #eceff3;
+        --fb-dim: #5b6474;
+        --fb-line: #d0d5dd;
+        --fb-brand: #4f46e5;
+        --fb-on-brand: #fff;
+        --bg: var(--theme-background, var(--fb-bg));
+        --fg: var(--theme-foreground, var(--fb-fg));
+        --soft: var(--theme-muted, var(--fb-soft));
+        --dim: var(--theme-muted-foreground, var(--fb-dim));
+        --line: var(--theme-border, var(--fb-line));
+        --brand: var(--theme-primary, var(--fb-brand));
+        --on-brand: var(--theme-primary-foreground, var(--fb-on-brand));
+        --ok: var(--theme-success, #16a34a);
         font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui,
           sans-serif;
+        color: var(--fg);
+        background: var(--bg);
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --fb-bg: #101317;
+          --fb-fg: #eef1f4;
+          --fb-soft: #1f242c;
+          --fb-dim: #98a2b3;
+          --fb-line: #2a3038;
+          --fb-brand: #818cf8;
+          --fb-on-brand: #101317;
+        }
       }
       body {
         margin: 0;
         padding: 24px;
-        background: transparent;
-        color: inherit;
       }
       .target {
         text-align: center;
@@ -29,7 +58,7 @@
       .label {
         margin-top: 8px;
         font-size: 13px;
-        color: color-mix(in srgb, currentColor 60%, transparent);
+        color: var(--dim);
       }
       .meter-wrap {
         margin: 24px auto 0;
@@ -38,25 +67,27 @@
       .meter {
         height: 16px;
         border-radius: 8px;
-        background: color-mix(in srgb, currentColor 10%, transparent);
+        background: var(--soft);
+        box-shadow: inset 0 0 0 1px var(--line);
         overflow: hidden;
         position: relative;
       }
       .meter-fill {
         height: 100%;
         width: 0%;
-        background: linear-gradient(90deg, #16a34a, #22c55e);
+        background: var(--ok);
         transition: width 60ms linear;
       }
       .meter-readout {
         margin-top: 6px;
         font-size: 12px;
-        color: color-mix(in srgb, currentColor 60%, transparent);
+        color: var(--dim);
         text-align: center;
       }
       .actions {
         margin-top: 24px;
         display: flex;
+        flex-wrap: wrap;
         justify-content: center;
         gap: 8px;
       }
@@ -64,21 +95,26 @@
         font: inherit;
         padding: 8px 16px;
         border-radius: 8px;
-        border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
-        background: color-mix(in srgb, currentColor 10%, transparent);
-        color: inherit;
+        border: 1px solid var(--line);
+        background-color: var(--soft);
+        color: var(--fg);
         cursor: pointer;
       }
       button.primary {
-        background: color-mix(in srgb, currentColor 80%, transparent);
-        color: color-mix(in srgb, currentColor 10%, white);
+        border-color: var(--brand);
+        background-color: var(--brand);
+        color: var(--on-brand);
+      }
+      button:focus-visible {
+        outline: 2px solid var(--brand);
+        outline-offset: 2px;
       }
       button[disabled] { opacity: 0.5; cursor: not-allowed; }
       .status {
         margin-top: 16px;
         text-align: center;
         font-size: 13px;
-        color: color-mix(in srgb, currentColor 70%, transparent);
+        color: var(--dim);
       }
     </style>
   </head>

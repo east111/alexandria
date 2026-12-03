@@ -16,11 +16,10 @@ pub(crate) async fn install_for_profile(state: &AppState) -> Result<(), String> 
         return Ok(());
     }
     let database = state.db.clone();
-    let plugins_dir = state.plugins_dir()?;
     tokio::task::spawn_blocking(move || {
         let guard = database.lock().map_err(|e| e.to_string())?;
         let db = guard.as_ref().ok_or("database not initialized")?;
-        let created = install_profile_content(db, &plugins_dir)?;
+        let created = install_profile_content(db)?;
         log::info!("profile demo content ready: {created} new courses");
         Ok::<_, String>(())
     })
@@ -29,25 +28,10 @@ pub(crate) async fn install_for_profile(state: &AppState) -> Result<(), String> 
     crate::commands::demo_resources::install_for_profile(state).await
 }
 
-fn install_profile_content(
-    db: &crate::db::Database,
-    plugins_dir: &std::path::Path,
-) -> Result<usize, String> {
-    let created = import_examples(db.conn(), false)? + import_examples(db.conn(), true)?;
-    // Install in bundle dependency order, including the editors collection.
-    // Refresh existing files too, so each profile receives this build's bytes.
-    for bundle in crate::plugins::builtins::BUILTIN_PLUGINS {
-        let cid = crate::plugins::verifier::compute_plugin_cid(bundle.manifest_json);
-        crate::plugins::registry::install_builtin(db, plugins_dir, bundle)?;
-        let manifest = crate::plugins::manifest::parse_and_validate(bundle.manifest_json)?;
-        let announcement = crate::plugins::catalog::announcement_from_manifest(
-            &cid,
-            &manifest,
-            &chrono::Utc::now().to_rfc3339(),
-        );
-        crate::plugins::catalog::upsert_announcement(db, &announcement, "builtin")?;
-    }
-    Ok(created)
+/// Example courses only. Their plugins are not installed here: each one
+/// arrives when its course is enrolled in or one of its activities is opened.
+fn install_profile_content(db: &crate::db::Database) -> Result<usize, String> {
+    Ok(import_examples(db.conn(), false)? + import_examples(db.conn(), true)?)
 }
 
 #[derive(Deserialize)]
@@ -141,6 +125,7 @@ fn plugin_metadata(element: &ExampleElement) -> Result<Option<(String, String)>,
     }
     let slug = match element.id.as_str() {
         "el_plugin_demo_workout" => "workout-assist",
+        "el_plugin_demo_model_dna" | "el_plugin_demo_model_anatomy" => "model-explorer",
         "el_plugin_demo_music_reviews" => "music-reviews",
         "el_plugin_demo_irl_review" | "el_eng_6_4" | "el_eng_6_5" => "irl-review",
         "el_plugin_demo_pronunciation"
@@ -613,20 +598,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_profile_gets_owned_content_and_plugins_without_learner_results() {
+    fn every_profile_gets_owned_content_without_plugins_or_learner_results() {
         let mut course_ids = Vec::new();
         for author in ["profile-one", "profile-two"] {
             let db = crate::db::Database::open_in_memory().unwrap();
             db.run_migrations().unwrap();
             crate::db::bundled::install_bundled_data(db.conn()).unwrap();
             db.conn().execute("INSERT INTO local_identity (id,stake_address,payment_address) VALUES (1,?1,'key')", [author]).unwrap();
-            let dir = tempfile::tempdir().unwrap();
-            assert_eq!(install_profile_content(&db, dir.path()).unwrap(), 10);
+            assert_eq!(install_profile_content(&db).unwrap(), 10);
             let id = entity_id(&["example-course-v1", author, "course_algo_101"]);
             db.conn()
                 .execute("UPDATE courses SET title='Keep my edit' WHERE id=?1", [&id])
                 .unwrap();
-            assert_eq!(install_profile_content(&db, dir.path()).unwrap(), 0);
+            assert_eq!(install_profile_content(&db).unwrap(), 0);
             let title: String = db
                 .conn()
                 .query_row("SELECT title FROM courses WHERE id=?1", [&id], |r| r.get(0))
@@ -641,17 +625,14 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!(owned, 10);
-            for bundle in crate::plugins::builtins::BUILTIN_PLUGINS {
-                let cid = crate::plugins::verifier::compute_plugin_cid(bundle.manifest_json);
-                let plugin = crate::plugins::registry::get_installed(&db, &cid)
-                    .unwrap()
-                    .unwrap();
-                assert!(std::path::Path::new(&plugin.install_path).starts_with(dir.path()));
-                assert_eq!(
-                    std::fs::read(dir.path().join(&cid).join("manifest.json")).unwrap(),
-                    bundle.manifest_json
-                );
-            }
+            let installed: i64 = db
+                .conn()
+                .query_row("SELECT count(*) FROM plugin_installed", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(
+                installed, 0,
+                "example courses must not install their plugins"
+            );
             let results: i64 = db.conn().query_row("SELECT (SELECT count(*) FROM credentials) + (SELECT count(*) FROM enrollments)", [], |r| r.get(0)).unwrap();
             assert_eq!(results, 0);
             course_ids.push(id);
@@ -679,7 +660,7 @@ mod tests {
             .unwrap()
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
-        assert_eq!(elements.len(), 8);
+        assert_eq!(elements.len(), 10);
         let mut read_aloud = 0;
         let mut editors = 0;
         for (kind, cid, version, content) in elements {

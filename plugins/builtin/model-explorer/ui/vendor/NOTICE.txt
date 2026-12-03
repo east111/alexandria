@@ -1,0 +1,21 @@
+three.js 0.187.0, Copyright 2010-2026 Three.js Authors
+https://github.com/mrdoob/three.js
+MIT License; the full text is in LICENSE-MIT. engine.js bundles the renderer,
+OrbitControls, RoomEnvironment and the model loaders listed in build/engine.js.
+
+Bundled with three.js, each under the licence named:
+- fflate 0.8.3, https://github.com/101arrowz/fflate, MIT License.
+- meshoptimizer decoder, Copyright (C) 2016-2026 Arseny Kapoulkine,
+  https://github.com/zeux/meshoptimizer, MIT License.
+- chevrotain 9.0.1, https://github.com/Chevrotain/chevrotain, Apache License 2.0.
+
+Human anatomy model (ui/models/anatomy-data.js)
+BodyParts3D, © The Database Center for Life Science licensed under
+CC Attribution 4.0 International.
+https://dbarchive.biosciencedbc.jp/en/bodyparts3d/
+https://creativecommons.org/licenses/by/4.0/
+Changes made: parts merged per organ, simplified, smoothed, shaded with baked
+ambient occlusion, recoloured and repacked as GLB by build/anatomy.mjs. The
+skin is smoothed to a neutral figure. BodyParts3D 4.0 has no lung surface; the
+two lung parts are envelopes computed around its bronchial and pulmonary
+vessel trees and are not BodyParts3D data.

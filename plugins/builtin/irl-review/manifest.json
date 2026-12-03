@@ -7,9 +7,10 @@
   "description": "Submit work in any format (image, audio, video, document) to an instructor for review. Receive a score, written feedback, and per-skill ratings back through the local instructor inbox.",
   "author_did": "did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z",
   "kinds": ["interactive"],
+  "scope": "course",
   "capabilities": [],
   "subject_tags": ["review", "instructor", "portfolio"],
-  "platforms": ["macos", "windows", "linux", "android", "ios"],
+  "platforms": ["macos", "windows", "linux", "ios", "android"],
   "icon_path": "icon.svg",
   "entry": "ui/index.html",
   "donate_url": "https://alexandria.dev/donate/irl-review"

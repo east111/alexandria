@@ -1,10 +1,15 @@
 import {
   MAX_MS,
   SAMPLE_MS,
+  LIVE_MS,
   EDGES,
   visible,
-  compare,
   trackable,
+  follow,
+  goal,
+  cue,
+  createAdviser,
+  createSmoother,
   validFrames,
   poseAt,
   armRaise,
@@ -20,7 +25,31 @@ const start = el('start'),
 const status = (message) => {
   el('status').textContent = message
 }
+const views = el('views')
+/** The cue over the learner's picture; `tone` is 'good', 'quiet' or none. */
+function say(text, tone = '') {
+  const cue = el('feedback')
+  if (cue.textContent !== text) cue.textContent = text
+  cue.dataset.tone = tone
+  cue.hidden = !text
+}
+/** On a phone the learner's picture takes the stage once the camera is on. */
+function setLive(on) {
+  views.toggleAttribute('data-live', on)
+  el('idle').hidden = start.hidden = on
+  el('coach').classList.toggle('small', on)
+  el('you').classList.remove('small')
+}
+for (const id of ['coach', 'you'])
+  el(id).onclick = () => {
+    if (!el(id).classList.contains('small')) return
+    el('coach').classList.toggle('small')
+    el('you').classList.toggle('small')
+  }
+// Poses are drawn in 400 units on canvases twice that size, so lines stay crisp.
+for (const id of ['target', 'live']) el(id).getContext('2d').scale(2, 2)
 const MAX_CLIP_BYTES = 1200000
+const COUNT_IN = 3
 let author = false,
   frames = [],
   duration = 0,
@@ -29,11 +58,14 @@ let stream = null,
   detector = null,
   session = 0,
   recording = null,
+  counting = 0,
   busy = false
 let previewStart = null,
   playFrame = 0,
   hadComparison = false,
   aligned = false
+let smooth = createSmoother(),
+  advise = createAdviser()
 
 function draw(id, pose, color) {
   const canvas = el(id),
@@ -126,10 +158,9 @@ function loadReference(content) {
     }
   }
   el('target-label').textContent =
-    content?.preset === 'arm-raise'
-      ? 'Example · standing arm raise'
-      : 'Coach’s demonstration'
+    content?.preset === 'arm-raise' ? 'Coach · example' : 'Coach'
   el('preview').hidden = !frames.length
+  el('none').hidden = !!frames.length
   draw('target', frames[0]?.[1], '#fac078')
 }
 clip.onerror = () => {
@@ -139,6 +170,9 @@ clip.onerror = () => {
 function resetCamera() {
   session++
   busy = false
+  cancelCount()
+  setLive(false)
+  el('meter').hidden = true
   if (recording) {
     clearTimeout(recording.timer)
     if (recording.recorder?.state === 'recording') recording.recorder.stop()
@@ -150,67 +184,78 @@ function resetCamera() {
   detector?.close()
   detector = null
   aligned = false
+  smooth = createSmoother()
+  advise = createAdviser()
   start.disabled = !author && !frames.length
   stop.hidden = record.hidden = true
   el('preview').disabled = false
   start.textContent = 'Start camera'
   haltPreview()
   draw('live', null, '')
-  el('feedback').textContent = ''
+  say('')
+}
+function drawGoal(limb) {
+  const ctx = el('live').getContext('2d')
+  const [x, y] = goal(limb)
+  ctx.strokeStyle = '#fac078'
+  ctx.setLineDash([6, 8])
+  ctx.beginPath()
+  ctx.moveTo(limb.from[0] * 0.4, limb.from[1] * 0.4)
+  ctx.lineTo(x * 0.4, y * 0.4)
+  ctx.stroke()
+  ctx.setLineDash([])
+  ctx.beginPath()
+  ctx.arc(x * 0.4, y * 0.4, 10, 0, 2 * Math.PI)
+  ctx.stroke()
 }
 async function sample(id) {
   if (id !== session) return
+  const sampleTime = performance.now()
   try {
     if (camera.readyState >= 2) {
-      const reference =
-        !author && previewStart !== null ? poseAt(frames, phaseTime()) : null
-      const sampleTime = performance.now()
-      const pose = await detector.detect(camera)
+      const time = !author && previewStart !== null ? phaseTime() : null
+      const pose = smooth(await detector.detect(camera), sampleTime)
       if (id !== session) return
       aligned = trackable(pose)
       draw('live', pose, '#65ead3')
       if (recording && aligned && sampleTime >= recording.start) {
         const ms = Math.round(sampleTime - recording.start)
-        if (ms <= MAX_MS) recording.frames.push([ms, pose])
+        const last = recording.frames.at(-1)?.[0] ?? -SAMPLE_MS
+        if (ms <= MAX_MS && ms - last >= SAMPLE_MS)
+          recording.frames.push([
+            ms,
+            pose.map((p) => p.map((value) => Math.round(value * 10) / 10)),
+          ])
       }
       if (author) {
-        record.disabled = !recording && !aligned
-        el('feedback').textContent = aligned
-          ? recording
-            ? 'Recording movement…'
-            : 'Pose in view'
-          : 'Step back so your joints are visible.'
+        record.disabled = !recording && !counting && !aligned
+        if (recording)
+          el('meter').firstElementChild.style.width =
+            Math.min(100, ((sampleTime - recording.start) / MAX_MS) * 100) + '%'
+        if (!aligned) say('Step back until your whole body is in view', 'quiet')
+        else if (recording) say('Recording')
+        else say('In view, ready to record', 'good')
       } else {
-        const joints = aligned && reference ? compare(pose, reference) : []
-        if (joints.length >= 3) {
-          const joint = joints[0]
-          if (joint.delta >= 15) {
-            const [x, y] = pose[joint.index]
-            const ctx = el('live').getContext('2d')
-            ctx.strokeStyle = '#fac078'
-            ctx.beginPath()
-            ctx.arc(x * 0.4, y * 0.4, 10, 0, 2 * Math.PI)
-            ctx.stroke()
-          }
-          el('feedback').textContent =
-            joint.delta < 15
-              ? 'Your visible joint angles match the demonstration.'
-              : joint.name +
-                ' · you ' +
-                Math.round(joint.actual) +
-                '° · coach ' +
-                Math.round(joint.expected) +
-                '°'
+        const match =
+          aligned && time !== null ? follow(pose, frames, time, duration) : null
+        if (match) {
+          const limb = advise(match.limbs, sampleTime)
+          if (limb) drawGoal(limb)
+          say(limb ? cue(limb) : 'Matching the coach', limb ? '' : 'good')
           hadComparison = true
           finish.hidden = false
         } else {
-          el('feedback').textContent = reference
-            ? 'Step back and face the same direction as the coach.'
-            : 'Waiting for the next tracked reference pose.'
+          say(
+            time !== null && poseAt(frames, time)
+              ? 'Step back and face the same way as the coach'
+              : 'Wait for the coach',
+            'quiet',
+          )
         }
       }
     }
-    setTimeout(() => sample(id), SAMPLE_MS)
+    const wait = LIVE_MS - (performance.now() - sampleTime)
+    setTimeout(() => sample(id), Math.max(0, wait))
   } catch (err) {
     if (id === session) {
       resetCamera()
@@ -226,12 +271,12 @@ start.onclick = async () => {
   try {
     const inference = await window.alex.requestCapability(
       'ml_inference',
-      'Use MoveNet to compare visible joint angles.',
+      'Finds your joints in the camera picture to compare your movement with the coach.',
     )
     if (id !== session) return
     if (!inference.granted)
       throw Error(
-        'Pose tracking requires permission to run MoveNet on this device.',
+        'Pose tracking needs permission to run on this device.',
       )
     const permission = await window.alex.requestCapability(
       'camera',
@@ -240,7 +285,7 @@ start.onclick = async () => {
     if (id !== session) return
     if (!permission.granted)
       throw Error('Camera permission is required to track movement.')
-    status('Loading MoveNet on this device…')
+    status('Getting pose tracking ready…')
     const { openDetector } = await import('./vendor/movenet.js')
     if (id !== session) return
     const opened = await openDetector()
@@ -271,6 +316,7 @@ start.onclick = async () => {
     camera.srcObject = media
     await camera.play()
     if (id !== session) return
+    setLive(true)
     record.hidden = !author
     record.disabled = true
     record.textContent = 'Record movement'
@@ -333,6 +379,8 @@ function beginRecording() {
     timer: setTimeout(endRecording, MAX_MS),
   }
   record.textContent = 'Use this take'
+  el('meter').firstElementChild.style.width = '0'
+  el('meter').hidden = false
   status(
     recorder
       ? 'Recording the video and pose reference.'
@@ -344,6 +392,7 @@ async function endRecording() {
   if (!take || busy) return
   busy = true
   recording = null
+  el('meter').hidden = true
   clearTimeout(take.timer)
   const id = session
   const length = Math.min(MAX_MS, Math.round(performance.now() - take.start))
@@ -372,18 +421,41 @@ async function endRecording() {
     }
   }
 }
+/** Count down so the coach can step back into the picture before recording. */
+function countIn() {
+  const id = session
+  let left = COUNT_IN
+  record.textContent = 'Cancel'
+  const step = () => {
+    if (id !== session) return
+    el('count').hidden = left === 0
+    el('count').textContent = left
+    if (left-- > 0) {
+      counting = setTimeout(step, 1000)
+      return
+    }
+    counting = 0
+    try {
+      beginRecording()
+    } catch (err) {
+      resetCamera()
+      status(err.message)
+    }
+  }
+  step()
+}
+function cancelCount() {
+  if (!counting) return
+  clearTimeout(counting)
+  counting = 0
+  el('count').hidden = true
+  record.textContent = 'Record movement'
+}
 record.onclick = () => {
   if (busy) return
-  if (recording) {
-    void endRecording()
-    return
-  }
-  try {
-    beginRecording()
-  } catch (err) {
-    resetCamera()
-    status(err.message)
-  }
+  if (recording) return void endRecording()
+  if (counting) return cancelCount()
+  countIn()
 }
 stop.onclick = () => {
   resetCamera()
@@ -417,7 +489,10 @@ window.alex.onHost(({ type, payload }) => {
   start.disabled = !author && !frames.length
   el('instruction').textContent = author
     ? 'Record one repetition from an angle your learners can reproduce.'
-    : 'Watch the demonstration, then practise in front of your camera.'
+    : 'Watch the coach, then copy the movement in front of your camera.'
+  el('none').textContent = author
+    ? 'Your recorded movement plays here.'
+    : 'The coach has not added a demonstration yet.'
   status(
     author
       ? 'Your video and tracked joints will be included in the lesson.'

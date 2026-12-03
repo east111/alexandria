@@ -5,7 +5,7 @@ target notes flows right-to-left toward a fixed hit line while the plugin
 listens through the microphone, marking each note correct or wrong using
 live pitch detection.
 
-![Music Reviews scrolling timeline with the C-major scale](screenshots/timeline.svg)
+![Music Reviews before Start: the C-major notes on the timeline, the hit line, and the Listen first and Start buttons](screenshots/timeline.webp)
 
 ## How it works
 

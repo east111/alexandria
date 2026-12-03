@@ -3115,6 +3115,15 @@ export interface PluginGraderRef {
   entrypoint: string
 }
 
+/** A built-in plugin this device can use but has not stored yet. */
+export interface AvailablePlugin {
+  plugin_cid: string
+  name: string
+  version: string
+  /** Bytes the plugin takes up once installed. */
+  size_bytes: number
+}
+
 /** A plugin installed on this node. */
 export interface InstalledPlugin {
   plugin_cid: string

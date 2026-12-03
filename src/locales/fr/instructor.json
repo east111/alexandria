@@ -198,13 +198,15 @@
     },
     "plugin": {
       "heading": "Liaison d'extension",
-      "installedLabel": "Extension installée",
+      "installedLabel": "Extension",
       "pickOption": "Choisir une extension…",
       "noneInstalled": "Aucune extension activée installée — ajoutez-en une dans Paramètres → Extensions.",
       "configLabel": "Configuration de l'élément (JSON transmis à l'extension à l'initialisation — ex. une définition de problème codejudge)",
       "invalidJson": "JSON invalide.",
       "errPickFirst": "Choisissez d'abord une extension.",
-      "errFixConfig": "Corrigez le JSON de configuration avant d'enregistrer."
+      "errFixConfig": "Corrigez le JSON de configuration avant d'enregistrer.",
+      "installFailed": "Impossible d'installer l'extension : {error}",
+      "downloadsOnSave": "{name} sera téléchargé quand vous enregistrerez la leçon ({size})."
     }
   },
   "studio": {

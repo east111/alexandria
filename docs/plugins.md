@@ -1,7 +1,7 @@
 # Community Plugin System
 
 Status: live
-Updated: 2026-11-22
+Updated: 2026-12-03
 
 Phase 1–2 implemented (iframe-sandboxed interactive plugins,
 WASM graders, capability consent, management UI). Phase-3 P2P catalog
@@ -45,8 +45,9 @@ When a plugin is installed the host resolves each dependency to an
 already-installed bundle (a built-in, or one installed earlier / by the
 user) and records the edge in `plugin_dependencies`. A
 dependency that can't be resolved fails the install and rolls it back —
-Phase 1 has no on-demand bundle fetch, so dependencies must already be
-present (built-ins always are). Resolution is by id, not CID, so it
+Phase 1 has no on-demand bundle fetch, so a community plugin's dependencies
+must already be present. A built-in's dependencies install from the binary
+first. Resolution is by id, not CID, so it
 survives a dependency being reinstalled at a new version.
 
 Two guarantees follow:
@@ -63,6 +64,34 @@ The Settings → Plugins UI shows both directions on each card (*Requires* /
 *Required by*) via `plugin_list_dependencies` + the manifest. Edges cascade
 away automatically when either endpoint is uninstalled.
 
+### Scope and install on use
+
+A manifest's `scope` says when a plugin is stored on the device:
+
+- `global` installs at startup for everyone. Only MCQ is global.
+- `course` installs on use. Every other built-in is course-scoped.
+
+A course-scoped plugin installs, with its dependencies, when:
+
+- a learner enrols in a course that uses it (`install_course_plugins`);
+- an author saves a lesson with it (picking it in the editor's dropdown only
+  shows the download size);
+- its activity opens, for example in the player, a preview or instructor
+  review (`plugin_ensure_installed`, called by `PluginHost`);
+- a hosted assessment attempt needs it.
+
+Profile setup and the example courses install no plugins. A failed install
+shows the error in the activity frame with **Retry**. Graders are compiled
+off the database lock during install.
+
+At startup every built-in is announced to the catalog, and installed
+built-ins' files are rewritten only when the app build changes (the build id
+is the app version plus a fingerprint of `plugins/builtin/`). Built-in
+graders run from the bytes embedded in the binary; only the compiled
+`.cwasm` cache is written to disk. Community plugins grade from the
+`grader.wasm` in their directory. See
+[plugin-downloads-spec.md](plugin-downloads-spec.md) for what comes next.
+
 ## Architecture
 
 ### Backend (Rust, `src-tauri/src/plugins/`)
@@ -73,8 +102,8 @@ away automatically when either endpoint is uninstalled.
 | `verifier` | Ed25519 signature verify; compute the BLAKE3 `plugin_cid` |
 | `registry` | On-disk bundle store + SQLite install/list/uninstall, capability grant/revoke, enable/disable, README read, in-bundle asset read |
 | `asset_protocol` | `plugin://<cid>/` URI handler; injects the bootstrap script + per-plugin nonce CSP |
-| `builtins` | First-party bundles embedded via `include_bytes!`. Global ones are installed and refreshed at startup; course-scoped ones (the code editors) install on first enrollment and are refreshed at startup once installed, since a UI-only change keeps the manifest CID. Prunes stale builtin rows when a builtin's manifest/CID changes |
-| `catalog` | Discovery cache for the `/alexandria/plugins/1.0` gossip topic |
+| `builtins` | First-party bundles embedded via `include_bytes!`. Startup installs only MCQ (the one `global` built-in) and announces every built-in to the catalog; the others install on use (see [Scope and install on use](#scope-and-install-on-use)). Installed built-ins' files are rewritten only when the app build changes. Prunes stale builtin rows when a builtin's manifest/CID changes |
+| `catalog` | Discovery cache for the `/alexandria/plugins/1.0` gossip topic. Startup deletes built-in rows for CIDs the binary no longer ships |
 | `wasm_runtime` | Wasmtime grader sandbox (every platform — see the `grader` cfg in `build.rs`) |
 | `irl_review` | Local instructor-review inbox (see below) |
 
@@ -254,12 +283,16 @@ are interactive (replay, retry, review results), so the learner clicks
 
 ## Built-in plugins
 
+Every built-in except `mcq` is course-scoped and installs on use.
+
 | Slug | Kind | Notes |
 |------|------|-------|
-| `mcq` | graded | Multiple-choice, deterministic WASM grader |
-| `music-trainer` | interactive | Capability-prompt demo (mic + amplitude meter) |
+| `mcq` | graded | Multiple-choice, deterministic WASM grader. The only global built-in |
+| `music-trainer` | interactive | Capability-prompt demo (mic + amplitude meter); colours follow the app theme |
 | `music-reviews` | interactive | Scrolling-timeline pitch trainer; see its `README.md`. Pitch detection unit-tested via `ui/pitch.test.js` |
-| `workout-assist` | interactive | Records a coach's demonstration and compares the learner's visible joint angles with the recorded poses. |
+| `workout-assist` | interactive | Records a coach's demonstration and compares the learner's visible joint angles with the recorded poses. Only the learner's camera is mirrored; the coach clip plays as recorded and is compared as a mirror image |
+| `model-explorer` | interactive | 3D Model Explorer: turn, take apart and rebuild a model, then answer tap, name, order and reassemble challenges. Has an author-mode editor |
+| `language-lab` | graded, interactive | Dictation, reading, writing, sentence building and read-aloud practice with an on-device pronunciation check; see its `README.md`. Its settings appear once it is installed |
 | `irl-review` | interactive | Upload work for human instructor review |
 | `editor-javascript` | graded | Write and run JavaScript with live evaluation; runs locally in a sandboxed Boa engine (pure-Rust JS → WebAssembly) against test cases; graded submissions are re-run by the host's deterministic grader |
 | `editor-typescript` | graded | Same, TypeScript — types are stripped in-engine (sucrase) then run on Boa |
@@ -279,6 +312,30 @@ and weights with TensorFlow.js under Apache 2.0. After the camera and
 `ml_inference` grants, pose estimation runs on the device. The coach's take
 includes timed poses and, when available, a silent video. Learner camera
 frames stay on the learner's device. [Model download](https://www.kaggle.com/models/google/movenet/tfJs/singlepose-lightning/4) · [Recording and practice walkthrough](../demo-world/content/README.md#workout-assist)
+
+### Platform test record
+
+Every manifest lists all five platforms; this table shows which claims a
+recorded test backs. A cell gives the date and kind of the latest test, or
+"not tested". Browser-engine runs load the plugin page outside the app on a
+macOS host. "Grader only" means the grader ran but the plugin screen did not.
+
+| Plugin | macOS | Windows | Linux | iOS | Android |
+|---|---|---|---|---|---|
+| `mcq` | not tested | not tested | not tested | not tested | not tested |
+| `music-trainer` | 2026-12-03 WebKit (Playwright) | not tested | not tested | 2026-12-03 simulator | not tested |
+| `music-reviews` | not tested | not tested | not tested | 2026-12-03 simulator | not tested |
+| `workout-assist` | not tested | not tested | not tested | not tested | not tested |
+| `model-explorer` | not tested | not tested | not tested | not tested | not tested |
+| `language-lab` | not tested | not tested | not tested | not tested | not tested |
+| `irl-review` | not tested | not tested | not tested | not tested | not tested |
+| `editor-javascript` | not tested | not tested | not tested | not tested | 2026-12-02 emulator, grader only (CI) |
+| `editor-typescript` | not tested | not tested | not tested | not tested | not tested |
+| `editor-python` | not tested | not tested | not tested | not tested | not tested |
+| `editor-cpp` | not tested | not tested | not tested | not tested | not tested |
+| `editors` | not tested | not tested | not tested | not tested | not tested |
+
+Add a row's cell only after the test has run, in the same change.
 
 ## IRL Review flow
 

@@ -7,36 +7,39 @@
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
-    <main>
-      <header>
-        <h1>Workout Assist</h1>
-        <p id="instruction"></p>
-      </header>
-      <section class="views">
-        <figure>
-          <figcaption id="target-label">Coach’s demonstration</figcaption>
-          <div class="stage">
+    <main class="app">
+      <p class="lead" id="instruction"></p>
+      <section class="views" id="views">
+        <figure class="view" id="coach">
+          <div class="screen">
             <video id="clip" playsinline muted hidden></video
-            ><canvas id="target" width="400" height="400"></canvas>
+            ><canvas id="target" width="800" height="800"></canvas>
+            <figcaption id="target-label">Coach</figcaption>
+            <p class="idle" id="none" hidden></p>
           </div>
         </figure>
-        <figure>
-          <figcaption>Your movement</figcaption>
-          <div class="stage">
+        <figure class="view" id="you">
+          <div class="screen">
             <video id="camera" playsinline muted></video
-            ><canvas id="live" width="400" height="400"></canvas>
+            ><canvas id="live" width="800" height="800"></canvas>
+            <figcaption>You</figcaption>
+            <div class="meter" id="meter" hidden><i></i></div>
+            <p class="idle" id="idle">Your camera picture appears here. It stays on this device.</p>
+            <output class="cue" id="feedback" hidden></output>
+            <div class="count" id="count" hidden></div>
           </div>
         </figure>
       </section>
-      <p role="status" id="status">Opening lesson…</p>
-      <output id="feedback"></output>
-      <div class="actions">
-        <button id="preview" hidden>Replay demonstration</button>
-        <button id="start" disabled>Enable camera</button>
-        <button id="record" hidden>Record movement</button>
-        <button id="stop" hidden>Stop camera</button>
-        <button id="finish" hidden>Finish practice</button>
-      </div>
+      <footer class="bottom">
+        <p role="status" id="status">Opening lesson…</p>
+        <div class="actions">
+          <button class="btn" id="preview" hidden>Replay demonstration</button>
+          <button class="btn" id="stop" hidden>Stop camera</button>
+          <button class="btn primary" id="start" disabled>Enable camera</button>
+          <button class="btn primary" id="record" hidden>Record movement</button>
+          <button class="btn primary" id="finish" hidden>Finish practice</button>
+        </div>
+      </footer>
     </main>
     <script type="module" src="app.js"></script>
   </body>
