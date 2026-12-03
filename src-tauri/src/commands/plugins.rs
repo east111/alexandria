@@ -1506,7 +1506,7 @@ pub async fn plugin_browse_catalog(
 }
 
 #[cfg(test)]
-mod install_on_use_tests {
+pub(crate) mod install_on_use_tests {
     use super::*;
 
     fn fresh() -> (Database, tempfile::TempDir) {
@@ -1524,7 +1524,11 @@ mod install_on_use_tests {
     }
 
     /// `ensure_installed` without the executor: plan, compile, write.
-    fn install_now(db: &Database, dir: &std::path::Path, plugin_cid: &str) -> Result<bool, String> {
+    pub(crate) fn install_now(
+        db: &Database,
+        dir: &std::path::Path,
+        plugin_cid: &str,
+    ) -> Result<bool, String> {
         let missing = missing_builtins(db, plugin_cid)?;
         for &bundle in &missing {
             install_prepared(db, dir, &prepare_builtin(bundle))?;
