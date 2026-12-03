@@ -9,15 +9,17 @@ import { join } from 'node:path'
 const dir = await mkdtemp(join(tmpdir(), 'workout-assist-'))
 const files = {
   'model.json':
-    'c65a3447162efa0c42af29498a4b151f4415b36ff3ae6fae2b28a32e840dcbfb',
-  'group1-shard1of2.bin':
-    'b42c3232bf13b0efc691d3f0693dd3fc74404f709b1deee0a271828af6dbbea2',
-  'group1-shard2of2.bin':
-    '8253ab965aa3122c08f331777ca395ce9ca19bb9e7cb278b99de1c46dbdeb6dc',
+    '957721af760b24a1abc93ce5d42caf0cb7795723ab873d3791f5f42f5cb8c7ca',
+  'group1-shard1of3.bin':
+    '58dd47fd600a4849c342ce14e2ec32102744ca3d5f7fd9e6888d284f7f922cba',
+  'group1-shard2of3.bin':
+    '08da980bc00886854f29b49b9c14528cd41626c0498c67b450de394713f1d0bc',
+  'group1-shard3of3.bin':
+    'c1c6b712e33456aa95aa556b6425528d04fe8730ce9b92de38ec58e947fede34',
 }
 try {
   const url =
-    'https://www.kaggle.com/api/v1/models/google/movenet/tfJs/singlepose-lightning/4/download'
+    'https://www.kaggle.com/api/v1/models/google/movenet/tfJs/singlepose-thunder/4/download'
   execFileSync('curl', [
     '--fail',
     '--location',

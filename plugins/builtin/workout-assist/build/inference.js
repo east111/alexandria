@@ -15,7 +15,7 @@ export async function openDetector() {
       weightData: weights.buffer,
     }),
   )
-  const size = 192
+  const size = 256
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = size
   const ctx = canvas.getContext('2d', { willReadFrequently: true })
