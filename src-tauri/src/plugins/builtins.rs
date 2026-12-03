@@ -274,6 +274,52 @@ const LANGUAGE_LAB_BUNDLE: BuiltinBundle<'static> = BuiltinBundle {
     ],
 };
 
+/// Chart Maker — type y = f(x) and see its graph in a Normal or Scientific
+/// calculator, or find the function that draws an author's target graph.
+/// The challenge is graded by `chart-maker-grader.wasm`, which samples both
+/// functions across the range. Has an author editor; no capabilities.
+const CHART_MAKER_BUNDLE: BuiltinBundle<'static> = BuiltinBundle {
+    slug: "chart-maker",
+    manifest_json: include_bytes!("../../../plugins/builtin/chart-maker/manifest.json"),
+    grader_wasm: Some(include_bytes!(
+        "../../../plugins/builtin/chart-maker-grader/dist/chart_maker_grader.wasm"
+    )),
+    ui_files: &[
+        (
+            "ui/index.html",
+            include_bytes!("../../../plugins/builtin/chart-maker/ui/index.html"),
+        ),
+        (
+            "ui/style.css",
+            include_bytes!("../../../plugins/builtin/chart-maker/ui/style.css"),
+        ),
+        (
+            "ui/app.js",
+            include_bytes!("../../../plugins/builtin/chart-maker/ui/app.js"),
+        ),
+        (
+            "ui/screen.js",
+            include_bytes!("../../../plugins/builtin/chart-maker/ui/screen.js"),
+        ),
+        (
+            "ui/author.js",
+            include_bytes!("../../../plugins/builtin/chart-maker/ui/author.js"),
+        ),
+        (
+            "ui/config.js",
+            include_bytes!("../../../plugins/builtin/chart-maker/ui/config.js"),
+        ),
+        (
+            "ui/chart.js",
+            include_bytes!("../../../plugins/builtin/chart-maker/ui/chart.js"),
+        ),
+        (
+            "ui/expr.js",
+            include_bytes!("../../../plugins/builtin/chart-maker/ui/expr.js"),
+        ),
+    ],
+};
+
 /// Code Editor: JavaScript — graded coding element (v0.1.1: lazy wasm load, main
 /// thread, instant-eval toggle). The learner writes JS in a
 /// CodeMirror 6 editor; the same Boa wasm engine powers both in-browser live
@@ -507,6 +553,7 @@ pub const BUILTIN_PLUGINS: &[BuiltinBundle<'static>] = &[
     MODEL_EXPLORER_BUNDLE,
     IRL_REVIEW_BUNDLE,
     LANGUAGE_LAB_BUNDLE,
+    CHART_MAKER_BUNDLE,
     EDITOR_JS_BUNDLE,
     EDITOR_TS_BUNDLE,
     EDITOR_CPP_BUNDLE,
@@ -1187,5 +1234,94 @@ mod tests {
         assert_eq!(bundled, on_disk);
         let manifest = manifest::parse_and_validate(LANGUAGE_LAB_BUNDLE.manifest_json).unwrap();
         assert!(manifest.kinds.len() == 2 && manifest.grader.is_some());
+    }
+
+    /// Grades Chart Maker's match-the-graph challenge through the installed
+    /// bundle's grader in the real Wasmtime sandbox, with the configuration
+    /// its author editor writes and the submission its screen sends.
+    #[cfg(grader)]
+    #[test]
+    fn chart_maker_grades_a_challenge_through_the_runtime() {
+        use crate::plugins::wasm_runtime::{GraderBudgets, GraderRuntime};
+        use serde_json::json;
+
+        let db = test_db();
+        let dir = TempDir::new().unwrap();
+        registry::install_builtin(&db, dir.path(), &CHART_MAKER_BUNDLE)
+            .expect("install chart maker");
+        let cid = verifier::compute_plugin_cid(CHART_MAKER_BUNDLE.manifest_json);
+        let installed = registry::get_installed(&db, &cid)
+            .unwrap()
+            .expect("installed record");
+        let grader_cid = registry::get_manifest(&db, &cid)
+            .unwrap()
+            .grader
+            .expect("chart maker has a grader")
+            .cid;
+        let wasm = registry::load_grader(Path::new(&installed.install_path), &cid, &grader_cid)
+            .expect("load grader");
+
+        let runtime = GraderRuntime::new().expect("runtime");
+        let grade = |content: &serde_json::Value, expression: &str| {
+            let input = serde_json::to_vec(&json!({
+                "version": "1",
+                "content": content,
+                "submission": { "expression": expression },
+            }))
+            .unwrap();
+            runtime
+                .grade(&grader_cid, &wasm, None, &input, GraderBudgets::default())
+                .expect("grade")
+                .score
+        };
+
+        let challenge = json!({
+            "functions": ["x"],
+            "x_min": -5,
+            "x_max": 5,
+            "y_min": -3,
+            "y_max": 3,
+            "angle": "rad",
+            "mode_lock": "normal",
+            "target": "2sin(x)",
+        });
+        assert_eq!(grade(&challenge, "sin(x)+sin(x)"), 1.0);
+        assert_eq!(grade(&challenge, "sin(x)"), 0.0);
+
+        // A challenge set in degrees is graded in degrees.
+        let degrees = json!({ "angle": "deg", "target": "sin(x)" });
+        assert_eq!(grade(&degrees, "cos(90-x)"), 1.0);
+        assert_eq!(grade(&degrees, "cos(x)"), 0.0);
+    }
+
+    /// Every file under `plugins/builtin/chart-maker/ui/` (except tests) is
+    /// embedded, and the manifest names the committed grader wasm.
+    #[test]
+    fn chart_maker_bundles_every_ui_file_and_its_grader() {
+        let ui_dir =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/builtin/chart-maker/ui");
+        let mut on_disk: Vec<String> = std::fs::read_dir(ui_dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| !n.contains(".test."))
+            .map(|n| format!("ui/{n}"))
+            .collect();
+        on_disk.sort();
+        let mut bundled: Vec<String> = CHART_MAKER_BUNDLE
+            .ui_files
+            .iter()
+            .map(|(p, _)| p.to_string())
+            .filter(|p| p.starts_with("ui/"))
+            .collect();
+        bundled.sort();
+        assert_eq!(bundled, on_disk);
+
+        let manifest = manifest::parse_and_validate(CHART_MAKER_BUNDLE.manifest_json).unwrap();
+        assert!(manifest.authoring);
+        assert_eq!(manifest.scope, crate::domain::plugin::PluginScope::Course);
+        let grader = manifest.grader.expect("chart maker has a grader");
+        let wasm = CHART_MAKER_BUNDLE.grader_wasm.expect("grader embedded");
+        assert_eq!(grader.cid, blake3::hash(wasm).to_hex().to_string());
+        assert_eq!(grader.blake3, grader.cid);
     }
 }

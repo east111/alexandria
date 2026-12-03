@@ -31,7 +31,7 @@ attribution, before redistributing or embedding any of these files.
 ## Plugins Showcase
 
 Open **Instructor → My courses → Load plugin showcase** to open or create the
-showcase draft and install its plugins. A fresh import includes ten lessons
+showcase draft and install its plugins. A fresh import includes twelve lessons
 and resolves each to its current bundled plugin. If an existing draft predates Workout Assist, add a
 plugin element and select **Workout Assist** in its editor.
 
@@ -60,6 +60,21 @@ The check runs on your device.
    **Finish practice** after receiving feedback.
 
 The plugin ships with the model for offline pose tracking. [MoveNet model source](https://www.kaggle.com/models/google/movenet/tfJs/singlepose-lightning/4) · [Author-mode configuration event](../../docs/plugins.md#authoring-lesson-content)
+
+### Chart Maker
+
+1. Open **Chart Maker → Plot sine and cosine**. Edit either function and the
+   graph redraws as you type. Switch between **Normal** and **Scientific**;
+   Scientific adds up to four functions, radians or degrees, axis ranges and a
+   value table.
+2. Open **Chart Maker → Match the graph**. The target is drawn in its own
+   colour. Change `sin(x)` until your graph lies on it, then choose **Check my
+   function**. The built-in grader compares the two graphs; `2sin(x)+1` and
+   `sin(x)+sin(x)+1` both pass. The lesson grants no credential yet, because the
+   taxonomy has no skill for functions and graphs.
+3. To change either lesson, open it in the composer. The editor sets the
+   starting functions, axis ranges, angle unit, mode lock and target, and
+   previews them on the chart.
 
 ## Additional local resources
 
