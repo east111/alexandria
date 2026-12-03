@@ -481,6 +481,7 @@ pub fn install_from_directory(
     }
 
     let manifest = manifest::parse_and_validate(&manifest_bytes)?;
+    manifest::require_every_platform(&manifest)?;
 
     verifier::verify_manifest_signature(&manifest_bytes, &signature_bytes, &manifest.author_did)?;
 
@@ -1625,6 +1626,7 @@ mod tests {
                 "name": "Demo",
                 "author_did": "{}",
                 "kinds": ["interactive"],
+                "platforms": ["macos", "windows", "linux", "ios", "android"],
                 "entry": "ui/index.html"
             }}"#,
             did.as_str(),
@@ -1681,6 +1683,7 @@ mod tests {
                 "name": "Plugin {slug}",
                 "author_did": "{did}",
                 "kinds": ["interactive"],
+                "platforms": ["macos", "windows", "linux", "ios", "android"],
                 "entry": "ui/index.html",
                 "dependencies": {deps_json}
             }}"#,
@@ -2368,6 +2371,56 @@ mod tests {
         fs::write(dir.join(MANIFEST_FILENAME), &json).unwrap();
         let sig = sk.sign(json.as_bytes());
         fs::write(dir.join(SIGNATURE_FILENAME), sig.to_bytes()).unwrap();
+    }
+
+    /// Re-sign the manifest in `dir` after setting `field` to `value`.
+    fn set_manifest_field(dir: &Path, sk: &SigningKey, field: &str, value: serde_json::Value) {
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.join(MANIFEST_FILENAME)).unwrap()).unwrap();
+        manifest[field] = value;
+        let json = serde_json::to_string_pretty(&manifest).unwrap();
+        fs::write(dir.join(MANIFEST_FILENAME), &json).unwrap();
+        let sig = sk.sign(json.as_bytes());
+        fs::write(dir.join(SIGNATURE_FILENAME), sig.to_bytes()).unwrap();
+    }
+
+    #[test]
+    fn a_four_platform_community_plugin_is_refused_and_a_five_platform_one_installs() {
+        let db = test_db();
+        let plugins_dir = TempDir::new().unwrap();
+
+        let four = TempDir::new().unwrap();
+        let (_, sk) = build_bundle_with_key(four.path(), "four", &[]);
+        set_manifest_field(
+            four.path(),
+            &sk,
+            "platforms",
+            serde_json::json!(["macos", "windows", "linux", "ios"]),
+        );
+        let err = install_from_directory(&db, plugins_dir.path(), four.path()).unwrap_err();
+        assert!(err.contains("leaves out: android"), "{err}");
+        assert!(list_installed(&db).unwrap().is_empty());
+
+        let none = TempDir::new().unwrap();
+        let (_, sk) = build_bundle_with_key(none.path(), "none", &[]);
+        set_manifest_field(none.path(), &sk, "platforms", serde_json::json!([]));
+        let err = install_from_directory(&db, plugins_dir.path(), none.path()).unwrap_err();
+        assert!(err.contains("macos, windows, linux, ios, android"), "{err}");
+
+        let five = TempDir::new().unwrap();
+        let (_, sk) = build_bundle_with_key(five.path(), "five", &[]);
+        set_manifest_field(
+            five.path(),
+            &sk,
+            "test_record",
+            serde_json::json!("https://example.org/five/test-record"),
+        );
+        let installed = install_from_directory(&db, plugins_dir.path(), five.path()).unwrap();
+        let m = manifest::parse_and_validate(installed.manifest_json.as_bytes()).unwrap();
+        assert_eq!(
+            m.test_record.as_deref(),
+            Some("https://example.org/five/test-record")
+        );
     }
 
     #[test]

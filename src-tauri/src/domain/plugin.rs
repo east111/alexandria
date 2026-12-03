@@ -141,6 +141,10 @@ pub struct PluginManifest {
     /// treated as "best effort everywhere" but the UI surfaces it.
     #[serde(default)]
     pub platforms: Vec<String>,
+    /// Where store review finds the plugin's test record: the runs that back
+    /// its platform claims (a URL or content hash). Optional.
+    #[serde(default)]
+    pub test_record: Option<String>,
     /// Relative path to a small icon inside the bundle (optional).
     pub icon_path: Option<String>,
     /// BLAKE3 (hex) of every executable, grader, UI, and supporting file in

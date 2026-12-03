@@ -3043,6 +3043,8 @@ export interface PluginManifest {
   submission_schema_cid: string | null
   subject_tags: string[]
   platforms: string[]
+  /** Where store review finds the runs backing the platform claims. */
+  test_record?: string | null
   icon_path: string | null
   entry: string
   /** Optional external URL where users can donate to the plugin author.
