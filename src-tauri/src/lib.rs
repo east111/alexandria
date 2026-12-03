@@ -18,6 +18,7 @@ pub mod diag;
 pub mod domain;
 pub mod enrollment;
 pub mod evidence;
+pub mod example_courses;
 pub(crate) mod exchange_requests;
 pub mod goals;
 pub mod interview_panel;
@@ -25,6 +26,7 @@ pub mod interview_panel;
 mod json_limit_boundaries;
 pub mod launch_window;
 pub mod learning_records;
+pub mod net;
 pub mod network_profile;
 pub mod notifications;
 pub mod org_trust;
@@ -295,6 +297,19 @@ impl AppState {
                 *self.resolver.lock().await = Some(r);
             }
             Err(e) => log::error!("failed to create HTTP content client: {e}"),
+        }
+
+        // Offer this device's stored plugin files to peers (plugins::sharing).
+        match plugins::files::DeviceStore::open(&self.app_data_dir) {
+            Ok(store) => {
+                plugins::sharing::set_device_store(store.clone());
+                let node = self.content_node.clone();
+                let discovery = self.discovery.clone();
+                tauri::async_runtime::spawn(async move {
+                    plugins::sharing::offer_all_stored(&node, &discovery, &store).await;
+                });
+            }
+            Err(e) => log::warn!("plugin file store unavailable for sharing: {e}"),
         }
 
         // 5. Best-effort startup eviction.
@@ -873,6 +888,10 @@ pub fn run() {
 
     builder
         .setup(|app| {
+            // Watch the connection's cost from launch (iOS reports it by
+            // callback), so download and sharing decisions have an answer.
+            net::start();
+
             // Initialize logging (always enabled so we can diagnose mobile crashes)
             //
             // The defaults are unusable for diagnosis: tauri-plugin-log caps a
@@ -2257,6 +2276,7 @@ pub fn run() {
             commands::plugins::plugin_list_available,
             commands::plugins::plugin_ensure_installed,
             commands::plugins::plugin_resolve,
+            commands::network::network_is_metered,
             // IRL Review — local instructor inbox
             commands::plugins::irl_submit_for_review,
             commands::plugins::irl_list_my_submissions,

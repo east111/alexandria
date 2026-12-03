@@ -461,7 +461,23 @@ pub(crate) async fn fetch_screen(
     files::fetch_files(&store, &screens, &files::ResolverSources::new(resolver))
         .await
         .map_err(|e| e.to_string())?;
+    offer_screen(state, &store, &screens).await;
     Ok(store)
+}
+
+/// Offer freshly stored screen files to peers (see [`crate::plugins::sharing`]).
+async fn offer_screen(
+    state: &State<'_, AppState>,
+    store: &DeviceStore,
+    screens: &[&crate::plugins::screen_index::ScreenFile],
+) {
+    crate::plugins::sharing::offer_and_announce(
+        &state.content_node,
+        &state.discovery,
+        store,
+        screens,
+    )
+    .await;
 }
 
 /// Fetch the bundle's screen, then [`prepare_builtin`] on the blocking pool,
@@ -557,6 +573,8 @@ async fn update_old_screen(
     let plugins_dir = state.plugins_dir()?;
     let store = device_store(state)?;
     let resolver = state.resolver.lock().await.as_ref().cloned();
+    let node = state.content_node.clone();
+    let discovery = state.discovery.clone();
     let plugin_id = old.plugin_id;
     tauri::async_runtime::spawn(async move {
         let outcome = async {
@@ -565,6 +583,7 @@ async fn update_old_screen(
             files::fetch_files(&store, &screens, &files::ResolverSources::new(resolver))
                 .await
                 .map_err(|e| e.to_string())?;
+            crate::plugins::sharing::offer_and_announce(&node, &discovery, &store, &screens).await;
             let prepared = tokio::task::spawn_blocking(move || prepare_builtin(bundle, store))
                 .await
                 .map_err(|e| format!("grader preparation failed: {e}"))?;
