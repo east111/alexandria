@@ -145,7 +145,7 @@ fn plugin_metadata(element: &ExampleElement) -> Result<Option<(String, String)>,
         .find(|b| b.slug == slug)
         .ok_or("Example plugin is not bundled")?;
     // A lesson names the plugin by manifest id and the version it was
-    // written for, so later bundled versions in the same major still play it.
+    // written for, so later compatible bundled versions still play it.
     let plugin_ref = crate::plugins::builtins::bundle_ref(bundle)?;
     Ok(Some((plugin_ref.plugin_id, plugin_ref.min_version)))
 }

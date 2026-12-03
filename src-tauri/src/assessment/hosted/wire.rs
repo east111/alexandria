@@ -155,7 +155,7 @@ impl Item {
 /// The bundled plugin a plugin item is shown in.
 ///
 /// A service names the plugin by manifest `id` and `min_version` (any
-/// bundled version with the same major and at least that one shows it), or,
+/// compatible bundled version at least that one shows it), or,
 /// as older services do, by `cid`: the BLAKE3 of the exact bundled manifest,
 /// which then has to be the one this app ships. The device fills in `id` and
 /// `min_version` before the item reaches the screen.

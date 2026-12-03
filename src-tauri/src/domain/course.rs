@@ -99,8 +99,8 @@ pub struct Element {
     /// `element_type == "plugin"`, this must be set.
     #[serde(default)]
     pub plugin_id: Option<String>,
-    /// Oldest plugin version the lesson accepts. Any installed version with
-    /// the same major and at least this one plays it; see
+    /// Oldest plugin version the lesson accepts. Any compatible installed
+    /// version (semver caret) at least this one plays it; see
     /// [`crate::plugins::identity`].
     #[serde(default)]
     pub plugin_min_version: Option<String>,
