@@ -145,5 +145,10 @@
     "nothingToPublish": "Choisissez au moins une compétence et enregistrez avant de publier.",
     "keepUpToDate": "Garder ma fiche à jour",
     "keepNote": "Republie automatiquement votre fiche chaque fois que les compétences choisies changent."
+  },
+  "panelLink": {
+    "title": "Ouvrir cet entretien ?",
+    "body": "Ce lien ouvre un entretien hébergé sur {host}. Alexandria contactera ce serveur, qui verra votre adresse réseau.",
+    "open": "Ouvrir l'entretien"
   }
 }

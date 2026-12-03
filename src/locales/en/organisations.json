@@ -262,5 +262,10 @@
       "narrowNote": "You can share less at any time. Sharing more needs a new request.",
       "stopped": "No longer sending records."
     }
+  },
+  "panelLink": {
+    "title": "Open this interview?",
+    "body": "This link opens an interview hosted at {host}. Alexandria will contact that server, and it will see your network address.",
+    "open": "Open interview"
   }
 }

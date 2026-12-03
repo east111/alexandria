@@ -8,7 +8,10 @@ const mocks = vi.hoisted(() => ({
   unlocked: { value: false },
   profile: { value: null as string | null },
   readyCallbacks: [] as Array<() => void | Promise<void>>,
+  confirm: vi.fn<(host: string) => Promise<boolean>>(),
 }))
+
+vi.mock('./confirmInterviewLink', () => ({ confirmInterviewLink: mocks.confirm }))
 
 vi.mock('@/composables/useLocalApi', () => ({ useLocalApi: () => ({ invoke: mocks.invoke }) }))
 
@@ -34,6 +37,7 @@ async function unlock() {
 
 beforeEach(() => {
   mocks.invoke.mockReset().mockResolvedValue(null)
+  mocks.confirm.mockReset().mockResolvedValue(true)
   mocks.unlocked.value = false
   mocks.readyCallbacks.length = 0
   mocks.push.mockReset().mockImplementation(async to => { mocks.currentRoute.value.fullPath = typeof to === 'string' ? to : '/' })
@@ -129,15 +133,110 @@ describe('recipient-bound notification taps', () => {
   })
 })
 
+const PANEL_LINK = 'alexandria://interview/join?cloud=https%3A%2F%2Fcloud.example.org&id=i&panelist=p&token=t'
+
+/** The backend's answers: the link check (host, any local session) and the open. */
+function panelBackend(sessionId: string | null) {
+  mocks.invoke.mockImplementation(async (command: string) => {
+    if (command === 'interview_panel_check_link') return { host: 'cloud.example.org', sessionId }
+    if (command === 'interview_panel_open') return { sessionId: sessionId ?? 'new-seat' }
+    return null
+  })
+}
+
+const opens = () => mocks.invoke.mock.calls.filter(([command]) => command === 'interview_panel_open')
+
+describe('interview links from outside the app', () => {
+  it('asks first, naming the server, and fetches nothing when declined', async () => {
+    const links = await fresh()
+    mocks.unlocked.value = true
+    panelBackend(null)
+    mocks.confirm.mockResolvedValue(false)
+    await links.openLink(PANEL_LINK)
+    expect(mocks.confirm).toHaveBeenCalledExactlyOnceWith('cloud.example.org')
+    expect(opens()).toHaveLength(0)
+    expect(mocks.push).not.toHaveBeenCalled()
+  })
+
+  it('forgets a declined link rather than asking again on the next unlock', async () => {
+    const links = await fresh()
+    mocks.unlocked.value = true
+    panelBackend(null)
+    mocks.confirm.mockResolvedValue(false)
+    await links.openLink(PANEL_LINK)
+    await unlock()
+    expect(mocks.confirm).toHaveBeenCalledOnce()
+    expect(opens()).toHaveLength(0)
+  })
+
+  it('opens the interview once when the person agrees', async () => {
+    const links = await fresh()
+    mocks.unlocked.value = true
+    panelBackend(null)
+    await links.openLink(PANEL_LINK)
+    expect(mocks.confirm).toHaveBeenCalledOnce()
+    expect(opens()).toEqual([['interview_panel_open', { link: PANEL_LINK }]])
+    expect(mocks.push).toHaveBeenCalledExactlyOnceWith('/panel/new-seat')
+  })
+
+  it('reopens an interview this device already has without asking', async () => {
+    const links = await fresh()
+    mocks.unlocked.value = true
+    panelBackend('seat-1')
+    await links.openLink(PANEL_LINK)
+    expect(mocks.confirm).not.toHaveBeenCalled()
+    expect(opens()).toHaveLength(1)
+    expect(mocks.push).toHaveBeenCalledExactlyOnceWith('/panel/seat-1')
+  })
+
+  it('asks only after a profile unlocks, for a link that arrived while locked', async () => {
+    const links = await fresh()
+    panelBackend(null)
+    await links.openLink(PANEL_LINK)
+    expect(mocks.confirm).not.toHaveBeenCalled()
+    await unlock()
+    expect(mocks.confirm).toHaveBeenCalledOnce()
+    expect(opens()).toHaveLength(1)
+  })
+
+  it('drops a link the backend refuses, without asking', async () => {
+    const links = await fresh()
+    mocks.unlocked.value = true
+    mocks.invoke.mockRejectedValue(new Error('not an interview link'))
+    await links.openLink(PANEL_LINK)
+    expect(mocks.confirm).not.toHaveBeenCalled()
+    expect(opens()).toHaveLength(0)
+  })
+
+  it('does not open the interview if the profile session changed while asking', async () => {
+    const links = await fresh()
+    const sessions = await import('@/composables/profileSession')
+    sessions.setProfileSessionToken('session-A')
+    mocks.unlocked.value = true
+    panelBackend(null)
+    let answer!: (yes: boolean) => void
+    mocks.confirm.mockImplementation(() => new Promise(resolve => { answer = resolve }))
+    const opening = links.openLink(PANEL_LINK)
+    await vi.waitFor(() => expect(mocks.confirm).toHaveBeenCalled())
+    sessions.setProfileSessionToken('session-B')
+    answer(true)
+    await opening
+    expect(opens()).toHaveLength(0)
+    expect(mocks.push).not.toHaveBeenCalled()
+  })
+})
+
 it('does not navigate after a panel link resolves in an obsolete profile session', async () => {
   const links = await fresh()
   const sessions = await import('@/composables/profileSession')
   sessions.setProfileSessionToken('session-A')
   mocks.unlocked.value = true
   let finish!: (value: unknown) => void
-  mocks.invoke.mockImplementation(() => new Promise(resolve => { finish = resolve }))
-  const opening = links.openLink('alexandria://interview/join?cloud=https%3A%2F%2Fcloud.example&id=i&panelist=p&token=t')
-  await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalled())
+  mocks.invoke.mockImplementation((command: string) => command === 'interview_panel_check_link'
+    ? Promise.resolve({ host: 'cloud.example.org', sessionId: null })
+    : new Promise(resolve => { finish = resolve }))
+  const opening = links.openLink(PANEL_LINK)
+  await vi.waitFor(() => expect(opens()).toHaveLength(1))
   sessions.setProfileSessionToken('session-B')
   finish({ sessionId: 'private-A-panel' })
   await opening

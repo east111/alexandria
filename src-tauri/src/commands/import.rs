@@ -147,7 +147,7 @@ pub async fn import_credential_from_peer(
     // the credential store, not the content store.
     let max_bytes = alexandria_verify::vc::CREDENTIAL_JSON_LIMITS.max_bytes;
 
-    fetch::fetch_from_peer_unretained_bounded(&node, addr, hash, max_bytes)
+    fetch::fetch_from_peer_unretained(&node, addr, hash, max_bytes)
         .await
         .map_err(|e| format!("fetch credential {}: {e}", ticket.hash))?;
 
