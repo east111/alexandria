@@ -7,14 +7,17 @@
  * `/alexandria/plugins/1.0` gossip topic.
  */
 
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, computed, nextTick } from 'vue'
+import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useLocalApi } from '@/composables/useLocalApi'
 import { useDisplayNames } from '@/composables/useDisplayNames'
 import { AppSpinner, AppAlert, AppBadge, EmptyState } from '@/components/ui'
 import type { PluginCatalogEntry } from '@/types'
+import { linkedPlugin } from '@/utils/pluginLink'
 
 const { t } = useI18n()
+const route = useRoute()
 const { invoke } = useLocalApi()
 const { displayName, ensureNames } = useDisplayNames()
 
@@ -31,7 +34,20 @@ onMounted(async () => {
   } finally {
     loading.value = false
   }
+  // A `?plugin=<manifest id>` link (e.g. the website's plugin index) brings
+  // that plugin into view.
+  const linked = linkedPlugin(entries.value, route.query.plugin)
+  if (linked) {
+    highlighted.value = linked.plugin_cid
+    await nextTick()
+    document
+      .querySelector(`[data-plugin-cid="${CSS.escape(linked.plugin_cid)}"]`)
+      ?.scrollIntoView({ block: 'center' })
+  }
 })
+
+/** The plugin a link pointed at, outlined until the page is left. */
+const highlighted = ref<string | null>(null)
 
 const grouped = computed(() => {
   const builtins: PluginCatalogEntry[] = []
@@ -72,7 +88,9 @@ function shortCid(cid: string): string {
           <li
             v-for="e in grouped.builtins"
             :key="e.plugin_cid"
-            class="flex items-start justify-between gap-3 rounded-xl border border-border bg-card/40 p-4"
+            :data-plugin-cid="e.plugin_cid"
+            class="flex items-start justify-between gap-3 rounded-xl border bg-card/40 p-4"
+            :class="highlighted === e.plugin_cid ? 'border-primary ring-2 ring-primary/30' : 'border-border'"
           >
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2">

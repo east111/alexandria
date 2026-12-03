@@ -162,10 +162,10 @@ jobs:
         with:
           toolchain: 1.91.0
 
-      - name: Stage screen files by hash
+      - name: Stage screen files by hash and the public plugin index
         run: |
           cargo run --locked -p alexandria-plugin-screens -- \
-            stage plugins/builtin "${RUNNER_TEMP}/plugin-screens"
+            stage plugins/builtin "${RUNNER_TEMP}/plugin-screens" --release "${RELEASE_TAG}"
 
       - name: Upload screen files to the draft release
         env:

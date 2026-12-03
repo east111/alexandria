@@ -480,8 +480,11 @@ For Apple's review of the iOS app (guidelines 2.5.2 and 4.7):
   `instructor_review`, each behind a consent prompt. There is no network
   capability.
 - **Built-ins are first-party.** The website lists every plugin, generated
-  from the manifests at each release (4.7.4). Guideline 4.7.2 is raised with
-  Apple only if review asks.
+  from the manifests at each release (4.7.4): the release job attaches
+  `plugin-index.json` (`alexandria-plugin-screens stage … --release <tag>`),
+  and each listing links to `/plugins/browse?plugin=<manifest id>`, which
+  brings that plugin into view. Guideline 4.7.2 is raised with Apple only if
+  review asks.
 
 ## IRL Review flow
 

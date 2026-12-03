@@ -261,6 +261,14 @@ pub fn find_bundle_by_cid(cid: &str) -> Option<&'static BuiltinBundle<'static>> 
         .find(|b| crate::plugins::verifier::compute_plugin_cid(b.manifest_json) == cid)
 }
 
+/// The manifest `id` of the built-in whose manifest CID is `cid`, if this
+/// binary ships one.
+pub fn builtin_plugin_id(cid: &str) -> Option<String> {
+    let bundle = find_bundle_by_cid(cid)?;
+    let manifest: serde_json::Value = serde_json::from_slice(bundle.manifest_json).ok()?;
+    manifest["id"].as_str().map(str::to_owned)
+}
+
 /// The builtin bundle whose manifest `id` (`did:key:<author>#<slug>`) equals
 /// `id`, if any. Used to resolve a plugin's declared `dependencies` (which name
 /// ids, not CIDs) to installable bundles.
@@ -1188,6 +1196,19 @@ mod tests {
         let degrees = json!({ "angle": "deg", "target": "sin(x)" });
         assert_eq!(grade(&degrees, "cos(90-x)"), 1.0);
         assert_eq!(grade(&degrees, "cos(x)"), 0.0);
+    }
+
+    /// A catalog row for a built-in carries its manifest id, so a link can
+    /// name the plugin across versions; anything else has none.
+    #[test]
+    fn a_builtin_cid_maps_to_its_manifest_id() {
+        let cid = verifier::compute_plugin_cid(CHART_MAKER_BUNDLE.manifest_json);
+        let id = manifest::parse_and_validate(CHART_MAKER_BUNDLE.manifest_json)
+            .unwrap()
+            .id;
+        assert_eq!(builtin_plugin_id(&cid).as_deref(), Some(id.as_str()));
+        assert!(id.ends_with("#chart-maker"));
+        assert_eq!(builtin_plugin_id(&"0".repeat(64)), None);
     }
 
     /// Every file under `plugins/builtin/chart-maker/ui/` (except tests) is in

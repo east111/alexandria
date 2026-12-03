@@ -3249,6 +3249,8 @@ export interface PluginCatalogEntry {
   last_seen_at: string
   /** The author is a first-party publisher (network profile trust roots). */
   first_party: boolean
+  /** Manifest id (`did:key:<author>#<slug>`) for a built-in in this build; null otherwise. */
+  plugin_id: string | null
 }
 
 

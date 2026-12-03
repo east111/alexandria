@@ -20,6 +20,41 @@ use serde::{Deserialize, Serialize};
 /// The file name of the index in a staged release directory.
 pub const INDEX_FILENAME: &str = "plugin-screen-index.json";
 
+/// The file name of the public plugin catalog in a staged release directory.
+/// The website renders its plugin index page from it.
+pub const CATALOG_FILENAME: &str = "plugin-index.json";
+
+/// The catalog's format number; the website refuses any other.
+pub const CATALOG_FORMAT: u32 = 1;
+
+/// The public catalog of every built-in plugin in a release.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Catalog {
+    pub format: u32,
+    /// The release tag, e.g. `v0.12.0-alpha`.
+    pub release: String,
+    /// Sorted by plugin id.
+    pub plugins: Vec<CatalogEntry>,
+}
+
+/// One built-in plugin as the website lists it, from its manifest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatalogEntry {
+    pub plugin_id: String,
+    pub slug: String,
+    pub name: String,
+    pub description: String,
+    pub version: String,
+    pub kinds: Vec<String>,
+    pub platforms: Vec<String>,
+    pub subject_tags: Vec<String>,
+    /// `course` (downloads on first use) or `global` (ships in the app).
+    pub scope: String,
+    /// Bytes the first use downloads: each distinct screen file once; 0 for
+    /// a global plugin.
+    pub download_bytes: u64,
+}
+
 /// One screen file of one built-in plugin.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScreenFile {
@@ -53,15 +88,8 @@ pub fn is_screen_file(rel: &str) -> bool {
 /// (`plugins/builtin/`), sorted by plugin id then path.
 pub fn index(root: &Path) -> io::Result<Vec<ScreenFile>> {
     let mut out = Vec::new();
-    let mut dirs: Vec<PathBuf> = fs::read_dir(root)?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.join("manifest.json").is_file())
-        .collect();
-    dirs.sort();
-    for dir in dirs {
-        let manifest: serde_json::Value =
-            serde_json::from_slice(&fs::read(dir.join("manifest.json"))?)
-                .map_err(|e| invalid(format!("{}: {e}", dir.display())))?;
+    for dir in plugin_dirs(root)? {
+        let manifest = read_manifest(&dir)?;
         if manifest["scope"].as_str() != Some("course") {
             continue;
         }
@@ -72,11 +100,7 @@ pub fn index(root: &Path) -> io::Result<Vec<ScreenFile>> {
                 .ok_or_else(|| invalid(format!("{}: manifest has no {key}", dir.display())))
         };
         let (plugin_id, version) = (field("id")?, field("version")?);
-        let slug = dir
-            .file_name()
-            .and_then(|n| n.to_str())
-            .ok_or_else(|| invalid(format!("{}: not UTF-8", dir.display())))?
-            .to_owned();
+        let slug = slug_of(&dir)?;
         let mut files = BTreeSet::new();
         collect(&dir, &dir, &mut files)?;
         for rel in files.into_iter().filter(|r| is_screen_file(r)) {
@@ -95,6 +119,67 @@ pub fn index(root: &Path) -> io::Result<Vec<ScreenFile>> {
     Ok(out)
 }
 
+/// The catalog of every built-in plugin under `root` for `release`. Download
+/// sizes come from the same [`index`] the release publishes.
+pub fn catalog(root: &Path, release: &str) -> io::Result<Catalog> {
+    let files = index(root)?;
+    let mut plugins = Vec::new();
+    for dir in plugin_dirs(root)? {
+        let manifest = read_manifest(&dir)?;
+        let text = |key: &str| {
+            manifest[key]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| invalid(format!("{}: manifest has no {key}", dir.display())))
+        };
+        let list = |key: &str| -> Vec<String> {
+            manifest[key]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let plugin_id = text("id")?;
+        let mut hashes = BTreeSet::new();
+        let download_bytes = files
+            .iter()
+            .filter(|f| f.plugin_id == plugin_id && hashes.insert(f.blake3.clone()))
+            .map(|f| f.size)
+            .sum();
+        plugins.push(CatalogEntry {
+            slug: slug_of(&dir)?,
+            name: text("name")?,
+            description: text("description").unwrap_or_default(),
+            version: text("version")?,
+            kinds: list("kinds"),
+            platforms: list("platforms"),
+            subject_tags: list("subject_tags"),
+            scope: text("scope").unwrap_or_else(|_| "course".to_owned()),
+            download_bytes,
+            plugin_id,
+        });
+    }
+    plugins.sort_by(|a, b| a.plugin_id.cmp(&b.plugin_id));
+    Ok(Catalog {
+        format: CATALOG_FORMAT,
+        release: release.to_owned(),
+        plugins,
+    })
+}
+
+/// [`stage`], plus the public [`catalog`] for `release` as
+/// [`CATALOG_FILENAME`].
+pub fn stage_release(root: &Path, out_dir: &Path, release: &str) -> io::Result<Vec<ScreenFile>> {
+    let files = stage(root, out_dir)?;
+    let json =
+        serde_json::to_vec_pretty(&catalog(root, release)?).map_err(|e| invalid(e.to_string()))?;
+    fs::write(out_dir.join(CATALOG_FILENAME), json)?;
+    Ok(files)
+}
+
 /// Copy every indexed file into `out_dir` named by its hash (a file shared by
 /// two plugins is written once), and write the index there as
 /// [`INDEX_FILENAME`]. Returns the index.
@@ -110,6 +195,28 @@ pub fn stage(root: &Path, out_dir: &Path) -> io::Result<Vec<ScreenFile>> {
     let json = serde_json::to_vec_pretty(&files).map_err(|e| invalid(e.to_string()))?;
     fs::write(out_dir.join(INDEX_FILENAME), json)?;
     Ok(files)
+}
+
+/// Every plugin directory (one with a `manifest.json`) under `root`, sorted.
+fn plugin_dirs(root: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut dirs: Vec<PathBuf> = fs::read_dir(root)?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.join("manifest.json").is_file())
+        .collect();
+    dirs.sort();
+    Ok(dirs)
+}
+
+fn read_manifest(dir: &Path) -> io::Result<serde_json::Value> {
+    serde_json::from_slice(&fs::read(dir.join("manifest.json"))?)
+        .map_err(|e| invalid(format!("{}: {e}", dir.display())))
+}
+
+fn slug_of(dir: &Path) -> io::Result<String> {
+    dir.file_name()
+        .and_then(|n| n.to_str())
+        .map(str::to_owned)
+        .ok_or_else(|| invalid(format!("{}: not UTF-8", dir.display())))
 }
 
 fn collect(root: &Path, dir: &Path, out: &mut BTreeSet<String>) -> io::Result<()> {
@@ -218,6 +325,49 @@ mod tests {
         let written: Vec<ScreenFile> =
             serde_json::from_slice(&fs::read(out.join(INDEX_FILENAME)).unwrap()).unwrap();
         assert_eq!(written, files);
+    }
+
+    #[test]
+    fn catalog_lists_every_plugin_with_its_first_download_size() {
+        let tmp = tempdir();
+        let root = tmp.join("builtin");
+        write(
+            &root.join("chart/manifest.json"),
+            br#"{"id":"did:x#chart","version":"0.1.0","scope":"course","name":"Chart",
+                "description":"Graphs.","kinds":["graded","interactive"],
+                "platforms":["macos","windows","linux","ios","android"],"subject_tags":["maths"]}"#,
+        );
+        write(&root.join("chart/ui/index.html"), b"<html>");
+        write(&root.join("chart/ui/copy.html"), b"<html>");
+        write(&root.join("chart/ui/app.js"), b"app");
+        write(
+            &root.join("mcq/manifest.json"),
+            br#"{"id":"did:x#mcq","version":"1.0.0","scope":"global","name":"MCQ","kinds":["graded"]}"#,
+        );
+        write(&root.join("mcq/ui/index.html"), b"<html>");
+
+        let out = tmp.join("out");
+        stage_release(&root, &out, "v1.2.3").unwrap();
+        let written: Catalog =
+            serde_json::from_slice(&fs::read(out.join(CATALOG_FILENAME)).unwrap()).unwrap();
+        assert_eq!(written.format, CATALOG_FORMAT);
+        assert_eq!(written.release, "v1.2.3");
+        let ids: Vec<&str> = written
+            .plugins
+            .iter()
+            .map(|p| p.plugin_id.as_str())
+            .collect();
+        assert_eq!(ids, ["did:x#chart", "did:x#mcq"]);
+        let chart = &written.plugins[0];
+        assert_eq!(chart.slug, "chart");
+        assert_eq!(chart.name, "Chart");
+        assert_eq!(chart.kinds, ["graded", "interactive"]);
+        assert_eq!(chart.platforms.len(), 5);
+        // Two identical files download once: 6 + 3 bytes.
+        assert_eq!(chart.download_bytes, 9);
+        let mcq = &written.plugins[1];
+        assert_eq!((mcq.scope.as_str(), mcq.download_bytes), ("global", 0));
+        assert_eq!(mcq.description, "");
     }
 
     /// A fresh directory under the system temp dir.

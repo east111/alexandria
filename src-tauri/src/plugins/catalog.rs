@@ -158,9 +158,11 @@ fn row_to_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<PluginCatalogEntry>
     let subject_tags: Vec<String> = serde_json::from_str(&tags_json).unwrap_or_default();
     let platforms: Vec<String> = serde_json::from_str(&plat_json).unwrap_or_default();
     let author_did: String = row.get(3)?;
+    let plugin_cid: String = row.get(0)?;
     Ok(PluginCatalogEntry {
         first_party: crate::plugins::publisher::is_first_party(&author_did),
-        plugin_cid: row.get(0)?,
+        plugin_id: crate::plugins::builtins::builtin_plugin_id(&plugin_cid),
+        plugin_cid,
         name: row.get(1)?,
         version: row.get(2)?,
         author_did,
