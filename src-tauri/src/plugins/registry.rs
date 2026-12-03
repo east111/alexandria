@@ -913,8 +913,8 @@ pub fn course_plugin_refs(db: &Database, course_id: &str) -> Result<Vec<PluginRe
 }
 
 /// The installed version that serves `plugin_ref`: of the installed versions
-/// with its manifest id, the newest with the same major version and at least
-/// its minimum. `None` when no installed version satisfies it.
+/// with its manifest id, the newest compatible one (semver caret, see
+/// [`PluginRef::accepts`]) at least its minimum. `None` when no installed version satisfies it.
 ///
 /// This is the one place a stored plugin reference becomes an installed
 /// bundle; every caller that plays, grades or grants goes through it.
@@ -1582,6 +1582,33 @@ mod tests {
                 .unwrap()
                 .map(|p| p.version),
             Some("2.0.0".to_string())
+        );
+    }
+
+    /// Before 1.0 the minor version is the breaking one (semver caret):
+    /// a lesson pinned to 0.1 takes 0.1.5 but not 0.2.0.
+    #[test]
+    fn a_lesson_pinned_to_0_1_resolves_to_installed_0_1_5_and_refuses_0_2_0() {
+        let db = test_db();
+        let plugins_dir = TempDir::new().unwrap();
+        let author = SigningKey::generate(&mut OsRng);
+        let mut id = String::new();
+        let mut installed = std::collections::HashMap::new();
+        for version in ["0.1.5", "0.2.0"] {
+            let src = TempDir::new().unwrap();
+            id = build_versioned(src.path(), &author, "editor", version, &[]);
+            let plugin = install_from_directory(&db, plugins_dir.path(), src.path()).unwrap();
+            installed.insert(version, plugin.plugin_cid);
+        }
+
+        let lesson = PluginRef::new(&id, "0.1.0");
+        let resolved = resolve(&db, &lesson).unwrap().expect("0.1.5 satisfies 0.1");
+        assert_eq!(resolved.version, "0.1.5");
+
+        uninstall(&db, plugins_dir.path(), &installed["0.1.5"]).unwrap();
+        assert!(
+            resolve(&db, &lesson).unwrap().is_none(),
+            "0.2.0 may break a lesson written for 0.1"
         );
     }
 

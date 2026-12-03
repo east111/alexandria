@@ -219,8 +219,8 @@ export interface Element {
   /** Manifest id (`did:key:<author>#<slug>`) of the plugin the lesson plays
    *  in. Non-null when `element_type === 'plugin'`. */
   plugin_id?: string | null
-  /** Oldest plugin version the lesson accepts: any installed version with the
-   *  same major and at least this one plays it (`plugin_resolve`). */
+  /** Oldest plugin version the lesson accepts: any compatible installed version
+   *  (semver caret) at least this one plays it (`plugin_resolve`). */
   plugin_min_version?: string | null
   /** CID of per-element plugin configuration passed at `init`. */
   plugin_config_cid?: string | null

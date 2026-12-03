@@ -156,6 +156,8 @@ pub struct ServedItem {
 pub struct ItemGrade {
     pub score: f64,
     pub details: serde_json::Value,
+    /// Manifest hash of the exact plugin version that graded.
+    pub manifest_cid: String,
     pub grader_cid: String,
     pub content_cid: String,
     pub submission_cid: String,
@@ -278,7 +280,7 @@ pub fn map_selection_to_original(selected_positions: &[usize], option_order: &[u
 /// Where a grader's bytes live on disk, plus the CID that must match them.
 struct ResolvedGrader {
     cid: String,
-    #[cfg(desktop)]
+    /// Manifest hash of the installed version that grades.
     plugin_cid: String,
     #[cfg(desktop)]
     install_path: String,
@@ -313,7 +315,6 @@ fn resolve_grader(db: &Database, item: &AssessmentItem) -> Result<ResolvedGrader
 
     Ok(ResolvedGrader {
         cid: grader.cid.clone(),
-        #[cfg(desktop)]
         plugin_cid: installed.plugin_cid,
         #[cfg(desktop)]
         install_path: installed.install_path,
@@ -358,6 +359,7 @@ pub fn grade_item(
         // reason to reject the attempt — clamp and carry on.
         score: record.score.clamp(0.0, 1.0),
         details: record.details,
+        manifest_cid: resolved.plugin_cid,
         grader_cid: resolved.cid,
         content_cid,
         submission_cid,

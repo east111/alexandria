@@ -535,7 +535,7 @@ pub fn bundle_ref(bundle: &BuiltinBundle<'_>) -> Result<PluginRef, String> {
 }
 
 /// The built-in bundle that satisfies `plugin_ref`, if this binary ships one:
-/// same manifest id, same major version, at least the minimum. Uses the same
+/// same manifest id, compatible (semver caret), at least the minimum. Uses the same
 /// rule as [`crate::plugins::registry::resolve`] does for installed plugins.
 pub fn find_bundle_for(plugin_ref: &PluginRef) -> Option<&'static BuiltinBundle<'static>> {
     let candidates: Vec<(String, &'static BuiltinBundle<'static>)> = BUILTIN_PLUGINS
@@ -765,6 +765,18 @@ mod tests {
             on_disk, 1,
             "only MCQ takes up space before a course needs more"
         );
+    }
+
+    /// The bundled editor is 0.1.x: a lesson pinned to 0.1 finds it, one
+    /// pinned to an earlier 0.0 release does not (before 1.0 the minor
+    /// version is the breaking one, as for installed plugins).
+    #[test]
+    fn a_bundled_0_1_plugin_serves_0_1_lessons_only() {
+        let editor = bundle_ref(&EDITOR_JS_BUNDLE).unwrap();
+        assert!(editor.min_version.starts_with("0.1."));
+        let wants = |min: &str| find_bundle_for(&PluginRef::new(&editor.plugin_id, min));
+        assert!(wants("0.1.0").is_some());
+        assert!(wants("0.0.1").is_none());
     }
 
     /// A lesson authored against the previous build's editor, whose

@@ -8,6 +8,9 @@ export interface RequiredPlugin {
   icon_path: string | null
   scope: string
   installed: boolean
+  /** Bytes enrolling stores for it (shared dependencies counted once, zero
+   *  once installed); the course's download size is the sum. */
+  size_bytes: number
 }
 
 export interface PluginProgress {

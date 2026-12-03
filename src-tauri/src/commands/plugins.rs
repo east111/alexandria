@@ -99,6 +99,10 @@ pub struct RequiredPlugin {
     /// `"global"` or `"course"`.
     pub scope: String,
     pub installed: bool,
+    /// Bytes enrolling stores for this plugin: its bundle and the
+    /// dependencies it brings that no earlier plugin in the list already
+    /// brings. Zero once installed. The course's download size is the sum.
+    pub size_bytes: u64,
 }
 
 /// Per-plugin progress emitted on the `plugin-install-progress` event while a
@@ -160,6 +164,34 @@ fn builtin_install_plan(
     Ok(plan)
 }
 
+/// The built-in bundles enrolling in `course_id` stores: what its plugin
+/// lessons name (for a network course, as its signed document carries them)
+/// and no installed version satisfies, plus their missing dependencies.
+pub(crate) fn course_install_plan(
+    db: &Database,
+    course_id: &str,
+) -> Result<Vec<&'static registry::BuiltinBundle<'static>>, String> {
+    let required = registry::course_plugin_refs(db, course_id)?;
+    builtin_install_plan(db, &required)
+}
+
+/// The plugins a course's lessons name, whether each is installed, and what
+/// enrolling stores for it.
+fn required_plugins(db: &Database, course_id: &str) -> Result<Vec<RequiredPlugin>, String> {
+    let refs = registry::course_plugin_refs(db, course_id)?;
+    let mut counted: HashSet<String> = HashSet::new();
+    let mut out = Vec::with_capacity(refs.len());
+    for plugin_ref in refs {
+        let size_bytes = builtin_install_plan(db, std::slice::from_ref(&plugin_ref))?
+            .into_iter()
+            .filter(|bundle| counted.insert(verifier::compute_plugin_cid(bundle.manifest_json)))
+            .map(bundle_size)
+            .sum();
+        out.push(required_plugin(db, plugin_ref, size_bytes)?);
+    }
+    Ok(out)
+}
+
 /// List the plugins a course requires and whether each is already installed.
 /// Called before enrollment so the UI can show a pre-flight dialog.
 #[tauri::command]
@@ -171,41 +203,44 @@ pub async fn course_required_plugins(
         &state,
         DatabaseWorkload::Learner,
         "plugin.course-required",
-        move |db| {
-            let refs = registry::course_plugin_refs(db, &course_id)?;
-            let mut out = Vec::with_capacity(refs.len());
-            for plugin_ref in refs {
-                let installed = registry::resolve(db, &plugin_ref)?;
-                // Prefer the installed manifest; fall back to the embedded builtin
-                // manifest so not-yet-installed plugins still show a name + icon.
-                let manifest = match &installed {
-                    Some(p) => manifest::parse_and_validate(p.manifest_json.as_bytes()).ok(),
-                    None => builtins::find_bundle_for(&plugin_ref)
-                        .and_then(|b| manifest::parse_and_validate(b.manifest_json).ok()),
-                };
-                let (name, icon_path, scope) = match manifest {
-                    Some(m) => {
-                        let scope = match m.scope {
-                            crate::domain::plugin::PluginScope::Global => "global",
-                            crate::domain::plugin::PluginScope::Course => "course",
-                        };
-                        (m.name, m.icon_path, scope.to_string())
-                    }
-                    None => (plugin_ref.plugin_id.clone(), None, "global".to_string()),
-                };
-                out.push(RequiredPlugin {
-                    plugin_id: plugin_ref.plugin_id,
-                    min_version: plugin_ref.min_version,
-                    name,
-                    icon_path,
-                    scope,
-                    installed: installed.is_some(),
-                });
-            }
-            Ok(out)
-        },
+        move |db| required_plugins(db, &course_id),
     )
     .await
+}
+
+/// One row of the enrolment list.
+fn required_plugin(
+    db: &Database,
+    plugin_ref: PluginRef,
+    size_bytes: u64,
+) -> Result<RequiredPlugin, String> {
+    let installed = registry::resolve(db, &plugin_ref)?;
+    // Prefer the installed manifest; fall back to the embedded builtin
+    // manifest so not-yet-installed plugins still show a name + icon.
+    let manifest = match &installed {
+        Some(p) => manifest::parse_and_validate(p.manifest_json.as_bytes()).ok(),
+        None => builtins::find_bundle_for(&plugin_ref)
+            .and_then(|b| manifest::parse_and_validate(b.manifest_json).ok()),
+    };
+    let (name, icon_path, scope) = match manifest {
+        Some(m) => {
+            let scope = match m.scope {
+                crate::domain::plugin::PluginScope::Global => "global",
+                crate::domain::plugin::PluginScope::Course => "course",
+            };
+            (m.name, m.icon_path, scope.to_string())
+        }
+        None => (plugin_ref.plugin_id.clone(), None, "global".to_string()),
+    };
+    Ok(RequiredPlugin {
+        plugin_id: plugin_ref.plugin_id,
+        min_version: plugin_ref.min_version,
+        name,
+        icon_path,
+        scope,
+        installed: installed.is_some(),
+        size_bytes,
+    })
 }
 
 /// Install every not-yet-installed builtin plugin a course requires (plus their
@@ -231,10 +266,7 @@ pub async fn install_course_plugins(
         &state,
         DatabaseWorkload::Learner,
         "plugin.course-install-plan",
-        move |db| {
-            let required = registry::course_plugin_refs(db, &course_id)?;
-            builtin_install_plan(db, &required)
-        },
+        move |db| course_install_plan(db, &course_id),
     )
     .await?;
 
@@ -1703,6 +1735,45 @@ pub(crate) mod install_on_use_tests {
         ] {
             assert!(registry::get_installed(&db, &cid(slug)).unwrap().is_some());
         }
+    }
+
+    /// A course whose lessons use JavaScript and the editor collection
+    /// (which depends on JavaScript too): the enrolment list says what each
+    /// plugin will store, counting a shared dependency once, and the total
+    /// is what enrolling stores.
+    #[test]
+    fn the_enrolment_size_is_what_enrolling_stores() {
+        let (db, dir) = fresh();
+        db.conn()
+            .execute_batch(
+                "INSERT INTO courses (id, title, author_address) VALUES ('c', 'Code', 'a');
+                 INSERT INTO course_chapters (id, course_id, title, position) VALUES ('ch', 'c', 'Ch', 0);",
+            )
+            .unwrap();
+        for (id, slug) in [("e1", "editor-javascript"), ("e2", "editors")] {
+            let r = plugin_ref(slug);
+            db.conn()
+                .execute(
+                    "INSERT INTO course_elements (id, chapter_id, title, element_type, position, plugin_id, plugin_min_version) \
+                     VALUES (?1, 'ch', ?1, 'plugin', 0, ?2, ?3)",
+                    rusqlite::params![id, r.plugin_id, r.min_version],
+                )
+                .unwrap();
+        }
+
+        let required = required_plugins(&db, "c").unwrap();
+        assert_eq!(required.len(), 2);
+        let plan = course_install_plan(&db, "c").unwrap();
+        let stored: u64 = plan.iter().map(|b| bundle_size(b)).sum();
+        assert_eq!(plan.len(), 5, "four editors and the collection");
+        assert!(required.iter().all(|p| p.size_bytes > 0));
+        assert_eq!(required.iter().map(|p| p.size_bytes).sum::<u64>(), stored);
+
+        for bundle in plan {
+            install_prepared(&db, dir.path(), &prepare_builtin(bundle)).unwrap();
+        }
+        let required = required_plugins(&db, "c").unwrap();
+        assert!(required.iter().all(|p| p.installed && p.size_bytes == 0));
     }
 
     #[test]
