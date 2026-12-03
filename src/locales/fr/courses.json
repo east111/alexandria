@@ -222,16 +222,19 @@
     "noContent": "Aucun contenu ajouté pour l'instant."
   },
   "enrollPlugins": {
-    "title": "Modules de ce cours",
-    "bodyInstall": "Ce cours utilise {count} module(s) qui ne sont pas encore sur votre machine. Ils seront installés avant votre inscription.",
+    "title": "Avant de vous inscrire",
+    "bodyDownload": "Ce cours utilise {count} activité à télécharger. | Ce cours utilise {count} activités à télécharger.",
     "bodyReady": "Les modules de ce cours sont déjà installés sur votre machine.",
     "continue": "Continuer",
-    "continueInstall": "Installer et s'inscrire",
+    "enrollAndDownload": "M'inscrire et télécharger",
+    "total": "Téléchargement",
+    "meteredNote": "Vous utilisez les données mobiles. Le téléchargement attendra le Wi-Fi.",
+    "downloadNow": "Télécharger maintenant",
+    "enrollOnWifi": "M'inscrire, télécharger en Wi-Fi",
     "status": {
-      "ready": "Installé",
+      "onDevice": "Sur cet appareil",
       "installing": "Installation…",
-      "failed": "Échec",
-      "willInstall": "À installer"
+      "failed": "Échec"
     }
   },
   "leave": {

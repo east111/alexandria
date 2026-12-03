@@ -12,6 +12,9 @@ import EnrollPluginDialog, {
   type PluginProgress,
 } from '@/components/course/EnrollPluginDialog.vue'
 import LeaveCourseDialog from '@/components/course/LeaveCourseDialog.vue'
+import { useNetwork } from '@/composables/useNetwork'
+import { useCourseDownloads } from '@/composables/useCourseDownloads'
+import { parseDownloadError } from '@/utils/pluginDownload'
 import type { Course, Chapter, Element, Enrollment } from '@/types'
 
 const { t } = useI18n()
@@ -19,6 +22,8 @@ const { invoke } = useLocalApi()
 const route = useRoute()
 const router = useRouter()
 const { stakeAddress } = useProfiles()
+const { metered, refresh: refreshNetwork } = useNetwork()
+const { deferUntilWifi } = useCourseDownloads()
 
 const course = ref<Course | null>(null)
 const chapters = ref<Chapter[]>([])
@@ -117,7 +122,9 @@ async function enroll() {
       return
     }
 
-    // Otherwise show the pre-flight dialog and let the user Continue/Cancel.
+    // Otherwise show the pre-flight dialog: what downloads, and on mobile
+    // data whether it waits for Wi-Fi.
+    await refreshNetwork()
     requiredPlugins.value = plugins
     installProgress.value = {}
     installError.value = null
@@ -147,7 +154,13 @@ async function confirmEnrollWithPlugins() {
   )
 
   try {
-    await invoke('install_course_plugins', { courseId: course.value.id })
+    try {
+      await invoke('install_course_plugins', { courseId: course.value.id })
+    } catch (e) {
+      // Enrolment never waits on a download: offline or short of space, each
+      // activity says so and downloads once it can.
+      if (!parseDownloadError(e)) throw e
+    }
     enrollment.value = await startRun()
     pluginDialogOpen.value = false
   } catch (e) {
@@ -159,6 +172,22 @@ async function confirmEnrollWithPlugins() {
       unlistenProgress()
       unlistenProgress = null
     }
+  }
+}
+
+/** "Enroll, download on Wi-Fi": enroll now, download once unmetered. */
+async function enrollAndDownloadOnWifi() {
+  if (!course.value || installing.value) return
+  installing.value = true
+  installError.value = null
+  try {
+    enrollment.value = await startRun()
+    deferUntilWifi(course.value.id)
+    pluginDialogOpen.value = false
+  } catch (e) {
+    installError.value = String(e)
+  } finally {
+    installing.value = false
   }
 }
 
@@ -498,7 +527,9 @@ function elementTypeLabel(elementType: string): string {
       :installing="installing"
       :progress="installProgress"
       :error="installError"
+      :metered="metered"
       @continue="confirmEnrollWithPlugins"
+      @defer="enrollAndDownloadOnWifi"
       @cancel="cancelEnroll"
     />
   </div>

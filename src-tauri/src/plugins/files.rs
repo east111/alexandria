@@ -235,6 +235,17 @@ pub async fn fetch_files<S: PluginFileSources>(
     files: &[&ScreenFile],
     sources: &S,
 ) -> Result<FetchReport, FilesError> {
+    fetch_files_with_progress(store, files, sources, |_, _| {}).await
+}
+
+/// [`fetch_files`], calling `on_progress(downloaded, total)` with the bytes
+/// to download before the first file and after each one.
+pub async fn fetch_files_with_progress<S: PluginFileSources>(
+    store: &DeviceStore,
+    files: &[&ScreenFile],
+    sources: &S,
+    on_progress: impl Fn(u64, u64) + Send + Sync,
+) -> Result<FetchReport, FilesError> {
     // One entry per hash: two paths with the same bytes are one stored file.
     let mut unique: BTreeMap<&str, &ScreenFile> = BTreeMap::new();
     for file in files {
@@ -269,6 +280,9 @@ pub async fn fetch_files<S: PluginFileSources>(
         }
     }
 
+    if !missing.is_empty() {
+        on_progress(0, needed);
+    }
     let mut remaining = needed;
     for file in missing {
         let bytes = fetch_one(file, sources).await?;
@@ -285,6 +299,7 @@ pub async fn fetch_files<S: PluginFileSources>(
         remaining -= file.size;
         report.fetched += 1;
         report.bytes += file.size;
+        on_progress(report.bytes, needed);
     }
     Ok(report)
 }
@@ -513,6 +528,35 @@ mod tests {
 
     fn store(dir: &TempDir) -> DeviceStore {
         DeviceStore::open_with_space_probe(dir.path(), Arc::new(|_: &Path| None)).unwrap()
+    }
+
+    #[tokio::test]
+    async fn progress_counts_the_bytes_downloaded_out_of_those_missing() {
+        let dir = TempDir::new().unwrap();
+        let store = store(&dir);
+        let held = screen("ui/held.js", b"held");
+        let a = screen("ui/a.js", b"aaa");
+        let b = screen("ui/b.js", b"bbbbb");
+        store.put(&held.blake3, b"held").unwrap();
+        let fake = Fake {
+            peers: HashMap::from([
+                (a.blake3.clone(), b"aaa".to_vec()),
+                (b.blake3.clone(), b"bbbbb".to_vec()),
+            ]),
+            ..Fake::default()
+        };
+        let seen = Mutex::new(Vec::new());
+
+        fetch_files_with_progress(&store, &[&held, &a, &b], &fake, |done, total| {
+            seen.lock().unwrap().push((done, total))
+        })
+        .await
+        .unwrap();
+
+        let seen = seen.into_inner().unwrap();
+        assert_eq!(seen.first(), Some(&(0, 8)));
+        assert_eq!(seen.last(), Some(&(8, 8)));
+        assert_eq!(seen.len(), 3);
     }
 
     #[tokio::test]

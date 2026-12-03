@@ -99,7 +99,20 @@
     "installFailed": "No se pudo instalar en este dispositivo el plugin de esta actividad: {error}",
     "graderUnavailable": "La calificación se ejecuta en la aplicación de escritorio. Aquí puedes ejecutar las pruebas, pero este dispositivo no puede enviar para calificar.",
     "loading": "Cargando complemento…",
-    "practiceUpdating": "Esta actividad se está actualizando, así que esta respuesta se calificó como práctica. Las credenciales vuelven a contar cuando termine de descargarse la actualización."
+    "download": {
+      "downloadingTitle": "Preparando {name}",
+      "progress": "{done} de {total}",
+      "wifiTitle": "Esperando wifi",
+      "wifiBody": "{name} tiene que descargarse ({size}).",
+      "downloadNow": "Descargar ahora",
+      "offlineTitle": "Conéctate a internet",
+      "offlineBody": "Esta actividad tiene que descargarse primero ({size}). Empezará sola cuando tengas conexión.",
+      "spaceTitle": "No hay espacio suficiente",
+      "spaceBody": "{name} necesita {size}. Libera {needed} más en este dispositivo y vuelve a intentarlo.",
+      "tryAgain": "Reintentar",
+      "updating": "Se está descargando una versión nueva de esta actividad. Puedes seguir.",
+      "practiceOnly": "Solo práctica: esta actividad se está actualizando, así que este resultado aún no contará para una credencial."
+    }
   },
   "settingsPage": {
     "back": "Todos los plugins",

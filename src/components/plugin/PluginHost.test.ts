@@ -6,7 +6,14 @@ import PluginHost from './PluginHost.vue'
 
 const invoke = vi.hoisted(() => vi.fn<(command: string, args?: Record<string, unknown>) => Promise<unknown>>())
 vi.mock('@/composables/useLocalApi', () => ({ useLocalApi: () => ({ invoke }) }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key, locale: { value: 'en' } }) }))
+const progress = vi.hoisted(() => ({ handler: null as null | ((event: { payload: unknown }) => void) }))
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: vi.fn(async (_: string, handler: (event: { payload: unknown }) => void) => {
+    progress.handler = handler
+    return () => { progress.handler = null }
+  }),
+}))
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }))
 vi.mock('@tauri-apps/plugin-fs', () => ({ readFile: vi.fn() }))
 
@@ -185,8 +192,114 @@ it('a grade on an earlier screen says it was practice and announces no credentia
   await flushPromises()
   wrapper.getComponent(PluginIframe).vm.$emit('submit', 1, { answer: 1 }, null)
   await flushPromises()
-  expect(wrapper.text()).toContain('plugins.host.practiceUpdating')
+  expect(wrapper.find('[data-testid="plugin-practice-only"]').exists()).toBe(true)
   expect(announced).not.toHaveBeenCalled()
   expect(resolveSubmit).toHaveBeenCalledWith(1, { score: 1 })
+  wrapper.unmount()
+})
+
+/** A backend whose plugin still has `bytes` to download. */
+function downloading(options: { bytes: number; metered?: boolean; updating?: boolean; ensure?: () => Promise<unknown>; kinds?: string[] }) {
+  invoke.mockImplementation(async (command) => {
+    if (command === 'plugin_download_state') return { name: 'Workout Assist', bytes: options.bytes, updating: options.updating ?? false }
+    if (command === 'network_is_metered') return options.metered ?? false
+    if (command === 'plugin_ensure_installed') return options.ensure ? options.ensure() : true
+    if (command === 'plugin_resolve') return resolved
+    if (command === 'plugin_get_manifest') return { ...manifest, kinds: options.kinds ?? manifest.kinds }
+    if (command === 'plugin_list_permissions') return []
+    return null
+  })
+}
+const mountLesson = () => mount(PluginHost, { props: { element, enrollmentId: 'enr-1' }, global: { mocks: { $t: (key: string) => key } } })
+const view = (wrapper: ReturnType<typeof mountLesson>) => wrapper.find('[data-download-state]').attributes('data-download-state')
+
+it('on mobile data a download over 20 MB waits for Wi-Fi until Download now', async () => {
+  downloading({ bytes: 25_000_000, metered: true })
+  const wrapper = mountLesson()
+  await flushPromises()
+  expect(view(wrapper)).toBe('wifi')
+  expect(invoke).not.toHaveBeenCalledWith('plugin_ensure_installed', expect.anything())
+  await wrapper.get('[data-testid="plugin-download-now"]').trigger('click')
+  await flushPromises()
+  expect(invoke).toHaveBeenCalledWith('plugin_ensure_installed', { pluginId: 'did:key:z#runner', minVersion: '1.2.0' })
+  expect(wrapper.findComponent(PluginIframe).exists()).toBe(true)
+  wrapper.unmount()
+})
+
+it('a waiting download starts by itself once on Wi-Fi', async () => {
+  vi.useFakeTimers()
+  let metered = true
+  downloading({ bytes: 25_000_000 })
+  const base = invoke.getMockImplementation()!
+  invoke.mockImplementation(async (command, args) => (command === 'network_is_metered' ? metered : base(command, args)))
+  const wrapper = mountLesson()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(view(wrapper)).toBe('wifi')
+  metered = false
+  await vi.advanceTimersByTimeAsync(15_000)
+  expect(invoke).toHaveBeenCalledWith('plugin_ensure_installed', expect.anything())
+  expect(wrapper.find('[data-download-state]').exists()).toBe(false)
+  wrapper.unmount()
+  vi.useRealTimers()
+})
+
+it('under 20 MB on mobile data downloads at once and shows its progress', async () => {
+  let finish: (value: boolean) => void = () => {}
+  downloading({ bytes: 7_300_000, metered: true, ensure: () => new Promise(resolve => { finish = resolve }) })
+  const wrapper = mountLesson()
+  await flushPromises()
+  expect(view(wrapper)).toBe('downloading')
+  progress.handler?.({ payload: { plugin_id: 'did:key:z#runner', done: 4_100_000, total: 7_300_000 } })
+  await flushPromises()
+  expect(wrapper.get('[role="progressbar"]').attributes('aria-valuenow')).toBe('56')
+  finish(true)
+  await flushPromises()
+  expect(wrapper.findComponent(PluginIframe).exists()).toBe(true)
+  wrapper.unmount()
+})
+
+it('short of space says how much more it needs and tries again', async () => {
+  let attempts = 0
+  downloading({ bytes: 7_300_000, ensure: async () => {
+    attempts += 1
+    if (attempts === 1) throw 'plugin-download:need-space:3100000 not enough space: 3100000 more bytes needed'
+    return true
+  } })
+  const wrapper = mountLesson()
+  await flushPromises()
+  expect(view(wrapper)).toBe('space')
+  expect(wrapper.text()).not.toContain('plugins.host.installFailed')
+  await wrapper.get('[data-testid="plugin-download-retry"]').trigger('click')
+  await flushPromises()
+  expect(attempts).toBe(2)
+  expect(wrapper.findComponent(PluginIframe).exists()).toBe(true)
+  wrapper.unmount()
+})
+
+it('with no source asks for a connection and retries once online', async () => {
+  let online = false
+  downloading({ bytes: 7_300_000, ensure: async () => {
+    if (!online) throw 'plugin-download:unavailable: plugin file ui/app.js is unavailable'
+    return true
+  } })
+  const wrapper = mountLesson()
+  await flushPromises()
+  expect(view(wrapper)).toBe('offline')
+  online = true
+  window.dispatchEvent(new Event('online'))
+  await flushPromises()
+  expect(wrapper.findComponent(PluginIframe).exists()).toBe(true)
+  wrapper.unmount()
+})
+
+it.each([
+  ['an interactive activity shows a quiet update banner', ['interactive'], 'plugin-updating'],
+  ['a graded activity says its result is practice only', ['graded'], 'plugin-practice-only'],
+])('while an update downloads, %s', async (_, kinds, banner) => {
+  downloading({ bytes: 0, updating: true, kinds })
+  const wrapper = mountLesson()
+  await flushPromises()
+  expect(wrapper.find(`[data-testid="${banner}"]`).exists()).toBe(true)
+  expect(wrapper.findComponent(PluginIframe).exists()).toBe(true)
   wrapper.unmount()
 })

@@ -31,7 +31,13 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog'
 import { readFile } from '@tauri-apps/plugin-fs'
+import { listen } from '@tauri-apps/api/event'
+import type { UnlistenFn } from '@tauri-apps/api/event'
 import { useLocalApi } from '@/composables/useLocalApi'
+import { useNetwork, waitsForWifi } from '@/composables/useNetwork'
+import { WIFI_RECHECK_MS } from '@/composables/useCourseDownloads'
+import { parseDownloadError } from '@/utils/pluginDownload'
+import PluginDownloadState, { type DownloadView } from './PluginDownloadState.vue'
 import { announceCredentialsChanged } from '@/composables/credentialEvents'
 import PluginIframe from './PluginIframe.vue'
 import PermissionPrompt from './PermissionPrompt.vue'
@@ -83,6 +89,18 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const { invoke } = useLocalApi()
+const { refresh: refreshNetwork } = useNetwork()
+
+/** What `plugin_download_state` reports before the plugin is stored. */
+interface DownloadInfo {
+  name: string
+  /** Bytes still to download; zero when everything is on this device. */
+  bytes: number
+  /** An earlier build's screen serves while this build's downloads. */
+  updating: boolean
+}
+/** How often an activity that needs a connection tries again. */
+const OFFLINE_RETRY_MS = 30_000
 
 const manifest = ref<PluginManifest | null>(null)
 const permissions = ref<PluginPermissionRecord[]>([])
@@ -98,6 +116,14 @@ const loadError = ref<string | null>(null)
  *  manifest lookup, which would only report "not installed". */
 const installError = ref<string | null>(null)
 const refusalReason = ref<string | null>(null)
+/** Shown in the activity's place while its plugin is not on this device. */
+const download = ref<{ view: DownloadView; name: string; bytes: number; done: number; needed: number } | null>(null)
+/** The learner chose "Download now" on mobile data. */
+const downloadAnyway = ref(false)
+/** An update to this activity is downloading; the earlier screen runs. */
+const updating = ref(false)
+let recheckTimer: ReturnType<typeof setInterval> | null = null
+let unlistenDownload: UnlistenFn | null = null
 /** Non-fatal notice shown alongside a running plugin — currently the
  *  "grading runs on desktop" message on mobile. Unlike `refusalReason` this
  *  does not replace the iframe: the plugin stays usable, only grading is off. */
@@ -129,6 +155,11 @@ const pendingCapability = ref<PendingCapability | null>(null)
 const pendingQueue = ref<PendingCapability[]>([])
 
 const iframeRef = ref<InstanceType<typeof PluginIframe> | null>(null)
+
+/** The activity is graded here, so an update in progress makes it practice. */
+const gradesForCredential = computed(
+  () => !props.hosted && !!manifest.value?.grader && (manifest.value?.kinds ?? []).includes('graded'),
+)
 
 /** The plugin the lesson names, and the oldest version it accepts. */
 const pluginId = computed(() => props.element.plugin_id ?? '')
@@ -187,7 +218,86 @@ onMounted(() => {
   void load()
 })
 
+function stopRecheck() {
+  if (recheckTimer) clearInterval(recheckTimer)
+  recheckTimer = null
+  window.removeEventListener('online', onOnline)
+}
+
+function onOnline() {
+  void load()
+}
+
+/** Waiting for Wi-Fi: start by itself once the connection is unmetered.
+ *  Needing a connection: try again when the device comes online. */
+function recheckWhile(view: 'wifi' | 'offline') {
+  stopRecheck()
+  if (view === 'wifi') {
+    recheckTimer = setInterval(async () => {
+      if (!(await refreshNetwork())) void load()
+    }, WIFI_RECHECK_MS)
+  } else {
+    window.addEventListener('online', onOnline)
+    recheckTimer = setInterval(() => void load(), OFFLINE_RETRY_MS)
+  }
+}
+
+function downloadNow() {
+  downloadAnyway.value = true
+  void load()
+}
+
+/** Store the plugin on this device, showing the download states on the way.
+ *  Returns whether the activity can go on to mount. */
+async function store(): Promise<boolean> {
+  const lesson = { pluginId: pluginId.value, minVersion: minVersion.value }
+  const info = await invoke<DownloadInfo | null>('plugin_download_state', lesson).catch(() => null)
+  updating.value = info?.updating ?? false
+  const name = info?.name ?? pluginId.value
+  const bytes = info?.bytes ?? 0
+  if (bytes > 0) {
+    if (!downloadAnyway.value && waitsForWifi(bytes, await refreshNetwork())) {
+      download.value = { view: 'wifi', name, bytes, done: 0, needed: 0 }
+      recheckWhile('wifi')
+      return false
+    }
+    download.value = { view: 'downloading', name, bytes, done: 0, needed: 0 }
+    unlistenDownload = await listen<{ plugin_id: string; done: number; total: number }>(
+      'plugin-download-progress',
+      (event) => {
+        if (event.payload.plugin_id !== pluginId.value || download.value?.view !== 'downloading') return
+        download.value = { ...download.value, done: event.payload.done, bytes: event.payload.total || bytes }
+      },
+    ).catch(() => null)
+  }
+  // A plugin is stored on this device the first time one of its activities
+  // opens. A plugin the app does not ship resolves `false` and fails below as
+  // not installed. Short of space or of a source, the activity says so and
+  // tries again; any other failed write is shown with a retry.
+  try {
+    await invoke<boolean>('plugin_ensure_installed', lesson)
+  } catch (e) {
+    const failure = parseDownloadError(e)
+    if (failure?.kind === 'need-space') {
+      download.value = { view: 'space', name, bytes, done: 0, needed: failure.needed }
+    } else if (failure?.kind === 'unavailable') {
+      download.value = { view: 'offline', name, bytes, done: 0, needed: 0 }
+      recheckWhile('offline')
+    } else {
+      download.value = null
+      installError.value = t('plugins.host.installFailed', { error: String(e) })
+    }
+    return false
+  } finally {
+    unlistenDownload?.()
+    unlistenDownload = null
+  }
+  download.value = null
+  return true
+}
+
 async function load() {
+  stopRecheck()
   loading.value = true
   loadError.value = null
   installError.value = null
@@ -196,16 +306,7 @@ async function load() {
     loading.value = false
     return
   }
-  // A plugin is stored on this device the first time one of its activities
-  // opens. A plugin the app does not ship resolves `false` and fails below as
-  // not installed; a failed write (disk full) rejects and is shown with a retry.
-  try {
-    await invoke<boolean>('plugin_ensure_installed', {
-      pluginId: pluginId.value,
-      minVersion: minVersion.value,
-    })
-  } catch (e) {
-    installError.value = t('plugins.host.installFailed', { error: String(e) })
+  if (!(await store())) {
     loading.value = false
     return
   }
@@ -291,6 +392,8 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  stopRecheck()
+  unlistenDownload?.()
   // Once-grants do not persist beyond a single plugin mount.
   onceGrants.value.clear()
   pendingCapability.value = null
@@ -618,7 +721,9 @@ async function onSubmit(requestId: number, submission: unknown, metadata: unknow
     })
     if (score.practice === 'screen_updating') {
       // Graded on an earlier screen: practice only, so no credential changed.
-      gradeNotice.value = t('plugins.host.practiceUpdating')
+      // The practice banner says why.
+      updating.value = true
+      gradeNotice.value = null
     } else {
       gradeNotice.value = null
       // A passing grade issues a credential; the atlas recounts on this event.
@@ -675,7 +780,18 @@ function onIframeError(msg: string) {
 
 <template>
   <div class="plugin-host flex flex-col h-full min-h-0">
-    <div v-if="loading" class="flex items-center justify-center p-10">
+    <PluginDownloadState
+      v-if="download"
+      :state="download.view"
+      :name="download.name"
+      :bytes="download.bytes"
+      :done="download.done"
+      :needed="download.needed"
+      @download-now="downloadNow"
+      @retry="load"
+    />
+
+    <div v-else-if="loading" class="flex items-center justify-center p-10">
       <AppSpinner size="lg" :label="$t('plugins.host.loading')" />
     </div>
 
@@ -702,6 +818,24 @@ function onIframeError(msg: string) {
       <AppAlert v-if="gradeNotice" variant="warning" class="mb-3">
         {{ gradeNotice }}
       </AppAlert>
+
+      <!-- An update is downloading while the earlier screen runs. A graded
+           activity says its results are practice until it finishes. -->
+      <p
+        v-if="updating && gradesForCredential"
+        class="alert alert-warning mb-3 text-xs"
+        data-testid="plugin-practice-only"
+      >
+        {{ $t('plugins.host.download.practiceOnly') }}
+      </p>
+      <p
+        v-else-if="updating"
+        class="mb-3 flex items-center gap-2 rounded-lg bg-muted px-3 py-2 text-xs text-foreground"
+        data-testid="plugin-updating"
+      >
+        <span class="ph-update-bar h-1 w-12 shrink-0 overflow-hidden rounded-full bg-border" aria-hidden="true"><i class="ph-update-bar__fill" data-progress /></span>
+        <span>{{ $t('plugins.host.download.updating') }}</span>
+      </p>
 
       <div class="relative flex-1 min-h-0 flex flex-col">
         <!-- Skeleton over the frame until the plugin handshakes. -->
@@ -780,6 +914,24 @@ function onIframeError(msg: string) {
 
 .plugin-fade-leave-active { transition: opacity var(--transition-base); }
 .plugin-fade-leave-to { opacity: 0; }
+
+/* The update banner's bar: a short segment sliding along, since an update's
+   progress is not shown in numbers. */
+.ph-update-bar {
+  position: relative;
+}
+.ph-update-bar__fill {
+  position: absolute;
+  inset-block: 0;
+  width: 40%;
+  border-radius: 9999px;
+  background: var(--app-primary);
+  animation: ph-slide 1.6s ease-in-out infinite alternate;
+}
+@keyframes ph-slide {
+  from { inset-inline-start: 0; }
+  to { inset-inline-start: 60%; }
+}
 
 /* Reduced and Off: the shared progress rule (main.css) slows the dots to
    --duration-progress-reduced or holds them still beside the loading text. */

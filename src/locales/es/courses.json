@@ -222,16 +222,19 @@
     "noContent": "Aún no se ha añadido contenido."
   },
   "enrollPlugins": {
-    "title": "Complementos de este curso",
-    "bodyInstall": "Este curso usa {count} complemento(s) que aún no están en tu equipo. Se instalarán antes de inscribirte.",
+    "title": "Antes de inscribirte",
+    "bodyDownload": "Este curso usa {count} actividad que tiene que descargarse. | Este curso usa {count} actividades que tienen que descargarse.",
     "bodyReady": "Los complementos de este curso ya están instalados en tu equipo.",
     "continue": "Continuar",
-    "continueInstall": "Instalar e inscribirse",
+    "enrollAndDownload": "Inscribirme y descargar",
+    "total": "Descarga",
+    "meteredNote": "Estás usando datos móviles. La descarga esperará al wifi.",
+    "downloadNow": "Descargar ahora",
+    "enrollOnWifi": "Inscribirme y descargar con wifi",
     "status": {
-      "ready": "Instalado",
+      "onDevice": "En este dispositivo",
       "installing": "Instalando…",
-      "failed": "Error",
-      "willInstall": "Se instalará"
+      "failed": "Error"
     }
   },
   "leave": {

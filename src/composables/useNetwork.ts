@@ -10,6 +10,18 @@ export function waitsForWifi(bytes: number, metered: boolean): boolean {
   return metered && bytes > WIFI_GATE_BYTES
 }
 
+/** A download size as the learner sees it: decimal kB below a megabyte,
+ *  otherwise MB with one decimal ("7.3 MB", "17.0 MB"). */
+export function formatDownloadSize(bytes: number, locale: string): string {
+  const large = bytes >= 1_000_000
+  return new Intl.NumberFormat(locale, {
+    style: 'unit',
+    unit: large ? 'megabyte' : 'kilobyte',
+    minimumFractionDigits: large ? 1 : 0,
+    maximumFractionDigits: large ? 1 : 0,
+  }).format(bytes / (large ? 1_000_000 : 1_000))
+}
+
 // Module-level singleton: every caller shares the last known answer.
 const metered = ref(false)
 
