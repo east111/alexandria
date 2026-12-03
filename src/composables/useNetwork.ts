@@ -1,0 +1,35 @@
+import { readonly, ref } from 'vue'
+import { useLocalApi } from './useLocalApi'
+
+/** Downloads larger than this wait for an unmetered connection unless the
+ *  learner chooses Download now (decimal megabytes, as sizes are shown). */
+export const WIFI_GATE_BYTES = 20_000_000
+
+/** Whether a download of `bytes` waits for Wi-Fi on this connection. */
+export function waitsForWifi(bytes: number, metered: boolean): boolean {
+  return metered && bytes > WIFI_GATE_BYTES
+}
+
+// Module-level singleton: every caller shares the last known answer.
+const metered = ref(false)
+
+/**
+ * The device's connection cost. `metered` is true on mobile data or a
+ * hotspot (phones only; desktop is always unmetered). Call `refresh` before
+ * deciding; the backend reads the platform's current answer.
+ */
+export function useNetwork() {
+  const { invoke } = useLocalApi()
+
+  async function refresh(): Promise<boolean> {
+    try {
+      metered.value = await invoke<boolean>('network_is_metered')
+    } catch {
+      // Unknown counts as metered, as on the backend.
+      metered.value = true
+    }
+    return metered.value
+  }
+
+  return { metered: readonly(metered), refresh }
+}

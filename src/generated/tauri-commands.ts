@@ -321,6 +321,7 @@ export const TAURI_COMMANDS = [
   "lock_profile",
   "move_element",
   "move_incompatible_profile_data",
+  "network_is_metered",
   "notifications_clear",
   "notifications_consume_open",
   "notifications_discover",

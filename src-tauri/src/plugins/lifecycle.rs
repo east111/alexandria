@@ -97,7 +97,7 @@ pub fn kept_plugins(db: &Database) -> Result<BTreeSet<String>, String> {
         rows
     };
     for course_id in authored {
-        if crate::commands::demo_courses::is_untouched_example(db.conn(), &course_id)? {
+        if crate::example_courses::is_untouched_example(db.conn(), &course_id)? {
             continue;
         }
         for plugin_ref in registry::course_plugin_refs(db, &course_id)? {
@@ -323,18 +323,40 @@ mod tests {
     #[test]
     fn an_untouched_example_course_keeps_nothing_and_an_edited_one_does() {
         let p = profile();
-        crate::db::bundled::install_bundled_data(p.db.conn()).unwrap();
-        p.db.conn()
-            .execute(
-                "INSERT INTO local_identity (id, stake_address, payment_address) VALUES (1, 'me', 'key')",
-                [],
-            )
+        let conn = p.db.conn();
+        conn.execute(
+            "INSERT INTO local_identity (id, stake_address, payment_address) VALUES (1, 'me', 'key')",
+            [],
+        )
+        .unwrap();
+        // An imported example course: authored here, its snapshot recorded.
+        let m = crate::plugins::manifest::parse_and_validate(bundle("irl-review").manifest_json)
             .unwrap();
-        crate::commands::demo_courses::import_selected(p.db.conn(), true, None).unwrap();
-        let course: String =
-            p.db.conn()
-                .query_row("SELECT id FROM courses LIMIT 1", [], |r| r.get(0))
-                .unwrap();
+        let course = "example-course".to_string();
+        conn.execute(
+            "INSERT INTO courses (id, title, author_address) VALUES (?1, 'Showcase', 'me')",
+            [&course],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO course_chapters (id, course_id, title) VALUES ('ch', ?1, 'Chapter')",
+            [&course],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO course_elements (id, chapter_id, title, element_type, plugin_id, plugin_min_version) \
+             VALUES ('el', 'ch', 'Review', 'plugin', ?1, ?2)",
+            [&m.id, &m.version],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO app_settings (key, value, scope) VALUES (?1, ?2, 'device')",
+            [
+                crate::example_courses::snapshot_key(&course),
+                crate::example_courses::db_snapshot(conn, &course).unwrap(),
+            ],
+        )
+        .unwrap();
         let refs: Vec<PluginRef> = registry::course_plugin_refs(&p.db, &course).unwrap();
         let used = builtins::find_bundle_for(&refs[0]).unwrap().slug;
         let id = refs[0].plugin_id.clone();
