@@ -422,6 +422,11 @@ async function onEmitEvent(requestId: number, type: string, payload: unknown) {
       iframeRef.value?.resolveEvent(requestId, null, 'Author configuration unavailable')
       return
     }
+    // An authored configuration is published by hash for anyone to read.
+    if ('grader_private' in payload) {
+      iframeRef.value?.resolveEvent(requestId, null, 'Lesson configuration is public and cannot hold grader_private')
+      return
+    }
     const json = JSON.stringify(payload)
     if (new TextEncoder().encode(json).length > 2_000_000) {
       iframeRef.value?.resolveEvent(requestId, null, 'Lesson configuration is too large')
@@ -571,7 +576,8 @@ async function onSubmit(requestId: number, submission: unknown, metadata: unknow
     return
   }
 
-  const contentJson = props.element.content_inline ?? '{}'
+  // A course from another author carries an authored configuration by hash.
+  const contentJson = props.element.content_inline ?? publishedConfig.value ?? '{}'
   const submissionJson = JSON.stringify(submission ?? {})
 
   try {

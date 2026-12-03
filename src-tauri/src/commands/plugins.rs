@@ -1761,6 +1761,31 @@ mod grade_credential_tests {
     }
 
     #[test]
+    fn every_bundled_grader_may_issue_credentials() {
+        for bundle in crate::plugins::builtins::BUILTIN_PLUGINS {
+            let Some(grader) = manifest::parse_and_validate(bundle.manifest_json)
+                .unwrap()
+                .grader
+            else {
+                continue;
+            };
+            let plugin_cid = crate::plugins::verifier::compute_plugin_cid(bundle.manifest_json);
+            assert_eq!(
+                credential_trust(
+                    &plugin_cid,
+                    bundle.manifest_json,
+                    &grader.cid,
+                    bundle.grader_wasm.unwrap()
+                )
+                .unwrap(),
+                None,
+                "{}",
+                bundle.slug
+            );
+        }
+    }
+
+    #[test]
     fn bundled_plugin_with_a_swapped_grader_is_blocked() {
         let (plugin_cid, manifest, _, grader) = bundled_mcq_identity();
         let reason = credential_trust(&plugin_cid, manifest, &"f".repeat(64), grader)
