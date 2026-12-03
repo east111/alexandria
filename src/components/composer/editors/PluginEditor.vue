@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // Plugin element editor: bind a plugin (e.g. a code editor) and author its
 // per-element config, stored as a blob → plugin_config_cid. A plugin that is
-// not on this device yet is stored when the author picks it.
+// not on this device yet is held in the draft when picked and stored when the
+// author saves the lesson.
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useLocalApi } from '@/composables/useLocalApi'
@@ -29,6 +30,9 @@ const error = ref('')
 
 const enabledPlugins = computed(() => plugins.value.filter(p => p.enabled))
 const selectedPlugin = computed(() => plugins.value.find(p => p.plugin_cid === selectedCid.value) ?? null)
+const pendingDownload = computed(() =>
+  selectedPlugin.value ? null : available.value.find(p => p.plugin_cid === selectedCid.value) ?? null,
+)
 
 const visualEditor = computed(() => {
   const raw = selectedPlugin.value?.manifest_json
@@ -56,22 +60,9 @@ async function loadPlugins() {
   plugins.value = installed
   available.value = waiting
 }
-async function changePlugin() {
-  const waiting = available.value.find(p => p.plugin_cid === selectedCid.value)
-  if (waiting) {
-    installing.value = true
-    error.value = ''
-    try {
-      await invoke('plugin_ensure_installed', { pluginCid: waiting.plugin_cid })
-      await loadPlugins()
-    } catch (e) {
-      error.value = String(e)
-      selectedCid.value = props.element.plugin_cid ?? ''
-      return
-    } finally {
-      installing.value = false
-    }
-  }
+function changePlugin() {
+  // A waiting plugin is only held in the draft here; save() stores it.
+  error.value = ''
   configJson.value = selectedCid.value === props.element.plugin_cid ? savedConfigJson : ''
   authorJson.value = selectedCid.value === props.element.plugin_cid ? props.element.content_inline ?? '' : ''
   dirty.value = true
@@ -117,6 +108,15 @@ async function save() {
   saving.value = true
   error.value = ''
   try {
+    if (pendingDownload.value) {
+      installing.value = true
+      try {
+        await invoke('plugin_ensure_installed', { pluginCid: pendingDownload.value.plugin_cid })
+        await loadPlugins()
+      } finally {
+        installing.value = false
+      }
+    }
     let configCid: string | null = selectedCid.value === props.element.plugin_cid ? props.element.plugin_config_cid ?? null : null
     if (!visualEditor.value && configJson.value.trim()) {
       const bytes = Array.from(new TextEncoder().encode(configJson.value))
@@ -178,6 +178,13 @@ async function save() {
     </div>
 
     <p v-if="installing" class="text-sm text-muted-foreground" role="status">{{ $t('plugins.host.loading') }}</p>
+    <p
+      v-else-if="pendingDownload"
+      class="rounded-md border border-dashed border-border px-3 py-6 text-center text-sm text-muted-foreground"
+      role="status"
+    >
+      {{ $t('instructor.editors.plugin.downloadsOnSave', { name: pendingDownload.name, size: size(pendingDownload.size_bytes) }) }}
+    </p>
     <PluginHost
       v-else-if="visualEditor && configLoaded"
       :key="selectedCid"

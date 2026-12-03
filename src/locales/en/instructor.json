@@ -245,7 +245,8 @@
       "configLabel": "Element config (JSON passed to the plugin at init — e.g. a codejudge problem definition)",
       "invalidJson": "Invalid JSON.",
       "errPickFirst": "Pick a plugin first.",
-      "errFixConfig": "Fix the config JSON before saving."
+      "errFixConfig": "Fix the config JSON before saving.",
+      "downloadsOnSave": "{name} downloads when you save the lesson ({size})."
     }
   },
   "studio": {

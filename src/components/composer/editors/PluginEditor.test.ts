@@ -35,16 +35,25 @@ it('stages a coach recording in the draft until the instructor saves', async () 
   wrapper.unmount()
 })
 
-it('stores a plugin on the device only when the author picks it', async () => {
+const $t = (key: string, params?: Record<string, unknown>) =>
+  params ? `${key} ${Object.values(params).join(' ')}` : key
+const waitingPlugins = [
+  { plugin_cid: 'model', name: '3D Model Explorer', version: '0.1.0', size_bytes: 8_900_000 },
+  { plugin_cid: 'workout', name: 'Workout Assist', version: '0.2.0', size_bytes: 12_000_000 },
+  { plugin_cid: 'lab', name: 'Language Lab', version: '0.3.0', size_bytes: 450_000 },
+]
+
+function mountWithWaiting(element: Element) {
+  const installed: { plugin_cid: string }[] = []
   invoke.mockReset()
-  const element = { id: 'lesson', plugin_cid: null, content_inline: null } as Element
-  const waiting = { plugin_cid: 'model', name: '3D Model Explorer', version: '0.1.0', size_bytes: 8_900_000 }
-  const installed: unknown[] = []
-  invoke.mockImplementation(async (cmd: string) => {
+  invoke.mockImplementation(async (cmd: string, args?: { pluginCid?: string }) => {
     if (cmd === 'plugin_list') return [...installed]
-    if (cmd === 'plugin_list_available') return installed.length ? [] : [waiting]
+    if (cmd === 'plugin_list_available') {
+      return waitingPlugins.filter(w => !installed.some(i => i.plugin_cid === w.plugin_cid))
+    }
     if (cmd === 'plugin_ensure_installed') {
-      installed.push({ ...waiting, enabled: true, manifest_json: '{"authoring":true}' })
+      const waiting = waitingPlugins.find(w => w.plugin_cid === args?.pluginCid)
+      if (waiting) installed.push({ ...waiting, enabled: true, manifest_json: '{"authoring":true}' } as { plugin_cid: string })
       return true
     }
     return element
@@ -53,17 +62,56 @@ it('stores a plugin on the device only when the author picks it', async () => {
   const wrapper = mount(PluginEditor, {
     props: { element },
     global: {
-      mocks: { $t: (key: string) => key },
+      mocks: { $t },
       stubs: { PluginHost, AppButton: { template: '<button><slot /></button>' }, AppBadge: true },
     },
   })
+  return { wrapper, PluginHost }
+}
+
+it('stores a picked plugin on the device only when the author saves the lesson', async () => {
+  const element = { id: 'lesson', plugin_cid: null, content_inline: null } as Element
+  const { wrapper, PluginHost } = mountWithWaiting(element)
   await flushPromises()
-  expect(invoke).not.toHaveBeenCalledWith('plugin_ensure_installed', expect.anything())
   expect(wrapper.get('option[value="model"]').text()).toBe('3D Model Explorer v0.1.0 · +8.9 MB')
   await wrapper.get('select').setValue('model')
   await flushPromises()
+  expect(invoke).not.toHaveBeenCalledWith('plugin_ensure_installed', expect.anything())
+  expect(wrapper.get('[role="status"]').text()).toBe('instructor.editors.plugin.downloadsOnSave 3D Model Explorer 8.9 MB')
+  expect(wrapper.findComponent(PluginHost).exists()).toBe(false)
+
+  await wrapper.get('button').trigger('click')
+  await flushPromises()
   expect(invoke).toHaveBeenCalledWith('plugin_ensure_installed', { pluginCid: 'model' })
+  expect(invoke).toHaveBeenCalledWith('update_element', {
+    elementId: 'lesson', req: { plugin_cid: 'model', plugin_version: '0.1.0', content_inline: '{}' },
+  })
   expect(wrapper.getComponent(PluginHost).attributes('mode')).toBe('author')
   expect(wrapper.get('option[value="model"]').text()).toBe('3D Model Explorer v0.1.0')
+  wrapper.unmount()
+})
+
+it('installs nothing when the author tries three plugins and then cancels', async () => {
+  const element = { id: 'lesson', plugin_cid: null, content_inline: null } as Element
+  const { wrapper } = mountWithWaiting(element)
+  await flushPromises()
+  for (const cid of ['model', 'workout', 'lab']) {
+    await wrapper.get('select').setValue(cid)
+    await flushPromises()
+  }
+  expect(wrapper.get('[role="status"]').text()).toBe('instructor.editors.plugin.downloadsOnSave Language Lab 450 kB')
+  await wrapper.get('select').setValue('')
+  await flushPromises()
+  wrapper.unmount()
+  expect(invoke).not.toHaveBeenCalledWith('plugin_ensure_installed', expect.anything())
+  expect(invoke).not.toHaveBeenCalledWith('update_element', expect.anything())
+})
+
+it('installs a missing plugin when an existing lesson that uses it is opened', async () => {
+  const element = { id: 'lesson', plugin_cid: 'lab', content_inline: '{}' } as Element
+  const { wrapper } = mountWithWaiting(element)
+  await flushPromises()
+  expect(invoke).toHaveBeenCalledWith('plugin_ensure_installed', { pluginCid: 'lab' })
+  expect(wrapper.find('[role="status"]').exists()).toBe(false)
   wrapper.unmount()
 })

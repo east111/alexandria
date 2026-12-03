@@ -204,7 +204,8 @@
       "configLabel": "तत्व कॉन्फ़िग (init पर प्लगइन को पास किया गया JSON — उदा. एक codejudge समस्या परिभाषा)",
       "invalidJson": "अमान्य JSON।",
       "errPickFirst": "पहले एक प्लगइन चुनें।",
-      "errFixConfig": "सहेजने से पहले कॉन्फ़िग JSON ठीक करें।"
+      "errFixConfig": "सहेजने से पहले कॉन्फ़िग JSON ठीक करें।",
+      "downloadsOnSave": "पाठ सहेजने पर {name} डाउनलोड होगा ({size})।"
     }
   },
   "studio": {
