@@ -205,7 +205,8 @@
       "invalidJson": "غلط JSON۔",
       "errPickFirst": "پہلے ایک پلگ ان منتخب کریں۔",
       "errFixConfig": "محفوظ کرنے سے پہلے کنفیگ JSON ٹھیک کریں۔",
-      "installFailed": "پلگ ان انسٹال نہیں ہو سکا: {error}"
+      "installFailed": "پلگ ان انسٹال نہیں ہو سکا: {error}",
+      "downloadsOnSave": "سبق محفوظ کرنے پر {name} ڈاؤن لوڈ ہوگا ({size})۔"
     }
   },
   "studio": {

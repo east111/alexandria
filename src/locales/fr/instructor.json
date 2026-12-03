@@ -205,7 +205,8 @@
       "invalidJson": "JSON invalide.",
       "errPickFirst": "Choisissez d'abord une extension.",
       "errFixConfig": "Corrigez le JSON de configuration avant d'enregistrer.",
-      "installFailed": "Impossible d'installer l'extension : {error}"
+      "installFailed": "Impossible d'installer l'extension : {error}",
+      "downloadsOnSave": "{name} sera téléchargé quand vous enregistrerez la leçon ({size})."
     }
   },
   "studio": {

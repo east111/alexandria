@@ -205,7 +205,8 @@
       "invalidJson": "अमान्य JSON।",
       "errPickFirst": "पहले एक प्लगइन चुनें।",
       "errFixConfig": "सहेजने से पहले कॉन्फ़िग JSON ठीक करें।",
-      "installFailed": "प्लगइन इंस्टॉल नहीं हो सका: {error}"
+      "installFailed": "प्लगइन इंस्टॉल नहीं हो सका: {error}",
+      "downloadsOnSave": "पाठ सहेजने पर {name} डाउनलोड होगा ({size})।"
     }
   },
   "studio": {

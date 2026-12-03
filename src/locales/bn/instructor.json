@@ -205,7 +205,8 @@
       "invalidJson": "অবৈধ JSON।",
       "errPickFirst": "প্রথমে একটি প্লাগইন বেছে নিন।",
       "errFixConfig": "সংরক্ষণের আগে কনফিগ JSON ঠিক করুন।",
-      "installFailed": "প্লাগইনটি ইনস্টল করা যায়নি: {error}"
+      "installFailed": "প্লাগইনটি ইনস্টল করা যায়নি: {error}",
+      "downloadsOnSave": "পাঠটি সংরক্ষণ করলে {name} ডাউনলোড হবে ({size})।"
     }
   },
   "studio": {

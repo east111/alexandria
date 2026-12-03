@@ -1402,6 +1402,7 @@ export type MessageKey =
   | 'instructor.editors.json.interactiveHeading'
   | 'instructor.editors.json.invalidJson'
   | 'instructor.editors.plugin.configLabel'
+  | 'instructor.editors.plugin.downloadsOnSave'
   | 'instructor.editors.plugin.errFixConfig'
   | 'instructor.editors.plugin.errPickFirst'
   | 'instructor.editors.plugin.heading'

@@ -205,7 +205,8 @@
       "invalidJson": "JSON no válido.",
       "errPickFirst": "Elige un plugin primero.",
       "errFixConfig": "Corrige el JSON de configuración antes de guardar.",
-      "installFailed": "No se pudo instalar el plugin: {error}"
+      "installFailed": "No se pudo instalar el plugin: {error}",
+      "downloadsOnSave": "{name} se descargará cuando guardes la lección ({size})."
     }
   },
   "studio": {

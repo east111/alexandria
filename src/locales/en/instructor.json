@@ -246,7 +246,8 @@
       "invalidJson": "Invalid JSON.",
       "errPickFirst": "Pick a plugin first.",
       "errFixConfig": "Fix the config JSON before saving.",
-      "installFailed": "Couldn't install the plugin: {error}"
+      "installFailed": "Couldn't install the plugin: {error}",
+      "downloadsOnSave": "{name} downloads when you save the lesson ({size})."
     }
   },
   "studio": {

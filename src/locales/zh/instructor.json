@@ -205,7 +205,8 @@
       "invalidJson": "无效的 JSON。",
       "errPickFirst": "请先选择一个插件。",
       "errFixConfig": "保存前请修正配置 JSON。",
-      "installFailed": "无法安装该插件：{error}"
+      "installFailed": "无法安装该插件：{error}",
+      "downloadsOnSave": "保存课程时将下载 {name}（{size}）。"
     }
   },
   "studio": {
