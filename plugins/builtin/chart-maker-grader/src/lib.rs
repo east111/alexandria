@@ -54,7 +54,7 @@ use expr::{Angle, Expr};
 use grade::Comparison;
 
 // Envelopes are plain derived structs, kept few: `serde_json::Value` would
-// add about 20 kB to the wasm, and each derived struct a kilobyte or more.
+// add about 30 kB to the wasm, and each derived struct a kilobyte or more.
 
 /// The grade envelope, and the probe envelope, which adds `seed`.
 #[derive(Deserialize)]
