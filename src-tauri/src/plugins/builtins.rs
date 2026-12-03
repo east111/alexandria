@@ -532,6 +532,16 @@ pub fn mcq_plugin_cid() -> String {
 /// date moving.
 const CATALOG_EPOCH: &str = "1970-01-01T00:00:00+00:00";
 
+/// Identifies the built-in plugin bytes this binary carries: the app version
+/// plus a fingerprint of `plugins/builtin/` taken by `build.rs`. Startup
+/// rewrites installed builtins' files only when this differs from the value
+/// recorded by the last refresh.
+pub const BUILD_ID: &str = concat!(
+    env!("CARGO_PKG_VERSION"),
+    "+",
+    env!("ALEX_BUILTIN_PLUGINS_FINGERPRINT")
+);
+
 pub fn find_bundle_by_cid(cid: &str) -> Option<&'static BuiltinBundle<'static>> {
     BUILTIN_PLUGINS
         .iter()
@@ -557,19 +567,28 @@ pub fn find_bundle_by_id(id: &str) -> Option<&'static BuiltinBundle<'static>> {
 /// one. Everything else is course-scoped: it installs when a learner enrols in
 /// a course that needs it (`commands::plugins::install_course_plugins`) or when
 /// one of its activities is first opened (`commands::plugins::plugin_ensure_installed`).
-/// A course-scoped builtin that is already installed has its files refreshed
-/// here, so an app update reaches it.
+/// Installed builtins have their files rewritten only when [`BUILD_ID`]
+/// differs from the build that last refreshed them, so an app update reaches
+/// them without every launch rewriting every file.
 ///
 /// Every builtin is listed in the plugin catalog whether or not it is
-/// installed, so authors can find it.
+/// installed, so authors can find it; catalog rows for builtin CIDs this
+/// binary no longer ships are dropped.
 ///
 /// Errors on individual builtins are logged but do not fail the call —
 /// a corrupt embedded bundle should not block app startup.
 pub fn install_all(db: &Database, plugins_dir: &Path) -> InstallStats {
+    install_all_for_build(db, plugins_dir, BUILD_ID)
+}
+
+fn install_all_for_build(db: &Database, plugins_dir: &Path, build: &str) -> InstallStats {
     use crate::domain::plugin::PluginScope;
     use crate::plugins::verifier;
 
     let mut stats = InstallStats::default();
+    // Installed builtins' files only change when the binary does, so rewrite
+    // them only when this build differs from the one that last refreshed them.
+    let refresh = refreshed_build(db).as_deref() != Some(build);
     // Every builtin CID that legitimately belongs on this machine — used to
     // prune only *stale* builtin rows (old manifests). Includes course-scoped
     // CIDs even when not installed this run, so an editor a learner installed on
@@ -594,6 +613,12 @@ pub fn install_all(db: &Database, plugins_dir: &Path) -> InstallStats {
                 "builtin plugin '{}' installs when a course first uses it",
                 bundle.slug
             );
+            continue;
+        }
+        if present && !refresh && plugins_dir.join(&cid).is_dir() {
+            if scope == PluginScope::Global {
+                stats.installed += 1;
+            }
             continue;
         }
 
@@ -627,9 +652,48 @@ pub fn install_all(db: &Database, plugins_dir: &Path) -> InstallStats {
             Ok(_) => {}
             Err(e) => log::warn!("failed to prune stale builtins: {e}"),
         }
+        match catalog::prune_builtins_except(db, &keep_cids) {
+            Ok(n) if n > 0 => log::info!("dropped {n} stale builtin catalog row(s)"),
+            Ok(_) => {}
+            Err(e) => log::warn!("failed to prune stale builtin catalog rows: {e}"),
+        }
+    }
+
+    if refresh && stats.failed == 0 {
+        if let Err(e) = record_refreshed_build(db, build) {
+            log::warn!("failed to record builtin plugin refresh: {e}");
+        }
     }
 
     stats
+}
+
+/// Device-scoped `app_settings` key holding the [`BUILD_ID`] that last
+/// refreshed this profile's installed builtins. Internal, so it is not in the
+/// settings registry.
+const REFRESHED_BUILD_KEY: &str = "plugins.builtin_refreshed_build";
+
+fn refreshed_build(db: &Database) -> Option<String> {
+    db.conn()
+        .query_row(
+            "SELECT value FROM app_settings WHERE key = ?1",
+            [REFRESHED_BUILD_KEY],
+            |row| row.get(0),
+        )
+        .ok()
+}
+
+fn record_refreshed_build(db: &Database, build: &str) -> Result<(), String> {
+    db.conn()
+        .execute(
+            "INSERT INTO app_settings (key, value, scope, updated_at) \
+             VALUES (?1, ?2, 'device', datetime('now')) \
+             ON CONFLICT(key) DO UPDATE SET \
+               value = excluded.value, scope = 'device', updated_at = excluded.updated_at",
+            [REFRESHED_BUILD_KEY, build],
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -699,10 +763,10 @@ mod tests {
     }
 
     #[test]
-    fn startup_lists_every_builtin_and_refreshes_only_installed_ones() {
+    fn a_startup_with_a_new_build_refreshes_installed_course_plugins() {
         let db = test_db();
         let dir = TempDir::new().unwrap();
-        install_all(&db, dir.path());
+        install_all_for_build(&db, dir.path(), "build-1");
 
         let listed = catalog::list_catalog(&db).unwrap();
         assert_eq!(listed.len(), BUILTIN_PLUGINS.len());
@@ -713,7 +777,7 @@ mod tests {
         registry::install_builtin(&db, dir.path(), &IRL_REVIEW_BUNDLE).unwrap();
         let page = dir.path().join(&cid).join("ui/index.html");
         std::fs::write(&page, b"stale").unwrap();
-        let stats = install_all(&db, dir.path());
+        let stats = install_all_for_build(&db, dir.path(), "build-2");
         assert_eq!(stats.failed, 0);
         assert_ne!(std::fs::read(&page).unwrap(), b"stale");
         assert!(registry::get_installed(&db, &cid).unwrap().is_some());
@@ -746,6 +810,48 @@ mod tests {
         );
         // A course-scoped builtin that was never installed stays uninstalled.
         assert!(registry::get_installed(&db, &ts_cid).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_second_startup_with_the_same_build_writes_no_plugin_files() {
+        let db = test_db();
+        let dir = TempDir::new().unwrap();
+        install_all_for_build(&db, dir.path(), "build-1");
+        registry::install_builtin(&db, dir.path(), &EDITOR_JS_BUNDLE).unwrap();
+        let cid = verifier::compute_plugin_cid(EDITOR_JS_BUNDLE.manifest_json);
+        let course_page = dir.path().join(&cid).join("ui/style.css");
+        let mcq_cid = mcq_plugin_cid();
+        let mcq_page = dir.path().join(&mcq_cid).join(MCQ_BUNDLE.ui_files[0].0);
+        std::fs::write(&course_page, b"untouched").unwrap();
+        std::fs::write(&mcq_page, b"untouched").unwrap();
+
+        let stats = install_all_for_build(&db, dir.path(), "build-1");
+
+        assert_eq!(stats.failed, 0);
+        assert_eq!(std::fs::read(&course_page).unwrap(), b"untouched");
+        assert_eq!(std::fs::read(&mcq_page).unwrap(), b"untouched");
+    }
+
+    #[test]
+    fn startup_drops_catalog_rows_for_builtins_this_build_no_longer_ships() {
+        let db = test_db();
+        let dir = TempDir::new().unwrap();
+        let mcq = manifest::parse_and_validate(MCQ_BUNDLE.manifest_json).unwrap();
+        let old = catalog::announcement_from_manifest("old-builtin-cid", &mcq, CATALOG_EPOCH);
+        catalog::upsert_announcement(&db, &old, "builtin").unwrap();
+        let community = catalog::announcement_from_manifest("community-cid", &mcq, CATALOG_EPOCH);
+        catalog::upsert_announcement(&db, &community, "gossip").unwrap();
+
+        install_all(&db, dir.path());
+
+        assert!(catalog::get_entry(&db, "old-builtin-cid")
+            .unwrap()
+            .is_none());
+        assert!(catalog::get_entry(&db, "community-cid").unwrap().is_some());
+        assert_eq!(
+            catalog::list_catalog(&db).unwrap().len(),
+            BUILTIN_PLUGINS.len() + 1
+        );
     }
 
     #[test]
