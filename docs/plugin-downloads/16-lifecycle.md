@@ -47,3 +47,8 @@ Deviations:
 - Restart keeps earlier recorded answers as evidence of the first run, so the player shows the last answer as a starting point.
 - A completed course with no plugins is not offered for leaving; there is nothing to free.
 - Stored files are read-only on Unix (from ticket 15) and test stores copy, never link, source files.
+
+### 2026-12-04
+
+- Owner decision: restarting a course keeps earlier passing submissions counting toward a completion claim. No change to the claim path.
+- Owner approved the leave and restart screens, asking only that icons sit centred on their labels. The icons in the course page's buttons lost their extra end margin (the button label's gap spaces them) and the leave dialog's plugin rows use a fixed line height. The earlier screenshots were taken without the app's fonts loaded, which exaggerated the offset.
