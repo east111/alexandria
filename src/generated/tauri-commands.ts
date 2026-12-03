@@ -379,6 +379,7 @@ export const TAURI_COMMANDS = [
   "personhood_receipt_prove",
   "plugin_browse_catalog",
   "plugin_clear_media_grants",
+  "plugin_download_state",
   "plugin_ensure_installed",
   "plugin_get_docs",
   "plugin_get_manifest",

@@ -99,7 +99,20 @@
     "installFailed": "Impossible d'installer l'extension de cette activité sur cet appareil : {error}",
     "graderUnavailable": "La notation s'exécute dans l'application de bureau. Vous pouvez lancer les tests ici, mais cet appareil ne peut pas soumettre pour notation.",
     "loading": "Chargement du module…",
-    "practiceUpdating": "Cette activité est en cours de mise à jour : cette réponse a été notée comme entraînement. Les attestations comptent de nouveau une fois la mise à jour téléchargée."
+    "download": {
+      "downloadingTitle": "Préparation de {name}",
+      "progress": "{done} sur {total}",
+      "wifiTitle": "En attente du Wi-Fi",
+      "wifiBody": "{name} doit être téléchargé ({size}).",
+      "downloadNow": "Télécharger maintenant",
+      "offlineTitle": "Connectez-vous à Internet",
+      "offlineBody": "Cette activité doit d'abord être téléchargée ({size}). Elle démarrera d'elle-même dès que vous serez en ligne.",
+      "spaceTitle": "Espace insuffisant",
+      "spaceBody": "{name} a besoin de {size}. Libérez encore {needed} sur cet appareil, puis réessayez.",
+      "tryAgain": "Réessayer",
+      "updating": "Une nouvelle version de cette activité est en cours de téléchargement. Vous pouvez continuer.",
+      "practiceOnly": "Entraînement uniquement : cette activité est en cours de mise à jour, ce résultat ne comptera donc pas encore pour une attestation."
+    }
   },
   "settingsPage": {
     "back": "Toutes les extensions",

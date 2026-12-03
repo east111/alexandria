@@ -8,8 +8,9 @@ export interface RequiredPlugin {
   icon_path: string | null
   scope: string
   installed: boolean
-  /** Bytes enrolling stores for it (shared dependencies counted once, zero
-   *  once installed); the course's download size is the sum. */
+  /** Bytes enrolling downloads for it (shared files counted once, files
+   *  already on this device not at all); the course's download size is the
+   *  sum. */
   size_bytes: number
 }
 
@@ -21,13 +22,16 @@ export interface PluginProgress {
 </script>
 
 <script setup lang="ts">
-// Enrollment pre-flight dialog. Shows which plugins a course requires and which
-// already exist on the machine. On Continue the parent installs the missing
-// ones (precompiling graders) and drives the per-plugin progress shown here;
-// on Cancel enrollment is aborted. Presentational only — the parent owns the
-// install + enroll orchestration and passes `installing` / `progress` / `error`.
+// Enrollment pre-flight dialog. Lists the activities a course uses with what
+// each downloads, and the total. On mobile data a download over 20 MB waits
+// for Wi-Fi: the primary action enrolls and defers it (`defer`), "Download
+// now" downloads at once (`continue`). Presentational only — the parent owns
+// the download + enroll orchestration and passes `installing` / `progress` /
+// `error`.
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { AppModal, AppButton, AppSpinner } from '@/components/ui'
+import { formatDownloadSize, waitsForWifi } from '@/composables/useNetwork'
 
 const props = defineProps<{
   open: boolean
@@ -35,28 +39,37 @@ const props = defineProps<{
   installing: boolean
   progress: Record<string, PluginProgress>
   error: string | null
+  /** The device is on mobile data (or a hotspot). */
+  metered?: boolean
 }>()
 
-const emit = defineEmits<{ continue: []; cancel: [] }>()
+const emit = defineEmits<{ continue: []; defer: []; cancel: [] }>()
 
-const missingCount = computed(() => props.plugins.filter(p => !p.installed).length)
+const { locale } = useI18n()
 
-// A plugin's live status: already installed, or its in-flight install step.
-function statusOf(p: RequiredPlugin): 'installed' | 'installing' | 'done' | 'failed' | 'pending' {
+const onDevice = (p: RequiredPlugin) => p.installed || p.size_bytes === 0
+const downloadCount = computed(() => props.plugins.filter(p => !onDevice(p)).length)
+const totalBytes = computed(() => props.plugins.reduce((sum, p) => sum + (p.installed ? 0 : p.size_bytes), 0))
+/** Enrolling waits for Wi-Fi to download unless the learner says otherwise. */
+const wifiGate = computed(() => waitsForWifi(totalBytes.value, props.metered ?? false))
+
+const size = (bytes: number) => formatDownloadSize(bytes, locale.value)
+
+// A plugin's live status: on this device, or its in-flight download step.
+function statusOf(p: RequiredPlugin): 'onDevice' | 'installing' | 'failed' | 'pending' {
   const step = props.progress[p.plugin_id]?.step
   if (step === 'failed') return 'failed'
   if (step === 'installing') return 'installing'
-  if (step === 'done' || p.installed) return 'installed'
-  if (props.installing) return 'pending'
-  return p.installed ? 'installed' : 'pending'
+  if (step === 'done' || onDevice(p)) return 'onDevice'
+  return 'pending'
 }
 
-// Overall progress fraction across the plugins being installed.
+// Overall progress fraction across the plugins being downloaded.
 const progressPct = computed(() => {
   const total = props.plugins.length
   if (total === 0) return 0
   const done = props.plugins.filter(
-    p => p.installed || props.progress[p.plugin_id]?.step === 'done',
+    p => onDevice(p) || props.progress[p.plugin_id]?.step === 'done',
   ).length
   return Math.round((done / total) * 100)
 })
@@ -65,8 +78,8 @@ const progressPct = computed(() => {
 <template>
   <AppModal :open="open" :title="$t('courses.enrollPlugins.title')" @close="!installing && emit('cancel')">
     <p class="text-sm text-muted-foreground mb-4">
-      {{ missingCount > 0
-        ? $t('courses.enrollPlugins.bodyInstall', { count: missingCount })
+      {{ downloadCount > 0
+        ? $t('courses.enrollPlugins.bodyDownload', { count: downloadCount }, downloadCount)
         : $t('courses.enrollPlugins.bodyReady') }}
     </p>
 
@@ -75,8 +88,9 @@ const progressPct = computed(() => {
         v-for="p in plugins"
         :key="p.plugin_id"
         class="flex items-center gap-3 rounded-lg border border-border p-3"
+        :data-plugin="p.plugin_id"
       >
-        <svg class="w-5 h-5 shrink-0 text-muted-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6">
+        <svg class="w-5 h-5 shrink-0 text-muted-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
           <path stroke-linecap="round" stroke-linejoin="round" d="M11 4a2 2 0 114 0v1a1 1 0 001 1h3a1 1 0 011 1v3a1 1 0 01-1 1h-1a2 2 0 100 4h1a1 1 0 011 1v3a1 1 0 01-1 1h-3a1 1 0 01-1-1v-1a2 2 0 10-4 0v1a1 1 0 01-1 1H6a1 1 0 01-1-1v-3a1 1 0 011-1h1a2 2 0 100-4H6a1 1 0 01-1-1V8a1 1 0 011-1h3a1 1 0 001-1V4z" />
         </svg>
 
@@ -86,28 +100,37 @@ const progressPct = computed(() => {
 
         <!-- Status pill -->
         <span
-          v-if="statusOf(p) === 'installed'"
-          class="badge-success text-xs px-2 py-0.5 rounded-full"
-        >{{ $t('courses.enrollPlugins.status.ready') }}</span>
+          v-if="statusOf(p) === 'onDevice'"
+          class="badge-success text-xs px-2 py-0.5 rounded-full whitespace-nowrap"
+        >{{ $t('courses.enrollPlugins.status.onDevice') }}</span>
         <span
           v-else-if="statusOf(p) === 'installing'"
-          class="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
+          class="inline-flex items-center gap-1.5 text-xs text-muted-foreground whitespace-nowrap"
         >
           <AppSpinner size="xs" />
           {{ $t('courses.enrollPlugins.status.installing') }}
         </span>
         <span
           v-else-if="statusOf(p) === 'failed'"
-          class="badge-error text-xs px-2 py-0.5 rounded-full"
+          class="badge-error text-xs px-2 py-0.5 rounded-full whitespace-nowrap"
         >{{ $t('courses.enrollPlugins.status.failed') }}</span>
         <span
           v-else
-          class="text-xs px-2 py-0.5 rounded-full bg-muted/60 text-muted-foreground"
-        >{{ $t('courses.enrollPlugins.status.willInstall') }}</span>
+          class="text-xs px-2 py-0.5 rounded-full bg-muted text-muted-foreground whitespace-nowrap tabular-nums"
+        >{{ size(p.size_bytes) }}</span>
       </li>
     </ul>
 
-    <!-- Overall progress bar (only while installing) -->
+    <div v-if="totalBytes > 0" class="mt-3 flex justify-between px-0.5 text-xs text-muted-foreground">
+      <span>{{ $t('courses.enrollPlugins.total') }}</span>
+      <span class="font-semibold text-foreground tabular-nums" data-testid="enroll-download-total">{{ size(totalBytes) }}</span>
+    </div>
+
+    <p v-if="wifiGate && !installing" class="alert alert-warning mt-3 text-xs" data-testid="enroll-wifi-note">
+      {{ $t('courses.enrollPlugins.meteredNote') }}
+    </p>
+
+    <!-- Overall progress bar (only while downloading) -->
     <div v-if="installing" class="mt-4">
       <div class="h-1.5 w-full rounded-full bg-muted/50 overflow-hidden">
         <div
@@ -122,13 +145,21 @@ const progressPct = computed(() => {
     </p>
 
     <template #footer>
-      <div class="flex justify-end gap-2">
+      <div v-if="wifiGate" class="flex flex-wrap justify-end gap-2">
+        <AppButton variant="outline" :loading="installing" data-testid="enroll-download-now" @click="emit('continue')">
+          {{ $t('courses.enrollPlugins.downloadNow') }}
+        </AppButton>
+        <AppButton :disabled="installing" data-testid="enroll-on-wifi" @click="emit('defer')">
+          {{ $t('courses.enrollPlugins.enrollOnWifi') }}
+        </AppButton>
+      </div>
+      <div v-else class="flex flex-wrap justify-end gap-2">
         <AppButton variant="ghost" :disabled="installing" @click="emit('cancel')">
           {{ $t('common.actions.cancel') }}
         </AppButton>
-        <AppButton :loading="installing" @click="emit('continue')">
-          {{ missingCount > 0
-            ? $t('courses.enrollPlugins.continueInstall')
+        <AppButton :loading="installing" data-testid="enroll-download" @click="emit('continue')">
+          {{ totalBytes > 0
+            ? $t('courses.enrollPlugins.enrollAndDownload')
             : $t('courses.enrollPlugins.continue') }}
         </AppButton>
       </div>

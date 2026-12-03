@@ -222,16 +222,19 @@
     "noContent": "尚未添加内容。"
   },
   "enrollPlugins": {
-    "title": "本课程的插件",
-    "bodyInstall": "本课程使用了 {count} 个尚未安装到你设备上的插件。它们会在你报名前安装。",
+    "title": "报名前须知",
+    "bodyDownload": "本课程有 {count} 个活动需要下载。 | 本课程有 {count} 个活动需要下载。",
     "bodyReady": "本课程的插件已安装到你的设备上。",
     "continue": "继续",
-    "continueInstall": "安装并报名",
+    "enrollAndDownload": "报名并下载",
+    "total": "下载",
+    "meteredNote": "你正在使用移动数据。下载将等待 Wi-Fi。",
+    "downloadNow": "立即下载",
+    "enrollOnWifi": "报名，连上 Wi-Fi 再下载",
     "status": {
-      "ready": "已安装",
+      "onDevice": "已在此设备上",
       "installing": "正在安装…",
-      "failed": "失败",
-      "willInstall": "将安装"
+      "failed": "失败"
     }
   },
   "leave": {

@@ -101,10 +101,51 @@ pub struct RequiredPlugin {
     /// `"global"` or `"course"`.
     pub scope: String,
     pub installed: bool,
-    /// Bytes enrolling stores for this plugin: its bundle and the
-    /// dependencies it brings that no earlier plugin in the list already
-    /// brings. Zero once installed. The course's download size is the sum.
+    /// Bytes enrolling downloads for this plugin: its screen files and those
+    /// of the dependencies it brings, less any file an earlier plugin in the
+    /// list already brings or this device already holds. Zero once
+    /// installed. The course's download size is the sum.
     pub size_bytes: u64,
+}
+
+/// Progress emitted on `plugin-download-progress` while opening an activity
+/// downloads its plugin: `done` of `total` bytes.
+#[derive(Debug, Clone, serde::Serialize)]
+struct PluginDownloadProgress {
+    plugin_id: String,
+    done: u64,
+    total: u64,
+}
+
+/// What opening an activity would download, for the activity's download
+/// states (`plugin_download_state`).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct PluginDownloadState {
+    /// The plugin's display name.
+    pub name: String,
+    /// Bytes still to download before the activity can open; zero when
+    /// everything it needs is on this device.
+    pub bytes: u64,
+    /// The installed version serves an earlier build's screen while this
+    /// build's downloads; a graded activity on it runs as practice.
+    pub updating: bool,
+}
+
+/// Download progress callback: `(downloaded, total)` bytes.
+pub(crate) type Progress<'a> = &'a (dyn Fn(u64, u64) + Send + Sync);
+
+/// Marks on a download error the activity shows as its own state: short of
+/// space (followed by the extra bytes needed) or no source had the files.
+pub const DOWNLOAD_NEED_SPACE: &str = "plugin-download:need-space:";
+pub const DOWNLOAD_UNAVAILABLE: &str = "plugin-download:unavailable:";
+
+/// A download failure as a command error, marked for the UI.
+fn download_error(error: files::FilesError) -> String {
+    match &error {
+        files::FilesError::NeedSpace { needed } => format!("{DOWNLOAD_NEED_SPACE}{needed} {error}"),
+        files::FilesError::Unavailable { .. } => format!("{DOWNLOAD_UNAVAILABLE} {error}"),
+        files::FilesError::Io(_) => error.to_string(),
+    }
 }
 
 /// Per-plugin progress emitted on the `plugin-install-progress` event while a
@@ -204,14 +245,18 @@ pub(crate) fn course_install_plan(
 }
 
 /// The plugins a course's lessons name, whether each is installed, and what
-/// enrolling stores for it.
-fn required_plugins(db: &Database, course_id: &str) -> Result<Vec<RequiredPlugin>, String> {
+/// enrolling downloads for it.
+fn required_plugins(
+    db: &Database,
+    course_id: &str,
+    store: &DeviceStore,
+) -> Result<Vec<RequiredPlugin>, String> {
     let refs = registry::course_plugin_refs(db, course_id)?;
     let mut counted: HashSet<&'static str> = HashSet::new();
     let mut out = Vec::with_capacity(refs.len());
     for plugin_ref in refs {
         let plan = builtin_install_plan(db, std::slice::from_ref(&plugin_ref))?;
-        let size_bytes = download_size(&plan, &mut counted);
+        let size_bytes = download_size(&plan, &mut counted, store);
         out.push(required_plugin(db, plugin_ref, size_bytes)?);
     }
     Ok(out)
@@ -224,11 +269,12 @@ pub async fn course_required_plugins(
     state: State<'_, AppState>,
     course_id: String,
 ) -> Result<Vec<RequiredPlugin>, String> {
+    let store = device_store(&state)?;
     plugin_db(
         &state,
         DatabaseWorkload::Learner,
         "plugin.course-required",
-        move |db| required_plugins(db, &course_id),
+        move |db| required_plugins(db, &course_id, &store),
     )
     .await
 }
@@ -321,7 +367,7 @@ pub async fn install_course_plugins(
         // lock; the lock is held only to write the bundle. One "installing"
         // step covers both.
         let install_plugins_dir = plugins_dir.clone();
-        let result = match prepare_off_lock(&state, bundle).await {
+        let result = match prepare_off_lock(&state, bundle, &|_, _| {}).await {
             Ok(prepared) => {
                 plugin_db(
                     &state,
@@ -381,21 +427,23 @@ pub struct AvailablePlugin {
 }
 
 /// Bytes downloading `plan`'s screen files takes, each distinct file once:
-/// files already in `counted` are not counted again, and are added to it.
-/// The manifest and grader are in the binary, so they cost no download.
+/// files `store` holds cost nothing, and files already in `counted` are not
+/// counted again (the rest are added to it). The manifest and grader are in
+/// the binary, so they cost no download.
 fn download_size(
     plan: &[&'static registry::BuiltinBundle<'static>],
     counted: &mut HashSet<&'static str>,
+    store: &DeviceStore,
 ) -> u64 {
     plan.iter()
         .filter_map(|bundle| manifest::parse_and_validate(bundle.manifest_json).ok())
         .flat_map(|m| registry::builtin_screen_files(&m))
-        .filter(|file| counted.insert(file.blake3.as_str()))
+        .filter(|file| !store.has(file) && counted.insert(file.blake3.as_str()))
         .map(|file| file.size)
         .sum()
 }
 
-fn available_plugins(db: &Database) -> Result<Vec<AvailablePlugin>, String> {
+fn available_plugins(db: &Database, store: &DeviceStore) -> Result<Vec<AvailablePlugin>, String> {
     let mut out = Vec::new();
     for bundle in builtins::BUILTIN_PLUGINS {
         let bundle_ref = builtins::bundle_ref(bundle)?;
@@ -406,7 +454,7 @@ fn available_plugins(db: &Database) -> Result<Vec<AvailablePlugin>, String> {
         // Count what choosing it would really store: the plugin and any of
         // the plugins it depends on that are not here yet.
         let plan = builtin_install_plan(db, std::slice::from_ref(&bundle_ref))?;
-        let size_bytes = download_size(&plan, &mut HashSet::new());
+        let size_bytes = download_size(&plan, &mut HashSet::new(), store);
         out.push(AvailablePlugin {
             plugin_id: bundle_ref.plugin_id,
             name: parsed.name,
@@ -451,6 +499,16 @@ pub(crate) async fn fetch_screen(
     state: &State<'_, AppState>,
     bundle: &'static registry::BuiltinBundle<'static>,
 ) -> Result<DeviceStore, String> {
+    fetch_screen_with_progress(state, bundle, &|_, _| {}).await
+}
+
+/// [`fetch_screen`], reporting the bytes downloaded to `progress`. A
+/// failure to download is marked for the UI ([`download_error`]).
+async fn fetch_screen_with_progress(
+    state: &State<'_, AppState>,
+    bundle: &'static registry::BuiltinBundle<'static>,
+    progress: Progress<'_>,
+) -> Result<DeviceStore, String> {
     let store = device_store(state)?;
     let m = manifest::parse_and_validate(bundle.manifest_json)?;
     let screens = registry::builtin_screen_files(&m);
@@ -458,9 +516,14 @@ pub(crate) async fn fetch_screen(
         return Ok(store);
     }
     let resolver = state.resolver.lock().await.as_ref().cloned();
-    files::fetch_files(&store, &screens, &files::ResolverSources::new(resolver))
-        .await
-        .map_err(|e| e.to_string())?;
+    files::fetch_files_with_progress(
+        &store,
+        &screens,
+        &files::ResolverSources::new(resolver),
+        progress,
+    )
+    .await
+    .map_err(download_error)?;
     offer_screen(state, &store, &screens).await;
     Ok(store)
 }
@@ -486,8 +549,9 @@ async fn offer_screen(
 async fn prepare_off_lock(
     state: &State<'_, AppState>,
     bundle: &'static registry::BuiltinBundle<'static>,
+    progress: Progress<'_>,
 ) -> Result<PreparedBuiltin, String> {
-    let store = fetch_screen(state, bundle).await?;
+    let store = fetch_screen_with_progress(state, bundle, progress).await?;
     let lease = state.profile_lease();
     tokio::task::spawn_blocking(move || {
         if !lease.is_current() {
@@ -582,7 +646,7 @@ async fn update_old_screen(
             let screens = registry::builtin_screen_files(&m);
             files::fetch_files(&store, &screens, &files::ResolverSources::new(resolver))
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(download_error)?;
             crate::plugins::sharing::offer_and_announce(&node, &discovery, &store, &screens).await;
             let prepared = tokio::task::spawn_blocking(move || prepare_builtin(bundle, store))
                 .await
@@ -628,17 +692,39 @@ pub(crate) async fn ensure_installed(
     state: &State<'_, AppState>,
     plugin_ref: &PluginRef,
 ) -> Result<bool, String> {
+    ensure_installed_with_progress(state, plugin_ref, &|_, _| {}).await
+}
+
+/// [`ensure_installed`], reporting `(downloaded, total)` bytes across every
+/// bundle it stores to `progress`.
+async fn ensure_installed_with_progress(
+    state: &State<'_, AppState>,
+    plugin_ref: &PluginRef,
+    progress: Progress<'_>,
+) -> Result<bool, String> {
     let wanted = plugin_ref.clone();
-    let missing = plugin_db(
+    let store = device_store(state)?;
+    let (missing, total) = plugin_db(
         state,
         DatabaseWorkload::Learner,
         "plugin.ensure-plan",
-        move |db| missing_builtins(db, &wanted),
+        move |db| {
+            let missing = missing_builtins(db, &wanted)?;
+            let total = download_size(&missing, &mut HashSet::new(), &store);
+            Ok((missing, total))
+        },
     )
     .await?;
     let plugins_dir = state.plugins_dir()?;
+    // Bytes the bundles before this one downloaded.
+    let done = std::sync::atomic::AtomicU64::new(0);
     for &bundle in &missing {
-        let prepared = prepare_off_lock(state, bundle).await?;
+        let base = done.load(std::sync::atomic::Ordering::Relaxed);
+        let report = |downloaded: u64, _: u64| {
+            done.store(base + downloaded, std::sync::atomic::Ordering::Relaxed);
+            progress((base + downloaded).min(total), total);
+        };
+        let prepared = prepare_off_lock(state, bundle, &report).await?;
         let dir = plugins_dir.clone();
         plugin_db(
             state,
@@ -657,11 +743,12 @@ pub(crate) async fn ensure_installed(
 pub async fn plugin_list_available(
     state: State<'_, AppState>,
 ) -> Result<Vec<AvailablePlugin>, String> {
+    let store = device_store(&state)?;
     plugin_db(
         &state,
         DatabaseWorkload::Learner,
         "plugin.list-available",
-        available_plugins,
+        move |db| available_plugins(db, &store),
     )
     .await
 }
@@ -671,13 +758,68 @@ pub async fn plugin_list_available(
 /// (an author previewing their own course, an instructor opening a review).
 /// Plugins take up space only from this point or from enrolment. Nothing is
 /// stored when an installed version already satisfies the reference.
+///
+/// Emits `plugin-download-progress` while the plugin's files download. A
+/// download that runs out of space or finds no source fails with a marked
+/// error ([`DOWNLOAD_NEED_SPACE`], [`DOWNLOAD_UNAVAILABLE`]).
 #[tauri::command]
 pub async fn plugin_ensure_installed(
+    app: AppHandle,
     state: State<'_, AppState>,
     plugin_id: String,
     min_version: String,
 ) -> Result<bool, String> {
-    ensure_installed(&state, &PluginRef::new(plugin_id, min_version)).await
+    let plugin_ref = PluginRef::new(plugin_id, min_version);
+    let id = plugin_ref.plugin_id.clone();
+    let progress = move |done: u64, total: u64| {
+        let _ = app.emit(
+            "plugin-download-progress",
+            PluginDownloadProgress {
+                plugin_id: id.clone(),
+                done,
+                total,
+            },
+        );
+    };
+    ensure_installed_with_progress(&state, &plugin_ref, &progress).await
+}
+
+/// What opening an activity with this plugin would download, and whether an
+/// update to it is downloading. Read before `plugin_ensure_installed` so the
+/// activity can wait for Wi-Fi or show the size it is getting.
+#[tauri::command]
+pub async fn plugin_download_state(
+    state: State<'_, AppState>,
+    plugin_id: String,
+    min_version: String,
+) -> Result<PluginDownloadState, String> {
+    let store = device_store(&state)?;
+    plugin_db(
+        &state,
+        DatabaseWorkload::Learner,
+        "plugin.download-state",
+        move |db| download_state(db, &PluginRef::new(plugin_id, min_version), &store),
+    )
+    .await
+}
+
+fn download_state(
+    db: &Database,
+    plugin_ref: &PluginRef,
+    store: &DeviceStore,
+) -> Result<PluginDownloadState, String> {
+    let missing = missing_builtins(db, plugin_ref)?;
+    let bytes = download_size(&missing, &mut HashSet::new(), store);
+    let resolved = registry::resolve(db, plugin_ref)?;
+    let updating = resolved
+        .as_ref()
+        .is_some_and(|p| registry::screen_state(p) == registry::ScreenState::Old);
+    let name = required_plugin(db, plugin_ref.clone(), bytes)?.name;
+    Ok(PluginDownloadState {
+        name,
+        bytes,
+        updating,
+    })
 }
 
 /// The installed version that serves a lesson's plugin reference (see
@@ -1940,7 +2082,9 @@ pub(crate) mod install_on_use_tests {
     fn a_plugin_takes_up_space_only_once_it_is_used() {
         let (db, dir) = fresh();
         builtins::install_all(&db, dir.path(), crate::plugins::files::test_store());
-        let waiting = available_plugins(&db).unwrap();
+        let empty_dir = tempfile::TempDir::new().unwrap();
+        let empty = DeviceStore::open(empty_dir.path()).unwrap();
+        let waiting = available_plugins(&db, &empty).unwrap();
         assert_eq!(waiting.len(), builtins::BUILTIN_PLUGINS.len() - 1);
         assert!(waiting.iter().all(|p| p.size_bytes > 0));
         // A collection costs what it brings with it, not just its own page.
@@ -1968,7 +2112,7 @@ pub(crate) mod install_on_use_tests {
         assert!(dir.path().join(&irl).join("ui/index.html").exists());
         // Asking again stores nothing new.
         assert!(!install_now(&db, dir.path(), &irl_ref).unwrap());
-        assert!(available_plugins(&db)
+        assert!(available_plugins(&db, &empty)
             .unwrap()
             .iter()
             .all(|p| p.plugin_id != irl_ref.plugin_id));
@@ -2014,13 +2158,18 @@ pub(crate) mod install_on_use_tests {
                 .unwrap();
         }
 
-        let required = required_plugins(&db, "c").unwrap();
+        let empty_dir = tempfile::TempDir::new().unwrap();
+        let empty = DeviceStore::open(empty_dir.path()).unwrap();
+        let required = required_plugins(&db, "c", &empty).unwrap();
         assert_eq!(required.len(), 2);
         let plan = course_install_plan(&db, "c").unwrap();
-        let stored = download_size(&plan, &mut HashSet::new());
+        let stored = download_size(&plan, &mut HashSet::new(), &empty);
         assert_eq!(plan.len(), 5, "four editors and the collection");
         assert!(required.iter().all(|p| p.size_bytes > 0));
         assert_eq!(required.iter().map(|p| p.size_bytes).sum::<u64>(), stored);
+        // Files another profile on this device already downloaded cost nothing.
+        let held = required_plugins(&db, "c", crate::plugins::files::test_store()).unwrap();
+        assert!(held.iter().all(|p| !p.installed && p.size_bytes == 0));
 
         for bundle in plan {
             install_prepared(
@@ -2030,8 +2179,46 @@ pub(crate) mod install_on_use_tests {
             )
             .unwrap();
         }
-        let required = required_plugins(&db, "c").unwrap();
+        let required = required_plugins(&db, "c", &empty).unwrap();
         assert!(required.iter().all(|p| p.installed && p.size_bytes == 0));
+    }
+
+    #[test]
+    fn a_failed_download_is_marked_for_the_activity() {
+        let space = download_error(files::FilesError::NeedSpace { needed: 3_100_000 });
+        assert!(space.starts_with("plugin-download:need-space:3100000 "));
+        let none = download_error(files::FilesError::Unavailable {
+            path: "ui/app.js".into(),
+            blake3: "ab".into(),
+        });
+        assert!(none.starts_with(DOWNLOAD_UNAVAILABLE));
+        let io = download_error(files::FilesError::Io("denied".into()));
+        assert!(!io.starts_with("plugin-download:"));
+    }
+
+    /// An activity reads what it would download before opening, and
+    /// whether the screen it runs is an earlier build's.
+    #[test]
+    fn an_activity_knows_what_it_would_download() {
+        let (db, dir) = fresh();
+        let empty_dir = tempfile::TempDir::new().unwrap();
+        let empty = DeviceStore::open(empty_dir.path()).unwrap();
+        let irl = plugin_ref("irl-review");
+
+        let before = download_state(&db, &irl, &empty).unwrap();
+        assert!(before.bytes > 0);
+        assert!(!before.updating);
+        assert_ne!(before.name, irl.plugin_id, "the display name, not the id");
+        let held = download_state(&db, &irl, crate::plugins::files::test_store()).unwrap();
+        assert_eq!(
+            held.bytes, 0,
+            "files already on the device download nothing"
+        );
+
+        assert!(install_now(&db, dir.path(), &irl).unwrap());
+        let after = download_state(&db, &irl, &empty).unwrap();
+        assert_eq!(after.bytes, 0);
+        assert!(!after.updating);
     }
 
     #[test]
