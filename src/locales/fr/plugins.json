@@ -98,7 +98,8 @@
     "loadFailed": "Impossible de charger l'extension : {error}",
     "installFailed": "Impossible d'installer l'extension de cette activité sur cet appareil : {error}",
     "graderUnavailable": "La notation s'exécute dans l'application de bureau. Vous pouvez lancer les tests ici, mais cet appareil ne peut pas soumettre pour notation.",
-    "loading": "Chargement du module…"
+    "loading": "Chargement du module…",
+    "practiceUpdating": "Cette activité est en cours de mise à jour : cette réponse a été notée comme entraînement. Les attestations comptent de nouveau une fois la mise à jour téléchargée."
   },
   "settingsPage": {
     "back": "Toutes les extensions",

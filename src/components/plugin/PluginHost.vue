@@ -52,6 +52,9 @@ interface ScoreRecord {
   version: string
   score: number
   details: unknown
+  /** Set when the activity ran on an earlier build's screen: graded as
+   *  practice, no credential until the update arrives. */
+  practice?: 'screen_updating' | null
 }
 
 const props = defineProps<{
@@ -613,9 +616,14 @@ async function onSubmit(requestId: number, submission: unknown, metadata: unknow
       // world-readable. Backend defaults to private when this is false/omitted.
       publishEvidence: false,
     })
-    gradeNotice.value = null
-    // A passing grade issues a credential; the atlas recounts on this event.
-    announceCredentialsChanged()
+    if (score.practice === 'screen_updating') {
+      // Graded on an earlier screen: practice only, so no credential changed.
+      gradeNotice.value = t('plugins.host.practiceUpdating')
+    } else {
+      gradeNotice.value = null
+      // A passing grade issues a credential; the atlas recounts on this event.
+      announceCredentialsChanged()
+    }
     iframeRef.value?.resolveSubmit(requestId, { score: score.score })
     iframeRef.value?.sendSubmitAck(blake3HexHint(), score.score)
     emit('scored-complete', score.score)

@@ -2907,6 +2907,7 @@ export type MessageKey =
   | 'plugins.host.noCid'
   | 'plugins.host.noGrader'
   | 'plugins.host.noKinds'
+  | 'plugins.host.practiceUpdating'
   | 'plugins.installed.actions.add'
   | 'plugins.installed.actions.details'
   | 'plugins.installed.actions.hide'

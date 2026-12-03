@@ -98,7 +98,8 @@
     "loadFailed": "Couldn't load the plugin: {error}",
     "installFailed": "This activity's plugin couldn't be installed on this device: {error}",
     "graderUnavailable": "Grading runs on the desktop app. You can still run the tests here, but this device can't submit for a grade.",
-    "loading": "Loading plugin…"
+    "loading": "Loading plugin…",
+    "practiceUpdating": "This activity is updating, so this answer was graded as practice. Credentials count again once the update finishes downloading."
   },
   "settingsPage": {
     "back": "All plugins",
