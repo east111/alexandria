@@ -319,8 +319,32 @@ fn install_all_for_build(
                 .map(|versions| versions.iter().any(|p| p.plugin_cid != cid))
                 .unwrap_or(false)
         });
-        let scope = parsed.map(|m| m.scope).unwrap_or(PluginScope::Global);
+        let scope = parsed
+            .as_ref()
+            .map(|m| m.scope)
+            .unwrap_or(PluginScope::Global);
         let present = matches!(registry::get_installed(db, &cid), Ok(Some(_)));
+        // An update whose screen is not downloaded yet: the earlier version
+        // keeps serving (it is not pruned below) until the download finishes
+        // and `registry::apply_screen_update` swaps it.
+        if earlier_version && !present {
+            let screens = parsed
+                .as_ref()
+                .map(registry::builtin_screen_files)
+                .unwrap_or_default();
+            if !screens.iter().all(|file| store.has(file)) {
+                if let Some(m) = &parsed {
+                    if let Ok(versions) = registry::installed_versions(db, &m.id) {
+                        keep_cids.extend(versions.into_iter().map(|p| p.plugin_cid));
+                    }
+                }
+                log::info!(
+                    "builtin '{}': update waits for its screen download",
+                    bundle.slug
+                );
+                continue;
+            }
+        }
         if scope == PluginScope::Course && !present && !earlier_version {
             log::debug!(
                 "builtin plugin '{}' installs when a course first uses it",
@@ -975,5 +999,122 @@ mod tests {
             .grade(&grader_cid, &wasm, None, &input, GraderBudgets::default())
             .unwrap();
         assert_eq!(grade.score, 1.0);
+    }
+
+    fn bundle(slug: &str) -> &'static BuiltinBundle<'static> {
+        BUILTIN_PLUGINS.iter().find(|b| b.slug == slug).unwrap()
+    }
+
+    fn screens(slug: &str) -> Vec<&'static crate::plugins::screen_index::ScreenFile> {
+        let m = manifest::parse_and_validate(bundle(slug).manifest_json).unwrap();
+        registry::builtin_screen_files(&m)
+    }
+
+    fn source_bytes(file: &crate::plugins::screen_index::ScreenFile) -> Vec<u8> {
+        std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../plugins/builtin")
+                .join(&file.slug)
+                .join(&file.path),
+        )
+        .unwrap()
+    }
+
+    fn installed(db: &Database, cid: &str) -> crate::domain::plugin::InstalledPlugin {
+        registry::get_installed(db, cid).unwrap().unwrap()
+    }
+
+    #[test]
+    fn an_update_keeps_the_old_screen_until_every_file_verifies_then_swaps_at_once() {
+        use registry::ScreenState;
+        let db = test_db();
+        let dir = TempDir::new().unwrap();
+        let b = bundle("irl-review");
+        let cid = verifier::compute_plugin_cid(b.manifest_json);
+        registry::install_builtin(&db, dir.path(), store(), b).unwrap();
+        assert_eq!(
+            registry::screen_state(&installed(&db, &cid)),
+            ScreenState::Current
+        );
+
+        // What an earlier build installed: another screen at the same paths.
+        let files = screens("irl-review");
+        let page = dir.path().join(&cid).join(&files[0].path);
+        replace_file(&page, b"earlier screen");
+        std::fs::write(
+            dir.path().join(&cid).join(registry::SCREEN_MARKER_FILENAME),
+            "earlier",
+        )
+        .unwrap();
+        assert_eq!(
+            registry::screen_state(&installed(&db, &cid)),
+            ScreenState::Old
+        );
+
+        // Every file but one downloaded: the earlier screen still serves.
+        let root = TempDir::new().unwrap();
+        let partial = DeviceStore::open(root.path()).unwrap();
+        partial.fill_from_source(&files[1..]);
+        assert!(!registry::apply_screen_update(&db, dir.path(), &partial, b, None).unwrap());
+        assert_eq!(std::fs::read(&page).unwrap(), b"earlier screen");
+        assert_eq!(
+            registry::screen_state(&installed(&db, &cid)),
+            ScreenState::Old
+        );
+
+        // The last file verified: this build's screen replaces it.
+        partial.fill_from_source(&files[..1]);
+        assert!(registry::apply_screen_update(&db, dir.path(), &partial, b, None).unwrap());
+        assert_eq!(std::fs::read(&page).unwrap(), source_bytes(files[0]));
+        assert_eq!(
+            registry::screen_state(&installed(&db, &cid)),
+            ScreenState::Current
+        );
+    }
+
+    #[test]
+    fn an_earlier_version_serves_until_its_update_downloads_and_is_then_replaced() {
+        use registry::ScreenState;
+        let db = test_db();
+        let dir = TempDir::new().unwrap();
+        let b = bundle("irl-review");
+        let cid = verifier::compute_plugin_cid(b.manifest_json);
+        registry::install_builtin(&db, dir.path(), store(), b).unwrap();
+        // Re-label the install as an earlier build's manifest.
+        let earlier_path = dir.path().join("earlier");
+        std::fs::rename(dir.path().join(&cid), &earlier_path).unwrap();
+        db.conn()
+            .execute(
+                "UPDATE plugin_installed SET plugin_cid = 'earlier', install_path = ?1 WHERE plugin_cid = ?2",
+                rusqlite::params![earlier_path.to_string_lossy(), cid],
+            )
+            .unwrap();
+        assert_eq!(
+            registry::screen_state(&installed(&db, "earlier")),
+            ScreenState::Old
+        );
+
+        // A new build starts with nothing downloaded: no failure, nothing
+        // pruned, the earlier version keeps serving.
+        let root = TempDir::new().unwrap();
+        let empty = DeviceStore::open(root.path()).unwrap();
+        let stats = install_all_for_build(&db, dir.path(), &empty, "next-build");
+        assert_eq!(stats.failed, 0);
+        assert!(registry::get_installed(&db, "earlier").unwrap().is_some());
+        assert!(registry::get_installed(&db, &cid).unwrap().is_none());
+        assert!(earlier_path
+            .join(registry::SCREEN_MARKER_FILENAME)
+            .is_file());
+
+        // Downloaded: the current version is installed and the earlier one
+        // removed in the same step.
+        empty.fill_from_source(&screens("irl-review"));
+        assert!(registry::apply_screen_update(&db, dir.path(), &empty, b, None).unwrap());
+        assert_eq!(
+            registry::screen_state(&installed(&db, &cid)),
+            ScreenState::Current
+        );
+        assert!(registry::get_installed(&db, "earlier").unwrap().is_none());
+        assert!(!earlier_path.exists());
     }
 }
