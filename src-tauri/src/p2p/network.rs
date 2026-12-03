@@ -1215,7 +1215,7 @@ enum InboundCompletion {
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     DhtRecords(Result<DhtRecordRows, String>),
     /// PeerIds of the paired devices, exempt from the connection caps.
-    PairedDevices(Result<Vec<String>, String>),
+    PairedDevices(Result<Vec<PeerId>, String>),
 }
 
 /// Reload the paired devices exempt from the connection caps. Best-effort:
@@ -1226,7 +1226,9 @@ fn spawn_paired_device_load(jobs: &mut JoinSet<InboundCompletion>, db: &Option<I
         InboundCompletion::PairedDevices(
             inbound_db
                 .run("p2p.paired-devices", |database| {
+                    // A stored id that does not parse cannot match a connection.
                     super::sync::paired_peer_ids(database.conn())
+                        .map(|ids| ids.iter().filter_map(|id| id.parse().ok()).collect())
                 })
                 .await,
         )
@@ -1597,7 +1599,6 @@ async fn swarm_event_loop(
                         log::warn!("DHT server: record mirror not loaded: {error}");
                     }
                     Ok(InboundCompletion::PairedDevices(Ok(peers))) => {
-                        let peers = peers.iter().filter_map(|p| p.parse::<PeerId>().ok());
                         exempt_peers
                             .replace_paired(peers, &mut swarm.behaviour_mut().connection_limits);
                     }
