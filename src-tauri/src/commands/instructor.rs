@@ -225,7 +225,7 @@ pub(crate) fn instructor_inbox_impl(conn: &Connection) -> Result<Vec<InboxItem>,
     let mut stmt = conn
         .prepare(
             "SELECT pis.id, pis.learner_did, pis.created_at, \
-             COALESCE(el.title, pis.plugin_cid), \
+             COALESCE(el.title, pis.plugin_id), \
              (SELECT pp.display_name FROM peer_profiles pp WHERE pp.did = pis.learner_did) \
              FROM plugin_irl_submissions pis \
              LEFT JOIN course_elements el ON el.id = pis.element_id \

@@ -1493,7 +1493,7 @@ mod tests {
         assert!(tagged.is_err(), "a package element carries no skill tag");
 
         let grader = db.conn().execute(
-            "UPDATE course_elements SET plugin_cid = ?1 WHERE id = 'el_pkg'",
+            "UPDATE course_elements SET plugin_id = ?1 WHERE id = 'el_pkg'",
             ["33".repeat(32)],
         );
         assert!(grader.is_err(), "a package element carries no grader");

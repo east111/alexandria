@@ -85,7 +85,7 @@ pub enum PluginScope {
     /// Installed on use: on enrolment in a course that requires it, when an
     /// author saves a lesson with it, when one of its activities opens, or
     /// when a hosted attempt needs it. Once installed it is shared by every
-    /// course on the profile referencing the same `plugin_cid`. Every
+    /// course on the profile naming the same plugin (manifest id). Every
     /// built-in except MCQ is course-scoped.
     Course,
 }
@@ -284,8 +284,13 @@ fn default_grader_entrypoint() -> String {
 /// A plugin installed on this node. Mirrors the `plugin_installed` table.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InstalledPlugin {
-    /// BLAKE3 CID of the plugin bundle (root directory). Identity.
+    /// BLAKE3 of the bundle's `manifest.json`: identifies this exact
+    /// version on disk and is what credentials record. Stored references
+    /// name the plugin by `plugin_id` instead.
     pub plugin_cid: String,
+    /// The manifest `id` (`did:key:<author>#<slug>`), shared by every
+    /// version of the plugin. See [`crate::plugins::identity`].
+    pub plugin_id: String,
     /// Display name lifted from the manifest for convenience.
     pub name: String,
     pub version: String,
@@ -312,7 +317,8 @@ pub struct InstalledPlugin {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IrlSubmission {
     pub id: String,
-    pub plugin_cid: String,
+    /// The reviewing plugin's manifest id.
+    pub plugin_id: String,
     pub element_id: Option<String>,
     pub enrollment_id: Option<String>,
     pub learner_did: String,
@@ -336,7 +342,8 @@ pub struct IrlSubmission {
 /// A persisted per-plugin permission record. Mirrors `plugin_permissions`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PluginPermissionRecord {
-    pub plugin_cid: String,
+    /// Grants follow the plugin's manifest id across versions.
+    pub plugin_id: String,
     pub capability: String,
     /// `"once"`, `"session"`, `"always"`.
     pub scope: String,
@@ -392,4 +399,8 @@ pub struct PluginCatalogEntry {
     pub source: String,
     pub announced_at: String,
     pub last_seen_at: String,
+    /// The author is a first-party publisher
+    /// ([`crate::plugins::publisher::is_first_party`]). Derived on read, not
+    /// stored; only as trustworthy as the entry's `author_did`.
+    pub first_party: bool,
 }

@@ -144,12 +144,10 @@ fn plugin_metadata(element: &ExampleElement) -> Result<Option<(String, String)>,
         .iter()
         .find(|b| b.slug == slug)
         .ok_or("Example plugin is not bundled")?;
-    let manifest = crate::plugins::manifest::parse_and_validate(bundle.manifest_json)
-        .map_err(|e| e.to_string())?;
-    Ok(Some((
-        crate::plugins::verifier::compute_plugin_cid(bundle.manifest_json),
-        manifest.version,
-    )))
+    // A lesson names the plugin by manifest id and the version it was
+    // written for, so later compatible bundled versions still play it.
+    let plugin_ref = crate::plugins::builtins::bundle_ref(bundle)?;
+    Ok(Some((plugin_ref.plugin_id, plugin_ref.min_version)))
 }
 
 /// What one imported element stores: inline content, or a bundled video.
@@ -381,7 +379,7 @@ fn write_chapters(
         for (position, element) in chapter.elements.iter().enumerate() {
             let lesson = &element.lesson;
             conn.execute(
-                "INSERT INTO course_elements (id,chapter_id,title,element_type,content_inline,position,plugin_cid,plugin_version,content_cid,duration_seconds) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) ON CONFLICT(id) DO UPDATE SET chapter_id=excluded.chapter_id,title=excluded.title,element_type=excluded.element_type,content_inline=excluded.content_inline,position=excluded.position,plugin_cid=excluded.plugin_cid,plugin_version=excluded.plugin_version,content_cid=excluded.content_cid,duration_seconds=excluded.duration_seconds",
+                "INSERT INTO course_elements (id,chapter_id,title,element_type,content_inline,position,plugin_id,plugin_min_version,content_cid,duration_seconds) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) ON CONFLICT(id) DO UPDATE SET chapter_id=excluded.chapter_id,title=excluded.title,element_type=excluded.element_type,content_inline=excluded.content_inline,position=excluded.position,plugin_id=excluded.plugin_id,plugin_min_version=excluded.plugin_min_version,content_cid=excluded.content_cid,duration_seconds=excluded.duration_seconds",
                 params![element.id,chapter.id,element.title,lesson.kind,lesson.inline,position as i64,element.plugin.as_ref().map(|p| &p.0),element.plugin.as_ref().map(|p| &p.1),lesson.cid,lesson.duration_seconds],
             )
             .map_err(|e| e.to_string())?;
@@ -647,7 +645,7 @@ mod tests {
         crate::db::bundled::install_bundled_data(db.conn()).unwrap();
         db.conn().execute("INSERT INTO local_identity (id,stake_address,payment_address) VALUES (1,'plugin-owner','demo-key')", []).unwrap();
         assert_eq!(import_examples(db.conn(), true).unwrap(), 1);
-        let mut query = db.conn().prepare("SELECT element_type,plugin_cid,plugin_version,content_inline FROM course_elements ORDER BY id").unwrap();
+        let mut query = db.conn().prepare("SELECT element_type,plugin_id,plugin_min_version,content_inline FROM course_elements ORDER BY id").unwrap();
         let elements = query
             .query_map([], |row| {
                 Ok((
@@ -663,10 +661,11 @@ mod tests {
         assert_eq!(elements.len(), 10);
         let mut read_aloud = 0;
         let mut editors = 0;
-        for (kind, cid, version, content) in elements {
+        for (kind, id, version, content) in elements {
             assert_eq!(kind, "plugin");
+            let lesson = crate::plugins::identity::PluginRef::new(&id, &version);
             let bundle =
-                crate::plugins::builtins::find_bundle_by_cid(&cid).expect("current bundled CID");
+                crate::plugins::builtins::find_bundle_for(&lesson).expect("a bundled plugin");
             let manifest =
                 crate::plugins::manifest::parse_and_validate(bundle.manifest_json).unwrap();
             assert_eq!(version, manifest.version);
@@ -760,18 +759,22 @@ mod tests {
         // on the current bundled plugins.
         let mut query = db
             .conn()
-            .prepare("SELECT plugin_cid,content_inline FROM course_elements WHERE element_type='plugin' ORDER BY id")
+            .prepare("SELECT plugin_id,plugin_min_version,content_inline FROM course_elements WHERE element_type='plugin' ORDER BY id")
             .unwrap();
-        let rows: Vec<(Option<String>, String)> = query
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        let rows: Vec<(Option<String>, Option<String>, String)> = query
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
         let mut slugs = Vec::new();
         let mut activities = Vec::new();
-        for (cid, content) in rows {
-            let bundle = crate::plugins::builtins::find_bundle_by_cid(&cid.expect("plugin CID"))
-                .expect("current bundled CID");
+        for (id, version, content) in rows {
+            let lesson = crate::plugins::identity::PluginRef::new(
+                id.expect("plugin id"),
+                version.expect("minimum version"),
+            );
+            let bundle =
+                crate::plugins::builtins::find_bundle_for(&lesson).expect("a bundled plugin");
             slugs.push(bundle.slug);
             if bundle.slug == "language-lab" {
                 let config: serde_json::Value = serde_json::from_str(&content).unwrap();

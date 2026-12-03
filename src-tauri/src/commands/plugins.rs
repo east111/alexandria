@@ -19,6 +19,7 @@ use crate::domain::plugin::{
     InstalledPlugin, IrlSubmission, PluginCapability, PluginCatalogEntry, PluginManifest,
     PluginPermissionRecord,
 };
+use crate::plugins::identity::PluginRef;
 use crate::plugins::settings as plugin_settings;
 #[cfg(grader)]
 use crate::plugins::wasm_runtime::{GraderBudgets, ScoreRecord};
@@ -89,12 +90,19 @@ pub async fn plugin_install_from_file(
 /// plugins a course uses and which will be installed before continuing.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct RequiredPlugin {
-    pub plugin_cid: String,
+    /// Manifest id the course's lessons name.
+    pub plugin_id: String,
+    /// The highest minimum version among those lessons.
+    pub min_version: String,
     pub name: String,
     pub icon_path: Option<String>,
     /// `"global"` or `"course"`.
     pub scope: String,
     pub installed: bool,
+    /// Bytes enrolling stores for this plugin: its bundle and the
+    /// dependencies it brings that no earlier plugin in the list already
+    /// brings. Zero once installed. The course's download size is the sum.
+    pub size_bytes: u64,
 }
 
 /// Per-plugin progress emitted on the `plugin-install-progress` event while a
@@ -102,7 +110,7 @@ pub struct RequiredPlugin {
 /// `done`, or `failed`.
 #[derive(Debug, Clone, serde::Serialize)]
 struct PluginInstallProgress {
-    plugin_cid: String,
+    plugin_id: String,
     name: String,
     /// 1-based position of this plugin in the install batch.
     index: usize,
@@ -112,31 +120,76 @@ struct PluginInstallProgress {
     error: Option<String>,
 }
 
-/// Expand a set of directly-required builtin CIDs into the full ordered list of
-/// builtin bundles to install — including transitive builtin dependencies, and
-/// ordered so a dependency always precedes the plugin that needs it (the
-/// `BUILTIN_PLUGINS` declaration order is topological).
-fn builtin_install_plan(direct_cids: &[String]) -> Vec<&'static registry::BuiltinBundle<'static>> {
-    let mut wanted: HashSet<String> = HashSet::new();
-    let mut stack: Vec<String> = direct_cids.to_vec();
-    while let Some(cid) = stack.pop() {
-        if !wanted.insert(cid.clone()) {
+/// The built-in bundles to store so every reference in `wanted` resolves:
+/// for each reference no installed version satisfies, the built-in that does,
+/// plus the built-ins it depends on that are not installed in any version.
+/// Ordered so a dependency always precedes the plugin that needs it (the
+/// `BUILTIN_PLUGINS` declaration order is topological). Bundles already
+/// stored are left out; a reference the app ships nothing for is skipped.
+fn builtin_install_plan(
+    db: &Database,
+    wanted: &[PluginRef],
+) -> Result<Vec<&'static registry::BuiltinBundle<'static>>, String> {
+    let mut chosen: HashSet<String> = HashSet::new();
+    let mut stack: Vec<&'static registry::BuiltinBundle<'static>> = Vec::new();
+    for plugin_ref in wanted {
+        if registry::resolve(db, plugin_ref)?.is_some() {
             continue;
         }
-        if let Some(bundle) = builtins::find_bundle_by_cid(&cid) {
-            if let Ok(m) = manifest::parse_and_validate(bundle.manifest_json) {
-                for dep_id in &m.dependencies {
-                    if let Some(dep) = builtins::find_bundle_by_id(dep_id) {
-                        stack.push(verifier::compute_plugin_cid(dep.manifest_json));
-                    }
-                }
+        if let Some(bundle) = builtins::find_bundle_for(plugin_ref) {
+            stack.push(bundle);
+        }
+    }
+    while let Some(bundle) = stack.pop() {
+        if !chosen.insert(verifier::compute_plugin_cid(bundle.manifest_json)) {
+            continue;
+        }
+        let m = manifest::parse_and_validate(bundle.manifest_json)?;
+        for dep_id in &m.dependencies {
+            if !registry::installed_versions(db, dep_id)?.is_empty() {
+                continue;
+            }
+            if let Some(dep) = builtins::find_bundle_by_id(dep_id) {
+                stack.push(dep);
             }
         }
     }
-    builtins::BUILTIN_PLUGINS
-        .iter()
-        .filter(|b| wanted.contains(&verifier::compute_plugin_cid(b.manifest_json)))
-        .collect()
+    let mut plan = Vec::new();
+    for bundle in builtins::BUILTIN_PLUGINS {
+        let cid = verifier::compute_plugin_cid(bundle.manifest_json);
+        if chosen.contains(&cid) && registry::get_installed(db, &cid)?.is_none() {
+            plan.push(bundle);
+        }
+    }
+    Ok(plan)
+}
+
+/// The built-in bundles enrolling in `course_id` stores: what its plugin
+/// lessons name (for a network course, as its signed document carries them)
+/// and no installed version satisfies, plus their missing dependencies.
+pub(crate) fn course_install_plan(
+    db: &Database,
+    course_id: &str,
+) -> Result<Vec<&'static registry::BuiltinBundle<'static>>, String> {
+    let required = registry::course_plugin_refs(db, course_id)?;
+    builtin_install_plan(db, &required)
+}
+
+/// The plugins a course's lessons name, whether each is installed, and what
+/// enrolling stores for it.
+fn required_plugins(db: &Database, course_id: &str) -> Result<Vec<RequiredPlugin>, String> {
+    let refs = registry::course_plugin_refs(db, course_id)?;
+    let mut counted: HashSet<String> = HashSet::new();
+    let mut out = Vec::with_capacity(refs.len());
+    for plugin_ref in refs {
+        let size_bytes = builtin_install_plan(db, std::slice::from_ref(&plugin_ref))?
+            .into_iter()
+            .filter(|bundle| counted.insert(verifier::compute_plugin_cid(bundle.manifest_json)))
+            .map(bundle_size)
+            .sum();
+        out.push(required_plugin(db, plugin_ref, size_bytes)?);
+    }
+    Ok(out)
 }
 
 /// List the plugins a course requires and whether each is already installed.
@@ -150,40 +203,44 @@ pub async fn course_required_plugins(
         &state,
         DatabaseWorkload::Learner,
         "plugin.course-required",
-        move |db| {
-            let cids = registry::course_plugin_cids(db, &course_id)?;
-            let mut out = Vec::with_capacity(cids.len());
-            for cid in cids {
-                let installed = registry::get_installed(db, &cid)?;
-                // Prefer the installed manifest; fall back to the embedded builtin
-                // manifest so not-yet-installed plugins still show a name + icon.
-                let manifest = match &installed {
-                    Some(_) => registry::get_manifest(db, &cid).ok(),
-                    None => builtins::find_bundle_by_cid(&cid)
-                        .and_then(|b| manifest::parse_and_validate(b.manifest_json).ok()),
-                };
-                let (name, icon_path, scope) = match manifest {
-                    Some(m) => {
-                        let scope = match m.scope {
-                            crate::domain::plugin::PluginScope::Global => "global",
-                            crate::domain::plugin::PluginScope::Course => "course",
-                        };
-                        (m.name, m.icon_path, scope.to_string())
-                    }
-                    None => (cid.clone(), None, "global".to_string()),
-                };
-                out.push(RequiredPlugin {
-                    plugin_cid: cid,
-                    name,
-                    icon_path,
-                    scope,
-                    installed: installed.is_some(),
-                });
-            }
-            Ok(out)
-        },
+        move |db| required_plugins(db, &course_id),
     )
     .await
+}
+
+/// One row of the enrolment list.
+fn required_plugin(
+    db: &Database,
+    plugin_ref: PluginRef,
+    size_bytes: u64,
+) -> Result<RequiredPlugin, String> {
+    let installed = registry::resolve(db, &plugin_ref)?;
+    // Prefer the installed manifest; fall back to the embedded builtin
+    // manifest so not-yet-installed plugins still show a name + icon.
+    let manifest = match &installed {
+        Some(p) => manifest::parse_and_validate(p.manifest_json.as_bytes()).ok(),
+        None => builtins::find_bundle_for(&plugin_ref)
+            .and_then(|b| manifest::parse_and_validate(b.manifest_json).ok()),
+    };
+    let (name, icon_path, scope) = match manifest {
+        Some(m) => {
+            let scope = match m.scope {
+                crate::domain::plugin::PluginScope::Global => "global",
+                crate::domain::plugin::PluginScope::Course => "course",
+            };
+            (m.name, m.icon_path, scope.to_string())
+        }
+        None => (plugin_ref.plugin_id.clone(), None, "global".to_string()),
+    };
+    Ok(RequiredPlugin {
+        plugin_id: plugin_ref.plugin_id,
+        min_version: plugin_ref.min_version,
+        name,
+        icon_path,
+        scope,
+        installed: installed.is_some(),
+        size_bytes,
+    })
 }
 
 /// Install every not-yet-installed builtin plugin a course requires (plus their
@@ -209,19 +266,7 @@ pub async fn install_course_plugins(
         &state,
         DatabaseWorkload::Learner,
         "plugin.course-install-plan",
-        move |db| {
-            let required = registry::course_plugin_cids(db, &course_id)?;
-            let mut candidates = builtin_install_plan(&required);
-            // Drop anything already installed (a dependency may already be present).
-            let mut keep = Vec::new();
-            for bundle in candidates.drain(..) {
-                let cid = verifier::compute_plugin_cid(bundle.manifest_json);
-                if registry::get_installed(db, &cid)?.is_none() {
-                    keep.push(bundle);
-                }
-            }
-            Ok(keep)
-        },
+        move |db| course_install_plan(db, &course_id),
     )
     .await?;
 
@@ -231,15 +276,14 @@ pub async fn install_course_plugins(
     }
 
     for (i, bundle) in plan.iter().enumerate() {
-        let cid = verifier::compute_plugin_cid(bundle.manifest_json);
-        let name = manifest::parse_and_validate(bundle.manifest_json)
-            .map(|m| m.name)
-            .unwrap_or_else(|_| cid.clone());
+        let (plugin_id, name) = manifest::parse_and_validate(bundle.manifest_json)
+            .map(|m| (m.id, m.name))
+            .unwrap_or_else(|_| (bundle.slug.to_string(), bundle.slug.to_string()));
 
         let _ = app.emit(
             "plugin-install-progress",
             PluginInstallProgress {
-                plugin_cid: cid.clone(),
+                plugin_id: plugin_id.clone(),
                 name: name.clone(),
                 index: i + 1,
                 total,
@@ -270,7 +314,7 @@ pub async fn install_course_plugins(
                 let _ = app.emit(
                     "plugin-install-progress",
                     PluginInstallProgress {
-                        plugin_cid: cid,
+                        plugin_id,
                         name,
                         index: i + 1,
                         total,
@@ -283,7 +327,7 @@ pub async fn install_course_plugins(
                 let _ = app.emit(
                     "plugin-install-progress",
                     PluginInstallProgress {
-                        plugin_cid: cid,
+                        plugin_id,
                         name,
                         index: i + 1,
                         total,
@@ -300,10 +344,11 @@ pub async fn install_course_plugins(
 }
 
 /// A built-in plugin this device can use but has not stored yet. Listed in the
-/// course composer so an author can pick it; choosing it installs it.
+/// course composer so an author can pick it; saving the lesson installs it.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct AvailablePlugin {
-    pub plugin_cid: String,
+    /// Manifest id; a lesson stores it with `version` as its minimum.
+    pub plugin_id: String,
     pub name: String,
     pub version: String,
     /// Bytes the plugin takes up once installed.
@@ -319,22 +364,19 @@ fn bundle_size(bundle: &registry::BuiltinBundle<'_>) -> u64 {
 fn available_plugins(db: &Database) -> Result<Vec<AvailablePlugin>, String> {
     let mut out = Vec::new();
     for bundle in builtins::BUILTIN_PLUGINS {
-        let cid = verifier::compute_plugin_cid(bundle.manifest_json);
-        if registry::get_installed(db, &cid)?.is_some() {
+        let bundle_ref = builtins::bundle_ref(bundle)?;
+        if registry::resolve(db, &bundle_ref)?.is_some() {
             continue;
         }
         let parsed = manifest::parse_and_validate(bundle.manifest_json)?;
         // Count what choosing it would really store: the plugin and any of
         // the plugins it depends on that are not here yet.
-        let mut size_bytes = 0;
-        for part in builtin_install_plan(std::slice::from_ref(&cid)) {
-            let part_cid = verifier::compute_plugin_cid(part.manifest_json);
-            if registry::get_installed(db, &part_cid)?.is_none() {
-                size_bytes += bundle_size(part);
-            }
-        }
+        let size_bytes = builtin_install_plan(db, std::slice::from_ref(&bundle_ref))?
+            .into_iter()
+            .map(bundle_size)
+            .sum();
         out.push(AvailablePlugin {
-            plugin_cid: cid,
+            plugin_id: bundle_ref.plugin_id,
             name: parsed.name,
             version: parsed.version,
             size_bytes,
@@ -380,21 +422,14 @@ async fn prepare_off_lock(
     .map_err(|e| format!("Grader preparation failed: {e}"))?
 }
 
-/// The bundles from a built-in plugin's install plan (it and what it depends
-/// on, dependencies first) that this device has not stored yet. Empty for a
-/// plugin the app does not ship.
+/// The bundles to store so `plugin_ref` resolves (it and what it depends
+/// on, dependencies first). Empty when an installed version already
+/// satisfies it, or for a plugin the app does not ship.
 fn missing_builtins(
     db: &Database,
-    plugin_cid: &str,
+    plugin_ref: &PluginRef,
 ) -> Result<Vec<&'static registry::BuiltinBundle<'static>>, String> {
-    let mut missing = Vec::new();
-    for bundle in builtin_install_plan(&[plugin_cid.to_string()]) {
-        let cid = verifier::compute_plugin_cid(bundle.manifest_json);
-        if registry::get_installed(db, &cid)?.is_none() {
-            missing.push(bundle);
-        }
-    }
-    Ok(missing)
+    builtin_install_plan(db, std::slice::from_ref(plugin_ref))
 }
 
 /// Write a prepared bundle, unless another call stored it meanwhile. Runs
@@ -424,9 +459,9 @@ fn install_prepared(
 /// graders compile between the two.
 pub(crate) async fn ensure_installed(
     state: &State<'_, AppState>,
-    plugin_cid: &str,
+    plugin_ref: &PluginRef,
 ) -> Result<bool, String> {
-    let wanted = plugin_cid.to_string();
+    let wanted = plugin_ref.clone();
     let missing = plugin_db(
         state,
         DatabaseWorkload::Learner,
@@ -464,15 +499,35 @@ pub async fn plugin_list_available(
 }
 
 /// Store a built-in plugin the first time something needs it: an author
-/// picking it for a lesson, or an activity being opened outside enrolment
+/// saving a lesson with it, or an activity being opened outside enrolment
 /// (an author previewing their own course, an instructor opening a review).
-/// Plugins take up space only from this point or from enrolment.
+/// Plugins take up space only from this point or from enrolment. Nothing is
+/// stored when an installed version already satisfies the reference.
 #[tauri::command]
 pub async fn plugin_ensure_installed(
     state: State<'_, AppState>,
-    plugin_cid: String,
+    plugin_id: String,
+    min_version: String,
 ) -> Result<bool, String> {
-    ensure_installed(&state, &plugin_cid).await
+    ensure_installed(&state, &PluginRef::new(plugin_id, min_version)).await
+}
+
+/// The installed version that serves a lesson's plugin reference (see
+/// [`registry::resolve`]), or `None` when no installed version satisfies it.
+/// The player mounts the bundle this names.
+#[tauri::command]
+pub async fn plugin_resolve(
+    state: State<'_, AppState>,
+    plugin_id: String,
+    min_version: String,
+) -> Result<Option<InstalledPlugin>, String> {
+    plugin_db(
+        &state,
+        DatabaseWorkload::Learner,
+        "plugin.resolve",
+        move |db| registry::resolve(db, &PluginRef::new(plugin_id, min_version)),
+    )
+    .await
 }
 
 /// Uninstall a plugin by CID. Removes the bundle directory and cascades
@@ -514,7 +569,7 @@ pub async fn plugin_uninstall(
 pub async fn plugin_save_element_state(
     state: State<'_, AppState>,
     element_id: String,
-    plugin_cid: String,
+    plugin_id: String,
     state_json: String,
 ) -> Result<(), String> {
     plugin_db(
@@ -524,13 +579,13 @@ pub async fn plugin_save_element_state(
         move |db| {
             db.conn()
                 .execute(
-                    "INSERT INTO plugin_element_state (element_id, plugin_cid, state_json, updated_at) \
+                    "INSERT INTO plugin_element_state (element_id, plugin_id, state_json, updated_at) \
                      VALUES (?1, ?2, ?3, datetime('now')) \
                      ON CONFLICT(element_id) DO UPDATE SET \
-                       plugin_cid = excluded.plugin_cid, \
+                       plugin_id = excluded.plugin_id, \
                        state_json = excluded.state_json, \
                        updated_at = excluded.updated_at",
-                    params![element_id, plugin_cid, state_json],
+                    params![element_id, plugin_id, state_json],
                 )
                 .map_err(|e| e.to_string())?;
             Ok(())
@@ -685,14 +740,15 @@ pub async fn plugin_settings_index(
     .await
 }
 
-/// Grant a capability to a plugin. Scope is `"once"`, `"session"`, or
-/// `"always"`. Calling twice for the same `(plugin_cid, capability)` pair
-/// overwrites the previous grant. The frontend is expected to call this
-/// *after* presenting a consent prompt to the user.
+/// Grant a capability to a plugin (by manifest id: the grant follows the
+/// plugin across versions). Scope is `"once"`, `"session"`, or `"always"`.
+/// Calling twice for the same `(plugin_id, capability)` pair overwrites the
+/// previous grant. The frontend is expected to call this *after* presenting
+/// a consent prompt to the user.
 #[tauri::command]
 pub async fn plugin_grant_capability(
     state: State<'_, AppState>,
-    plugin_cid: String,
+    plugin_id: String,
     capability: String,
     scope: String,
 ) -> Result<(), String> {
@@ -703,7 +759,7 @@ pub async fn plugin_grant_capability(
         &state,
         DatabaseWorkload::Learner,
         "plugin.grant-capability",
-        move |db| registry::grant_capability(db, &plugin_cid, cap, &scope, None),
+        move |db| registry::grant_capability(db, &plugin_id, cap, &scope, None),
     )
     .await
 }
@@ -713,7 +769,7 @@ pub async fn plugin_grant_capability(
 #[tauri::command]
 pub async fn plugin_revoke_capability(
     state: State<'_, AppState>,
-    plugin_cid: String,
+    plugin_id: String,
     capability: String,
 ) -> Result<(), String> {
     let cap = PluginCapability::parse(&capability)
@@ -723,7 +779,7 @@ pub async fn plugin_revoke_capability(
         &state,
         DatabaseWorkload::Learner,
         "plugin.revoke-capability",
-        move |db| registry::revoke_capability(db, &plugin_cid, cap),
+        move |db| registry::revoke_capability(db, &plugin_id, cap),
     )
     .await
 }
@@ -847,18 +903,18 @@ fn mime_for_path(path: &str) -> &'static str {
     }
 }
 
-/// List all current capability grants for a plugin. Used by the Installed
-/// Plugins page to show revoke buttons.
+/// List all current capability grants for a plugin (by manifest id). Used by
+/// the Installed Plugins page to show revoke buttons.
 #[tauri::command]
 pub async fn plugin_list_permissions(
     state: State<'_, AppState>,
-    plugin_cid: String,
+    plugin_id: String,
 ) -> Result<Vec<PluginPermissionRecord>, String> {
     plugin_db(
         &state,
         DatabaseWorkload::Learner,
         "plugin.list-permissions",
-        move |db| registry::list_permissions(db, &plugin_cid),
+        move |db| registry::list_permissions(db, &plugin_id),
     )
     .await
 }
@@ -888,7 +944,10 @@ pub async fn plugin_list_permissions(
 #[allow(clippy::too_many_arguments)] // Tauri command; each arg is a distinct IPC field.
 pub async fn plugin_submit_and_grade(
     state: State<'_, AppState>,
-    plugin_cid: String,
+    // The lesson's plugin reference; the installed version it resolves to
+    // grades, and the credential records that version's exact hashes.
+    plugin_id: String,
+    min_version: String,
     element_id: String,
     enrollment_id: String,
     content_json: String,
@@ -911,8 +970,39 @@ pub async fn plugin_submit_and_grade(
     let issuer = Issuer::from_keystore(&state.keystore)
         .await
         .map_err(|e| e.to_string())?;
-    let learner_did = issuer.did().clone();
-    let learner_did_str = learner_did.0.clone();
+    let learner_did_str = issuer.did().0.clone();
+
+    // Resolve the lesson's reference to an installed version in a short
+    // DB-lock scope so we don't hold the lock across grader execution.
+    let plugin_ref = PluginRef::new(plugin_id, min_version);
+    let (plugin_cid, manifest, manifest_json, grader_cid) = plugin_db(
+        &state,
+        DatabaseWorkload::Learner,
+        "plugin.grade-resolve",
+        move |db| {
+            let installed = registry::resolve(db, &plugin_ref)?.ok_or_else(|| {
+                format!(
+                    "plugin not installed: {} {}",
+                    plugin_ref.plugin_id, plugin_ref.min_version
+                )
+            })?;
+            let manifest = manifest::parse_and_validate(installed.manifest_json.as_bytes())?;
+            let grader = manifest
+                .grader
+                .as_ref()
+                .ok_or_else(|| {
+                    "plugin manifest has no grader (Phase 2 graded path requires one)".to_string()
+                })?
+                .clone();
+            Ok((
+                installed.plugin_cid,
+                manifest,
+                installed.manifest_json,
+                grader.cid,
+            ))
+        },
+    )
+    .await?;
 
     // Resolve the bundle directory from the *live* plugins dir rather than the
     // `install_path` recorded in the DB at install time. That column is an
@@ -923,29 +1013,6 @@ pub async fn plugin_submit_and_grade(
     // Every other consumer (asset serving, docs, uninstall) already derives
     // paths this way; this was the last one that did not.
     let bundle_dir = state.plugins_dir()?.join(&plugin_cid);
-
-    // Resolve the manifest in a short DB-lock scope so we don't hold the
-    // lock across grader execution.
-    let resolved_plugin_cid = plugin_cid.clone();
-    let (manifest, manifest_json, grader_cid) = plugin_db(
-        &state,
-        DatabaseWorkload::Learner,
-        "plugin.grade-resolve",
-        move |db| {
-            let installed = registry::get_installed(db, &resolved_plugin_cid)?
-                .ok_or_else(|| format!("plugin not installed: {resolved_plugin_cid}"))?;
-            let manifest = registry::get_manifest(db, &resolved_plugin_cid)?;
-            let grader = manifest
-                .grader
-                .as_ref()
-                .ok_or_else(|| {
-                    "plugin manifest has no grader (Phase 2 graded path requires one)".to_string()
-                })?
-                .clone();
-            Ok((manifest, installed.manifest_json, grader.cid))
-        },
-    )
-    .await?;
 
     // Built-ins grade from the bytes embedded in the binary; community
     // plugins from their on-disk `grader.wasm`. Either way the bytes are
@@ -1050,6 +1117,7 @@ pub async fn plugin_submit_and_grade(
                     details: &persisted_record.details,
                     learner_did: &learner_did_str,
                     grader_version: &persisted_manifest_version,
+                    plugin_manifest_cid: &persisted_plugin_cid,
                     evidence_published: publish_evidence && !published_pins.is_empty(),
                 },
             )?;
@@ -1091,46 +1159,21 @@ pub async fn plugin_submit_and_grade(
             }
 
             if issuance_block.is_none() && persisted_record.score >= PLUGIN_PASS_THRESHOLD {
-                let skills = element_skill_ids(db, &persisted_element_id).unwrap_or_default();
-                if !skills.is_empty() {
-                    let now = crate::clock::now_rfc3339();
-                    let evidence = vec![
-                        persisted_submission_cid.clone(),
-                        persisted_content_cid.clone(),
-                        persisted_grader_cid.clone(),
-                    ];
-                    for skill_id in skills {
-                        let claim = crate::domain::vc::SkillClaim {
-                            skill_id: skill_id.clone(),
-                            level: crate::aggregation::level::map_level(persisted_record.score),
-                            score: persisted_record.score,
-                            evidence_refs: evidence.clone(),
-                            rubric_version: Some(persisted_manifest_version.clone()),
-                            assessment_method: Some("plugin_grader".to_string()),
-                            provenance: None,
-                        };
-                        let req = crate::credentials::IssueCredentialRequest {
-                            credential_type:
-                                crate::domain::vc::CredentialType::AssessmentCredential,
-                            subject: learner_did.clone(),
-                            claim: crate::domain::vc::Claim::Skill(claim),
-                            evidence_refs: vec![persisted_submission_cid.clone()],
-                            expiration_date: None,
-                            supersedes: None,
-                            integrity_session_id: integrity_session_id.clone(),
-                            integrity_policy: None,
-                        };
-                        match crate::credentials::issue(db.conn(), &issuer, &req, &now) {
-                            Ok(vc) => log::info!(
-                                "plugin grade: issued credential {:?} for skill {skill_id}",
-                                vc.id
-                            ),
-                            Err(e) => log::warn!(
-                                "plugin grade: credential issuance failed for {skill_id}: {e}"
-                            ),
-                        }
-                    }
-                }
+                issue_plugin_credentials(
+                    db,
+                    &issuer,
+                    &persisted_element_id,
+                    &PluginGradeEvidence {
+                        manifest_cid: &persisted_plugin_cid,
+                        grader_cid: &persisted_grader_cid,
+                        content_cid: &persisted_content_cid,
+                        submission_cid: &persisted_submission_cid,
+                        score: persisted_record.score,
+                        manifest_version: &persisted_manifest_version,
+                    },
+                    integrity_session_id.clone(),
+                    &crate::clock::now_rfc3339(),
+                );
             }
             Ok(())
         },
@@ -1243,6 +1286,81 @@ fn credential_trust(
     Ok(None)
 }
 
+/// The exact bundle and inputs behind one plugin grade.
+struct PluginGradeEvidence<'a> {
+    /// BLAKE3 of the manifest of the installed version that graded.
+    manifest_cid: &'a str,
+    grader_cid: &'a str,
+    content_cid: &'a str,
+    submission_cid: &'a str,
+    score: f64,
+    manifest_version: &'a str,
+}
+
+/// What a plugin credential's evidence carries: the submission, the
+/// reproducibility triple (`grade:<grader>:<content>:<submission>`, the same
+/// shape as assessment credentials) and the manifest hash of the exact
+/// plugin version that graded (`plugin_manifest:<cid>`). The lesson named
+/// the plugin by id and minimum version; the credential names the bytes.
+fn plugin_credential_evidence(e: &PluginGradeEvidence<'_>) -> Vec<String> {
+    vec![
+        e.submission_cid.to_string(),
+        format!(
+            "grade:{}:{}:{}",
+            e.grader_cid, e.content_cid, e.submission_cid
+        ),
+        format!("plugin_manifest:{}", e.manifest_cid),
+    ]
+}
+
+/// Issue a signed Verifiable Credential for a passing grade — one per skill
+/// the element is tagged with (`element_skill_tags`). Self-issued (subject ==
+/// learner), same pipeline as the assessment path. Best-effort: a failure to
+/// issue must not fail the grade itself, and each skill is independent.
+fn issue_plugin_credentials(
+    db: &Database,
+    issuer: &Issuer,
+    element_id: &str,
+    grade: &PluginGradeEvidence<'_>,
+    integrity_session_id: Option<String>,
+    now: &str,
+) -> Vec<crate::domain::vc::VerifiableCredential> {
+    let evidence = plugin_credential_evidence(grade);
+    let mut issued = Vec::new();
+    for skill_id in element_skill_ids(db, element_id).unwrap_or_default() {
+        let claim = crate::domain::vc::SkillClaim {
+            skill_id: skill_id.clone(),
+            level: crate::aggregation::level::map_level(grade.score),
+            score: grade.score,
+            evidence_refs: evidence.clone(),
+            rubric_version: Some(grade.manifest_version.to_string()),
+            assessment_method: Some("plugin_grader".to_string()),
+            provenance: None,
+        };
+        let req = crate::credentials::IssueCredentialRequest {
+            credential_type: crate::domain::vc::CredentialType::AssessmentCredential,
+            subject: issuer.did().clone(),
+            claim: crate::domain::vc::Claim::Skill(claim),
+            evidence_refs: evidence.clone(),
+            expiration_date: None,
+            supersedes: None,
+            integrity_session_id: integrity_session_id.clone(),
+            integrity_policy: None,
+        };
+        match crate::credentials::issue(db.conn(), issuer, &req, now) {
+            Ok(vc) => {
+                log::info!(
+                    "plugin grade: issued credential {:?} for skill {skill_id}",
+                    vc.id
+                );
+                issued.push(vc);
+            }
+            Err(e) => log::warn!("plugin grade: credential issuance failed for {skill_id}: {e}"),
+        }
+    }
+    issued
+}
+
 /// Skills a graded element is tagged with (`element_skill_tags`), highest weight
 /// first. Drives which skill(s) a passing grade credentials.
 fn element_skill_ids(db: &Database, element_id: &str) -> Result<Vec<String>, String> {
@@ -1277,6 +1395,8 @@ struct SubmissionRow<'a> {
     details: &'a serde_json::Value,
     learner_did: &'a str,
     grader_version: &'a str,
+    /// Manifest hash of the exact plugin version that graded.
+    plugin_manifest_cid: &'a str,
     /// Whether the learner opted to publish this submission's evidence
     /// unencrypted for third-party re-derivation.
     evidence_published: bool,
@@ -1296,8 +1416,9 @@ fn persist_submission(db: &Database, row: &SubmissionRow<'_>) -> Result<(), Stri
         .execute(
             "INSERT INTO element_submissions \
              (id, element_id, enrollment_id, submission_cid, grader_cid, content_cid, \
-              score, score_details_json, learner_did, grader_version, evidence_published) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+              score, score_details_json, learner_did, grader_version, evidence_published, \
+              plugin_manifest_cid) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 id,
                 row.element_id,
@@ -1310,6 +1431,7 @@ fn persist_submission(db: &Database, row: &SubmissionRow<'_>) -> Result<(), Stri
                 row.learner_did,
                 row.grader_version,
                 row.evidence_published as i64,
+                row.plugin_manifest_cid,
             ],
         )
         .map_err(|e| format!("failed to record element submission: {e}"))?;
@@ -1333,7 +1455,7 @@ fn check_rate_limit(state: &State<'_, AppState>, command: &str) -> Result<(), St
 #[tauri::command]
 pub async fn irl_submit_for_review(
     state: State<'_, AppState>,
-    plugin_cid: String,
+    plugin_id: String,
     element_id: Option<String>,
     enrollment_id: Option<String>,
     submission_json: String,
@@ -1352,7 +1474,7 @@ pub async fn irl_submit_for_review(
 
             irl_review::submit(
                 db,
-                &plugin_cid,
+                &plugin_id,
                 element_id.as_deref(),
                 enrollment_id.as_deref(),
                 course_id.as_deref(),
@@ -1395,17 +1517,17 @@ fn resolve_submission_course_id(
 }
 
 /// List the caller's own IRL Review submissions, newest first. Optionally
-/// filtered to a single plugin CID.
+/// filtered to a single plugin (manifest id).
 #[tauri::command]
 pub async fn irl_list_my_submissions(
     state: State<'_, AppState>,
-    plugin_cid: Option<String>,
+    plugin_id: Option<String>,
 ) -> Result<Vec<IrlSubmission>, String> {
     plugin_db(
         &state,
         DatabaseWorkload::Learner,
         "plugin.irl-list-mine",
-        move |db| my_submissions(db, plugin_cid.as_deref()),
+        move |db| my_submissions(db, plugin_id.as_deref()),
     )
     .await
 }
@@ -1418,16 +1540,16 @@ fn profile_did(db: &Database) -> Result<String, String> {
 }
 
 /// The profile holder's own review submissions, newest first.
-fn my_submissions(db: &Database, plugin_cid: Option<&str>) -> Result<Vec<IrlSubmission>, String> {
-    irl_review::list_for_learner(db, &profile_did(db)?, plugin_cid)
+fn my_submissions(db: &Database, plugin_id: Option<&str>) -> Result<Vec<IrlSubmission>, String> {
+    irl_review::list_for_learner(db, &profile_did(db)?, plugin_id)
 }
 
 /// List IRL Review submissions awaiting an instructor review. Optional
-/// filter by plugin CID. Used by the instructor inbox UI in Settings.
+/// filter by plugin (manifest id). Used by the instructor inbox UI.
 #[tauri::command]
 pub async fn irl_list_pending(
     state: State<'_, AppState>,
-    plugin_cid: Option<String>,
+    plugin_id: Option<String>,
 ) -> Result<Vec<IrlSubmission>, String> {
     // Single-user local node: the local user is the instructor and sees every
     // pending row, so course scoping stays disabled here (`None`). The
@@ -1436,7 +1558,7 @@ pub async fn irl_list_pending(
         &state,
         DatabaseWorkload::Instructor,
         "plugin.irl-list-pending",
-        move |db| irl_review::list_pending(db, plugin_cid.as_deref(), None),
+        move |db| irl_review::list_pending(db, plugin_id.as_deref(), None),
     )
     .await
 }
@@ -1515,21 +1637,29 @@ pub(crate) mod install_on_use_tests {
         (db, tempfile::tempdir().unwrap())
     }
 
-    fn cid(slug: &str) -> String {
-        let bundle = builtins::BUILTIN_PLUGINS
+    fn bundle(slug: &str) -> &'static registry::BuiltinBundle<'static> {
+        builtins::BUILTIN_PLUGINS
             .iter()
             .find(|b| b.slug == slug)
-            .unwrap();
-        verifier::compute_plugin_cid(bundle.manifest_json)
+            .unwrap()
+    }
+
+    fn cid(slug: &str) -> String {
+        verifier::compute_plugin_cid(bundle(slug).manifest_json)
+    }
+
+    /// The reference a lesson authored against this built-in stores.
+    pub(crate) fn plugin_ref(slug: &str) -> PluginRef {
+        builtins::bundle_ref(bundle(slug)).unwrap()
     }
 
     /// `ensure_installed` without the executor: plan, compile, write.
     pub(crate) fn install_now(
         db: &Database,
         dir: &std::path::Path,
-        plugin_cid: &str,
+        plugin_ref: &PluginRef,
     ) -> Result<bool, String> {
-        let missing = missing_builtins(db, plugin_cid)?;
+        let missing = missing_builtins(db, plugin_ref)?;
         for &bundle in &missing {
             install_prepared(db, dir, &prepare_builtin(bundle))?;
         }
@@ -1560,10 +1690,10 @@ pub(crate) mod install_on_use_tests {
         assert!(waiting.iter().all(|p| p.size_bytes > 0));
         // A collection costs what it brings with it, not just its own page.
         let size = |slug: &str| {
-            let wanted = cid(slug);
+            let wanted = plugin_ref(slug).plugin_id;
             waiting
                 .iter()
-                .find(|p| p.plugin_cid == wanted)
+                .find(|p| p.plugin_id == wanted)
                 .unwrap()
                 .size_bytes
         };
@@ -1579,15 +1709,16 @@ pub(crate) mod install_on_use_tests {
         assert!(size("editors") > languages);
 
         let irl = cid("irl-review");
+        let irl_ref = plugin_ref("irl-review");
         assert!(!dir.path().join(&irl).exists());
-        assert!(install_now(&db, dir.path(), &irl).unwrap());
+        assert!(install_now(&db, dir.path(), &irl_ref).unwrap());
         assert!(dir.path().join(&irl).join("ui/index.html").exists());
         // Asking again stores nothing new.
-        assert!(!install_now(&db, dir.path(), &irl).unwrap());
+        assert!(!install_now(&db, dir.path(), &irl_ref).unwrap());
         assert!(available_plugins(&db)
             .unwrap()
             .iter()
-            .all(|p| p.plugin_cid != irl));
+            .all(|p| p.plugin_id != irl_ref.plugin_id));
         // Nothing else arrived with it.
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
@@ -1595,7 +1726,7 @@ pub(crate) mod install_on_use_tests {
     #[test]
     fn using_a_collection_brings_what_it_depends_on() {
         let (db, dir) = fresh();
-        assert!(install_now(&db, dir.path(), &cid("editors")).unwrap());
+        assert!(install_now(&db, dir.path(), &plugin_ref("editors")).unwrap());
         for slug in [
             "editor-javascript",
             "editor-typescript",
@@ -1606,10 +1737,50 @@ pub(crate) mod install_on_use_tests {
         }
     }
 
+    /// A course whose lessons use JavaScript and the editor collection
+    /// (which depends on JavaScript too): the enrolment list says what each
+    /// plugin will store, counting a shared dependency once, and the total
+    /// is what enrolling stores.
+    #[test]
+    fn the_enrolment_size_is_what_enrolling_stores() {
+        let (db, dir) = fresh();
+        db.conn()
+            .execute_batch(
+                "INSERT INTO courses (id, title, author_address) VALUES ('c', 'Code', 'a');
+                 INSERT INTO course_chapters (id, course_id, title, position) VALUES ('ch', 'c', 'Ch', 0);",
+            )
+            .unwrap();
+        for (id, slug) in [("e1", "editor-javascript"), ("e2", "editors")] {
+            let r = plugin_ref(slug);
+            db.conn()
+                .execute(
+                    "INSERT INTO course_elements (id, chapter_id, title, element_type, position, plugin_id, plugin_min_version) \
+                     VALUES (?1, 'ch', ?1, 'plugin', 0, ?2, ?3)",
+                    rusqlite::params![id, r.plugin_id, r.min_version],
+                )
+                .unwrap();
+        }
+
+        let required = required_plugins(&db, "c").unwrap();
+        assert_eq!(required.len(), 2);
+        let plan = course_install_plan(&db, "c").unwrap();
+        let stored: u64 = plan.iter().map(|b| bundle_size(b)).sum();
+        assert_eq!(plan.len(), 5, "four editors and the collection");
+        assert!(required.iter().all(|p| p.size_bytes > 0));
+        assert_eq!(required.iter().map(|p| p.size_bytes).sum::<u64>(), stored);
+
+        for bundle in plan {
+            install_prepared(&db, dir.path(), &prepare_builtin(bundle)).unwrap();
+        }
+        let required = required_plugins(&db, "c").unwrap();
+        assert!(required.iter().all(|p| p.installed && p.size_bytes == 0));
+    }
+
     #[test]
     fn a_plugin_the_app_does_not_ship_is_left_alone() {
         let (db, dir) = fresh();
-        assert!(!install_now(&db, dir.path(), &"0".repeat(64)).unwrap());
+        let elsewhere = PluginRef::new("did:key:z6MkOther#nothing", "1.0.0");
+        assert!(!install_now(&db, dir.path(), &elsewhere).unwrap());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 }
@@ -1666,6 +1837,50 @@ mod grade_credential_tests {
             [],
         )
         .unwrap();
+    }
+
+    /// A credential names the exact bytes that graded it, even though the
+    /// lesson named the plugin only by id and minimum version.
+    #[test]
+    fn an_issued_plugin_credential_records_the_manifest_and_grader_hashes() {
+        let db = Database::open_in_memory().unwrap();
+        db.run_migrations().unwrap();
+        seed_tagged_element(&db);
+        let issuer = Issuer::from_key(SigningKey::from_bytes(&[7u8; 32]));
+        let (manifest, grader, content, submission) = (
+            "a".repeat(64),
+            "b".repeat(64),
+            "c".repeat(64),
+            "d".repeat(64),
+        );
+
+        let issued = issue_plugin_credentials(
+            &db,
+            &issuer,
+            "el_grade",
+            &PluginGradeEvidence {
+                manifest_cid: &manifest,
+                grader_cid: &grader,
+                content_cid: &content,
+                submission_cid: &submission,
+                score: 0.9,
+                manifest_version: "0.1.1",
+            },
+            None,
+            "2026-12-03T00:00:00Z",
+        );
+
+        assert_eq!(issued.len(), 2, "one per tagged skill");
+        for vc in issued {
+            let claim = crate::domain::vc::SkillClaim::extract(&vc.credential_subject).unwrap();
+            assert!(claim
+                .evidence_refs
+                .contains(&format!("plugin_manifest:{manifest}")));
+            assert!(claim
+                .evidence_refs
+                .contains(&format!("grade:{grader}:{content}:{submission}")));
+            assert_eq!(claim.rubric_version.as_deref(), Some("0.1.1"));
+        }
     }
 
     #[test]
@@ -1895,6 +2110,7 @@ mod grade_credential_tests {
                 details: &serde_json::json!({}),
                 learner_did: "did:key:zL",
                 grader_version: "1.0.0",
+                plugin_manifest_cid: "m",
                 evidence_published: true,
             },
         )
@@ -1934,6 +2150,7 @@ mod grade_credential_tests {
                 details: &serde_json::json!({}),
                 learner_did: "did:key:zL",
                 grader_version: "1.0.0",
+                plugin_manifest_cid: "m",
                 evidence_published: false,
             },
         )
@@ -1971,7 +2188,17 @@ mod review_tests {
             )
             .unwrap();
         for learner in ["did:key:zMe", "did:key:zOther"] {
-            irl_review::submit(&db, "cid", None, None, None, learner, "{}", "[]").unwrap();
+            irl_review::submit(
+                &db,
+                "did:key:zAuthor#review",
+                None,
+                None,
+                None,
+                learner,
+                "{}",
+                "[]",
+            )
+            .unwrap();
         }
         // There is no keystore here: listing needs the profile, not its keys.
         let mine = my_submissions(&db, None).unwrap();

@@ -238,7 +238,7 @@ pub async fn get_local_did(state: State<'_, AppState>) -> Result<Option<String>,
 /// DIDs are opaque to humans, so the UI shows names wherever possible.
 /// We can only name DIDs we actually know:
 ///  - the active profile's own DID → its `display_name`
-///  - any built-in plugin's author DID → "Alexandria" (first-party)
+///  - a first-party plugin publisher (network profile) → "Alexandria"
 ///
 /// Unknown DIDs are simply omitted from the returned map; the frontend
 /// falls back to a shortened DID for those. Best-effort + cheap: callers
@@ -301,20 +301,10 @@ fn resolve_display_names_db(
         }
     }
 
-    // Built-in plugin authors → first-party label.
-    {
-        let mut stmt = conn
-            .prepare("SELECT DISTINCT author_did FROM plugin_installed WHERE source = 'builtin'")
-            .map_err(|e| e.to_string())?;
-        let authors = stmt
-            .query_map([], |row| row.get::<_, String>(0))
-            .map_err(|e| e.to_string())?
-            .filter_map(|r| r.ok())
-            .collect::<Vec<_>>();
-        for a in authors {
-            if requested.contains(a.as_str()) && !out.contains_key(&a) {
-                out.insert(a, "Alexandria".to_string());
-            }
+    // First-party plugin publishers (network profile trust roots).
+    for did in &requested {
+        if crate::plugins::publisher::is_first_party(did) && !out.contains_key(*did) {
+            out.insert((*did).to_string(), "Alexandria".to_string());
         }
     }
 
@@ -655,5 +645,20 @@ mod tests {
         );
         assert_eq!(names.get("did:key:bob").map(String::as_str), Some("@bob"));
         assert!(!names.contains_key("did:key:unknown"));
+    }
+
+    #[test]
+    fn a_first_party_publisher_is_named_alexandria_with_no_plugin_installed() {
+        let db = database();
+        let publisher = crate::network_profile::embedded_preprod()
+            .expect("profile")
+            .first_party_plugin_publishers[0]
+            .clone();
+        let names = resolve_display_names_db(db.conn(), vec![publisher.clone()], None)
+            .expect("resolved names");
+        assert_eq!(
+            names.get(&publisher).map(String::as_str),
+            Some("Alexandria")
+        );
     }
 }

@@ -210,7 +210,7 @@ fn the_view_set_is_exact() {
 /// indexes, plus a column on courses. Record sending adds 4 tables
 /// (recipients, destinations, destination secrets, access log) and 1 index.
 /// cmi5 sessions add 3 tables (sessions, statements, xAPI documents) and 2
-/// indexes.
+/// indexes. Plugin identity adds 1 index (installed versions by manifest id).
 #[test]
 fn the_schema_object_counts_are_pinned() {
     let db = migrated();
@@ -219,7 +219,7 @@ fn the_schema_object_counts_are_pinned() {
         .filter(|t| t != "_migrations" && t != "_schema_identity")
         .count();
     assert_eq!(tables, 157, "table count changed");
-    assert_eq!(names(db.conn(), "index").len(), 137, "index count changed");
+    assert_eq!(names(db.conn(), "index").len(), 138, "index count changed");
     assert_eq!(
         names(db.conn(), "trigger").len(),
         10,
@@ -564,7 +564,7 @@ fn with_provisional_notifications(db: Database) -> Database {
 #[test]
 fn provisional_notifications_upgrade_preserves_data_and_backfills_call_kinds() {
     let db = provisional_notification_database();
-    assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 30);
+    assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 32);
     assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 0);
     let saved: (
         String,
@@ -697,7 +697,9 @@ fn provisional_notifications_upgrade_preserves_data_and_backfills_call_kinds() {
             (45, "package_attempts".into()),
             (46, "learning_records".into()),
             (47, "record_sending".into()),
-            (48, "cmi5_sessions".into())
+            (48, "cmi5_sessions".into()),
+            (49, "plugin_identity".into()),
+            (50, "attempt_item_manifest".into())
         ]
     );
     let applied_at: String = db
@@ -745,7 +747,7 @@ fn notifications_migrate_fresh_and_current_main_without_changing_existing_calls(
         }
         assert_eq!(
             super::run_migrations_on_connection(db.conn()).unwrap(),
-            48 - prior_version
+            50 - prior_version
         );
         assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 0);
         db.conn().execute_batch(
@@ -831,7 +833,7 @@ fn provisional_notifications_failed_upgrade_reopens_and_retries_atomically() {
     db.conn()
         .execute_batch("DROP TRIGGER fail_upgrade")
         .unwrap();
-    assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 30);
+    assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 32);
     assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 0);
 }
 

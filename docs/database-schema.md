@@ -9,8 +9,8 @@ Status: live
 > it with `--check` to see whether this file is stale.
 
 **Engine**: SQLCipher (rusqlite, `bundled-sqlcipher`) — each profile is its own encrypted database, opened with `PRAGMA key`.
-**Schema**: 48 migrations from a baseline, family `alexandria.profile`, epoch 1.
-**Objects**: 152 tables, 137 indexes, 1 view, 10 triggers.
+**Schema**: 50 migrations from a baseline, family `alexandria.profile`, epoch 1.
+**Objects**: 152 tables, 138 indexes, 1 view, 10 triggers.
 
 ---
 
@@ -71,6 +71,8 @@ and requires a database's history to be an exact prefix of this list:
 46. `learning_records`
 47. `record_sending`
 48. `cmi5_sessions`
+49. `plugin_identity`
+50. `attempt_item_manifest`
 
 A database is stamped with its schema family before any normal query runs:
 
@@ -307,9 +309,9 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `duration_seconds` INTEGER
 - `created_at` TEXT NOT NULL default `datetime('now')`
 - `content_inline` TEXT
-- `plugin_cid` TEXT
-- `plugin_version` TEXT
 - `plugin_config_cid` TEXT
+- `plugin_id` TEXT
+- `plugin_min_version` TEXT
 
 #### `course_notes`
 
@@ -442,7 +444,6 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `id` TEXT PK
 - `item_kind` TEXT NOT NULL
 - `skill_id` TEXT NOT NULL — Plugin providing the UI and grader. NULL for `mcq`, which resolves the built-in mcq-grader at grade time (it is installed at startup, so its CID is not knowable when this migration runs).
-- `plugin_cid` TEXT — Safe to send to a client: prompt, options, kind, starter code.
 - `content_public` TEXT NOT NULL — NEVER sent to a client. Answer keys, hidden test cases. Merged into the grade envelope host-side as `content.grader_private`.
 - `grader_private` TEXT
 - `difficulty` INTEGER NOT NULL default `2` — 1 (easy) .. 5 (hard) Populated in a follow-up once BloomLevel becomes a real enum; orthogonal to difficulty (an easy "create" item is possible).
@@ -453,6 +454,8 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `taxonomy_version` TEXT
 - `ratified` INTEGER NOT NULL default `0`
 - `created_at` TEXT NOT NULL default `datetime('now')`
+- `plugin_id` TEXT
+- `plugin_min_version` TEXT
 
 #### `assessment_probes`
 
@@ -464,7 +467,6 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `source` TEXT NOT NULL
 - `source_id` TEXT
 - `item_kind` TEXT NOT NULL
-- `plugin_cid` TEXT
 - `question_json` TEXT NOT NULL
 - `expectation_json` TEXT
 - `option_order` TEXT
@@ -480,6 +482,8 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `submission_cid` TEXT
 - `outcome` TEXT
 - `generation_json` TEXT
+- `plugin_id` TEXT
+- `plugin_min_version` TEXT
 
 #### `attempt_items`
 
@@ -496,6 +500,7 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `theta_after` REAL
 - `se_after` REAL
 - `graded_at` TEXT
+- `plugin_manifest_cid` TEXT
 
 #### `question_banks`
 
@@ -565,6 +570,7 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `grader_version` TEXT NOT NULL default `''`
 - `answers_json` TEXT
 - `evidence_published` INTEGER NOT NULL default `0`
+- `plugin_manifest_cid` TEXT
 
 #### `plugin_catalog`
 
@@ -588,12 +594,12 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 
 - `plugin_cid` TEXT PK → `plugin_installed.plugin_cid`
 - `dependency_id` TEXT PK — manifest id: did:key:<author>#<slug>
-- `dependency_cid` TEXT NOT NULL → `plugin_installed.plugin_cid`
+- `dependency_min_version` TEXT NOT NULL
 
 #### `plugin_element_state`
 
 - `element_id` TEXT PK
-- `plugin_cid` TEXT NOT NULL
+- `plugin_id` TEXT NOT NULL
 - `state_json` TEXT NOT NULL
 - `updated_at` TEXT NOT NULL default `datetime('now')`
 
@@ -608,11 +614,12 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `manifest_json` TEXT NOT NULL — full manifest at install time
 - `installed_at` TEXT NOT NULL default `datetime('now')`
 - `enabled` INTEGER NOT NULL default `1`
+- `plugin_id` TEXT NOT NULL default `''`
 
 #### `plugin_irl_submissions`
 
 - `id` TEXT PK
-- `plugin_cid` TEXT NOT NULL → `plugin_installed.plugin_cid`
+- `plugin_id` TEXT NOT NULL
 - `element_id` TEXT
 - `enrollment_id` TEXT
 - `learner_did` TEXT NOT NULL
@@ -629,7 +636,7 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 
 #### `plugin_permissions`
 
-- `plugin_cid` TEXT PK → `plugin_installed.plugin_cid`
+- `plugin_id` TEXT PK
 - `capability` TEXT PK
 - `scope` TEXT NOT NULL
 - `granted_at` TEXT NOT NULL default `datetime('now')`
@@ -2046,10 +2053,7 @@ erDiagram
     course_elements ||--o{ package_attempts : element_id
     enrollments ||--o{ package_attempts : enrollment_id
     package_attempts ||--o{ package_sequencing_state : attempt_id
-    plugin_installed ||--o{ plugin_dependencies : dependency_cid
     plugin_installed ||--o{ plugin_dependencies : plugin_cid
-    plugin_installed ||--o{ plugin_irl_submissions : plugin_cid
-    plugin_installed ||--o{ plugin_permissions : plugin_cid
     record_destinations ||--o{ record_destination_secrets : recipient_id
     record_recipients ||--o{ record_destinations : recipient_id
     skills ||--o{ reputation_assertions : skill_id

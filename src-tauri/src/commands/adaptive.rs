@@ -331,7 +331,7 @@ pub fn submit_adaptive_impl(
     conn.execute(
         "UPDATE attempt_items SET submission_json = ?1, grader_cid = ?2, content_cid = ?3, \
              submission_cid = ?4, score = ?5, score_details = ?6, theta_after = ?7, \
-             se_after = ?8, graded_at = ?9 \
+             se_after = ?8, graded_at = ?9, plugin_manifest_cid = ?12 \
            WHERE attempt_id = ?10 AND item_id = ?11",
         params![
             serde_json::to_string(&serde_json::json!({ "selected_positions": selected }))
@@ -346,6 +346,7 @@ pub fn submit_adaptive_impl(
             now,
             attempt_id,
             item_id,
+            grade.manifest_cid,
         ],
     )
     .map_err(|e| e.to_string())?;
@@ -609,6 +610,22 @@ fn finalize_adaptive_pass(
             .map_err(|e| e.to_string())?;
         for (g, c, s) in triples {
             evidence_refs.push(format!("grade:{g}:{c}:{s}"));
+        }
+        // The manifest hash of each plugin version that graded, as the fixed
+        // path and plugin credentials record it.
+        let manifests: Vec<String> = conn
+            .prepare(
+                "SELECT DISTINCT plugin_manifest_cid FROM attempt_items \
+                  WHERE attempt_id = ?1 AND score IS NOT NULL \
+                    AND plugin_manifest_cid IS NOT NULL ORDER BY plugin_manifest_cid",
+            )
+            .and_then(|mut s| {
+                s.query_map(params![attempt_id], |r| r.get(0))
+                    .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
+            })
+            .map_err(|e| e.to_string())?;
+        for manifest in manifests {
+            evidence_refs.push(format!("plugin_manifest:{manifest}"));
         }
         evidence_refs.push(format!("theta:{:.4}:se:{:.4}", estimate.theta, estimate.se));
         if let Some(ord) = attempt_ordinal {
@@ -952,6 +969,37 @@ mod tests {
             result.score
         );
         assert!(result.credential_id.is_some());
+    }
+
+    /// An adaptive credential names the exact plugin version that graded
+    /// its items: the manifest hash of the installed MCQ plugin.
+    #[test]
+    fn an_adaptive_credential_records_the_manifest_hash_that_graded() {
+        let ctx = setup();
+        let mut step = start(&ctx);
+        let mut guard = 0;
+        while !step.finished && guard < 20 {
+            step = answer(&ctx, &step, true);
+            guard += 1;
+        }
+        let result = finalize_adaptive_impl(&ctx.db, &ctx.issuer, &step.attempt_id, NOW).unwrap();
+        let vc_json: String = ctx
+            .db
+            .conn()
+            .query_row(
+                "SELECT signed_vc_json FROM credentials WHERE id = ?1",
+                params![result.credential_id.unwrap()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let reference = format!(
+            "plugin_manifest:{}",
+            crate::plugins::builtins::mcq_plugin_cid()
+        );
+        assert!(
+            vc_json.contains(&reference),
+            "credential should name {reference}: {vc_json}"
+        );
     }
 
     #[test]

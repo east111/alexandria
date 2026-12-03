@@ -94,15 +94,16 @@ pub struct Element {
     pub content_inline: Option<String>,
     pub position: i64,
     pub duration_seconds: Option<i64>,
-    /// Plugin bundle CID this element dispatches to (Phase 1+ of the
-    /// community plugin system). `None` for built-in element types.
-    /// When `element_type == "plugin"`, this must be `Some(cid)`.
+    /// Manifest id (`did:key:<author>#<slug>`) of the plugin this element
+    /// dispatches to. `None` for built-in element types. When
+    /// `element_type == "plugin"`, this must be set.
     #[serde(default)]
-    pub plugin_cid: Option<String>,
-    /// Human-readable version of the pinned plugin (semver). For display
-    /// only — the actual dispatch uses `plugin_cid`.
+    pub plugin_id: Option<String>,
+    /// Oldest plugin version the lesson accepts. Any compatible installed
+    /// version (semver caret) at least this one plays it; see
+    /// [`crate::plugins::identity`].
     #[serde(default)]
-    pub plugin_version: Option<String>,
+    pub plugin_min_version: Option<String>,
     /// CID of per-element plugin configuration (lesson content passed to
     /// the plugin at `init`). `None` means the plugin uses its defaults.
     #[serde(default)]
@@ -120,11 +121,12 @@ pub struct CreateElementRequest {
     /// authors these without a round-trip through the blob store.
     #[serde(default)]
     pub content_inline: Option<String>,
-    /// Plugin binding for `element_type == "plugin"`.
+    /// Plugin binding for `element_type == "plugin"`: manifest id and
+    /// minimum version.
     #[serde(default)]
-    pub plugin_cid: Option<String>,
+    pub plugin_id: Option<String>,
     #[serde(default)]
-    pub plugin_version: Option<String>,
+    pub plugin_min_version: Option<String>,
     #[serde(default)]
     pub plugin_config_cid: Option<String>,
 }
@@ -142,9 +144,9 @@ pub struct UpdateElementRequest {
     #[serde(default)]
     pub content_inline: Option<String>,
     #[serde(default)]
-    pub plugin_cid: Option<String>,
+    pub plugin_id: Option<String>,
     #[serde(default)]
-    pub plugin_version: Option<String>,
+    pub plugin_min_version: Option<String>,
     #[serde(default)]
     pub plugin_config_cid: Option<String>,
 }

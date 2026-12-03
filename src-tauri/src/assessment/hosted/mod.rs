@@ -16,8 +16,9 @@
 //!   ([`crate::ai_chat::bank_guard::hold_hosted_item`]), which keeps only
 //!   hashes of it: a plugin item's prompt and starter too.
 //! - **Plugin items** are shown only in a plugin this app bundles, named by
-//!   its `plugin_cid`; an item naming any other plugin is refused
-//!   (`plugin_not_bundled`). The candidate's submission goes to the service,
+//!   manifest id and minimum version (older services name the exact bundled
+//!   manifest by its `plugin_cid`); an item naming any other plugin is
+//!   refused (`plugin_not_bundled`). The candidate's submission goes to the service,
 //!   which grades it with the same bundled grader over test cases the device
 //!   never receives.
 //! - **Consent**: no open request is sent until the candidate has accepted

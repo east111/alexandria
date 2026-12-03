@@ -525,7 +525,7 @@ fn item_fingerprint(db: &crate::db::Database, id: &str) -> Result<String, String
     let value = serde_json::json!([
         item.item_kind,
         item.skill_id,
-        item.plugin_cid,
+        item.plugin,
         item.content_public,
         item.grader_private,
         item.points
@@ -1703,8 +1703,9 @@ fn grade_pass(
         conn.execute(
             "INSERT OR REPLACE INTO attempt_items \
              (attempt_id, ordinal, item_id, option_order, submission_json, \
-              grader_cid, content_cid, submission_cid, score, score_details, graded_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+              grader_cid, content_cid, submission_cid, score, score_details, graded_at, \
+              plugin_manifest_cid) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 attempt_id,
                 ordinal as i64,
@@ -1717,6 +1718,7 @@ fn grade_pass(
                 g.grade.score,
                 serde_json::to_string(&g.grade.details).unwrap_or_default(),
                 now,
+                g.grade.manifest_cid,
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -1745,6 +1747,15 @@ fn grade_pass(
                 "grade:{}:{}:{}",
                 g.grade.grader_cid, g.grade.content_cid, g.grade.submission_cid
             ));
+        }
+        // And the manifest hash of each plugin version that graded, as a
+        // plugin credential records it: items name their plugin by id and
+        // minimum version, the credential names the bytes.
+        for g in &graded {
+            let manifest = format!("plugin_manifest:{}", g.grade.manifest_cid);
+            if !evidence_refs.contains(&manifest) {
+                evidence_refs.push(manifest);
+            }
         }
 
         // Which try this was. A score says nothing about how many attempts
@@ -2683,6 +2694,34 @@ mod tests {
         assert!(
             vc_json.contains("att_1"),
             "credential should reference the attempt"
+        );
+    }
+
+    /// Like a plugin credential, a bank credential names the exact plugin
+    /// version that graded: the manifest hash of the installed MCQ plugin.
+    #[test]
+    fn credential_records_the_manifest_hash_of_the_plugin_that_graded() {
+        let ctx = setup();
+        let r = grade(&ctx, &[answer("q1", &[0]), answer("q2", &[1])]);
+        let mcq = crate::plugins::builtins::BUILTIN_PLUGINS
+            .iter()
+            .find(|b| b.slug == "mcq")
+            .unwrap();
+        let manifest = crate::plugins::verifier::compute_plugin_cid(mcq.manifest_json);
+
+        let vc_json: String = ctx
+            .db
+            .conn()
+            .query_row(
+                "SELECT signed_vc_json FROM credentials WHERE id = ?1",
+                params![r.credential_id.unwrap()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let reference = format!("plugin_manifest:{manifest}");
+        assert!(
+            vc_json.contains(&reference),
+            "credential should name {reference}: {vc_json}"
         );
     }
 

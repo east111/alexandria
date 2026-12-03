@@ -14,7 +14,7 @@ A plugin is a content-addressed bundle — a signed `manifest.json` plus a
 `ui/` directory rendered inside a sandboxed iframe, optionally with a
 deterministic `grader.wasm` for credential-bearing assessments. Plugins
 provide new **learning element types**: an element with
-`element_type = 'plugin'` and a non-null `plugin_cid` dispatches to the
+`element_type = 'plugin'` and a non-null `plugin_id` dispatches to the
 plugin host instead of a built-in renderer.
 
 First-party element types (MCQ, etc.) are themselves plugins — the host's
@@ -22,10 +22,18 @@ own UI flows through the same contract, which keeps it production-grade.
 
 ### Identity & addressing
 
-- `plugin_cid` = BLAKE3 of the canonical `manifest.json` bytes. Identity.
-- Manifest `id` is `did:key:<author>#<slug>`; the manifest is signed by the
-  author's Ed25519 DID-Key. Built-ins skip signature verification — the
-  host binary is their trust root.
+- A plugin's name is its manifest `id`, `did:key:<author>#<slug>`; the
+  manifest is signed by the author's Ed25519 DID-Key. Built-ins skip
+  signature verification — the host binary is their trust root.
+- Lessons, assessment items, grants, saved state and signed course documents
+  name a plugin by `id` plus a minimum `version` (semantic). The newest
+  installed version compatible with it under semver caret rules plays it:
+  the same major from 1.0, the same minor for 0.y, only that release for
+  0.0.z (`plugins::identity`, `registry::resolve`). A manifest edit no
+  longer orphans a lesson.
+- `plugin_cid` = BLAKE3 of the canonical `manifest.json` bytes. It names one
+  installed version (its directory and `plugin://` origin) and is the
+  integrity check; credentials record it (`plugin_manifest:<cid>`).
 - The manifest shape is frozen at `api_version = "1"`. New fields are
   additive and optional so a 2026 manifest still parses in 2046.
 
@@ -73,7 +81,8 @@ A manifest's `scope` says when a plugin is stored on the device:
 
 A course-scoped plugin installs, with its dependencies, when:
 
-- a learner enrols in a course that uses it (`install_course_plugins`);
+- a learner enrols in a course that uses it (`install_course_plugins`;
+  a network course's signed document names every plugin lesson's plugin);
 - an author saves a lesson with it (picking it in the editor's dropdown only
   shows the download size);
 - its activity opens, for example in the player, a preview or instructor
@@ -153,7 +162,10 @@ half.
 Executing a grader and authorizing its result to issue a credential are separate
 decisions. The current temporary trust root is the application bundle: issuance
 requires the exact canonical manifest bytes, plugin CID, grader CID, and grader
-bytes embedded for a bundled plugin. CID strings copied onto different bytes,
+bytes embedded for a bundled plugin. Every credential a plugin grade issues,
+from a lesson or an assessment bank, records the manifest hash
+(`plugin_manifest:<cid>`) and the grader hash (`grade:<grader>:<content>:<submission>`).
+CID strings copied onto different bytes,
 modified manifests, unknown plugins, and rows in the legacy
 `plugin_attestations` table are rejected. General policy-approved community
 graders are deferred to remediation package G06.
@@ -222,7 +234,14 @@ publishing the course makes the configuration available to learners by hash.
 
 Declarable in v1: `microphone`, `camera`, `midi`, `fullscreen`,
 `clipboard`, `storage`, `ml_inference`, `instructor_review`. Consent is per-plugin with scope
-`once` / `session` / `always`; `always` persists in `plugin_permissions`.
+`once` / `session` / `always`; `always` persists in `plugin_permissions`,
+keyed by manifest id and capability, so it carries to newer versions. The
+host applies only grants the mounted version declares: a version that adds a
+capability is asked for it, and an undeclared request is refused unprompted.
+
+A plugin is first-party when its author DID is in the network profile's
+`first_party_plugin_publishers` (`plugins::publisher::is_first_party`); the
+built-ins' publisher is listed there.
 
 ### Theming
 
@@ -271,7 +290,7 @@ Markdown (`utils/markdown.ts` + DOMPurify). Relative image references
 DIDs are opaque, so author / learner / reviewer identities render as
 usernames via the `useDisplayNames` composable (backed by
 `resolve_display_names`): the active profile's own DID → its display name,
-built-in authors → "Alexandria", everything else → a short-DID fallback.
+first-party publishers → "Alexandria", everything else → a short-DID fallback.
 See [`settings.md`](settings.md) — usernames are mandatory for every
 profile.
 

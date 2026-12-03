@@ -23,7 +23,7 @@ use crate::domain::plugin::IrlSubmission;
 #[allow(clippy::too_many_arguments)]
 pub fn submit(
     db: &Database,
-    plugin_cid: &str,
+    plugin_id: &str,
     element_id: Option<&str>,
     enrollment_id: Option<&str>,
     course_id: Option<&str>,
@@ -32,16 +32,16 @@ pub fn submit(
     skills_json: &str,
 ) -> Result<String, String> {
     let created_at = chrono::Utc::now().to_rfc3339();
-    let id = entity_id(&[plugin_cid, learner_did, submission_json, &created_at]);
+    let id = entity_id(&[plugin_id, learner_did, submission_json, &created_at]);
     db.conn()
         .execute(
             "INSERT INTO plugin_irl_submissions \
-             (id, plugin_cid, element_id, enrollment_id, course_id, learner_did, submission_json, \
+             (id, plugin_id, element_id, enrollment_id, course_id, learner_did, submission_json, \
               skills_json, status, created_at) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'pending', ?9)",
             params![
                 id,
-                plugin_cid,
+                plugin_id,
                 element_id,
                 enrollment_id,
                 course_id,
@@ -60,23 +60,23 @@ pub fn submit(
 pub fn list_for_learner(
     db: &Database,
     learner_did: &str,
-    plugin_cid: Option<&str>,
+    plugin_id: Option<&str>,
 ) -> Result<Vec<IrlSubmission>, String> {
     let mut sql = String::from(
-        "SELECT id, plugin_cid, element_id, enrollment_id, learner_did, submission_json, \
+        "SELECT id, plugin_id, element_id, enrollment_id, learner_did, submission_json, \
          skills_json, status, reviewer_did, score, feedback, skill_ratings_json, \
          created_at, reviewed_at, course_id \
          FROM plugin_irl_submissions WHERE learner_did = ?1",
     );
-    if plugin_cid.is_some() {
-        sql.push_str(" AND plugin_cid = ?2");
+    if plugin_id.is_some() {
+        sql.push_str(" AND plugin_id = ?2");
     }
     sql.push_str(" ORDER BY created_at DESC");
 
     let conn = db.conn();
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
-    let rows = if let Some(cid) = plugin_cid {
-        stmt.query_map(params![learner_did, cid], row_to_submission)
+    let rows = if let Some(id) = plugin_id {
+        stmt.query_map(params![learner_did, id], row_to_submission)
             .map_err(|e| e.to_string())?
             .collect::<Result<Vec<_>, _>>()
     } else {
@@ -95,19 +95,19 @@ pub fn list_for_learner(
 /// legacy unscoped rows; `None` disables course scoping entirely.
 pub fn list_pending(
     db: &Database,
-    plugin_cid: Option<&str>,
+    plugin_id: Option<&str>,
     course_ids: Option<&[String]>,
 ) -> Result<Vec<IrlSubmission>, String> {
     let mut sql = String::from(
-        "SELECT id, plugin_cid, element_id, enrollment_id, learner_did, submission_json, \
+        "SELECT id, plugin_id, element_id, enrollment_id, learner_did, submission_json, \
          skills_json, status, reviewer_did, score, feedback, skill_ratings_json, \
          created_at, reviewed_at, course_id \
          FROM plugin_irl_submissions WHERE status = 'pending'",
     );
     let mut binds: Vec<&dyn rusqlite::ToSql> = Vec::new();
-    if let Some(cid) = plugin_cid.as_ref() {
-        sql.push_str(" AND plugin_cid = ?");
-        binds.push(cid);
+    if let Some(id) = plugin_id.as_ref() {
+        sql.push_str(" AND plugin_id = ?");
+        binds.push(id);
     }
     if let Some(courses) = course_ids {
         if courses.is_empty() {
@@ -142,7 +142,7 @@ pub fn list_pending(
 pub fn get(db: &Database, submission_id: &str) -> Result<Option<IrlSubmission>, String> {
     db.conn()
         .query_row(
-            "SELECT id, plugin_cid, element_id, enrollment_id, learner_did, submission_json, \
+            "SELECT id, plugin_id, element_id, enrollment_id, learner_did, submission_json, \
              skills_json, status, reviewer_did, score, feedback, skill_ratings_json, \
              created_at, reviewed_at, course_id \
              FROM plugin_irl_submissions WHERE id = ?1",
@@ -192,7 +192,7 @@ pub fn post_review(
 fn row_to_submission(row: &rusqlite::Row<'_>) -> rusqlite::Result<IrlSubmission> {
     Ok(IrlSubmission {
         id: row.get(0)?,
-        plugin_cid: row.get(1)?,
+        plugin_id: row.get(1)?,
         element_id: row.get(2)?,
         enrollment_id: row.get(3)?,
         learner_did: row.get(4)?,

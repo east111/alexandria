@@ -370,7 +370,7 @@ const publishBlockers = computed<string[]>(() => {
   if (!totalElements.value) blockers.push(t('instructor.compose.blockerNeedElement'))
   const unbound = Object.values(elements.value)
     .flat()
-    .filter(e => e.element_type === 'plugin' && !e.plugin_cid)
+    .filter(e => e.element_type === 'plugin' && !e.plugin_id)
   if (unbound.length) {
     blockers.push(t('instructor.compose.blockerUnboundPlugins', { count: unbound.length }, unbound.length))
   }
