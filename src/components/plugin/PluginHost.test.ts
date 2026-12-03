@@ -10,18 +10,19 @@ vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }))
 vi.mock('@tauri-apps/plugin-fs', () => ({ readFile: vi.fn() }))
 
-const { PluginIframe, resolveSubmit } = vi.hoisted(() => {
+const { PluginIframe, resolveSubmit, resolveCapabilityRequest } = vi.hoisted(() => {
   const resolveSubmit = vi.fn()
+  const resolveCapabilityRequest = vi.fn()
   // A stand-in frame: the host drives it through the exposed port methods.
   const PluginIframe = {
     name: 'PluginIframe',
     emits: ['ready', 'request-capability', 'persist-state', 'emit-event', 'submit', 'complete', 'pick-files', 'error'],
     setup(_: unknown, { expose }: { expose: (api: Record<string, unknown>) => void }) {
-      expose({ resolveSubmit, sendSubmitAck: vi.fn(), resolveCapabilityRequest: vi.fn(), resolveEvent: vi.fn(), resolvePickFiles: vi.fn(), sendCapabilityGranted: vi.fn(), sendCapabilityRevoked: vi.fn() })
+      expose({ resolveSubmit, sendSubmitAck: vi.fn(), resolveCapabilityRequest, resolveEvent: vi.fn(), resolvePickFiles: vi.fn(), sendCapabilityGranted: vi.fn(), sendCapabilityRevoked: vi.fn() })
       return () => null
     },
   }
-  return { PluginIframe, resolveSubmit }
+  return { PluginIframe, resolveSubmit, resolveCapabilityRequest }
 })
 vi.mock('./PluginIframe.vue', () => ({ default: PluginIframe }))
 
@@ -42,7 +43,7 @@ function backend(grade: () => Promise<unknown>) {
 }
 
 const announced = vi.fn()
-beforeEach(() => { invoke.mockReset(); resolveSubmit.mockReset(); window.addEventListener(CREDENTIALS_CHANGED, announced) })
+beforeEach(() => { invoke.mockReset(); resolveSubmit.mockReset(); resolveCapabilityRequest.mockReset(); window.addEventListener(CREDENTIALS_CHANGED, announced) })
 afterEach(() => { window.removeEventListener(CREDENTIALS_CHANGED, announced); announced.mockReset() })
 
 it.each([
@@ -134,5 +135,46 @@ it('plays a lesson in the installed version it resolves to and grades by the plu
   wrapper.getComponent(PluginIframe).vm.$emit('submit', 1, { answer: 1 }, null)
   await flushPromises()
   expect(invoke).toHaveBeenCalledWith('plugin_submit_and_grade', expect.objectContaining(lesson))
+  wrapper.unmount()
+})
+
+/** A newer version of a camera plugin: the learner allowed the camera for an
+ *  earlier version; this one declares `capabilities`. */
+function mountNewerVersion(capabilities: string[]) {
+  invoke.mockImplementation(async (command) => {
+    if (command === 'plugin_resolve') return resolved
+    if (command === 'plugin_get_manifest') return { ...manifest, kinds: ['interactive'], capabilities }
+    if (command === 'plugin_list_permissions') {
+      return [{ plugin_id: 'did:key:z#runner', capability: 'camera', scope: 'always', granted_at: '', granted_until: null }]
+    }
+    return undefined
+  })
+  return mount(PluginHost, { props: { element, enrollmentId: 'enr-1' }, global: { mocks: { $t: (key: string) => key } } })
+}
+
+it('camera consent carries to a newer version and only the capability it adds is asked for', async () => {
+  const wrapper = mountNewerVersion(['camera', 'microphone'])
+  await flushPromises()
+  expect(invoke).toHaveBeenLastCalledWith('plugin_set_media_grants', { camera: true, microphone: false })
+  const frame = wrapper.getComponent(PluginIframe)
+  frame.vm.$emit('request-capability', 1, 'camera', '')
+  await flushPromises()
+  expect(resolveCapabilityRequest).toHaveBeenCalledWith(1, true)
+  expect(wrapper.findComponent({ name: 'PermissionPrompt' }).exists()).toBe(false)
+  frame.vm.$emit('request-capability', 2, 'microphone', '')
+  await flushPromises()
+  expect(resolveCapabilityRequest).not.toHaveBeenCalledWith(2, true)
+  expect(wrapper.findComponent({ name: 'PermissionPrompt' }).props('capability')).toBe('microphone')
+  wrapper.unmount()
+})
+
+it('a carried grant does not reach a version that no longer declares the capability', async () => {
+  const wrapper = mountNewerVersion(['microphone'])
+  await flushPromises()
+  expect(invoke).toHaveBeenLastCalledWith('plugin_set_media_grants', { camera: false, microphone: false })
+  wrapper.getComponent(PluginIframe).vm.$emit('request-capability', 1, 'camera', '')
+  await flushPromises()
+  expect(resolveCapabilityRequest).toHaveBeenCalledWith(1, false)
+  expect(wrapper.findComponent({ name: 'PermissionPrompt' }).exists()).toBe(false)
   wrapper.unmount()
 })

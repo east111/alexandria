@@ -161,14 +161,19 @@ const elementContent = computed<unknown>(() => {
   return parsed
 })
 
+/** Capabilities the mounted version may use. Grants are stored per plugin
+ *  and capability, so consent carries to a newer version; only what this
+ *  version's manifest declares counts, so a version that drops a capability
+ *  cannot use an old grant for it, and one that adds a capability is asked. */
 const grantedCapabilities = computed<PluginCapability[]>(() => {
+  const declared = new Set(manifest.value?.capabilities ?? [])
   const granted = new Set<PluginCapability>()
   for (const p of permissions.value) {
     if (p.scope === 'always') granted.add(p.capability)
   }
   for (const c of sessionGrants.value) granted.add(c)
   for (const c of onceGrants.value) granted.add(c)
-  return Array.from(granted)
+  return Array.from(granted).filter((c) => declared.has(c))
 })
 
 // When granting a `once` capability we also need to actually emit it
@@ -300,6 +305,12 @@ function onReady(declared: string[]) {
 }
 
 function onRequestCapability(requestId: number, name: PluginCapability, reason: string) {
+  // The manifest is the consent boundary: an undeclared capability is refused
+  // without a prompt.
+  if (!(manifest.value?.capabilities ?? []).includes(name)) {
+    iframeRef.value?.resolveCapabilityRequest(requestId, false)
+    return
+  }
   // Already granted (always / session / once for this mount)? Auto-resolve
   // without re-prompting the user — the consent has been recorded.
   if (grantedCapabilities.value.includes(name)) {
