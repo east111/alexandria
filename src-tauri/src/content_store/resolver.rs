@@ -497,6 +497,26 @@ impl ContentResolver {
         })
     }
 
+    /// Fetch an HTTPS origin's copy of hash-addressed content, at most
+    /// `max_bytes`, without storing it or recording a URL mapping: the caller
+    /// verifies the bytes against the hash it expects. Redirects are followed
+    /// under the client's public-address policy (release assets redirect to a
+    /// download host).
+    pub async fn fetch_origin_bounded(
+        &self,
+        url: &str,
+        max_bytes: usize,
+    ) -> Result<Vec<u8>, ResolveError> {
+        let parsed = parse_fetchable_url(url)?;
+        if parsed.scheme() != "https" {
+            return Err(ResolveError::BlockedUrl(format!("not HTTPS: {url}")));
+        }
+        self.http
+            .fetch_by_url_with_limit(url, max_bytes)
+            .await
+            .map_err(|error| ResolveError::Fetch(error.to_string()))
+    }
+
     /// Resolve by BLAKE3 hash: local store, then peers, then mapped URL.
     async fn resolve_blake3(&self, hash: &str) -> Result<ResolveResult, ResolveError> {
         // Step 1: Try local store directly

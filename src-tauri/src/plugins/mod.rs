@@ -21,6 +21,7 @@
 pub mod asset_protocol;
 pub mod builtins;
 pub mod catalog;
+pub mod files;
 pub mod identity;
 pub mod irl_review;
 pub mod manifest;
