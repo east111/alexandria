@@ -193,8 +193,8 @@ const MUSIC_REVIEWS_BUNDLE: BuiltinBundle<'static> = BuiltinBundle {
             include_bytes!("../../../plugins/builtin/music-reviews/icon.svg"),
         ),
         (
-            "screenshots/timeline.svg",
-            include_bytes!("../../../plugins/builtin/music-reviews/screenshots/timeline.svg"),
+            "screenshots/timeline.webp",
+            include_bytes!("../../../plugins/builtin/music-reviews/screenshots/timeline.webp"),
         ),
         (
             "README.md",
