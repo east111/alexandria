@@ -10,8 +10,10 @@ import type { SkillSuggestion } from '@/types'
 export type DocType = 'resume' | 'transcript' | 'accredited_credential'
 
 /**
- * Largest document the app reads (20 MiB). Matches the extraction command's
- * own limit; a larger file is neither read, stored nor parsed.
+ * Largest document the app reads (20 MiB); a larger file is neither read,
+ * stored nor parsed. The limit is owned by `MAX_DOCUMENT_BYTES` in
+ * `src-tauri/src/document_text.rs`, which also words the size error; keep the
+ * two equal.
  */
 export const MAX_DOCUMENT_BYTES = 20 * 1024 * 1024
 
