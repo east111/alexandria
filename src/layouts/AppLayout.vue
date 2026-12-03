@@ -15,6 +15,7 @@ import TutoringPiP from '@/components/layout/TutoringPiP.vue'
 import GlobalChatHost from '@/components/chat/GlobalChatHost.vue'
 import OmniSearch from '@/components/omni/OmniSearch.vue'
 import CourseCompletionModal from '@/components/course/CourseCompletionModal.vue'
+import LeaveCourseOffer from '@/components/course/LeaveCourseOffer.vue'
 import UnreviewedLocaleBanner from '@/components/i18n/UnreviewedLocaleBanner.vue'
 
 // Players, settings, classrooms, and sessions own their internal layout.
@@ -151,5 +152,6 @@ function toggleSidebar() {
 
     <!-- Global course-completion celebration (survives navigating away) -->
     <CourseCompletionModal />
+    <LeaveCourseOffer />
   </div>
 </template>

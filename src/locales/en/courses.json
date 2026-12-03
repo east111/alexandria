@@ -251,5 +251,18 @@
       "failed": "Failed",
       "willInstall": "Will install"
     }
+  },
+  "leave": {
+    "title": "Leave {course}?",
+    "body": "You finished this course. Leave it to remove its plugins from this device. Your credentials and progress stay, and you can restart the course any time.",
+    "pluginsHeading": "Plugins this course uses",
+    "sharedNote": "A plugin another course still needs stays installed.",
+    "leave": "Leave and remove plugins",
+    "keep": "Keep course",
+    "leaveCourse": "Leave course",
+    "restart": "Restart course",
+    "statusCompleted": "Completed",
+    "statusLeft": "Left",
+    "failed": "Could not leave the course: {error}"
   }
 }

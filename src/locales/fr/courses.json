@@ -233,5 +233,18 @@
       "failed": "Échec",
       "willInstall": "À installer"
     }
+  },
+  "leave": {
+    "title": "Quitter {course} ?",
+    "body": "Vous avez terminé ce cours. En le quittant, ses plugins sont supprimés de cet appareil. Vos attestations et votre progression sont conservées, et vous pouvez recommencer le cours à tout moment.",
+    "pluginsHeading": "Plugins utilisés par ce cours",
+    "sharedNote": "Un plugin dont un autre cours a encore besoin reste installé.",
+    "leave": "Quitter et supprimer les plugins",
+    "keep": "Garder le cours",
+    "leaveCourse": "Quitter le cours",
+    "restart": "Recommencer le cours",
+    "statusCompleted": "Terminé",
+    "statusLeft": "Quitté",
+    "failed": "Impossible de quitter le cours : {error}"
   }
 }

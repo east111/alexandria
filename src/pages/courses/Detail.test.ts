@@ -79,3 +79,46 @@ describe('course enrollment', () => {
     expect(mocks.invoke.mock.calls.some(c => c[0] === 'enroll')).toBe(false)
   })
 })
+
+describe('finished courses', () => {
+  const finished = (status: string) => {
+    course.status = 'published'; course.content_cid = 'b'.repeat(64)
+    const handler = mocks.invoke.getMockImplementation()!
+    mocks.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+      switch (command) {
+        case 'list_enrollments': return [
+          { id: 'old', course_id: course.id, status },
+          { id: 'other', course_id: 'course-2', status: 'active' },
+        ]
+        case 'course_required_plugins': return [{ plugin_id: 'p', min_version: '1.0.0', name: 'Chart Maker', installed: true, size_bytes: 0 }]
+        case 'restart_course': return { id: args?.enrollmentId, course_id: course.id, status: 'active' }
+        case 'leave_course': return { id: args?.enrollmentId, course_id: course.id, status: 'dropped' }
+        default: return handler(command)
+      }
+    })
+  }
+
+  it('restarts a completed course instead of enrolling again', async () => {
+    finished('completed')
+    const wrapper = render(); await flushPromises()
+    expect(wrapper.get('[data-testid="enrollment-status"]').text()).toBe('courses.leave.statusCompleted')
+    await wrapper.get('[data-testid="restart-course"]').trigger('click'); await flushPromises()
+    expect(mocks.invoke).toHaveBeenCalledWith('restart_course', { enrollmentId: 'old' })
+    expect(mocks.invoke.mock.calls.some(c => c[0] === 'enroll')).toBe(false)
+    expect(wrapper.text()).toContain('courses.detail.continueLearning')
+  })
+
+  it('leaves a completed course after confirming, and a left course offers only a restart', async () => {
+    finished('completed')
+    const wrapper = render(); await flushPromises()
+    await wrapper.get('[data-testid="leave-course"]').trigger('click'); await flushPromises()
+    expect(document.body.textContent).toContain('Chart Maker')
+    ;(document.body.querySelector('[data-testid="leave-course-confirm"]') as HTMLElement).click()
+    await flushPromises()
+    expect(mocks.invoke).toHaveBeenCalledWith('leave_course', { enrollmentId: 'old' })
+    expect(wrapper.get('[data-testid="enrollment-status"]').text()).toBe('courses.leave.statusLeft')
+    expect(wrapper.find('[data-testid="leave-course"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="restart-course"]').exists()).toBe(true)
+  })
+})
+

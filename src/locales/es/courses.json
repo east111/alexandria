@@ -233,5 +233,18 @@
       "failed": "Error",
       "willInstall": "Se instalará"
     }
+  },
+  "leave": {
+    "title": "¿Dejar {course}?",
+    "body": "Has terminado este curso. Si lo dejas, sus complementos se eliminarán de este dispositivo. Tus credenciales y tu progreso se conservan, y puedes reiniciar el curso cuando quieras.",
+    "pluginsHeading": "Complementos que usa este curso",
+    "sharedNote": "Un complemento que otro curso aún necesita sigue instalado.",
+    "leave": "Dejar y eliminar complementos",
+    "keep": "Conservar curso",
+    "leaveCourse": "Dejar curso",
+    "restart": "Reiniciar curso",
+    "statusCompleted": "Completado",
+    "statusLeft": "Abandonado",
+    "failed": "No se pudo dejar el curso: {error}"
   }
 }
