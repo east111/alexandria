@@ -74,19 +74,19 @@ pub enum PluginKind {
     Graded,
 }
 
-/// When a plugin is installed on a learner's machine. Author-declared and
-/// covered by the signed manifest.
+/// When a plugin is stored on a device. Author-declared and covered by the
+/// signed manifest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum PluginScope {
-    /// Installed for everyone at startup — broadly useful (e.g. MCQ).
+    /// Installed for everyone at startup. MCQ is the only global built-in.
     #[default]
     Global,
-    /// Installed on demand the first time a learner enrolls in a course that
-    /// requires it. Once installed it is machine-wide (shared by any course
-    /// referencing the same `plugin_cid`). Heavier plugins (e.g. the code
-    /// editors, with multi-MB graders) are course-scoped so they aren't
-    /// compiled for users who never take a course that needs them.
+    /// Installed on use: on enrolment in a course that requires it, when an
+    /// author saves a lesson with it, when one of its activities opens, or
+    /// when a hosted attempt needs it. Once installed it is shared by every
+    /// course on the profile referencing the same `plugin_cid`. Every
+    /// built-in except MCQ is course-scoped.
     Course,
 }
 
@@ -118,10 +118,10 @@ pub struct PluginManifest {
     /// Offers a visual editor for public lesson content in author mode.
     #[serde(default)]
     pub authoring: bool,
-    /// When the plugin is installed on a learner's machine. `Global` installs at
-    /// startup for everyone; `Course` installs on first enrollment in a course
-    /// that requires it. Author-declared, covered by the DAO manifest attestation.
-    /// Defaults to `Global` so pre-scope manifests are unchanged.
+    /// When the plugin is stored on a device: `Global` installs at startup,
+    /// `Course` installs on use (see [`PluginScope`]). Author-declared,
+    /// covered by the signed manifest. Defaults to `Global` so pre-scope
+    /// manifests are unchanged.
     #[serde(default)]
     pub scope: PluginScope,
     /// Declared capabilities. Per-capability consent is required at runtime.
