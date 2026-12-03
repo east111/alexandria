@@ -14,6 +14,35 @@ pub const SUPPORTED_API_VERSION: &str = "1";
 /// Default iframe entry if the manifest doesn't override it.
 pub const DEFAULT_ENTRY: &str = "ui/index.html";
 
+/// Every platform the app runs on, in manifest spelling.
+pub const ALL_PLATFORMS: [&str; 5] = ["macos", "windows", "linux", "ios", "android"];
+
+/// Longest accepted `test_record` reference.
+pub const MAX_TEST_RECORD_LEN: usize = 2048;
+
+/// The platforms a manifest leaves out, in [`ALL_PLATFORMS`] order.
+pub fn missing_platforms(manifest: &PluginManifest) -> Vec<&'static str> {
+    ALL_PLATFORMS
+        .iter()
+        .copied()
+        .filter(|p| !manifest.platforms.iter().any(|q| q == p))
+        .collect()
+}
+
+/// Community plugins must declare every platform (spec decision 16): a
+/// learner on any device can take a course that uses one. Installing one
+/// that does not is refused, and a publishing tool can run the same check.
+pub fn require_every_platform(manifest: &PluginManifest) -> Result<(), String> {
+    let missing = missing_platforms(manifest);
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "this plugin does not declare every platform Alexandria runs on; its manifest leaves out: {}",
+        missing.join(", ")
+    ))
+}
+
 /// Parse the manifest JSON bytes and run structural validation.
 /// Does *not* verify the signature — that's `verifier::verify_manifest`.
 pub fn parse_and_validate(bytes: &[u8]) -> Result<PluginManifest, String> {
@@ -93,11 +122,16 @@ pub fn validate(manifest: &PluginManifest) -> Result<(), String> {
 
     // Platforms must be a subset of the known set.
     for p in &manifest.platforms {
-        if !matches!(
-            p.as_str(),
-            "macos" | "windows" | "linux" | "ios" | "android"
-        ) {
+        if !ALL_PLATFORMS.contains(&p.as_str()) {
             return Err(format!("unknown platform '{p}' in manifest"));
+        }
+    }
+
+    if let Some(record) = &manifest.test_record {
+        if record.trim().is_empty() || record.len() > MAX_TEST_RECORD_LEN {
+            return Err(format!(
+                "test_record must be a non-empty reference of at most {MAX_TEST_RECORD_LEN} characters"
+            ));
         }
     }
 
@@ -414,5 +448,30 @@ mod tests {
             "capabilities": ["shell_exec"]
         }"#;
         assert!(parse_and_validate(bad.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn a_test_record_reference_is_optional_but_never_blank() {
+        let parse = |extra: serde_json::Value| {
+            let mut m: serde_json::Value =
+                serde_json::from_str(&sample_manifest_json("1")).unwrap();
+            m.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            parse_and_validate(m.to_string().as_bytes())
+        };
+        let three = parse(serde_json::json!({})).unwrap();
+        assert!(three.test_record.is_none());
+        assert_eq!(missing_platforms(&three), ["ios", "android"]);
+        let err = require_every_platform(&three).unwrap_err();
+        assert!(err.ends_with("leaves out: ios, android"), "{err}");
+
+        let five = parse(serde_json::json!({"platforms": ALL_PLATFORMS})).unwrap();
+        assert!(require_every_platform(&five).is_ok());
+
+        assert!(parse(serde_json::json!({"test_record": "bafy-record"})).is_ok());
+        assert!(parse(serde_json::json!({"test_record": "  "})).is_err());
+        let long = "x".repeat(MAX_TEST_RECORD_LEN + 1);
+        assert!(parse(serde_json::json!({ "test_record": long })).is_err());
     }
 }
