@@ -3947,6 +3947,7 @@ export type MessageKey =
   | 'skills.bootstrap.findSkills'
   | 'skills.bootstrap.intro'
   | 'skills.bootstrap.noSkillsFound'
+  | 'skills.bootstrap.noTextFromFile'
   | 'skills.bootstrap.strong'
   | 'skills.bootstrap.textPlaceholder'
   | 'skills.bootstrap.title'

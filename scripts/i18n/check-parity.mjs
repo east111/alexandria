@@ -71,6 +71,9 @@ const PENDING_TRANSLATION = [
   // Explicit diagnostics entry/exit surface. English fallback is temporary
   // pending the next catalog translation and native-speaker review pass.
   'common.diagnostics.',
+  // Resume upload with no readable text: English-only until the next
+  // learner translation pass; renders via the i18n fallback.
+  'skills.bootstrap.noTextFromFile',
   // Talent-index consent surface (EE Phase 2). Shipped English-only pending a
   // `npm run i18n:translate` pass; renders in English via the i18n fallback.
   'profile.talentIndex.',
