@@ -9,7 +9,7 @@ Status: live
 > it with `--check` to see whether this file is stale.
 
 **Engine**: SQLCipher (rusqlite, `bundled-sqlcipher`) — each profile is its own encrypted database, opened with `PRAGMA key`.
-**Schema**: 49 migrations from a baseline, family `alexandria.profile`, epoch 1.
+**Schema**: 50 migrations from a baseline, family `alexandria.profile`, epoch 1.
 **Objects**: 152 tables, 138 indexes, 1 view, 10 triggers.
 
 ---
@@ -72,6 +72,7 @@ and requires a database's history to be an exact prefix of this list:
 47. `record_sending`
 48. `cmi5_sessions`
 49. `plugin_identity`
+50. `attempt_item_manifest`
 
 A database is stamped with its schema family before any normal query runs:
 
@@ -499,6 +500,7 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `theta_after` REAL
 - `se_after` REAL
 - `graded_at` TEXT
+- `plugin_manifest_cid` TEXT
 
 #### `question_banks`
 
