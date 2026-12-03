@@ -313,6 +313,30 @@ and weights with TensorFlow.js under Apache 2.0. After the camera and
 includes timed poses and, when available, a silent video. Learner camera
 frames stay on the learner's device. [Model download](https://www.kaggle.com/models/google/movenet/tfJs/singlepose-lightning/4) · [Recording and practice walkthrough](../demo-world/content/README.md#workout-assist)
 
+### Platform test record
+
+Every manifest lists all five platforms; this table shows which claims a
+recorded test backs. A cell gives the date and kind of the latest test, or
+"not tested". Browser-engine runs load the plugin page outside the app on a
+macOS host. "Grader only" means the grader ran but the plugin screen did not.
+
+| Plugin | macOS | Windows | Linux | iOS | Android |
+|---|---|---|---|---|---|
+| `mcq` | not tested | not tested | not tested | not tested | not tested |
+| `music-trainer` | 2026-12-03 WebKit (Playwright) | not tested | not tested | 2026-12-03 simulator | not tested |
+| `music-reviews` | not tested | not tested | not tested | 2026-12-03 simulator | not tested |
+| `workout-assist` | not tested | not tested | not tested | not tested | not tested |
+| `model-explorer` | not tested | not tested | not tested | not tested | not tested |
+| `language-lab` | not tested | not tested | not tested | not tested | not tested |
+| `irl-review` | not tested | not tested | not tested | not tested | not tested |
+| `editor-javascript` | not tested | not tested | not tested | not tested | 2026-12-02 emulator, grader only (CI) |
+| `editor-typescript` | not tested | not tested | not tested | not tested | not tested |
+| `editor-python` | not tested | not tested | not tested | not tested | not tested |
+| `editor-cpp` | not tested | not tested | not tested | not tested | not tested |
+| `editors` | not tested | not tested | not tested | not tested | not tested |
+
+Add a row's cell only after the test has run, in the same change.
+
 ## IRL Review flow
 
 Local, no-network instructor review:
