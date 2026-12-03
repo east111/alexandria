@@ -1,0 +1,670 @@
+//! Built-in plugin screen files: the per-device store and the fetcher.
+//!
+//! A course plugin's screen files are listed by hash in the binary's
+//! [`screen_index`](crate::plugins::screen_index). Each file is stored once
+//! per device in [`DeviceStore`] (`<app data>/plugin-files/<BLAKE3>`), shared
+//! by every profile; a profile's installed plugin directory holds hard links
+//! to those files (a copy where the file system refuses links).
+//!
+//! [`fetch_files`] fills the store. For each file it tries, in order: the
+//! plugin source tree on disk (debug builds only), the content resolver (this
+//! profile's store, then peers), then the network profile's
+//! `plugin_file_origins`. Every candidate is checked against the indexed hash
+//! and size, and a mismatch is refused. A file already in the store is
+//! skipped, and a partial download from an interrupted run is discarded and
+//! started again. When the device lacks room the fetch reports how many more
+//! bytes it needs; nothing is ever evicted to make room.
+
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use thiserror::Error;
+
+use crate::content_store::resolver::ContentResolver;
+use crate::plugins::screen_index::{self, ScreenFile};
+
+/// Directory under the app data directory that holds the device store.
+pub const DEVICE_STORE_DIRNAME: &str = "plugin-files";
+
+const PARTIAL_SUFFIX: &str = ".part";
+
+/// Free bytes on the volume holding a path, or `None` when unknown.
+pub type SpaceProbe = Arc<dyn Fn(&Path) -> Option<u64> + Send + Sync>;
+
+#[derive(Error, Debug, PartialEq, Eq)]
+pub enum FilesError {
+    /// The device needs this many more free bytes before the files fit.
+    #[error("not enough space: {needed} more bytes needed")]
+    NeedSpace { needed: u64 },
+    /// No source served bytes matching the indexed hash.
+    #[error("plugin file {path} ({blake3}) is unavailable")]
+    Unavailable { path: String, blake3: String },
+    #[error("plugin file store: {0}")]
+    Io(String),
+}
+
+impl From<io::Error> for FilesError {
+    fn from(error: io::Error) -> Self {
+        FilesError::Io(error.to_string())
+    }
+}
+
+/// Where one candidate copy of a file comes from, in the order tried.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    /// `plugins/builtin/<slug>/<path>` on disk. Debug builds only.
+    Disk(PathBuf),
+    /// The content resolver: this profile's store, then peers.
+    Peers,
+    /// One web origin's address for the file.
+    Origin(String),
+}
+
+/// Where plugin file bytes come from. [`ResolverSources`] is the app's;
+/// tests use a fake.
+pub trait PluginFileSources {
+    /// Candidate sources for `file`, in the order to try them.
+    fn candidates(&self, file: &ScreenFile) -> Vec<Source>;
+
+    /// The bytes `source` holds for `file`, at most `file.size` of them.
+    fn get(
+        &self,
+        source: &Source,
+        file: &ScreenFile,
+    ) -> impl Future<Output = Result<Vec<u8>, String>> + Send;
+}
+
+/// What a [`fetch_files`] call did.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct FetchReport {
+    /// Files downloaded into the store.
+    pub fetched: usize,
+    /// Files the store already held.
+    pub skipped: usize,
+    /// Bytes downloaded.
+    pub bytes: u64,
+}
+
+/// The per-device plugin file store, shared by every profile.
+#[derive(Clone)]
+pub struct DeviceStore {
+    root: PathBuf,
+    space: SpaceProbe,
+}
+
+impl DeviceStore {
+    /// The store under `app_data_dir`, created if missing.
+    pub fn open(app_data_dir: &Path) -> io::Result<Self> {
+        Self::open_with_space_probe(app_data_dir, Arc::new(available_bytes))
+    }
+
+    /// As [`Self::open`], with a given free-space probe.
+    pub fn open_with_space_probe(app_data_dir: &Path, space: SpaceProbe) -> io::Result<Self> {
+        let root = app_data_dir.join(DEVICE_STORE_DIRNAME);
+        std::fs::create_dir_all(&root)?;
+        Ok(Self { root, space })
+    }
+
+    /// Where the file with this hash lives in the store.
+    pub fn path_of(&self, blake3: &str) -> PathBuf {
+        self.root.join(blake3)
+    }
+
+    /// Whether the store holds `file` complete. Files enter the store only
+    /// after their hash is verified, so a present file of the right size is
+    /// the file.
+    pub fn has(&self, file: &ScreenFile) -> bool {
+        std::fs::metadata(self.path_of(&file.blake3))
+            .is_ok_and(|meta| meta.is_file() && meta.len() == file.size)
+    }
+
+    /// Store verified bytes under their hash: written beside the final name,
+    /// then renamed, so an interrupted write leaves only a partial file.
+    fn put(&self, blake3: &str, bytes: &[u8]) -> io::Result<()> {
+        let partial = self.partial_path(blake3);
+        std::fs::write(&partial, bytes)?;
+        std::fs::rename(&partial, self.path_of(blake3))
+    }
+
+    fn partial_path(&self, blake3: &str) -> PathBuf {
+        self.root.join(format!("{blake3}{PARTIAL_SUFFIX}"))
+    }
+
+    /// Place every one of `files` at `dest_dir/<path>`, pointing at the
+    /// stored copy. Each file must already be in the store.
+    pub fn link_into(&self, files: &[&ScreenFile], dest_dir: &Path) -> Result<(), FilesError> {
+        for file in files {
+            if file.path.starts_with('/') || file.path.split('/').any(|part| part == "..") {
+                return Err(FilesError::Io(format!("invalid file path '{}'", file.path)));
+            }
+            let stored = self.path_of(&file.blake3);
+            if !self.has(file) {
+                return Err(FilesError::Unavailable {
+                    path: file.path.clone(),
+                    blake3: file.blake3.clone(),
+                });
+            }
+            let dest = dest_dir.join(&file.path);
+            if let Some(parent) = dest.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            match std::fs::remove_file(&dest) {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+            if let Err(e) = std::fs::hard_link(&stored, &dest) {
+                log::debug!(
+                    "plugin files: hard link refused ({e}); copying {}",
+                    file.path
+                );
+                std::fs::copy(&stored, &dest)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Make sure the store holds every one of `files`, fetching what is missing.
+pub async fn fetch_files<S: PluginFileSources>(
+    store: &DeviceStore,
+    files: &[&ScreenFile],
+    sources: &S,
+) -> Result<FetchReport, FilesError> {
+    // One entry per hash: two paths with the same bytes are one stored file.
+    let mut unique: BTreeMap<&str, &ScreenFile> = BTreeMap::new();
+    for file in files {
+        unique.entry(file.blake3.as_str()).or_insert(file);
+    }
+
+    let mut report = FetchReport::default();
+    let mut missing = Vec::new();
+    for file in unique.into_values() {
+        if store.has(file) {
+            report.skipped += 1;
+        } else {
+            missing.push(file);
+        }
+    }
+
+    // A partial file from an interrupted run is never resumed mid-file.
+    for file in &missing {
+        match std::fs::remove_file(store.partial_path(&file.blake3)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+
+    let needed: u64 = missing.iter().map(|f| f.size).sum();
+    if let Some(free) = (store.space)(&store.root) {
+        if free < needed {
+            return Err(FilesError::NeedSpace {
+                needed: needed - free,
+            });
+        }
+    }
+
+    let mut remaining = needed;
+    for file in missing {
+        let bytes = fetch_one(file, sources).await?;
+        if let Err(e) = store.put(&file.blake3, &bytes) {
+            let _ = std::fs::remove_file(store.partial_path(&file.blake3));
+            if e.kind() == io::ErrorKind::StorageFull {
+                let free = (store.space)(&store.root).unwrap_or(0);
+                return Err(FilesError::NeedSpace {
+                    needed: remaining.saturating_sub(free).max(1),
+                });
+            }
+            return Err(e.into());
+        }
+        remaining -= file.size;
+        report.fetched += 1;
+        report.bytes += file.size;
+    }
+    Ok(report)
+}
+
+/// The first candidate whose bytes match the indexed hash and size.
+async fn fetch_one<S: PluginFileSources>(
+    file: &ScreenFile,
+    sources: &S,
+) -> Result<Vec<u8>, FilesError> {
+    for source in sources.candidates(file) {
+        match sources.get(&source, file).await {
+            Ok(bytes) if matches(file, &bytes) => return Ok(bytes),
+            Ok(bytes) => log::warn!(
+                "plugin files: {source:?} served {} bytes for {} that do not match {}",
+                bytes.len(),
+                file.path,
+                file.blake3
+            ),
+            Err(e) => log::debug!("plugin files: {source:?} has no {}: {e}", file.path),
+        }
+    }
+    Err(FilesError::Unavailable {
+        path: file.path.clone(),
+        blake3: file.blake3.clone(),
+    })
+}
+
+fn matches(file: &ScreenFile, bytes: &[u8]) -> bool {
+    bytes.len() as u64 == file.size && blake3::hash(bytes).to_hex().as_str() == file.blake3
+}
+
+/// The app's sources: the source tree (debug builds), the content resolver,
+/// then the network profile's origins for this release.
+pub struct ResolverSources {
+    resolver: Option<ContentResolver>,
+    origins: Vec<String>,
+    release_tag: String,
+    builtin_dir: Option<PathBuf>,
+}
+
+impl ResolverSources {
+    /// Sources for this build. `resolver` is `None` before the content node
+    /// runs; origins (and, in debug builds, the source tree) still serve.
+    pub fn new(resolver: Option<ContentResolver>) -> Self {
+        let origins = crate::network_profile::embedded_preprod()
+            .map(|p| p.plugin_file_origins.clone())
+            .unwrap_or_default();
+        let builtin_dir = cfg!(debug_assertions)
+            .then(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/builtin"))
+            .filter(|dir| dir.is_dir());
+        Self {
+            resolver,
+            origins,
+            release_tag: screen_index::release_tag(),
+            builtin_dir,
+        }
+    }
+}
+
+impl PluginFileSources for ResolverSources {
+    fn candidates(&self, file: &ScreenFile) -> Vec<Source> {
+        let mut out = Vec::new();
+        if let Some(dir) = &self.builtin_dir {
+            out.push(Source::Disk(dir.join(&file.slug).join(&file.path)));
+        }
+        if self.resolver.is_some() {
+            out.push(Source::Peers);
+        }
+        out.extend(self.origins.iter().map(|origin| {
+            Source::Origin(format!("{origin}/{}/{}", self.release_tag, file.blake3))
+        }));
+        out
+    }
+
+    async fn get(&self, source: &Source, file: &ScreenFile) -> Result<Vec<u8>, String> {
+        let max = usize::try_from(file.size).map_err(|e| e.to_string())?;
+        match source {
+            Source::Disk(path) => crate::plugins::registry::read_file_with_limit(path, file.size),
+            Source::Peers => {
+                let resolver = self.resolver.as_ref().ok_or("no content resolver")?;
+                resolver
+                    .resolve_preview_bounded(&file.blake3, max)
+                    .await
+                    .map(|r| r.bytes)
+                    .map_err(|e| e.to_string())
+            }
+            Source::Origin(url) => {
+                let resolver = self.resolver.as_ref();
+                match resolver {
+                    Some(r) => r
+                        .fetch_origin_bounded(url, max)
+                        .await
+                        .map_err(|e| e.to_string()),
+                    None => crate::content_store::http::HttpClient::with_defaults()
+                        .map_err(|e| e.to_string())?
+                        .fetch_by_url_with_limit(url, max)
+                        .await
+                        .map_err(|e| e.to_string()),
+                }
+            }
+        }
+    }
+}
+
+/// Free bytes on the volume holding `path`.
+#[cfg(unix)]
+pub fn available_bytes(path: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::zeroed();
+    // SAFETY: `c_path` is a valid NUL-terminated string and `stat` is a
+    // writable `statvfs` the call fills in; it is read only on success.
+    let rc = unsafe { libc::statvfs(c_path.as_ptr(), stat.as_mut_ptr()) };
+    if rc != 0 {
+        return None;
+    }
+    // SAFETY: `statvfs` returned 0, so it initialised `stat`.
+    let stat = unsafe { stat.assume_init() };
+    #[allow(clippy::unnecessary_cast)] // field widths differ by platform
+    Some((stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64))
+}
+
+/// Free bytes on the volume holding `path`: unknown on this platform, so the
+/// fetch checks space only when a write fails.
+#[cfg(not(unix))]
+pub fn available_bytes(_path: &Path) -> Option<u64> {
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::profile::manager::{ProfileId, ProfilePaths};
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    use tempfile::TempDir;
+
+    fn screen(path: &str, bytes: &[u8]) -> ScreenFile {
+        ScreenFile {
+            plugin_id: "did:key:z6MkTest#demo".into(),
+            version: "1.0.0".into(),
+            slug: "demo".into(),
+            path: path.into(),
+            blake3: blake3::hash(bytes).to_hex().to_string(),
+            size: bytes.len() as u64,
+        }
+    }
+
+    /// A fake: each source serves fixed bytes per hash; every request is
+    /// recorded in order.
+    #[derive(Default)]
+    struct Fake {
+        peers: HashMap<String, Vec<u8>>,
+        origins: Vec<(String, HashMap<String, Vec<u8>>)>,
+        tried: Mutex<Vec<(String, Source)>>,
+    }
+
+    impl Fake {
+        fn tried(&self) -> Vec<(String, Source)> {
+            self.tried.lock().unwrap().clone()
+        }
+    }
+
+    impl PluginFileSources for Fake {
+        fn candidates(&self, file: &ScreenFile) -> Vec<Source> {
+            let mut out = vec![Source::Peers];
+            out.extend(
+                self.origins
+                    .iter()
+                    .map(|(origin, _)| Source::Origin(format!("{origin}/{}", file.blake3))),
+            );
+            out
+        }
+
+        async fn get(&self, source: &Source, file: &ScreenFile) -> Result<Vec<u8>, String> {
+            self.tried
+                .lock()
+                .unwrap()
+                .push((file.path.clone(), source.clone()));
+            let held = match source {
+                Source::Peers => self.peers.get(&file.blake3),
+                Source::Origin(url) => self
+                    .origins
+                    .iter()
+                    .find(|(origin, _)| url.starts_with(origin.as_str()))
+                    .and_then(|(_, files)| files.get(&file.blake3)),
+                Source::Disk(_) => None,
+            };
+            held.cloned().ok_or_else(|| "not held".into())
+        }
+    }
+
+    fn store(dir: &TempDir) -> DeviceStore {
+        DeviceStore::open_with_space_probe(dir.path(), Arc::new(|_: &Path| None)).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_peer_is_tried_before_the_origin() {
+        let dir = TempDir::new().unwrap();
+        let store = store(&dir);
+        let file = screen("ui/app.js", b"app");
+        let fake = Fake {
+            peers: HashMap::from([(file.blake3.clone(), b"app".to_vec())]),
+            origins: vec![(
+                "https://origin.example".into(),
+                HashMap::from([(file.blake3.clone(), b"app".to_vec())]),
+            )],
+            ..Fake::default()
+        };
+
+        let report = fetch_files(&store, &[&file], &fake).await.unwrap();
+
+        assert_eq!(report.fetched, 1);
+        assert_eq!(fake.tried(), vec![("ui/app.js".into(), Source::Peers)]);
+        assert_eq!(std::fs::read(store.path_of(&file.blake3)).unwrap(), b"app");
+    }
+
+    #[tokio::test]
+    async fn origins_are_tried_in_order_when_peers_lack_the_file() {
+        let dir = TempDir::new().unwrap();
+        let store = store(&dir);
+        let file = screen("ui/app.js", b"app");
+        let fake = Fake {
+            origins: vec![
+                ("https://first.example".into(), HashMap::new()),
+                (
+                    "https://second.example".into(),
+                    HashMap::from([(file.blake3.clone(), b"app".to_vec())]),
+                ),
+            ],
+            ..Fake::default()
+        };
+
+        fetch_files(&store, &[&file], &fake).await.unwrap();
+
+        let sources: Vec<Source> = fake.tried().into_iter().map(|(_, s)| s).collect();
+        assert_eq!(
+            sources,
+            vec![
+                Source::Peers,
+                Source::Origin(format!("https://first.example/{}", file.blake3)),
+                Source::Origin(format!("https://second.example/{}", file.blake3)),
+            ]
+        );
+        assert!(store.has(&file));
+    }
+
+    #[tokio::test]
+    async fn bytes_that_do_not_match_the_hash_are_refused() {
+        let dir = TempDir::new().unwrap();
+        let store = store(&dir);
+        let file = screen("ui/app.js", b"app");
+        // A peer serves tampered bytes of the same length; the origin serves
+        // the real file.
+        let fake = Fake {
+            peers: HashMap::from([(file.blake3.clone(), b"apq".to_vec())]),
+            origins: vec![(
+                "https://origin.example".into(),
+                HashMap::from([(file.blake3.clone(), b"app".to_vec())]),
+            )],
+            ..Fake::default()
+        };
+        fetch_files(&store, &[&file], &fake).await.unwrap();
+        assert_eq!(std::fs::read(store.path_of(&file.blake3)).unwrap(), b"app");
+
+        // Nobody serves the real bytes: refused, nothing stored.
+        let other = screen("ui/other.js", b"other");
+        let liars = Fake {
+            peers: HashMap::from([(other.blake3.clone(), b"0ther".to_vec())]),
+            ..Fake::default()
+        };
+        let error = fetch_files(&store, &[&other], &liars).await.unwrap_err();
+        assert_eq!(
+            error,
+            FilesError::Unavailable {
+                path: "ui/other.js".into(),
+                blake3: other.blake3.clone(),
+            }
+        );
+        assert!(!store.path_of(&other.blake3).exists());
+        assert!(!store.partial_path(&other.blake3).exists());
+    }
+
+    #[tokio::test]
+    async fn a_resumed_fetch_skips_present_files_and_restarts_partial_ones() {
+        let dir = TempDir::new().unwrap();
+        let store = store(&dir);
+        let done = screen("ui/done.js", b"done");
+        let partial = screen("ui/partial.js", b"partial file");
+        std::fs::write(store.path_of(&done.blake3), b"done").unwrap();
+        std::fs::write(store.partial_path(&partial.blake3), b"partial").unwrap();
+        let fake = Fake {
+            peers: HashMap::from([
+                (done.blake3.clone(), b"done".to_vec()),
+                (partial.blake3.clone(), b"partial file".to_vec()),
+            ]),
+            ..Fake::default()
+        };
+
+        let report = fetch_files(&store, &[&done, &partial], &fake)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            report,
+            FetchReport {
+                fetched: 1,
+                skipped: 1,
+                bytes: partial.size,
+            }
+        );
+        assert_eq!(fake.tried(), vec![("ui/partial.js".into(), Source::Peers)]);
+        assert_eq!(
+            std::fs::read(store.path_of(&partial.blake3)).unwrap(),
+            b"partial file"
+        );
+        assert!(!store.partial_path(&partial.blake3).exists());
+    }
+
+    #[tokio::test]
+    async fn two_profiles_installing_the_same_plugin_store_its_files_once() {
+        let app = TempDir::new().unwrap();
+        let store = store(&app);
+        let files = [
+            screen("ui/index.html", b"<html>"),
+            screen("ui/app.js", b"app"),
+        ];
+        let refs: Vec<&ScreenFile> = files.iter().collect();
+        let fake = Fake {
+            peers: HashMap::from([
+                (files[0].blake3.clone(), b"<html>".to_vec()),
+                (files[1].blake3.clone(), b"app".to_vec()),
+            ]),
+            ..Fake::default()
+        };
+
+        let mut plugin_dirs = Vec::new();
+        for _ in 0..2 {
+            let paths = ProfilePaths::for_id(app.path(), &ProfileId::new());
+            paths.ensure_dirs().unwrap();
+            let dest = paths.plugins_dir.join("cid");
+            fetch_files(&store, &refs, &fake).await.unwrap();
+            store.link_into(&refs, &dest).unwrap();
+            plugin_dirs.push(dest);
+        }
+
+        // Fetched once: the second profile found both files in the store.
+        assert_eq!(fake.tried().len(), 2);
+        let stored: Vec<_> = std::fs::read_dir(app.path().join(DEVICE_STORE_DIRNAME))
+            .unwrap()
+            .collect();
+        assert_eq!(stored.len(), 2);
+        for dest in &plugin_dirs {
+            assert_eq!(
+                std::fs::read(dest.join("ui/index.html")).unwrap(),
+                b"<html>"
+            );
+            assert_eq!(std::fs::read(dest.join("ui/app.js")).unwrap(), b"app");
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let inode = |p: PathBuf| std::fs::metadata(p).unwrap().ino();
+            let stored = inode(store.path_of(&files[1].blake3));
+            for dest in &plugin_dirs {
+                assert_eq!(inode(dest.join("ui/app.js")), stored);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn short_of_space_reports_the_extra_bytes_needed_and_fetches_nothing() {
+        let dir = TempDir::new().unwrap();
+        let store =
+            DeviceStore::open_with_space_probe(dir.path(), Arc::new(|_: &Path| Some(10))).unwrap();
+        let present = screen("ui/present.js", b"already here, not counted");
+        std::fs::write(store.path_of(&present.blake3), b"already here, not counted").unwrap();
+        let a = screen("ui/a.js", b"0123456789");
+        let b = screen("ui/b.js", b"abcdefgh");
+        let fake = Fake::default();
+
+        let error = fetch_files(&store, &[&present, &a, &b], &fake)
+            .await
+            .unwrap_err();
+
+        assert_eq!(error, FilesError::NeedSpace { needed: 8 });
+        assert!(fake.tried().is_empty());
+    }
+
+    #[test]
+    fn link_into_refuses_paths_outside_the_plugin_dir() {
+        let dir = TempDir::new().unwrap();
+        let store = store(&dir);
+        let mut file = screen("ui/app.js", b"app");
+        std::fs::write(store.path_of(&file.blake3), b"app").unwrap();
+        file.path = "../escape.js".into();
+        assert!(store.link_into(&[&file], &dir.path().join("cid")).is_err());
+    }
+
+    #[test]
+    fn debug_builds_read_the_source_tree_first() {
+        let sources = ResolverSources::new(None);
+        let file = screen_index::all().first().expect("the index lists files");
+        let candidates = sources.candidates(file);
+        if cfg!(debug_assertions) {
+            assert!(matches!(&candidates[0], Source::Disk(_)));
+        }
+        let origins = &crate::network_profile::embedded_preprod()
+            .unwrap()
+            .plugin_file_origins;
+        assert_eq!(
+            candidates.last(),
+            Some(&Source::Origin(format!(
+                "{}/{}/{}",
+                origins.last().unwrap(),
+                screen_index::release_tag(),
+                file.blake3
+            )))
+        );
+    }
+
+    #[tokio::test]
+    async fn the_source_tree_serves_every_indexed_file_in_debug_builds() {
+        if !cfg!(debug_assertions) {
+            return;
+        }
+        let dir = TempDir::new().unwrap();
+        let store = store(&dir);
+        let files: Vec<&ScreenFile> = screen_index::all().iter().take(3).collect();
+        let report = fetch_files(&store, &files, &ResolverSources::new(None))
+            .await
+            .unwrap();
+        assert_eq!(report.fetched + report.skipped, files.len());
+        assert!(files.iter().all(|f| store.has(f)));
+    }
+
+    #[test]
+    fn the_space_probe_reads_the_volume() {
+        let dir = TempDir::new().unwrap();
+        if cfg!(unix) {
+            assert!(available_bytes(dir.path()).is_some_and(|free| free > 0));
+        }
+    }
+}
