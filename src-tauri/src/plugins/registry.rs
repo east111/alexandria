@@ -34,6 +34,18 @@ pub const COMMUNITY_MAX_FILES: u64 = 512;
 pub const COMMUNITY_MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 pub const COMMUNITY_MAX_TOTAL_BYTES: u64 = 32 * 1024 * 1024;
 
+/// The largest single file a plugin by `author_did` may carry: the community
+/// per-file cap, or `None` for a first-party publisher, whose files are pinned
+/// by hash in the binary's screen index (spec decision 9). Every other limit
+/// still applies.
+pub fn max_file_bytes(author_did: &str) -> Option<u64> {
+    max_file_bytes_for(crate::plugins::publisher::is_first_party(author_did))
+}
+
+fn max_file_bytes_for(first_party: bool) -> Option<u64> {
+    (!first_party).then_some(COMMUNITY_MAX_FILE_BYTES)
+}
+
 /// Read a plugin file with a hard byte ceiling that remains effective if the
 /// file grows after its metadata is inspected.
 pub fn read_file_with_limit(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
@@ -262,6 +274,7 @@ fn purge_precompiled_graders(dest_dir: &Path) {
 fn verify_bundle_files(
     dest_dir: &Path,
     expected: &std::collections::BTreeMap<String, String>,
+    max_file: Option<u64>,
 ) -> Result<(), String> {
     // Everything actually present, as bundle-relative paths.
     let mut found = std::collections::BTreeSet::new();
@@ -271,7 +284,7 @@ fn verify_bundle_files(
         if rel.starts_with('/') || rel.contains("..") {
             return Err(format!("manifest lists an invalid file path '{rel}'"));
         }
-        let got = hash_file_bounded(&dest_dir.join(rel))
+        let got = hash_file_bounded(&dest_dir.join(rel), max_file)
             .map_err(|e| format!("manifest lists '{rel}' but it could not be verified: {e}"))?;
         if !got.eq_ignore_ascii_case(want) {
             return Err(format!(
@@ -296,7 +309,7 @@ fn verify_bundle_files(
     Ok(())
 }
 
-fn hash_file_bounded(path: &Path) -> Result<String, String> {
+fn hash_file_bounded(path: &Path, max_file: Option<u64>) -> Result<String, String> {
     let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
     let mut hasher = blake3::Hasher::new();
     let mut total = 0_u64;
@@ -309,10 +322,9 @@ fn hash_file_bounded(path: &Path) -> Result<String, String> {
         total = total
             .checked_add(read as u64)
             .ok_or_else(|| "file size overflow".to_string())?;
-        if total > COMMUNITY_MAX_FILE_BYTES {
+        if let Some(limit) = max_file.filter(|limit| total > *limit) {
             return Err(format!(
-                "file exceeds the {} byte community-plugin limit",
-                COMMUNITY_MAX_FILE_BYTES
+                "file exceeds the {limit} byte community-plugin limit"
             ));
         }
         hasher.update(&buffer[..read]);
@@ -322,7 +334,9 @@ fn hash_file_bounded(path: &Path) -> Result<String, String> {
 
 /// Validate the complete untrusted source envelope before allocating buffers
 /// for the manifest/signature or copying files into the profile directory.
-fn validate_community_bundle_limits(root: &Path) -> Result<(), String> {
+/// `max_file` is the per-file cap ([`max_file_bytes`]); `None` checks every
+/// other limit, before the author is known.
+fn validate_bundle_limits(root: &Path, max_file: Option<u64>) -> Result<(), String> {
     let mut pending = vec![root.to_path_buf()];
     let mut file_count = 0_u64;
     let mut total_bytes = 0_u64;
@@ -374,10 +388,9 @@ fn validate_community_bundle_limits(root: &Path) -> Result<(), String> {
                     COMMUNITY_MAX_FILES
                 ));
             }
-            if size > COMMUNITY_MAX_FILE_BYTES {
+            if let Some(limit) = max_file.filter(|limit| size > *limit) {
                 return Err(format!(
-                    "community plugin file '{relative}' exceeds the {} byte per-file limit",
-                    COMMUNITY_MAX_FILE_BYTES
+                    "community plugin file '{relative}' exceeds the {limit} byte per-file limit"
                 ));
             }
             if relative == MANIFEST_FILENAME && size > COMMUNITY_MAX_MANIFEST_BYTES {
@@ -447,7 +460,7 @@ pub fn install_from_directory(
     let manifest_path = src_dir.join(MANIFEST_FILENAME);
     let signature_path = src_dir.join(SIGNATURE_FILENAME);
 
-    validate_community_bundle_limits(src_dir)?;
+    validate_bundle_limits(src_dir, None)?;
 
     let manifest_bytes = read_file_with_limit(&manifest_path, COMMUNITY_MAX_MANIFEST_BYTES)
         .map_err(|e| format!("cannot read manifest.json: {e}"))?;
@@ -463,6 +476,11 @@ pub fn install_from_directory(
     let manifest = manifest::parse_and_validate(&manifest_bytes)?;
 
     verifier::verify_manifest_signature(&manifest_bytes, &signature_bytes, &manifest.author_did)?;
+
+    // The per-file cap depends on the publisher, now that the signature
+    // proves who it is.
+    let max_file = max_file_bytes(&manifest.author_did);
+    validate_bundle_limits(src_dir, max_file)?;
 
     let expected_files = manifest.files.as_ref().ok_or_else(|| {
         "community plugin manifests must include a complete non-empty 'files' hash map".to_string()
@@ -496,13 +514,13 @@ pub fn install_from_directory(
     }
     fs::create_dir_all(&dest_dir).map_err(|e| format!("failed to create plugin dir: {e}"))?;
 
-    copy_tree_bounded(src_dir, &dest_dir)
+    copy_tree_bounded(src_dir, &dest_dir, max_file)
         .map_err(|e| format!("failed to copy plugin bundle: {e}"))?;
 
     // Re-check the copied envelope before deleting supplied precompiled
     // artifacts. This catches source mutation during copy and keeps the
     // destination within the same resource limits as the inspected source.
-    if let Err(error) = validate_community_bundle_limits(&dest_dir) {
+    if let Err(error) = validate_bundle_limits(&dest_dir, max_file) {
         let _ = fs::remove_dir_all(&dest_dir);
         return Err(error);
     }
@@ -568,7 +586,7 @@ pub fn install_from_directory(
     // signature, same CID, entirely different UI. `files` closes that, and a
     // DAO attestation over the CID starts meaning something about the code
     // that actually runs.
-    if let Err(e) = verify_bundle_files(&dest_dir, expected_files) {
+    if let Err(e) = verify_bundle_files(&dest_dir, expected_files, max_file) {
         let _ = fs::remove_dir_all(&dest_dir);
         return Err(e);
     }
@@ -576,9 +594,10 @@ pub fn install_from_directory(
     // Precompile the grader (if any) from the CID-verified copy on disk. Never
     // trust a `.cwasm` a community bundle might ship — regenerate it locally.
     if manifest.grader.is_some() {
-        if let Ok(grader_bytes) =
-            read_file_with_limit(&dest_dir.join(GRADER_FILENAME), COMMUNITY_MAX_FILE_BYTES)
-        {
+        if let Ok(grader_bytes) = read_file_with_limit(
+            &dest_dir.join(GRADER_FILENAME),
+            max_file.unwrap_or(COMMUNITY_MAX_TOTAL_BYTES),
+        ) {
             write_precompiled_grader(&dest_dir, &grader_bytes);
         }
     }
@@ -1307,7 +1326,8 @@ pub fn read_docs(plugins_dir: &Path, plugin_cid: &str) -> Result<String, String>
 /// Copy an already-inspected community bundle while enforcing the same limits
 /// against bytes actually read. The second bound prevents a mutable source
 /// file from growing without limit between metadata inspection and copying.
-fn copy_tree_bounded(src: &Path, dst: &Path) -> Result<(), String> {
+fn copy_tree_bounded(src: &Path, dst: &Path, max_file: Option<u64>) -> Result<(), String> {
+    let file_limit = max_file.unwrap_or(COMMUNITY_MAX_TOTAL_BYTES);
     let mut pending = vec![(src.to_path_buf(), dst.to_path_buf())];
     let mut file_count = 0_u64;
     let mut total_bytes = 0_u64;
@@ -1350,15 +1370,11 @@ fn copy_tree_bounded(src: &Path, dst: &Path) -> Result<(), String> {
                 .map_err(|e| format!("cannot open {}: {e}", source.display()))?;
             let mut output = fs::File::create(&destination)
                 .map_err(|e| format!("cannot create {}: {e}", destination.display()))?;
-            let copied = io::copy(
-                &mut input.by_ref().take(COMMUNITY_MAX_FILE_BYTES + 1),
-                &mut output,
-            )
-            .map_err(|e| format!("cannot copy {}: {e}", source.display()))?;
-            if copied > COMMUNITY_MAX_FILE_BYTES {
+            let copied = io::copy(&mut input.by_ref().take(file_limit + 1), &mut output)
+                .map_err(|e| format!("cannot copy {}: {e}", source.display()))?;
+            if copied > file_limit {
                 return Err(format!(
-                    "bundle file grew beyond the {} byte per-file limit while copying",
-                    COMMUNITY_MAX_FILE_BYTES
+                    "bundle file grew beyond the {file_limit} byte per-file limit while copying"
                 ));
             }
             total_bytes = total_bytes
@@ -1820,6 +1836,32 @@ mod tests {
 
         let error = install_from_directory(&db, plugins_dir.path(), src.path()).unwrap_err();
         assert!(error.contains("exceeds the 16777216 byte per-file limit"));
+    }
+
+    #[test]
+    fn first_party_publishers_have_no_per_file_cap() {
+        assert_eq!(max_file_bytes_for(false), Some(COMMUNITY_MAX_FILE_BYTES));
+        assert_eq!(max_file_bytes_for(true), None);
+        let first_party = &crate::network_profile::embedded_preprod()
+            .unwrap()
+            .first_party_plugin_publishers[0];
+        assert_eq!(max_file_bytes(first_party), None);
+        assert_eq!(
+            max_file_bytes("did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK"),
+            Some(COMMUNITY_MAX_FILE_BYTES)
+        );
+
+        let src = TempDir::new().unwrap();
+        build_bundle(src.path());
+        fs::File::create(src.path().join("large.bin"))
+            .unwrap()
+            .set_len(COMMUNITY_MAX_FILE_BYTES + 1)
+            .unwrap();
+        assert!(validate_bundle_limits(src.path(), Some(COMMUNITY_MAX_FILE_BYTES)).is_err());
+        validate_bundle_limits(src.path(), None).unwrap();
+        let path = src.path().join("large.bin");
+        assert!(hash_file_bounded(&path, Some(COMMUNITY_MAX_FILE_BYTES)).is_err());
+        hash_file_bounded(&path, None).unwrap();
     }
 
     #[test]
