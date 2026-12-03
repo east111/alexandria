@@ -204,7 +204,8 @@
       "configLabel": "元素配置（初始化时传给插件的 JSON——例如 codejudge 题目定义）",
       "invalidJson": "无效的 JSON。",
       "errPickFirst": "请先选择一个插件。",
-      "errFixConfig": "保存前请修正配置 JSON。"
+      "errFixConfig": "保存前请修正配置 JSON。",
+      "installFailed": "无法安装该插件：{error}"
     }
   },
   "studio": {

@@ -5,7 +5,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useLocalApi } from '@/composables/useLocalApi'
-import { AppBadge, AppButton } from '@/components/ui'
+import { AppAlert, AppBadge, AppButton } from '@/components/ui'
 import PluginHost from '@/components/plugin/PluginHost.vue'
 import type { AvailablePlugin, Element, InstalledPlugin, PluginManifest } from '@/types'
 
@@ -26,6 +26,9 @@ const dirty = ref(false)
 watch(dirty, value => emit('dirty', value), { flush: 'sync' })
 const saving = ref(false)
 const error = ref('')
+/** Storing the lesson's plugin on this device failed (disk full, a write
+ *  error). Kept apart from `error` so it can offer a retry. */
+const installError = ref('')
 
 const enabledPlugins = computed(() => plugins.value.filter(p => p.enabled))
 const selectedPlugin = computed(() => plugins.value.find(p => p.plugin_cid === selectedCid.value) ?? null)
@@ -87,11 +90,26 @@ const configValid = computed(() => {
   }
 })
 
-onMounted(async () => {
-  // Opening a lesson that already uses a plugin counts as using it.
-  if (props.element.plugin_cid) {
-    await invoke('plugin_ensure_installed', { pluginCid: props.element.plugin_cid }).catch(() => false)
+/** Opening a lesson that already uses a plugin counts as using it. */
+async function installLessonPlugin() {
+  if (!props.element.plugin_cid) return
+  installing.value = true
+  installError.value = ''
+  try {
+    await invoke('plugin_ensure_installed', { pluginCid: props.element.plugin_cid })
+  } catch (e) {
+    installError.value = t('instructor.editors.plugin.installFailed', { error: String(e) })
+  } finally {
+    installing.value = false
   }
+}
+async function retryInstall() {
+  await installLessonPlugin()
+  if (!installError.value) await loadPlugins()
+}
+
+onMounted(async () => {
+  await installLessonPlugin()
   await loadPlugins()
   // Load existing config blob for display, best-effort.
   if (props.element.plugin_config_cid) {
@@ -176,6 +194,15 @@ async function save() {
       <AppBadge size="xs">{{ selectedPlugin.source }}</AppBadge>
       <code class="truncate">{{ selectedPlugin.plugin_cid.slice(0, 24) }}…</code>
     </div>
+
+    <AppAlert v-if="installError" variant="error" role="alert">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <span>{{ installError }}</span>
+        <AppButton size="xs" variant="outline" data-testid="plugin-install-retry" @click="retryInstall">
+          {{ $t('common.actions.retry') }}
+        </AppButton>
+      </div>
+    </AppAlert>
 
     <p v-if="installing" class="text-sm text-muted-foreground" role="status">{{ $t('plugins.host.loading') }}</p>
     <PluginHost

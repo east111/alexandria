@@ -204,7 +204,8 @@
       "configLabel": "घटक कॉन्फिग (सुरुवातीला प्लगइनला दिलेला JSON — उदा. codejudge समस्या व्याख्या)",
       "invalidJson": "अवैध JSON.",
       "errPickFirst": "आधी एक प्लगइन निवडा.",
-      "errFixConfig": "जतन करण्याआधी कॉन्फिग JSON दुरुस्त करा."
+      "errFixConfig": "जतन करण्याआधी कॉन्फिग JSON दुरुस्त करा.",
+      "installFailed": "प्लगइन इन्स्टॉल करता आले नाही: {error}"
     }
   },
   "studio": {

@@ -204,7 +204,8 @@
       "configLabel": "Configuración del elemento (JSON pasado al plugin al iniciar, p. ej. la definición de un problema de codejudge)",
       "invalidJson": "JSON no válido.",
       "errPickFirst": "Elige un plugin primero.",
-      "errFixConfig": "Corrige el JSON de configuración antes de guardar."
+      "errFixConfig": "Corrige el JSON de configuración antes de guardar.",
+      "installFailed": "No se pudo instalar el plugin: {error}"
     }
   },
   "studio": {
