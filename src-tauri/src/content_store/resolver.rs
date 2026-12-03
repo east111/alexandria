@@ -389,12 +389,30 @@ impl ContentResolver {
     ///   3. Fetch from iroh peers if providers are known
     ///   4. If a public URL is known, fetch over HTTP, cache locally, map it
     ///   5. If nothing works, return NotFound
+    ///
+    /// A peer fetch is held to [`fetch::UNSTATED_SIZE_MAX_BYTES`]; see
+    /// [`Self::resolve_with_stated_size`].
     pub async fn resolve(&self, identifier: &str) -> Result<ResolveResult, ResolveError> {
+        self.resolve_with_stated_size(identifier, None).await
+    }
+
+    /// [`Self::resolve`] for content whose stored size the course states. A
+    /// peer fetch stops at that size (or at the unstated-size ceiling when
+    /// `stated_size` is `None`); a provider that crosses it is skipped like
+    /// any failed source and nothing from it is retained.
+    pub async fn resolve_with_stated_size(
+        &self,
+        identifier: &str,
+        stated_size: Option<u64>,
+    ) -> Result<ResolveResult, ResolveError> {
         let content_id = cid::parse_content_id(identifier)
             .map_err(|e| ResolveError::InvalidId(e.to_string()))?;
 
         match &content_id {
-            ContentId::Blake3Hex(hash) => self.resolve_blake3(hash).await,
+            ContentId::Blake3Hex(hash) => {
+                self.resolve_blake3(hash, fetch::peer_fetch_limit(stated_size))
+                    .await
+            }
             ContentId::Url(url) => self.resolve_url(url).await,
         }
     }
@@ -442,11 +460,9 @@ impl ContentResolver {
             if let Ok(parsed) = content::parse_hash(hash) {
                 let providers = discovery.find_providers(parsed).await;
                 if !providers.is_empty()
-                    && fetch::fetch_from_any_unretained_bounded(
-                        &self.node, &providers, parsed, max_bytes,
-                    )
-                    .await
-                    .is_ok()
+                    && fetch::fetch_from_any_unretained(&self.node, &providers, parsed, max_bytes)
+                        .await
+                        .is_ok()
                 {
                     let bytes = content::get_bytes_bounded(&self.node, hash, max_bytes)
                         .await
@@ -498,7 +514,11 @@ impl ContentResolver {
     }
 
     /// Resolve by BLAKE3 hash: local store, then peers, then mapped URL.
-    async fn resolve_blake3(&self, hash: &str) -> Result<ResolveResult, ResolveError> {
+    async fn resolve_blake3(
+        &self,
+        hash: &str,
+        peer_max_bytes: usize,
+    ) -> Result<ResolveResult, ResolveError> {
         // Step 1: Try local store directly
         match content::get_bytes(&self.node, hash).await {
             Ok(bytes) => {
@@ -526,7 +546,9 @@ impl ContentResolver {
             if let Ok(parsed) = content::parse_hash(hash) {
                 let providers = discovery.find_providers(parsed).await;
                 if !providers.is_empty() {
-                    match fetch::fetch_from_any(&self.node, &providers, parsed).await {
+                    match fetch::fetch_from_any(&self.node, &providers, parsed, peer_max_bytes)
+                        .await
+                    {
                         Ok(_provider) => {
                             if let Ok(bytes) = content::get_bytes(&self.node, hash).await {
                                 let size = bytes.len() as u64;
@@ -765,6 +787,61 @@ mod tests {
         let result = resolver.resolve(&add.hash).await.expect("resolve via peer");
         assert_eq!(result.bytes, data);
         assert_eq!(result.source, ResolveSource::Local);
+
+        resolver.node.shutdown().await.expect("shutdown resolver");
+        provider.shutdown().await.expect("shutdown provider");
+    }
+
+    #[tokio::test]
+    async fn peer_fetch_over_the_stated_size_is_skipped_and_nothing_kept() {
+        use crate::content_store::discovery::ContentDiscovery;
+
+        let provider_tmp = TempDir::new().expect("provider temp");
+        let provider = ContentNode::new(provider_tmp.path());
+        provider.start(None).await.expect("start provider");
+        let data = vec![0x33; 256 * 1024];
+        let add = content::add_bytes_unencrypted(&provider, &data)
+            .await
+            .expect("add");
+        let endpoint = provider.endpoint().await.expect("provider endpoint");
+        let port = endpoint
+            .bound_sockets()
+            .iter()
+            .find(|addr| addr.is_ipv4())
+            .expect("IPv4 socket")
+            .port();
+        let provider_addr = iroh::EndpointAddr::new(endpoint.id())
+            .with_ip_addr((std::net::Ipv4Addr::LOCALHOST, port).into());
+
+        let (resolver_base, _tmp) = make_resolver().await;
+        let discovery = Arc::new(ContentDiscovery::new());
+        let parsed = content::parse_hash(&add.hash).expect("hash");
+        discovery.seed(parsed, provider_addr).await;
+        let resolver = ContentResolver::with_discovery(
+            resolver_base.node.clone(),
+            resolver_base.http.clone(),
+            resolver_base.db.clone(),
+            discovery,
+        );
+
+        assert!(matches!(
+            resolver
+                .resolve_with_stated_size(&add.hash, Some(64 * 1024))
+                .await,
+            Err(ResolveError::NotFound(_))
+        ));
+        assert!(
+            !content::has(&resolver.node, &add.hash)
+                .await
+                .expect("has-check"),
+            "a stopped peer fetch keeps nothing"
+        );
+
+        let result = resolver
+            .resolve_with_stated_size(&add.hash, Some(data.len() as u64))
+            .await
+            .expect("resolve at the stated size");
+        assert_eq!(result.bytes, data);
 
         resolver.node.shutdown().await.expect("shutdown resolver");
         provider.shutdown().await.expect("shutdown provider");
