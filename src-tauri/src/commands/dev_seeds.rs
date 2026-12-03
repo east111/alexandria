@@ -149,6 +149,7 @@ pub(super) fn catalog(db: &Database) -> Result<Vec<SeedResource>, String> {
                 "plugin:music-reviews",
                 "plugin:workout-assist",
                 "plugin:model-explorer",
+                "plugin:chart-maker",
                 "plugin:language-lab",
                 "plugin:irl-review",
                 "plugin:editors",

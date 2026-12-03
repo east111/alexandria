@@ -134,6 +134,7 @@ fn plugin_metadata(element: &ExampleElement) -> Result<Option<(String, String)>,
         | "el_eng_lab_builder"
         | "el_eng_lab_writing"
         | "el_eng_lab_read_aloud" => "language-lab",
+        "el_plugin_demo_chart_explore" | "el_plugin_demo_chart_match" => "chart-maker",
         "el_plugin_demo_editor_js_double" => "editor-javascript",
         "el_plugin_demo_editor_ts_sum" => "editor-typescript",
         "el_plugin_demo_editor_cpp_double" => "editor-cpp",
@@ -660,9 +661,10 @@ mod tests {
             .unwrap()
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
-        assert_eq!(elements.len(), 10);
+        assert_eq!(elements.len(), 12);
         let mut read_aloud = 0;
         let mut editors = 0;
+        let mut charts = Vec::new();
         for (kind, cid, version, content) in elements {
             assert_eq!(kind, "plugin");
             let bundle =
@@ -681,6 +683,9 @@ mod tests {
                     .all(|item| item["text"].as_str().is_some_and(|s| !s.trim().is_empty())));
                 read_aloud += 1;
             }
+            if bundle.slug == "chart-maker" {
+                charts.push(config.clone());
+            }
             if let Some(code) = config["starter_code"].as_str() {
                 editors += 1;
                 assert!(code.contains('\n'));
@@ -694,6 +699,16 @@ mod tests {
         }
         assert_eq!(read_aloud, 1);
         assert_eq!(editors, 4);
+        // Chart Maker: a free explorer and a graded match-the-graph challenge
+        // whose target and range are what the grader reads.
+        assert_eq!(charts.len(), 2);
+        assert!(charts.iter().any(|c| c.get("target").is_none()));
+        let challenge = charts
+            .iter()
+            .find(|c| c["target"].is_string())
+            .expect("a challenge");
+        assert!(challenge["x_min"].as_f64() < challenge["x_max"].as_f64());
+        assert!(challenge.get("grader_private").is_none());
         let id = entity_id(&["example-course-v1", "plugin-owner", "course_plugin_demo"]);
         // An earlier showcase has no pronunciation chapter or recorded snapshot.
         let chapter_id = entity_id(&[&id, "ch_plugin_demo_language_lab"]);

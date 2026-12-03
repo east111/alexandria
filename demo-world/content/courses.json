@@ -3740,7 +3740,7 @@
       ]
     },
     {
-      "description": "A short course that demonstrates the first-party plugins: Workout Assist (camera-based movement practice), Language Lab (read-aloud pronunciation practice), 3D Model Explorer (DNA and human anatomy you can take apart and rebuild), Music Reviews (live pitch-matched note review), IRL Review (human-instructor review of uploaded work), and the graded code editors (write JavaScript, TypeScript, C++, or Python with live evaluation and submit for a deterministic score).",
+      "description": "A short course that demonstrates the first-party plugins: Workout Assist (camera-based movement practice), Language Lab (read-aloud pronunciation practice), 3D Model Explorer (DNA and human anatomy you can take apart and rebuild), Chart Maker (plot functions, then find the function for a graph), Music Reviews (live pitch-matched note review), IRL Review (human-instructor review of uploaded work), and the graded code editors (write JavaScript, TypeScript, C++, or Python with live evaluation and submit for a deterministic score).",
       "id": "course_plugin_demo",
       "kind": "course",
       "provenance": null,
@@ -3909,6 +3909,27 @@
               "element_type": "plugin",
               "position": 1,
               "content_inline": "{\"v\":1,\"model\":{\"builtin\":\"anatomy\"},\"intro\":\"Meet the organs that keep you alive. Look around first, then take the six challenges.\",\"challenges\":[{\"type\":\"find\",\"prompt\":\"Find an organ that filters your blood and makes urine.\",\"answer\":[\"kidney-left\",\"kidney-right\"],\"explain\":\"Your two kidneys sit at the back, behind the intestines. Together they filter about 180 litres of blood plasma a day.\",\"setup\":{\"hide\":[\"skull\",\"spine\",\"pelvis\",\"rib-cage\",\"shoulder-girdle\",\"arm-right\",\"arm-left\",\"leg-right\",\"leg-left\",\"diaphragm\"],\"ghost\":[\"skin\"]}},{\"type\":\"select\",\"prompt\":\"Take a breath. Select every part the air passes through on its way to your blood.\",\"answer\":[\"nose\",\"pharynx\",\"larynx\",\"trachea\",\"bronchi\",\"lung-right\",\"lung-left\"],\"explain\":\"Nose, pharynx, larynx, trachea, bronchi, then the lungs, where oxygen crosses into the blood.\",\"setup\":{\"hide\":[\"skull\",\"spine\",\"pelvis\",\"rib-cage\",\"shoulder-girdle\",\"arm-right\",\"arm-left\",\"leg-right\",\"leg-left\",\"esophagus\",\"stomach\",\"liver\",\"gallbladder\",\"pancreas\",\"small-intestine\",\"large-intestine\",\"rectum\",\"spleen\",\"kidney-left\",\"kidney-right\",\"ureters\",\"bladder\",\"adrenal-glands\"],\"ghost\":[\"skin\"]}},{\"type\":\"name\",\"prompt\":\"Which organ is glowing?\",\"part\":\"liver\",\"choices\":[\"Spleen\",\"Pancreas\",\"Stomach\"],\"explain\":\"The liver is your largest internal organ. It cleans the blood, stores energy and makes bile.\",\"setup\":{\"hide\":[\"skull\",\"spine\",\"pelvis\",\"rib-cage\",\"shoulder-girdle\",\"arm-right\",\"arm-left\",\"leg-right\",\"leg-left\",\"diaphragm\"],\"ghost\":[\"skin\"]}},{\"type\":\"order\",\"prompt\":\"You swallow a bite of mango. Tap its route in order, start to finish.\",\"answer\":[\"esophagus\",\"stomach\",\"small-intestine\",\"large-intestine\",\"rectum\"],\"explain\":\"About nine metres of tube. Most nutrients are absorbed in the small intestine; the large intestine takes back water.\",\"setup\":{\"hide\":[\"skull\",\"spine\",\"pelvis\",\"rib-cage\",\"shoulder-girdle\",\"arm-right\",\"arm-left\",\"leg-right\",\"leg-left\",\"nose\",\"pharynx\",\"larynx\",\"trachea\",\"bronchi\",\"lung-right\",\"lung-left\",\"heart\",\"aorta\",\"vena-cava-superior\",\"vena-cava-inferior\",\"pulmonary-trunk\",\"pulmonary-vessels\",\"thymus\",\"diaphragm\",\"liver\"],\"ghost\":[\"skin\"]}},{\"type\":\"assemble\",\"prompt\":\"The organs got out. Drag each one back where it belongs.\",\"parts\":[\"heart\",\"liver\",\"stomach\",\"kidney-left\"],\"setup\":{\"hide\":[\"skull\",\"spine\",\"pelvis\",\"rib-cage\",\"shoulder-girdle\",\"arm-right\",\"arm-left\",\"leg-right\",\"leg-left\",\"diaphragm\"],\"ghost\":[\"skin\"]}},{\"type\":\"select\",\"prompt\":\"Which bones guard your brain and your spinal cord? Select both.\",\"answer\":[\"skull\",\"spine\"],\"explain\":\"The skull encloses the brain, and the spinal cord runs through a canal inside the vertebrae.\",\"setup\":{\"ghost\":[\"skin\"]}}]}"
+            }
+          ]
+        },
+        {
+          "id": "ch_plugin_demo_chart",
+          "title": "Chart Maker",
+          "description": "Type a function and watch its graph in the Normal or Scientific calculator, then find the function that draws a target graph.",
+          "elements": [
+            {
+              "id": "el_plugin_demo_chart_explore",
+              "title": "Plot sine and cosine",
+              "element_type": "plugin",
+              "position": 0,
+              "content_inline": "{\"functions\":[\"sin(x)\",\"cos(x)\"],\"angle\":\"rad\"}"
+            },
+            {
+              "id": "el_plugin_demo_chart_match",
+              "title": "Match the graph",
+              "element_type": "plugin",
+              "position": 1,
+              "content_inline": "{\"functions\":[\"sin(x)\"],\"x_min\":-7,\"x_max\":7,\"y_min\":-2,\"y_max\":4,\"angle\":\"rad\",\"mode_lock\":\"normal\",\"target\":\"2sin(x)+1\"}"
             }
           ]
         }
