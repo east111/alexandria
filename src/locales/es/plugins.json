@@ -98,7 +98,8 @@
     "loadFailed": "No se pudo cargar el plugin: {error}",
     "installFailed": "No se pudo instalar en este dispositivo el plugin de esta actividad: {error}",
     "graderUnavailable": "La calificación se ejecuta en la aplicación de escritorio. Aquí puedes ejecutar las pruebas, pero este dispositivo no puede enviar para calificar.",
-    "loading": "Cargando complemento…"
+    "loading": "Cargando complemento…",
+    "practiceUpdating": "Esta actividad se está actualizando, así que esta respuesta se calificó como práctica. Las credenciales vuelven a contar cuando termine de descargarse la actualización."
   },
   "settingsPage": {
     "back": "Todos los plugins",

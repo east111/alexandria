@@ -178,3 +178,15 @@ it('a carried grant does not reach a version that no longer declares the capabil
   expect(wrapper.findComponent({ name: 'PermissionPrompt' }).exists()).toBe(false)
   wrapper.unmount()
 })
+
+it('a grade on an earlier screen says it was practice and announces no credential', async () => {
+  backend(() => Promise.resolve({ version: '1', score: 1, details: null, practice: 'screen_updating' }))
+  const wrapper = mount(PluginHost, { props: { element, enrollmentId: 'enr-1' }, global: { mocks: { $t: (key: string) => key } } })
+  await flushPromises()
+  wrapper.getComponent(PluginIframe).vm.$emit('submit', 1, { answer: 1 }, null)
+  await flushPromises()
+  expect(wrapper.text()).toContain('plugins.host.practiceUpdating')
+  expect(announced).not.toHaveBeenCalled()
+  expect(resolveSubmit).toHaveBeenCalledWith(1, { score: 1 })
+  wrapper.unmount()
+})

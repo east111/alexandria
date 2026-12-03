@@ -208,6 +208,11 @@ fn write_builtin_grader(
 /// must run on every platform, and `wasm_runtime` is `#[cfg(grader)]`.
 pub const CWASM_DIGEST_SUFFIX: &str = ".blake3";
 
+/// Written beside a downloaded built-in screen once every file of it is in
+/// place: the [`screen_digest`] of the build's screen it holds. A screen whose
+/// marker differs is an earlier build's (see [`screen_state`]).
+pub const SCREEN_MARKER_FILENAME: &str = ".screen";
+
 /// Versioned sidecar that binds native code to the exact WebAssembly source
 /// from which it was compiled.
 ///
@@ -733,7 +738,11 @@ pub(crate) fn install_builtin_prepared(
         let _ = fs::remove_dir_all(&dest_dir);
         return Err(e);
     }
-    if let Err(e) = store.link_into(&screens, &dest_dir) {
+    if let Err(e) = store
+        .link_into(&screens, &dest_dir)
+        .map_err(|e| e.to_string())
+        .and_then(|()| write_screen_marker(&dest_dir, &screens))
+    {
         let _ = fs::remove_dir_all(&dest_dir);
         return Err(format!("plugin '{}' screen: {e}", bundle.slug));
     }
@@ -831,6 +840,8 @@ fn refresh_builtin_files(
     if screens.iter().all(|file| store.has(file)) {
         store
             .link_into(screens, &dest_dir)
+            .map_err(|e| e.to_string())
+            .and_then(|()| write_screen_marker(&dest_dir, screens))
             .map_err(|e| format!("plugin '{}' screen: {e}", bundle.slug))?;
     } else {
         log::info!(
@@ -921,6 +932,92 @@ pub struct BuiltinBundle<'a> {
 /// MCQ (embedded) or for a manifest version this build does not ship.
 pub fn builtin_screen_files(manifest: &PluginManifest) -> Vec<&'static ScreenFile> {
     screen_index::files_of(&manifest.id, &manifest.version).collect()
+}
+
+/// One digest for a screen: its files' paths and hashes, in path order.
+pub fn screen_digest(screens: &[&ScreenFile]) -> String {
+    let mut lines: Vec<String> = screens
+        .iter()
+        .map(|f| format!("{}:{}\n", f.path, f.blake3))
+        .collect();
+    lines.sort();
+    blake3::hash(lines.concat().as_bytes()).to_hex().to_string()
+}
+
+fn write_screen_marker(dir: &Path, screens: &[&ScreenFile]) -> Result<(), String> {
+    fs::write(dir.join(SCREEN_MARKER_FILENAME), screen_digest(screens))
+        .map_err(|e| format!("failed to record the installed screen: {e}"))
+}
+
+/// Which screen an installed plugin holds, against this build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScreenState {
+    /// This build's screen (always, for community plugins and MCQ).
+    Current,
+    /// A whole earlier screen: it still works, and this build's is due.
+    Old,
+    /// No complete screen on disk (released, or never fully installed).
+    Missing,
+}
+
+/// The [`ScreenState`] of an installed plugin. A built-in installed under an
+/// earlier build's manifest, or holding an earlier build's files, is
+/// [`ScreenState::Old`] while its files are all there.
+pub fn screen_state(installed: &InstalledPlugin) -> ScreenState {
+    if installed.source != SOURCE_BUILTIN {
+        return ScreenState::Current;
+    }
+    let Ok(m) = manifest::parse_and_validate(installed.manifest_json.as_bytes()) else {
+        return ScreenState::Current;
+    };
+    let dir = Path::new(&installed.install_path);
+    let held = builtin_screen_files(&m);
+    let current = crate::plugins::builtins::find_bundle_by_id(&m.id);
+    let current_cid = current.map(|b| verifier::compute_plugin_cid(b.manifest_json));
+    if current_cid.as_deref() != Some(installed.plugin_cid.as_str()) {
+        // An earlier manifest: this build indexes no files for its version,
+        // so the recorded marker says whether its screen is all there.
+        return if dir.join(SCREEN_MARKER_FILENAME).is_file() {
+            ScreenState::Old
+        } else {
+            ScreenState::Missing
+        };
+    }
+    if held.is_empty() {
+        return ScreenState::Current;
+    }
+    if !held.iter().all(|file| dir.join(&file.path).is_file()) {
+        return ScreenState::Missing;
+    }
+    match fs::read_to_string(dir.join(SCREEN_MARKER_FILENAME)) {
+        Ok(marker) if marker == screen_digest(&held) => ScreenState::Current,
+        _ => ScreenState::Old,
+    }
+}
+
+/// Bring `bundle` up to this build's screen once the device store holds all
+/// of it: install or refresh the current version, then remove the earlier
+/// versions of the same built-in, so the swap happens in one step. Returns
+/// `false`, changing nothing, while any file is still missing from the store.
+pub(crate) fn apply_screen_update(
+    db: &Database,
+    plugins_dir: &Path,
+    store: &DeviceStore,
+    bundle: &BuiltinBundle<'_>,
+    prepared: Option<&PreparedGrader>,
+) -> Result<bool, String> {
+    let m = manifest::parse_and_validate(bundle.manifest_json)?;
+    let screens = builtin_screen_files(&m);
+    if !screens.iter().all(|file| store.has(file)) {
+        return Ok(false);
+    }
+    let current = install_builtin_prepared(db, plugins_dir, store, bundle, prepared)?;
+    for earlier in installed_versions(db, &m.id)? {
+        if earlier.plugin_cid != current.plugin_cid && earlier.source == SOURCE_BUILTIN {
+            uninstall(db, plugins_dir, &earlier.plugin_cid)?;
+        }
+    }
+    Ok(true)
 }
 
 /// The plugins a course's lessons name, one reference per plugin. Where two

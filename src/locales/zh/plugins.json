@@ -98,7 +98,8 @@
     "loadFailed": "无法加载该插件：{error}",
     "installFailed": "无法在此设备上安装该活动的插件：{error}",
     "graderUnavailable": "评分在桌面应用中运行。你仍可以在这里运行测试，但此设备无法提交评分。",
-    "loading": "正在加载插件…"
+    "loading": "正在加载插件…",
+    "practiceUpdating": "此活动正在更新，因此本次答案按练习评分。更新下载完成后，凭证将重新计入。"
   },
   "settingsPage": {
     "back": "所有插件",

@@ -518,6 +518,87 @@ fn install_prepared(
     Ok(())
 }
 
+/// Built-ins whose screen update is downloading, by manifest id.
+static SCREEN_UPDATES: std::sync::Mutex<std::collections::BTreeSet<String>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// When the version `plugin_ref` resolves to holds an earlier build's screen,
+/// download this build's in the background and swap once every file has
+/// verified (`registry::apply_screen_update`). The earlier screen keeps
+/// serving meanwhile; a graded activity on it runs as practice.
+async fn update_old_screen(
+    state: &State<'_, AppState>,
+    plugin_ref: &PluginRef,
+) -> Result<(), String> {
+    let wanted = plugin_ref.clone();
+    let old = plugin_db(
+        state,
+        DatabaseWorkload::Learner,
+        "plugin.screen-check",
+        move |db| {
+            Ok(registry::resolve(db, &wanted)?
+                .filter(|p| registry::screen_state(p) == registry::ScreenState::Old))
+        },
+    )
+    .await?;
+    let Some(old) = old else { return Ok(()) };
+    let Some(bundle) = builtins::find_bundle_by_id(&old.plugin_id) else {
+        return Ok(());
+    };
+    if !SCREEN_UPDATES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(old.plugin_id.clone())
+    {
+        return Ok(());
+    }
+    let executor = state.db_executor.clone();
+    let lease = state.profile_lease();
+    let plugins_dir = state.plugins_dir()?;
+    let store = device_store(state)?;
+    let resolver = state.resolver.lock().await.as_ref().cloned();
+    let plugin_id = old.plugin_id;
+    tauri::async_runtime::spawn(async move {
+        let outcome = async {
+            let m = manifest::parse_and_validate(bundle.manifest_json)?;
+            let screens = registry::builtin_screen_files(&m);
+            files::fetch_files(&store, &screens, &files::ResolverSources::new(resolver))
+                .await
+                .map_err(|e| e.to_string())?;
+            let prepared = tokio::task::spawn_blocking(move || prepare_builtin(bundle, store))
+                .await
+                .map_err(|e| format!("grader preparation failed: {e}"))?;
+            executor
+                .execute(
+                    DatabaseWorkload::Background,
+                    lease,
+                    "plugin.screen-update",
+                    move |db| {
+                        registry::apply_screen_update(
+                            db,
+                            &plugins_dir,
+                            &prepared.store,
+                            prepared.bundle,
+                            prepared.grader.as_ref(),
+                        )
+                    },
+                )
+                .await
+        }
+        .await;
+        match outcome {
+            Ok(true) => log::info!("plugin {plugin_id}: screen updated"),
+            Ok(false) => log::info!("plugin {plugin_id}: screen update incomplete"),
+            Err(e) => log::warn!("plugin {plugin_id}: screen update failed: {e}"),
+        }
+        SCREEN_UPDATES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&plugin_id);
+    });
+    Ok(())
+}
+
 /// Install a built-in plugin and anything it depends on, unless it is already
 /// here. Returns whether this call stored anything new. A plugin the app does
 /// not ship is left alone: the caller reports it as not installed.
@@ -548,6 +629,7 @@ pub(crate) async fn ensure_installed(
         )
         .await?;
     }
+    update_old_screen(state, plugin_ref).await?;
     Ok(!missing.is_empty())
 }
 
@@ -1027,7 +1109,7 @@ pub async fn plugin_submit_and_grade(
     // can re-derive the score. Off by default: publishing makes the submission
     // world-readable, so it is only ever an explicit choice.
     #[allow(non_snake_case)] publish_evidence: Option<bool>,
-) -> Result<ScoreRecord, String> {
+) -> Result<GradeOutcome, String> {
     let publish_evidence = publish_evidence.unwrap_or(false);
     check_rate_limit(&state, "plugin_submit_and_grade")?;
 
@@ -1042,34 +1124,21 @@ pub async fn plugin_submit_and_grade(
     // Resolve the lesson's reference to an installed version in a short
     // DB-lock scope so we don't hold the lock across grader execution.
     let plugin_ref = PluginRef::new(plugin_id, min_version);
-    let (plugin_cid, manifest, manifest_json, grader_cid) = plugin_db(
+    let target = plugin_db(
         &state,
         DatabaseWorkload::Learner,
         "plugin.grade-resolve",
-        move |db| {
-            let installed = registry::resolve(db, &plugin_ref)?.ok_or_else(|| {
-                format!(
-                    "plugin not installed: {} {}",
-                    plugin_ref.plugin_id, plugin_ref.min_version
-                )
-            })?;
-            let manifest = manifest::parse_and_validate(installed.manifest_json.as_bytes())?;
-            let grader = manifest
-                .grader
-                .as_ref()
-                .ok_or_else(|| {
-                    "plugin manifest has no grader (Phase 2 graded path requires one)".to_string()
-                })?
-                .clone();
-            Ok((
-                installed.plugin_cid,
-                manifest,
-                installed.manifest_json,
-                grader.cid,
-            ))
-        },
+        move |db| grade_target(db, &plugin_ref),
     )
     .await?;
+    let GradeTarget {
+        plugin_cid,
+        manifest,
+        manifest_json,
+        grader_plugin_cid,
+        grader_cid,
+        practice,
+    } = target;
 
     // Resolve the bundle directory from the *live* plugins dir rather than the
     // `install_path` recorded in the DB at install time. That column is an
@@ -1084,10 +1153,11 @@ pub async fn plugin_submit_and_grade(
     // Built-ins grade from the bytes embedded in the binary; community
     // plugins from their on-disk `grader.wasm`. Either way the bytes are
     // checked against the manifest's grader CID before anything runs.
-    let wasm_bytes = registry::load_grader(&bundle_dir, &plugin_cid, &grader_cid)?;
+    let wasm_bytes = registry::load_grader(&bundle_dir, &grader_plugin_cid, &grader_cid)?;
     let cwasm_path = bundle_dir.join(registry::grader_cwasm_filename());
 
-    let issuance_block = credential_trust(
+    let issuance_block = issuance_block(
+        practice,
         &plugin_cid,
         manifest_json.as_bytes(),
         &grader_cid,
@@ -1259,7 +1329,10 @@ pub async fn plugin_submit_and_grade(
         manifest.name,
     );
 
-    Ok(record)
+    Ok(GradeOutcome {
+        record,
+        practice: practice.then_some(PRACTICE_SCREEN_UPDATING),
+    })
 }
 
 /// Fallback stub for [`plugin_submit_and_grade`] on any target where the
@@ -1280,6 +1353,97 @@ pub async fn plugin_submit_and_grade(
          this device can run tests but not submit for a grade"
             .to_string(),
     )
+}
+
+/// A grade, and why it issued no credential when it ran as practice.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct GradeOutcome {
+    #[serde(flatten)]
+    pub record: ScoreRecord,
+    /// `Some(PRACTICE_SCREEN_UPDATING)` when the activity ran on an earlier
+    /// build's screen: graded, but no credential until the update arrives.
+    pub practice: Option<&'static str>,
+}
+
+/// [`GradeOutcome::practice`] for an activity on an earlier build's screen.
+pub const PRACTICE_SCREEN_UPDATING: &str = "screen_updating";
+
+/// What grades a lesson's submission: the installed version it resolves to,
+/// and the grader this build embeds for it.
+#[derive(Debug)]
+struct GradeTarget {
+    /// The installed version serving the lesson; the credential records it.
+    plugin_cid: String,
+    manifest: crate::domain::plugin::PluginManifest,
+    manifest_json: String,
+    /// Whose grader runs: the installed version, or for a built-in installed
+    /// under an earlier build's manifest, this build's version of it (built-in
+    /// graders live in the binary, so only this build's are present).
+    grader_plugin_cid: String,
+    grader_cid: String,
+    /// The installed screen is an earlier build's: grade as practice.
+    practice: bool,
+}
+
+#[cfg(grader)]
+fn grade_target(db: &Database, plugin_ref: &PluginRef) -> Result<GradeTarget, String> {
+    let installed = registry::resolve(db, plugin_ref)?.ok_or_else(|| {
+        format!(
+            "plugin not installed: {} {}",
+            plugin_ref.plugin_id, plugin_ref.min_version
+        )
+    })?;
+    let manifest = manifest::parse_and_validate(installed.manifest_json.as_bytes())?;
+    let practice = registry::screen_state(&installed) == registry::ScreenState::Old;
+    let current = (installed.source == registry::SOURCE_BUILTIN)
+        .then(|| builtins::find_bundle_by_id(&installed.plugin_id))
+        .flatten()
+        .map(|bundle| -> Result<_, String> {
+            Ok((
+                verifier::compute_plugin_cid(bundle.manifest_json),
+                manifest::parse_and_validate(bundle.manifest_json)?,
+            ))
+        })
+        .transpose()?;
+    let (grader_plugin_cid, grader_manifest) = match current {
+        Some((cid, current)) if cid != installed.plugin_cid => (cid, current),
+        _ => (installed.plugin_cid.clone(), manifest.clone()),
+    };
+    let grader_cid = grader_manifest
+        .grader
+        .as_ref()
+        .ok_or_else(|| {
+            "plugin manifest has no grader (Phase 2 graded path requires one)".to_string()
+        })?
+        .cid
+        .clone();
+    Ok(GradeTarget {
+        plugin_cid: installed.plugin_cid,
+        manifest,
+        manifest_json: installed.manifest_json,
+        grader_plugin_cid,
+        grader_cid,
+        practice,
+    })
+}
+
+/// Why a grade may not issue a credential, if it may not: practice on an
+/// earlier screen, or a grader the app does not bundle ([`credential_trust`]).
+#[cfg(grader)]
+fn issuance_block(
+    practice: bool,
+    plugin_cid: &str,
+    plugin_manifest_bytes: &[u8],
+    grader_cid: &str,
+    grader_bytes: &[u8],
+) -> Result<Option<String>, String> {
+    if practice {
+        return Ok(Some(
+            "the activity ran on an earlier version of the plugin screen; practice only until the update arrives"
+                .to_string(),
+        ));
+    }
+    credential_trust(plugin_cid, plugin_manifest_bytes, grader_cid, grader_bytes)
 }
 
 /// Minimum grade fraction (0.0–1.0) that earns a skill credential from a graded
@@ -2116,6 +2280,78 @@ mod grade_credential_tests {
             .unwrap()
             .expect("copied identity with different bytes must be blocked");
         assert!(reason.contains("grader bytes do not exactly match"));
+    }
+
+    /// A graded built-in on an earlier build's screen grades with this
+    /// build's grader and is held back from issuing a credential.
+    #[test]
+    fn a_grade_on_an_old_screen_is_practice_and_issues_no_credential() {
+        let db = Database::open_in_memory().unwrap();
+        db.run_migrations().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let bundle = crate::plugins::builtins::BUILTIN_PLUGINS
+            .iter()
+            .find(|b| b.slug == "editor-javascript")
+            .unwrap();
+        let installed =
+            registry::install_builtin(&db, dir.path(), crate::plugins::files::test_store(), bundle)
+                .unwrap();
+        let lesson = crate::plugins::builtins::bundle_ref(bundle).unwrap();
+
+        let current = grade_target(&db, &lesson).unwrap();
+        assert!(!current.practice);
+        let grader = registry::load_grader(
+            std::path::Path::new(&installed.install_path),
+            &current.grader_plugin_cid,
+            &current.grader_cid,
+        )
+        .unwrap();
+        let trusted = issuance_block(
+            current.practice,
+            &current.plugin_cid,
+            current.manifest_json.as_bytes(),
+            &current.grader_cid,
+            &grader,
+        )
+        .unwrap();
+        assert_eq!(trusted, None);
+
+        // An earlier build's screen: same plugin, another screen digest.
+        std::fs::write(
+            std::path::Path::new(&installed.install_path).join(registry::SCREEN_MARKER_FILENAME),
+            "earlier",
+        )
+        .unwrap();
+        let old = grade_target(&db, &lesson).unwrap();
+        assert!(old.practice);
+        assert_eq!(old.grader_cid, current.grader_cid);
+        let blocked = issuance_block(
+            old.practice,
+            &old.plugin_cid,
+            old.manifest_json.as_bytes(),
+            &old.grader_cid,
+            &grader,
+        )
+        .unwrap();
+        assert!(blocked.unwrap().contains("practice only"));
+
+        // Installed under an earlier manifest: this build's grader runs.
+        db.conn()
+            .execute(
+                "UPDATE plugin_installed SET plugin_cid = 'earlier' WHERE plugin_cid = ?1",
+                [&installed.plugin_cid],
+            )
+            .unwrap();
+        let earlier = grade_target(&db, &lesson).unwrap();
+        assert!(earlier.practice);
+        assert_eq!(earlier.plugin_cid, "earlier");
+        assert_eq!(earlier.grader_plugin_cid, installed.plugin_cid);
+        assert!(registry::load_grader(
+            std::path::Path::new(&installed.install_path),
+            &earlier.grader_plugin_cid,
+            &earlier.grader_cid,
+        )
+        .is_ok());
     }
 
     /// The grade command's own path: install a built-in, load its grader the

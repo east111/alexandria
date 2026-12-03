@@ -36,12 +36,14 @@ static HELD: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 /// Keep `plugin_id` while a hosted attempt uses it.
 pub fn hold(plugin_id: &str) {
-    HELD.lock().unwrap().insert(plugin_id.to_string());
+    HELD.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(plugin_id.to_string());
 }
 
 /// The hosted attempt ended: its plugins are no longer held.
 pub fn release_holds() {
-    HELD.lock().unwrap().clear();
+    HELD.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
 /// The manifest ids this profile keeps, dependencies included.
@@ -103,7 +105,12 @@ pub fn kept_plugins(db: &Database) -> Result<BTreeSet<String>, String> {
         }
     }
 
-    kept.extend(HELD.lock().unwrap().iter().cloned());
+    kept.extend(
+        HELD.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .cloned(),
+    );
 
     // What a kept plugin depends on stays with it.
     let mut stack: Vec<String> = kept.iter().cloned().collect();
@@ -119,20 +126,11 @@ pub fn kept_plugins(db: &Database) -> Result<BTreeSet<String>, String> {
     Ok(kept)
 }
 
-/// Whether an installed plugin's screen is on disk. Always true for a
-/// community plugin or MCQ; for a downloaded built-in, every screen file this
-/// build indexes for its version must be in its directory.
+/// Whether an installed plugin's screen is on disk: this build's, or a whole
+/// earlier one that keeps working until the update arrives (see
+/// [`registry::screen_state`]). Always true for a community plugin or MCQ.
 pub fn screen_present(installed: &InstalledPlugin) -> bool {
-    if installed.source != registry::SOURCE_BUILTIN {
-        return true;
-    }
-    let Ok(m) = manifest::parse_and_validate(installed.manifest_json.as_bytes()) else {
-        return true;
-    };
-    let dir = Path::new(&installed.install_path);
-    registry::builtin_screen_files(&m)
-        .iter()
-        .all(|file| dir.join(&file.path).is_file())
+    registry::screen_state(installed) != registry::ScreenState::Missing
 }
 
 /// What [`release_unused`] did.
