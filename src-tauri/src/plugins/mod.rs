@@ -8,6 +8,8 @@
 //! - [`manifest`] — parse + validate the signed `manifest.json`.
 //! - [`verifier`] — verify Ed25519 signatures against the author's DID-Key
 //!   and compute the content-addressed `plugin_cid`.
+//! - [`identity`] — how stored data names a plugin (manifest id + minimum
+//!   version) and which installed version satisfies that name.
 //! - [`registry`] — on-disk bundle store + SQLite-backed install/list/uninstall
 //!   and per-plugin capability grants.
 //! - [`settings`] — validate manifest-declared plugin settings and store their
@@ -19,8 +21,10 @@
 pub mod asset_protocol;
 pub mod builtins;
 pub mod catalog;
+pub mod identity;
 pub mod irl_review;
 pub mod manifest;
+pub mod publisher;
 pub mod registry;
 pub mod settings;
 pub mod verifier;

@@ -1,7 +1,7 @@
 # Network Profiles
 
 Status: live
-Updated: 2026-12-01
+Updated: 2026-12-03
 
 The version-1 preprod profile is implemented in the main app. Moving the
 remaining wire protocol IDs under the namespace is still to do (see
@@ -31,13 +31,14 @@ opens the profile manager or activates a user profile.
 |---|---|---|
 | `schema_version` | Parser compatibility version | `1` |
 | `network_id` | Immutable application-network identity | `preprod` |
-| `profile_revision` | Revision of this network's configuration | `2` |
+| `profile_revision` | Revision of this network's configuration | `4` |
 | `cardano_network` / `cardano_network_magic` | Ledger selection | Cardano preprod / `1` |
 | `relays` | Relay PeerId, DNS name, port, fallback IPs, and registry HTTPS origin | Singapore and Frankfurt Fly.io relays |
 | `receipt_issuer_keys` | Relay PeerIds trusted to sign username receipts | Both configured relays |
 | `stake_registry_founder_keys` | Named Ed25519 keys that verify the bootstrap registry | Three founder public keys |
 | `signed_bootstrap_registry_identity` | Expected schema and SHA-256 of the bundled signed registry | Bound to `bootstrap_registry.json` |
 | `subject_qualification_policy_digests` | SHA-256 digests of the exact canonical subject qualification policies this network pins; each needs its document embedded in the build, and app setup refuses a missing, extra or overlapping policy | One pinned demo policy (`demo-opinions-policy.json`) |
+| `first_party_plugin_publishers` | `did:key` DIDs whose plugins are first-party; at least one, unique | The built-in plugins' publisher |
 | `cloud_https_origin` / `cloud_service_id` | Optional Alexandria Cloud identity | Disabled (`null`) |
 | `verify_page_https_url` | Optional public verify page a share link points at: the link is this address, `#`, then the share file (protocol specification §14.20.5). An HTTPS address with an optional path and no query or fragment; when absent, Share offers the file only | Absent, until the verify page reads share links |
 | `governance_locator` / committee fields | Optional governance/committee service identity | Disabled |
@@ -60,7 +61,7 @@ The parser rejects:
   trailing bytes, or unknown fields;
 - unsupported schema versions or revision zero;
 - malformed identifiers, PeerIds, Ed25519 keys, and SHA-256 digests;
-- duplicate relay, receipt-issuer, or founder identities;
+- duplicate relay, receipt-issuer, founder, or first-party publisher identities;
 - relay receipt issuers that are not configured relays;
 - invalid DNS names, zero ports, non-public fallback IPs, or non-HTTPS origins;
 - a verify page address that is not HTTPS or carries credentials, a query or
@@ -96,6 +97,7 @@ The main app currently reads the profile for:
 - authoritative relay discovery and public fallback addresses;
 - relay registry HTTPS origins;
 - username receipt-issuer trust;
+- first-party plugin publishers;
 - stake-registry founder verification keys;
 - the embedded bootstrap-registry digest;
 - the optional governance anchor; and

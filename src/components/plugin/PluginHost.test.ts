@@ -10,27 +10,30 @@ vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }))
 vi.mock('@tauri-apps/plugin-fs', () => ({ readFile: vi.fn() }))
 
-const { PluginIframe, resolveSubmit } = vi.hoisted(() => {
+const { PluginIframe, resolveSubmit, resolveCapabilityRequest } = vi.hoisted(() => {
   const resolveSubmit = vi.fn()
+  const resolveCapabilityRequest = vi.fn()
   // A stand-in frame: the host drives it through the exposed port methods.
   const PluginIframe = {
     name: 'PluginIframe',
     emits: ['ready', 'request-capability', 'persist-state', 'emit-event', 'submit', 'complete', 'pick-files', 'error'],
     setup(_: unknown, { expose }: { expose: (api: Record<string, unknown>) => void }) {
-      expose({ resolveSubmit, sendSubmitAck: vi.fn(), resolveCapabilityRequest: vi.fn(), resolveEvent: vi.fn(), resolvePickFiles: vi.fn(), sendCapabilityGranted: vi.fn(), sendCapabilityRevoked: vi.fn() })
+      expose({ resolveSubmit, sendSubmitAck: vi.fn(), resolveCapabilityRequest, resolveEvent: vi.fn(), resolvePickFiles: vi.fn(), sendCapabilityGranted: vi.fn(), sendCapabilityRevoked: vi.fn() })
       return () => null
     },
   }
-  return { PluginIframe, resolveSubmit }
+  return { PluginIframe, resolveSubmit, resolveCapabilityRequest }
 })
 vi.mock('./PluginIframe.vue', () => ({ default: PluginIframe }))
 
 const manifest = { name: 'Code runner', kinds: ['graded'], grader: 'grader.wasm', capabilities: [], entry: 'index.html', author_did: 'did:key:z' } as unknown as PluginManifest
-const element = { id: 'el-1', plugin_cid: 'cid-1', content_inline: '{}' } as unknown as Element
+const element = { id: 'el-1', plugin_id: 'did:key:z#runner', plugin_min_version: '1.2.0', content_inline: '{}' } as unknown as Element
+/** The installed version `plugin_resolve` picks for the lesson. */
+const resolved = { plugin_cid: 'cid-1-9', plugin_id: 'did:key:z#runner', version: '1.9.0', enabled: true }
 
 function backend(grade: () => Promise<unknown>) {
   invoke.mockImplementation(async (command) => {
-    if (command === 'plugin_list') return []
+    if (command === 'plugin_resolve') return resolved
     if (command === 'plugin_get_manifest') return manifest
     if (command === 'plugin_list_permissions') return []
     if (command === 'plugin_load_element_state') return null
@@ -40,7 +43,7 @@ function backend(grade: () => Promise<unknown>) {
 }
 
 const announced = vi.fn()
-beforeEach(() => { invoke.mockReset(); resolveSubmit.mockReset(); window.addEventListener(CREDENTIALS_CHANGED, announced) })
+beforeEach(() => { invoke.mockReset(); resolveSubmit.mockReset(); resolveCapabilityRequest.mockReset(); window.addEventListener(CREDENTIALS_CHANGED, announced) })
 afterEach(() => { window.removeEventListener(CREDENTIALS_CHANGED, announced); announced.mockReset() })
 
 it.each([
@@ -83,7 +86,8 @@ it('shows a failed install with a retry that installs again', async () => {
       if (installs === 1) throw new Error('No space left on device')
       return true
     }
-    if (command === 'plugin_list' || command === 'plugin_list_permissions') return []
+    if (command === 'plugin_list_permissions') return []
+    if (command === 'plugin_resolve') return resolved
     if (command === 'plugin_get_manifest') return manifest
     return null
   })
@@ -105,7 +109,8 @@ it('routes public configuration only to the visual authoring editor', async () =
   const configuration = { preset: 'arm-raise' }
   invoke.mockImplementation(async command => {
     if (command === 'plugin_get_manifest') return { ...manifest, authoring: true, kinds: ['interactive'], grader: null }
-    if (command === 'plugin_list' || command === 'plugin_list_permissions') return []
+    if (command === 'plugin_list_permissions') return []
+    if (command === 'plugin_resolve') return resolved
     return null
   })
   for (const mode of ['learn', 'author'] as const) {
@@ -120,7 +125,8 @@ it('routes public configuration only to the visual authoring editor', async () =
 it('keeps answers out of an authored configuration, which is published as is', async () => {
   invoke.mockImplementation(async command => {
     if (command === 'plugin_get_manifest') return { ...manifest, authoring: true, kinds: ['graded', 'interactive'] }
-    if (command === 'plugin_list' || command === 'plugin_list_permissions') return []
+    if (command === 'plugin_list_permissions') return []
+    if (command === 'plugin_resolve') return resolved
     return null
   })
   const wrapper = mount(PluginHost, { props: { element, mode: 'author' }, global: { mocks: { $t: (key: string) => key } } })
@@ -136,16 +142,74 @@ it('grades an authored activity from a published course against its published co
   const published = JSON.stringify({ target: '2sin(x)', x_min: -5, x_max: 5 })
   invoke.mockImplementation(async (command, args) => {
     if (command === 'plugin_get_manifest') return { ...manifest, authoring: true, kinds: ['graded', 'interactive'] }
-    if (command === 'plugin_list' || command === 'plugin_list_permissions') return []
+    if (command === 'plugin_list_permissions') return []
+    if (command === 'plugin_resolve') return resolved
     if (command === 'content_resolve_text') return args?.identifier === 'a'.repeat(64) ? published : null
     if (command === 'plugin_submit_and_grade') return { version: '1', score: 1, details: null }
     return null
   })
-  const fromCourse = { id: 'el-1', plugin_cid: 'cid-1', content_inline: null, content_cid: 'a'.repeat(64) } as unknown as Element
+  const fromCourse = { ...element, content_inline: null, content_cid: 'a'.repeat(64) } as unknown as Element
   const wrapper = mount(PluginHost, { props: { element: fromCourse, enrollmentId: 'enr-1' }, global: { mocks: { $t: (key: string) => key } } })
   await flushPromises()
   wrapper.getComponent(PluginIframe).vm.$emit('submit', 5, { expression: 'sin(x)+sin(x)' }, null)
   await flushPromises()
   expect(invoke).toHaveBeenCalledWith('plugin_submit_and_grade', expect.objectContaining({ contentJson: published }))
+  wrapper.unmount()
+})
+
+it('plays a lesson in the installed version it resolves to and grades by the plugin name', async () => {
+  backend(() => Promise.resolve({ version: '1', score: 1, details: null }))
+  const wrapper = mount(PluginHost, { props: { element, enrollmentId: 'enr-1' }, global: { mocks: { $t: (key: string) => key } } })
+  await flushPromises()
+  const lesson = { pluginId: 'did:key:z#runner', minVersion: '1.2.0' }
+  expect(invoke).toHaveBeenCalledWith('plugin_ensure_installed', lesson)
+  expect(invoke).toHaveBeenCalledWith('plugin_resolve', lesson)
+  expect(invoke).toHaveBeenCalledWith('plugin_get_manifest', { pluginCid: 'cid-1-9' })
+  expect(invoke).toHaveBeenCalledWith('plugin_list_permissions', { pluginId: 'did:key:z#runner' })
+  expect(wrapper.getComponent(PluginIframe).vm.$attrs['plugin-cid']).toBe('cid-1-9')
+  wrapper.getComponent(PluginIframe).vm.$emit('submit', 1, { answer: 1 }, null)
+  await flushPromises()
+  expect(invoke).toHaveBeenCalledWith('plugin_submit_and_grade', expect.objectContaining(lesson))
+  wrapper.unmount()
+})
+
+/** A newer version of a camera plugin: the learner allowed the camera for an
+ *  earlier version; this one declares `capabilities`. */
+function mountNewerVersion(capabilities: string[]) {
+  invoke.mockImplementation(async (command) => {
+    if (command === 'plugin_resolve') return resolved
+    if (command === 'plugin_get_manifest') return { ...manifest, kinds: ['interactive'], capabilities }
+    if (command === 'plugin_list_permissions') {
+      return [{ plugin_id: 'did:key:z#runner', capability: 'camera', scope: 'always', granted_at: '', granted_until: null }]
+    }
+    return undefined
+  })
+  return mount(PluginHost, { props: { element, enrollmentId: 'enr-1' }, global: { mocks: { $t: (key: string) => key } } })
+}
+
+it('camera consent carries to a newer version and only the capability it adds is asked for', async () => {
+  const wrapper = mountNewerVersion(['camera', 'microphone'])
+  await flushPromises()
+  expect(invoke).toHaveBeenLastCalledWith('plugin_set_media_grants', { camera: true, microphone: false })
+  const frame = wrapper.getComponent(PluginIframe)
+  frame.vm.$emit('request-capability', 1, 'camera', '')
+  await flushPromises()
+  expect(resolveCapabilityRequest).toHaveBeenCalledWith(1, true)
+  expect(wrapper.findComponent({ name: 'PermissionPrompt' }).exists()).toBe(false)
+  frame.vm.$emit('request-capability', 2, 'microphone', '')
+  await flushPromises()
+  expect(resolveCapabilityRequest).not.toHaveBeenCalledWith(2, true)
+  expect(wrapper.findComponent({ name: 'PermissionPrompt' }).props('capability')).toBe('microphone')
+  wrapper.unmount()
+})
+
+it('a carried grant does not reach a version that no longer declares the capability', async () => {
+  const wrapper = mountNewerVersion(['microphone'])
+  await flushPromises()
+  expect(invoke).toHaveBeenLastCalledWith('plugin_set_media_grants', { camera: false, microphone: false })
+  wrapper.getComponent(PluginIframe).vm.$emit('request-capability', 1, 'camera', '')
+  await flushPromises()
+  expect(resolveCapabilityRequest).toHaveBeenCalledWith(1, false)
+  expect(wrapper.findComponent({ name: 'PermissionPrompt' }).exists()).toBe(false)
   wrapper.unmount()
 })

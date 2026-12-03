@@ -10,6 +10,8 @@
 use serde::{Deserialize, Serialize};
 
 use alexandria_studio::model::TutorPolicy;
+
+use crate::plugins::identity::PluginRef;
 pub use alexandria_verify::course::CourseCompletionPolicy;
 
 pub const COURSE_DOCUMENT_VERSION: u32 = 2;
@@ -111,9 +113,13 @@ pub struct DocumentElement {
     /// BLAKE3 hash of the element content blob (video, PDF, package
     /// archive, etc.).
     pub content_hash: Option<String>,
-    /// Interactive plugin that consumes the public configuration in content_hash.
+    /// The plugin a `plugin` element plays in: its manifest id
+    /// (`did:key:<publisher>#<slug>`) and the oldest version the lesson
+    /// accepts. Present for every plugin element, so a learner's device can
+    /// install what the course needs. For a plugin with a visual editor
+    /// (`authoring`), `content_hash` is the public lesson configuration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub plugin_cid: Option<String>,
+    pub plugin: Option<PluginRef>,
     /// Duration in seconds (for video/audio elements).
     pub duration_seconds: Option<i64>,
     /// Optional timestamp-based chapter markers for video elements.
@@ -225,7 +231,7 @@ mod tests {
                     element_type: "text".into(),
                     content_hash: Some("hash1".into()),
                     duration_seconds: None,
-                    plugin_cid: None,
+                    plugin: None,
                     video_chapters: vec![],
                 }],
             }],
@@ -303,7 +309,7 @@ mod tests {
                     element_type: "video".into(),
                     content_hash: Some("hash".into()),
                     duration_seconds: Some(300),
-                    plugin_cid: None,
+                    plugin: None,
                     video_chapters: vec![VideoChapter {
                         title: "Intro".into(),
                         start_seconds: 0,
@@ -317,7 +323,7 @@ mod tests {
                     element_type: "assessment".into(),
                     content_hash: None,
                     duration_seconds: None,
-                    plugin_cid: None,
+                    plugin: None,
                     video_chapters: vec![],
                 },
             ],

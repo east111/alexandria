@@ -47,6 +47,7 @@ use crate::assessment::SplitMix64;
 use crate::crypto::hash::entity_id;
 use crate::db::Database;
 use crate::plugins::grade_contract::{PROBE_TIME_BOX_MAX_MS, PROBE_TIME_BOX_MIN_MS};
+use crate::plugins::identity::PluginRef;
 use crate::sentinel::scoring::SessionStatus;
 use crate::sentinel::verification::{
     record_verification, session_verification_summary, NewVerification, VerificationOutcome,
@@ -533,7 +534,7 @@ pub(crate) struct ProbeRow {
     policy: String,
     source: String,
     item_kind: ItemKind,
-    plugin_cid: Option<String>,
+    plugin: Option<PluginRef>,
     question: serde_json::Value,
     expectation: Option<serde_json::Value>,
     option_order: Option<Vec<usize>>,
@@ -544,9 +545,9 @@ pub(crate) struct ProbeRow {
     generation: Option<serde_json::Value>,
 }
 
-const PROBE_COLUMNS: &str = "id, attempt_id, item_id, policy, source, item_kind, plugin_cid, \
+const PROBE_COLUMNS: &str = "id, attempt_id, item_id, policy, source, item_kind, plugin_id, \
      question_json, expectation_json, option_order, time_box_ms, pass_score, rendered_at_ms, \
-     outcome, generation_json";
+     outcome, generation_json, plugin_min_version";
 
 fn map_probe(r: &rusqlite::Row<'_>) -> rusqlite::Result<ProbeRow> {
     let bad = |i: usize, e: String| {
@@ -564,7 +565,10 @@ fn map_probe(r: &rusqlite::Row<'_>) -> rusqlite::Result<ProbeRow> {
         policy: r.get(3)?,
         source: r.get(4)?,
         item_kind: ItemKind::parse(&kind).map_err(|e| bad(5, e))?,
-        plugin_cid: r.get(6)?,
+        plugin: r
+            .get::<_, Option<String>>(6)?
+            .zip(Some(r.get::<_, Option<String>>(15)?.unwrap_or_default()))
+            .map(|(id, min)| PluginRef::new(id, min)),
         question: serde_json::from_str(&question).map_err(|e| bad(7, e.to_string()))?,
         expectation: expectation
             .map(|e| serde_json::from_str(&e))
@@ -621,7 +625,7 @@ fn as_item(p: &ProbeRow) -> AssessmentItem {
         id: p.id.clone(),
         item_kind: p.item_kind,
         skill_id: String::new(),
-        plugin_cid: p.plugin_cid.clone(),
+        plugin: p.plugin.clone(),
         content_public: p.question.clone(),
         grader_private: p.expectation.clone(),
         difficulty: 1,
@@ -722,9 +726,9 @@ pub(crate) fn insert_probe(
     conn.execute(
         "INSERT INTO assessment_probes \
          (id, attempt_id, ordinal, item_id, policy, source, source_id, item_kind, \
-          plugin_cid, question_json, expectation_json, option_order, time_box_ms, \
-          pass_score, generation_json) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+          plugin_id, question_json, expectation_json, option_order, time_box_ms, \
+          pass_score, generation_json, plugin_min_version) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
         params![
             id,
             attempt_id,
@@ -734,7 +738,7 @@ pub(crate) fn insert_probe(
             g.source,
             g.source_id,
             item.item_kind.as_str(),
-            item.plugin_cid,
+            item.plugin.as_ref().map(|p| &p.plugin_id),
             g.question.to_string(),
             g.expectation.as_ref().map(|e| e.to_string()),
             option_order
@@ -743,6 +747,7 @@ pub(crate) fn insert_probe(
             g.time_box_ms as i64,
             g.pass_score,
             g.generation.as_ref().map(|j| j.to_string()),
+            item.plugin.as_ref().map(|p| &p.min_version),
         ],
     )
     .map_err(|e| e.to_string())?;

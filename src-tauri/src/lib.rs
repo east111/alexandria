@@ -2248,6 +2248,7 @@ pub fn run() {
             commands::plugins::install_course_plugins,
             commands::plugins::plugin_list_available,
             commands::plugins::plugin_ensure_installed,
+            commands::plugins::plugin_resolve,
             // IRL Review — local instructor inbox
             commands::plugins::irl_submit_for_review,
             commands::plugins::irl_list_my_submissions,

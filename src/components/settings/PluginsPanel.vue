@@ -145,7 +145,7 @@ async function refresh() {
             () => null,
           ),
           invoke<PluginPermissionRecord[]>('plugin_list_permissions', {
-            pluginCid: p.plugin_cid,
+            pluginId: p.plugin_id,
           }).catch(() => [] as PluginPermissionRecord[]),
         ])
         return { cid: p.plugin_cid, m, perms }
@@ -242,15 +242,17 @@ function donate(p: InstalledPlugin) {
   window.open(url, '_blank', 'noopener,noreferrer')
 }
 
-async function revoke(cid: string, capability: PluginCapability) {
+async function revoke(plugin: InstalledPlugin, capability: PluginCapability) {
   try {
-    await invoke('plugin_revoke_capability', { pluginCid: cid, capability })
-    permissions.value = {
-      ...permissions.value,
-      [cid]: await invoke<PluginPermissionRecord[]>('plugin_list_permissions', {
-        pluginCid: cid,
-      }),
-    }
+    // Grants belong to the plugin (manifest id), so every installed version
+    // of it loses the permission.
+    await invoke('plugin_revoke_capability', { pluginId: plugin.plugin_id, capability })
+    const perms = await invoke<PluginPermissionRecord[]>('plugin_list_permissions', {
+      pluginId: plugin.plugin_id,
+    })
+    const next = { ...permissions.value }
+    for (const p of plugins.value) if (p.plugin_id === plugin.plugin_id) next[p.plugin_cid] = perms
+    permissions.value = next
   } catch (e) {
     installError.value = t('settings.plugins.revokeFailed', { msg: String(e) })
   }
@@ -267,7 +269,7 @@ const reviewError = ref<string | null>(null)
 
 async function loadInbox() {
   try {
-    pendingInbox.value = await invoke<IrlSubmission[]>('irl_list_pending', { pluginCid: null })
+    pendingInbox.value = await invoke<IrlSubmission[]>('irl_list_pending', { pluginId: null })
     void ensureNames(pendingInbox.value.map((s) => s.learner_did))
   } catch (e) {
     console.error('failed to load instructor inbox', e)
@@ -338,7 +340,7 @@ const mySubmissions = ref<IrlSubmission[]>([])
 async function loadMySubmissions() {
   try {
     mySubmissions.value = await invoke<IrlSubmission[]>('irl_list_my_submissions', {
-      pluginCid: null,
+      pluginId: null,
     })
     void ensureNames(mySubmissions.value.map((s) => s.reviewer_did).filter(Boolean) as string[])
   } catch (e) {
@@ -474,7 +476,7 @@ async function loadMySubmissions() {
               type="button"
               class="group/cap inline-flex items-center gap-1 rounded-md bg-muted/30 px-1.5 py-0.5 text-[10px] text-muted-foreground transition-colors hover:bg-destructive/15 hover:text-destructive"
               :title="$t('settings.plugins.revokeHint', { capability: perm.capability, scope: perm.scope })"
-              @click.stop="revoke(p.plugin_cid, perm.capability)"
+              @click.stop="revoke(p, perm.capability)"
             >
               {{ perm.capability }}
               <svg class="h-2.5 w-2.5 opacity-0 transition-opacity group-hover/cap:opacity-100" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">

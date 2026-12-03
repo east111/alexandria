@@ -3,7 +3,10 @@
 //! Install, list, uninstall, and capability grant/revoke operations. All
 //! paths are rooted at `plugins_dir` (typically `app_data_dir/plugins/`).
 //! Installed bundles live at `plugins_dir/<plugin_cid>/` where the cid is
-//! the hex-encoded BLAKE3 of the manifest bytes.
+//! the hex-encoded BLAKE3 of the manifest bytes: the CID names one exact
+//! installed version. Everything else that points at a plugin names it by
+//! manifest id and minimum version, and [`resolve`] picks the installed
+//! version that serves it.
 
 use std::borrow::Cow;
 use std::fs;
@@ -16,6 +19,7 @@ use crate::db::Database;
 use crate::domain::plugin::{
     InstalledPlugin, PluginCapability, PluginManifest, PluginPermissionRecord,
 };
+use crate::plugins::identity::PluginRef;
 use crate::plugins::{manifest, verifier};
 
 const MANIFEST_FILENAME: &str = "manifest.json";
@@ -581,6 +585,7 @@ pub fn install_from_directory(
 
     let record = InstalledPlugin {
         plugin_cid: plugin_cid.clone(),
+        plugin_id: manifest.id.clone(),
         name: manifest.name.clone(),
         version: manifest.version.clone(),
         author_did: manifest.author_did.clone(),
@@ -595,10 +600,11 @@ pub fn install_from_directory(
     db.conn()
         .execute(
             "INSERT INTO plugin_installed \
-             (plugin_cid, name, version, author_did, install_path, source, manifest_json, installed_at, enabled) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1)",
+             (plugin_cid, plugin_id, name, version, author_did, install_path, source, manifest_json, installed_at, enabled) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1)",
             params![
                 record.plugin_cid,
+                record.plugin_id,
                 record.name,
                 record.version,
                 record.author_did,
@@ -714,6 +720,7 @@ pub(crate) fn install_builtin_prepared(
 
     let record = InstalledPlugin {
         plugin_cid: plugin_cid.clone(),
+        plugin_id: manifest.id.clone(),
         name: manifest.name.clone(),
         version: manifest.version.clone(),
         author_did: manifest.author_did.clone(),
@@ -728,10 +735,11 @@ pub(crate) fn install_builtin_prepared(
     db.conn()
         .execute(
             "INSERT INTO plugin_installed \
-             (plugin_cid, name, version, author_did, install_path, source, manifest_json, installed_at, enabled) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1)",
+             (plugin_cid, plugin_id, name, version, author_did, install_path, source, manifest_json, installed_at, enabled) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1)",
             params![
                 record.plugin_cid,
+                record.plugin_id,
                 record.name,
                 record.version,
                 record.author_did,
@@ -865,32 +873,83 @@ pub struct BuiltinBundle<'a> {
     pub ui_files: &'a [(&'a str, &'a [u8])],
 }
 
-/// The distinct plugin CIDs a course's elements reference.
-pub fn course_plugin_cids(db: &Database, course_id: &str) -> Result<Vec<String>, String> {
+/// The plugins a course's lessons name, one reference per plugin. Where two
+/// lessons name the same plugin with different minimums, the higher minimum
+/// is kept, since a version that satisfies it satisfies both within a major.
+pub fn course_plugin_refs(db: &Database, course_id: &str) -> Result<Vec<PluginRef>, String> {
     let conn = db.conn();
     let mut stmt = conn
         .prepare(
-            "SELECT DISTINCT e.plugin_cid FROM course_elements e \
+            "SELECT e.plugin_id, COALESCE(e.plugin_min_version, '0.0.0') FROM course_elements e \
              JOIN course_chapters c ON e.chapter_id = c.id \
              WHERE c.course_id = ?1 AND e.element_type = 'plugin' \
-               AND e.plugin_cid IS NOT NULL AND e.plugin_cid <> ''",
+               AND e.plugin_id IS NOT NULL AND e.plugin_id <> '' \
+             ORDER BY e.plugin_id",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map(params![course_id], |r| r.get::<_, String>(0))
+        .query_map(params![course_id], |r| {
+            Ok(PluginRef::new(
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+            ))
+        })
         .map_err(|e| e.to_string())?;
-    let mut out = Vec::new();
+    let mut out: Vec<PluginRef> = Vec::new();
     for r in rows {
-        out.push(r.map_err(|e| e.to_string())?);
+        let wanted = r.map_err(|e| e.to_string())?;
+        match out.iter_mut().find(|p| p.plugin_id == wanted.plugin_id) {
+            Some(existing) => {
+                if PluginRef::new(&wanted.plugin_id, &existing.min_version)
+                    .accepts(&wanted.min_version)
+                {
+                    existing.min_version = wanted.min_version;
+                }
+            }
+            None => out.push(wanted),
+        }
     }
     Ok(out)
+}
+
+/// The installed version that serves `plugin_ref`: of the installed versions
+/// with its manifest id, the newest compatible one (semver caret, see
+/// [`PluginRef::accepts`]) at least its minimum. `None` when no installed version satisfies it.
+///
+/// This is the one place a stored plugin reference becomes an installed
+/// bundle; every caller that plays, grades or grants goes through it.
+pub fn resolve(db: &Database, plugin_ref: &PluginRef) -> Result<Option<InstalledPlugin>, String> {
+    let versions = installed_versions(db, &plugin_ref.plugin_id)?;
+    Ok(plugin_ref
+        .newest(versions.iter().map(|p| (p.version.as_str(), p)))
+        .cloned())
+}
+
+/// Every installed version of the plugin with this manifest id.
+pub(crate) fn installed_versions(
+    db: &Database,
+    plugin_id: &str,
+) -> Result<Vec<InstalledPlugin>, String> {
+    let mut stmt = db
+        .conn()
+        .prepare(
+            "SELECT plugin_cid, plugin_id, name, version, author_did, install_path, source, manifest_json, installed_at, enabled \
+             FROM plugin_installed WHERE plugin_id = ?1",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![plugin_id], row_to_installed)
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(rows)
 }
 
 /// Look up a single installed plugin by CID.
 pub fn get_installed(db: &Database, plugin_cid: &str) -> Result<Option<InstalledPlugin>, String> {
     db.conn()
         .query_row(
-            "SELECT plugin_cid, name, version, author_did, install_path, source, manifest_json, installed_at, enabled \
+            "SELECT plugin_cid, plugin_id, name, version, author_did, install_path, source, manifest_json, installed_at, enabled \
              FROM plugin_installed WHERE plugin_cid = ?1",
             params![plugin_cid],
             row_to_installed,
@@ -904,7 +963,7 @@ pub fn list_installed(db: &Database) -> Result<Vec<InstalledPlugin>, String> {
     let mut stmt = db
         .conn()
         .prepare(
-            "SELECT plugin_cid, name, version, author_did, install_path, source, manifest_json, installed_at, enabled \
+            "SELECT plugin_cid, plugin_id, name, version, author_did, install_path, source, manifest_json, installed_at, enabled \
              FROM plugin_installed ORDER BY installed_at DESC",
         )
         .map_err(|e| e.to_string())?;
@@ -926,21 +985,20 @@ pub fn get_manifest(db: &Database, plugin_cid: &str) -> Result<PluginManifest, S
     manifest::parse_and_validate(record.manifest_json.as_bytes())
 }
 
-/// Find an installed plugin by its manifest `id` (`did:key:<author>#<slug>`)
-/// rather than by CID. Dependencies are declared by id (stable across
-/// reinstalls), so resolution maps id → the concrete installed bundle.
-pub fn get_installed_by_id(
-    db: &Database,
-    plugin_id: &str,
-) -> Result<Option<InstalledPlugin>, String> {
-    for p in list_installed(db)? {
-        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&p.manifest_json) {
-            if value.get("id").and_then(|v| v.as_str()) == Some(plugin_id) {
-                return Ok(Some(p));
-            }
-        }
-    }
-    Ok(None)
+/// The reference a manifest dependency (declared by id, without a version)
+/// stands for: the newest installed version's major, at least that version.
+/// Recorded at install time, so the dependency then resolves like any other
+/// reference.
+fn dependency_ref(db: &Database, plugin_id: &str) -> Result<Option<PluginRef>, String> {
+    let newest = installed_versions(db, plugin_id)?
+        .into_iter()
+        .filter_map(|p| {
+            crate::plugins::identity::parse_version(&p.version)
+                .ok()
+                .map(|v| (v, p.version))
+        })
+        .max_by(|(a, _), (b, _)| a.cmp(b));
+    Ok(newest.map(|(_, version)| PluginRef::new(plugin_id, version)))
 }
 
 /// Resolve a freshly-installed plugin's declared dependencies and record the
@@ -957,10 +1015,10 @@ pub fn resolve_and_record_dependencies(
     dependencies: &[String],
 ) -> Result<(), String> {
     let mut missing = Vec::new();
-    let mut resolved: Vec<(String, String)> = Vec::new();
+    let mut resolved: Vec<PluginRef> = Vec::new();
     for dep_id in dependencies {
-        match get_installed_by_id(db, dep_id)? {
-            Some(dep) => resolved.push((dep_id.clone(), dep.plugin_cid)),
+        match dependency_ref(db, dep_id)? {
+            Some(dep) => resolved.push(dep),
             None => missing.push(dep_id.clone()),
         }
     }
@@ -970,55 +1028,66 @@ pub fn resolve_and_record_dependencies(
             missing.join(", ")
         ));
     }
-    for (dep_id, dep_cid) in resolved {
+    for dep in resolved {
         db.conn()
             .execute(
-                "INSERT INTO plugin_dependencies (plugin_cid, dependency_id, dependency_cid) \
+                "INSERT INTO plugin_dependencies (plugin_cid, dependency_id, dependency_min_version) \
                  VALUES (?1, ?2, ?3) \
-                 ON CONFLICT(plugin_cid, dependency_id) DO UPDATE SET dependency_cid = excluded.dependency_cid",
-                params![dependent_cid, dep_id, dep_cid],
+                 ON CONFLICT(plugin_cid, dependency_id) DO UPDATE SET dependency_min_version = excluded.dependency_min_version",
+                params![dependent_cid, dep.plugin_id, dep.min_version],
             )
             .map_err(|e| format!("failed to record plugin dependency: {e}"))?;
     }
     Ok(())
 }
 
-/// The installed plugins that `plugin_cid` depends on.
+/// The installed bundles `plugin_cid`'s dependencies resolve to.
 pub fn list_dependencies(db: &Database, plugin_cid: &str) -> Result<Vec<InstalledPlugin>, String> {
-    let dep_cids: Vec<String> = {
-        let conn = db.conn();
-        let mut stmt = conn
-            .prepare("SELECT dependency_cid FROM plugin_dependencies WHERE plugin_cid = ?1")
-            .map_err(|e| e.to_string())?;
-        let rows = stmt
-            .query_map(params![plugin_cid], |row| row.get::<_, String>(0))
-            .map_err(|e| e.to_string())?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())?;
-        rows
-    };
     let mut out = Vec::new();
-    for cid in dep_cids {
-        if let Some(p) = get_installed(db, &cid)? {
+    for dep in dependency_refs(db, plugin_cid)? {
+        if let Some(p) = resolve(db, &dep)? {
             out.push(p);
         }
     }
     Ok(out)
 }
 
-/// The installed plugins that depend on `dependency_cid` (reverse edges).
-/// Used to refuse uninstalling a plugin others still need.
+fn dependency_refs(db: &Database, plugin_cid: &str) -> Result<Vec<PluginRef>, String> {
+    let conn = db.conn();
+    let mut stmt = conn
+        .prepare(
+            "SELECT dependency_id, dependency_min_version FROM plugin_dependencies WHERE plugin_cid = ?1",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![plugin_cid], |row| {
+            Ok(PluginRef::new(
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(rows)
+}
+
+/// The installed plugins whose dependencies resolve to the bundle
+/// `dependency_cid`. Used to refuse uninstalling a plugin others still need.
 pub fn list_dependents(
     db: &Database,
     dependency_cid: &str,
 ) -> Result<Vec<InstalledPlugin>, String> {
+    let Some(dependency) = get_installed(db, dependency_cid)? else {
+        return Ok(Vec::new());
+    };
     let dependent_cids: Vec<String> = {
         let conn = db.conn();
         let mut stmt = conn
-            .prepare("SELECT plugin_cid FROM plugin_dependencies WHERE dependency_cid = ?1")
+            .prepare("SELECT plugin_cid FROM plugin_dependencies WHERE dependency_id = ?1")
             .map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map(params![dependency_cid], |row| row.get::<_, String>(0))
+            .query_map(params![dependency.plugin_id], |row| row.get::<_, String>(0))
             .map_err(|e| e.to_string())?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?;
@@ -1026,28 +1095,46 @@ pub fn list_dependents(
     };
     let mut out = Vec::new();
     for cid in dependent_cids {
-        if let Some(p) = get_installed(db, &cid)? {
-            out.push(p);
+        let mut served_here = false;
+        for dep in dependency_refs(db, &cid)? {
+            if dep.plugin_id == dependency.plugin_id
+                && resolve(db, &dep)?.is_some_and(|p| p.plugin_cid == dependency_cid)
+            {
+                served_here = true;
+            }
+        }
+        if served_here {
+            if let Some(p) = get_installed(db, &cid)? {
+                out.push(p);
+            }
         }
     }
     Ok(out)
 }
 
-/// Remove a plugin bundle from disk and its rows from the DB.
+/// Remove a plugin bundle from disk and its rows from the DB. Removing the
+/// last installed version of a plugin also clears its capability grants.
 pub fn uninstall(db: &Database, plugins_dir: &Path, plugin_cid: &str) -> Result<(), String> {
+    let Some(installed) = get_installed(db, plugin_cid)? else {
+        return Err(format!("plugin not installed: {plugin_cid}"));
+    };
     // DB side first — if it fails, disk is untouched.
-    let rows = db
-        .conn()
+    db.conn()
         .execute(
             "DELETE FROM plugin_installed WHERE plugin_cid = ?1",
             params![plugin_cid],
         )
         .map_err(|e| e.to_string())?;
-    if rows == 0 {
-        return Err(format!("plugin not installed: {plugin_cid}"));
+    if installed_versions(db, &installed.plugin_id)?.is_empty() {
+        db.conn()
+            .execute(
+                "DELETE FROM plugin_permissions WHERE plugin_id = ?1",
+                params![installed.plugin_id],
+            )
+            .map_err(|e| e.to_string())?;
     }
 
-    // Disk side. CASCADE on plugin_permissions has already cleared consent.
+    // Disk side.
     let dir = plugins_dir.join(plugin_cid);
     if dir.exists() {
         fs::remove_dir_all(&dir).map_err(|e| format!("failed to remove plugin dir: {e}"))?;
@@ -1055,11 +1142,12 @@ pub fn uninstall(db: &Database, plugins_dir: &Path, plugin_cid: &str) -> Result<
     Ok(())
 }
 
-/// Grant a capability on a plugin. Upserts — calling twice with different
-/// scopes overwrites the previous grant.
+/// Grant a capability on a plugin (by manifest id, so the grant follows it
+/// across versions). Upserts — calling twice with different scopes
+/// overwrites the previous grant.
 pub fn grant_capability(
     db: &Database,
-    plugin_cid: &str,
+    plugin_id: &str,
     capability: PluginCapability,
     scope: &str,
     granted_until: Option<&str>,
@@ -1067,22 +1155,21 @@ pub fn grant_capability(
     if !matches!(scope, "once" | "session" | "always") {
         return Err(format!("invalid permission scope '{scope}'"));
     }
-    // The plugin must actually be installed — enforced by the FK, but
-    // a nicer error than a cryptic constraint failure is worth the pre-check.
-    if get_installed(db, plugin_cid)?.is_none() {
-        return Err(format!("plugin not installed: {plugin_cid}"));
+    // Some version of the plugin must actually be installed.
+    if installed_versions(db, plugin_id)?.is_empty() {
+        return Err(format!("plugin not installed: {plugin_id}"));
     }
 
     db.conn()
         .execute(
             "INSERT INTO plugin_permissions \
-             (plugin_cid, capability, scope, granted_at, granted_until) \
+             (plugin_id, capability, scope, granted_at, granted_until) \
              VALUES (?1, ?2, ?3, datetime('now'), ?4) \
-             ON CONFLICT(plugin_cid, capability) DO UPDATE SET \
+             ON CONFLICT(plugin_id, capability) DO UPDATE SET \
                scope = excluded.scope, \
                granted_at = excluded.granted_at, \
                granted_until = excluded.granted_until",
-            params![plugin_cid, capability.as_str(), scope, granted_until],
+            params![plugin_id, capability.as_str(), scope, granted_until],
         )
         .map_err(|e| e.to_string())?;
     Ok(())
@@ -1090,13 +1177,13 @@ pub fn grant_capability(
 
 pub fn revoke_capability(
     db: &Database,
-    plugin_cid: &str,
+    plugin_id: &str,
     capability: PluginCapability,
 ) -> Result<(), String> {
     db.conn()
         .execute(
-            "DELETE FROM plugin_permissions WHERE plugin_cid = ?1 AND capability = ?2",
-            params![plugin_cid, capability.as_str()],
+            "DELETE FROM plugin_permissions WHERE plugin_id = ?1 AND capability = ?2",
+            params![plugin_id, capability.as_str()],
         )
         .map_err(|e| e.to_string())?;
     Ok(())
@@ -1104,19 +1191,19 @@ pub fn revoke_capability(
 
 pub fn list_permissions(
     db: &Database,
-    plugin_cid: &str,
+    plugin_id: &str,
 ) -> Result<Vec<PluginPermissionRecord>, String> {
     let mut stmt = db
         .conn()
         .prepare(
-            "SELECT plugin_cid, capability, scope, granted_at, granted_until \
-             FROM plugin_permissions WHERE plugin_cid = ?1",
+            "SELECT plugin_id, capability, scope, granted_at, granted_until \
+             FROM plugin_permissions WHERE plugin_id = ?1",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map(params![plugin_cid], |row| {
+        .query_map(params![plugin_id], |row| {
             Ok(PluginPermissionRecord {
-                plugin_cid: row.get(0)?,
+                plugin_id: row.get(0)?,
                 capability: row.get(1)?,
                 scope: row.get(2)?,
                 granted_at: row.get(3)?,
@@ -1130,16 +1217,17 @@ pub fn list_permissions(
 }
 
 fn row_to_installed(row: &rusqlite::Row<'_>) -> rusqlite::Result<InstalledPlugin> {
-    let enabled_int: i64 = row.get(8)?;
+    let enabled_int: i64 = row.get(9)?;
     Ok(InstalledPlugin {
         plugin_cid: row.get(0)?,
-        name: row.get(1)?,
-        version: row.get(2)?,
-        author_did: row.get(3)?,
-        install_path: row.get(4)?,
-        source: row.get(5)?,
-        manifest_json: row.get(6)?,
-        installed_at: row.get(7)?,
+        plugin_id: row.get(1)?,
+        name: row.get(2)?,
+        version: row.get(3)?,
+        author_did: row.get(4)?,
+        install_path: row.get(5)?,
+        source: row.get(6)?,
+        manifest_json: row.get(7)?,
+        installed_at: row.get(8)?,
         enabled: enabled_int != 0,
     })
 }
@@ -1424,13 +1512,26 @@ mod tests {
     /// re-sign the manifest after editing it.
     fn build_bundle_with_key(dir: &Path, slug: &str, deps: &[String]) -> (String, SigningKey) {
         let sk = SigningKey::generate(&mut OsRng);
+        let id = build_versioned(dir, &sk, slug, "0.1.0", deps);
+        (id, sk)
+    }
+
+    /// A signed bundle at `version`, by the author `sk`. Bundles built with
+    /// the same key and slug are versions of one plugin (same manifest id).
+    fn build_versioned(
+        dir: &Path,
+        sk: &SigningKey,
+        slug: &str,
+        version: &str,
+        deps: &[String],
+    ) -> String {
         let did = did_from_verifying_key(&sk.verifying_key());
         let id = format!("{}#{}", did.as_str(), slug);
         let deps_json = serde_json::to_string(deps).unwrap();
         let manifest_json = format!(
             r#"{{
                 "id": "{id}",
-                "version": "0.1.0",
+                "version": "{version}",
                 "api_version": "1",
                 "host_min_version": "0.1.0",
                 "name": "Plugin {slug}",
@@ -1449,8 +1550,91 @@ mod tests {
         let digest = blake3::hash(&fs::read(dir.join("ui/index.html")).unwrap())
             .to_hex()
             .to_string();
-        add_files_map(dir, &sk, &[("ui/index.html", &digest)]);
-        (id, sk)
+        add_files_map(dir, sk, &[("ui/index.html", &digest)]);
+        id
+    }
+
+    #[test]
+    fn a_lesson_pinned_to_1_2_resolves_to_installed_1_9_and_refuses_2_0() {
+        let db = test_db();
+        let plugins_dir = TempDir::new().unwrap();
+        let author = SigningKey::generate(&mut OsRng);
+        let mut id = String::new();
+        let mut installed = std::collections::HashMap::new();
+        for version in ["1.0.0", "1.9.0", "2.0.0"] {
+            let src = TempDir::new().unwrap();
+            id = build_versioned(src.path(), &author, "editor", version, &[]);
+            let plugin = install_from_directory(&db, plugins_dir.path(), src.path()).unwrap();
+            installed.insert(version, plugin.plugin_cid);
+        }
+
+        let lesson = PluginRef::new(&id, "1.2.0");
+        let resolved = resolve(&db, &lesson).unwrap().expect("1.9 satisfies 1.2");
+        assert_eq!(resolved.version, "1.9.0");
+        assert_eq!(resolved.plugin_cid, installed["1.9.0"]);
+        assert_eq!(resolved.plugin_id, id);
+
+        // Without 1.9, neither the older 1.0 nor the breaking 2.0 will do.
+        uninstall(&db, plugins_dir.path(), &installed["1.9.0"]).unwrap();
+        assert!(resolve(&db, &lesson).unwrap().is_none());
+        assert_eq!(
+            resolve(&db, &PluginRef::new(&id, "2.0.0"))
+                .unwrap()
+                .map(|p| p.version),
+            Some("2.0.0".to_string())
+        );
+    }
+
+    /// Before 1.0 the minor version is the breaking one (semver caret):
+    /// a lesson pinned to 0.1 takes 0.1.5 but not 0.2.0.
+    #[test]
+    fn a_lesson_pinned_to_0_1_resolves_to_installed_0_1_5_and_refuses_0_2_0() {
+        let db = test_db();
+        let plugins_dir = TempDir::new().unwrap();
+        let author = SigningKey::generate(&mut OsRng);
+        let mut id = String::new();
+        let mut installed = std::collections::HashMap::new();
+        for version in ["0.1.5", "0.2.0"] {
+            let src = TempDir::new().unwrap();
+            id = build_versioned(src.path(), &author, "editor", version, &[]);
+            let plugin = install_from_directory(&db, plugins_dir.path(), src.path()).unwrap();
+            installed.insert(version, plugin.plugin_cid);
+        }
+
+        let lesson = PluginRef::new(&id, "0.1.0");
+        let resolved = resolve(&db, &lesson).unwrap().expect("0.1.5 satisfies 0.1");
+        assert_eq!(resolved.version, "0.1.5");
+
+        uninstall(&db, plugins_dir.path(), &installed["0.1.5"]).unwrap();
+        assert!(
+            resolve(&db, &lesson).unwrap().is_none(),
+            "0.2.0 may break a lesson written for 0.1"
+        );
+    }
+
+    #[test]
+    fn camera_consent_survives_a_version_bump_and_the_old_version_leaving() {
+        let db = test_db();
+        let plugins_dir = TempDir::new().unwrap();
+        let author = SigningKey::generate(&mut OsRng);
+        let old_src = TempDir::new().unwrap();
+        let id = build_versioned(old_src.path(), &author, "camera", "1.0.0", &[]);
+        let old = install_from_directory(&db, plugins_dir.path(), old_src.path()).unwrap();
+        grant_capability(&db, &id, PluginCapability::Camera, "always", None).unwrap();
+
+        let new_src = TempDir::new().unwrap();
+        build_versioned(new_src.path(), &author, "camera", "1.1.0", &[]);
+        install_from_directory(&db, plugins_dir.path(), new_src.path()).unwrap();
+        uninstall(&db, plugins_dir.path(), &old.plugin_cid).unwrap();
+
+        let grants: Vec<String> = list_permissions(&db, &id)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.capability)
+            .collect();
+        // The camera grant carries; the microphone was never granted, so a
+        // version that adds it is asked.
+        assert_eq!(grants, vec!["camera".to_string()]);
     }
 
     #[test]
@@ -1474,8 +1658,10 @@ mod tests {
         assert_eq!(dependents.len(), 1);
         assert_eq!(dependents[0].plugin_cid, parent.plugin_cid);
 
-        // Resolving by id maps to the concrete installed bundle.
-        let by_id = get_installed_by_id(&db, &dep_id).unwrap().unwrap();
+        // The dependency is recorded by name and resolves to the bundle.
+        let by_id = resolve(&db, &PluginRef::new(&dep_id, "0.1.0"))
+            .unwrap()
+            .unwrap();
         assert_eq!(by_id.plugin_cid, dep.plugin_cid);
     }
 
@@ -1663,19 +1849,19 @@ mod tests {
 
         grant_capability(
             &db,
-            &installed.plugin_cid,
+            &installed.plugin_id,
             PluginCapability::Microphone,
             "always",
             None,
         )
         .unwrap();
-        let perms = list_permissions(&db, &installed.plugin_cid).unwrap();
+        let perms = list_permissions(&db, &installed.plugin_id).unwrap();
         assert_eq!(perms.len(), 1);
         assert_eq!(perms[0].capability, "microphone");
         assert_eq!(perms[0].scope, "always");
 
-        revoke_capability(&db, &installed.plugin_cid, PluginCapability::Microphone).unwrap();
-        assert!(list_permissions(&db, &installed.plugin_cid)
+        revoke_capability(&db, &installed.plugin_id, PluginCapability::Microphone).unwrap();
+        assert!(list_permissions(&db, &installed.plugin_id)
             .unwrap()
             .is_empty());
     }

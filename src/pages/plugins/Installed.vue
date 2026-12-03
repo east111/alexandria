@@ -81,7 +81,7 @@ async function install() {
   }
 }
 
-async function toggleExpand(cid: string) {
+async function toggleExpand(cid: string, pluginId: string) {
   if (expandedCid.value === cid) {
     expandedCid.value = null
     expandedManifest.value = null
@@ -95,7 +95,7 @@ async function toggleExpand(cid: string) {
   try {
     const [m, perms] = await Promise.all([
       invoke<PluginManifest>('plugin_get_manifest', { pluginCid: cid }),
-      invoke<PluginPermissionRecord[]>('plugin_list_permissions', { pluginCid: cid }),
+      invoke<PluginPermissionRecord[]>('plugin_list_permissions', { pluginId }),
     ])
     expandedManifest.value = m
     expandedPermissions.value = perms
@@ -124,11 +124,12 @@ async function uninstall(cid: string, name: string) {
   }
 }
 
-async function revoke(cid: string, capability: PluginCapability) {
+async function revoke(pluginId: string, capability: PluginCapability) {
   try {
-    await invoke('plugin_revoke_capability', { pluginCid: cid, capability })
+    // Grants belong to the plugin (manifest id), not to one installed version.
+    await invoke('plugin_revoke_capability', { pluginId, capability })
     expandedPermissions.value = await invoke<PluginPermissionRecord[]>('plugin_list_permissions', {
-      pluginCid: cid,
+      pluginId,
     })
   } catch (e) {
     installError.value = t('plugins.installed.errors.revokeFailed', { error: String(e) })
@@ -210,7 +211,7 @@ function shortCid(cid: string): string {
               </div>
             </div>
             <div class="flex gap-2">
-              <AppButton size="sm" variant="ghost" @click="toggleExpand(p.plugin_cid)">
+              <AppButton size="sm" variant="ghost" @click="toggleExpand(p.plugin_cid, p.plugin_id)">
                 {{ expandedCid === p.plugin_cid ? $t('plugins.installed.actions.hide') : $t('plugins.installed.actions.details') }}
               </AppButton>
               <AppButton size="sm" variant="danger" @click="uninstall(p.plugin_cid, p.name)">
@@ -274,7 +275,7 @@ function shortCid(cid: string): string {
                   </span>
                   <button
                     class="text-destructive transition-colors hover:text-destructive/80"
-                    @click="revoke(p.plugin_cid, perm.capability)"
+                    @click="revoke(p.plugin_id, perm.capability)"
                   >
                     {{ $t('plugins.installed.detail.revoke') }}
                   </button>

@@ -153,10 +153,20 @@ impl Item {
 }
 
 /// The bundled plugin a plugin item is shown in.
+///
+/// A service names the plugin by manifest `id` and `min_version` (any
+/// compatible bundled version at least that one shows it), or,
+/// as older services do, by `cid`: the BLAKE3 of the exact bundled manifest,
+/// which then has to be the one this app ships. The device fills in `id` and
+/// `min_version` before the item reaches the screen.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct PluginRef {
-    /// The plugin's `plugin_cid`: the BLAKE3 of its bundled manifest.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub cid: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_version: Option<String>,
     /// The code the editor opens with.
     pub starter: String,
 }
@@ -167,7 +177,13 @@ impl std::fmt::Debug for Item {
             .field("seq", &self.seq)
             .field("probe", &self.probe)
             .field("kind", &self.kind)
-            .field("plugin", &self.plugin.as_ref().map(|p| &p.cid))
+            .field(
+                "plugin",
+                &self
+                    .plugin
+                    .as_ref()
+                    .map(|p| p.id.as_deref().unwrap_or(&p.cid)),
+            )
             .field("options", &self.options.len())
             .field("time_limit_ms", &self.time_limit_ms)
             .field("remaining_ms", &self.remaining_ms)

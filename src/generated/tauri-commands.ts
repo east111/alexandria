@@ -390,6 +390,7 @@ export const TAURI_COMMANDS = [
   "plugin_load_element_state",
   "plugin_read_asset_data_url",
   "plugin_reset_settings",
+  "plugin_resolve",
   "plugin_revoke_capability",
   "plugin_save_element_state",
   "plugin_set_enabled",

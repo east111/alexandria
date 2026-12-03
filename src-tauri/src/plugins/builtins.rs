@@ -13,6 +13,7 @@ use std::path::Path;
 
 use crate::db::Database;
 use crate::plugins::catalog;
+use crate::plugins::identity::PluginRef;
 use crate::plugins::manifest;
 use crate::plugins::registry::{self, BuiltinBundle, InstallStats};
 
@@ -561,17 +562,37 @@ pub const BUILTIN_PLUGINS: &[BuiltinBundle<'static>] = &[
     EDITORS_BUNDLE,
 ];
 
-/// The builtin bundle whose manifest CID equals `cid`, if any. Used by the
-/// enrollment flow to install a course's required builtin plugins on demand.
-/// CID of the built-in MCQ plugin, whose grader is the canonical scorer for
-/// every `mcq` assessment item.
-///
-/// Derived from the embedded manifest bytes rather than stored, because
-/// `plugin_cid = blake3(manifest)` and the manifest is compiled in — so this
-/// is correct by construction even when the manifest changes, and it is
-/// knowable before the plugin has been installed (migrations run first).
+/// CID of the built-in MCQ plugin's manifest: the exact bundle this binary
+/// ships, as the credential gate and tests see it.
 pub fn mcq_plugin_cid() -> String {
     crate::plugins::verifier::compute_plugin_cid(MCQ_BUNDLE.manifest_json)
+}
+
+/// The reference every `mcq` assessment item resolves its grader through:
+/// the built-in MCQ plugin's manifest id at the version this binary ships.
+pub fn mcq_plugin_ref() -> PluginRef {
+    bundle_ref(&MCQ_BUNDLE).expect("the embedded MCQ manifest is valid")
+}
+
+/// The reference naming exactly this bundle's version: its manifest id and
+/// version. What a lesson authored against it stores.
+pub fn bundle_ref(bundle: &BuiltinBundle<'_>) -> Result<PluginRef, String> {
+    let m = manifest::parse_and_validate(bundle.manifest_json)?;
+    Ok(PluginRef::new(m.id, m.version))
+}
+
+/// The built-in bundle that satisfies `plugin_ref`, if this binary ships one:
+/// same manifest id, compatible (semver caret), at least the minimum. Uses the same
+/// rule as [`crate::plugins::registry::resolve`] does for installed plugins.
+pub fn find_bundle_for(plugin_ref: &PluginRef) -> Option<&'static BuiltinBundle<'static>> {
+    let candidates: Vec<(String, &'static BuiltinBundle<'static>)> = BUILTIN_PLUGINS
+        .iter()
+        .filter_map(|b| {
+            let m = manifest::parse_and_validate(b.manifest_json).ok()?;
+            (m.id == plugin_ref.plugin_id).then_some((m.version, b))
+        })
+        .collect();
+    plugin_ref.newest(candidates.iter().map(|(v, b)| (v.as_str(), *b)))
 }
 
 /// The catalog keeps the newest announcement time it has seen, so a fixed
@@ -589,6 +610,10 @@ pub const BUILD_ID: &str = concat!(
     env!("ALEX_BUILTIN_PLUGINS_FINGERPRINT")
 );
 
+/// The builtin bundle whose manifest CID equals `cid`, if any. An integrity
+/// lookup: it answers whether these exact manifest bytes are the ones this
+/// binary ships (the credential gate, grader loading). References from
+/// stored data resolve through [`find_bundle_for`] instead.
 pub fn find_bundle_by_cid(cid: &str) -> Option<&'static BuiltinBundle<'static>> {
     BUILTIN_PLUGINS
         .iter()
@@ -653,9 +678,18 @@ fn install_all_for_build(db: &Database, plugins_dir: &Path, build: &str) -> Inst
             }
         }
 
+        // An earlier version of this built-in (a previous build's manifest)
+        // means a course on this profile already uses it: bring it up to the
+        // current manifest so lessons naming it keep resolving. The stale
+        // row is pruned below.
+        let earlier_version = parsed.as_ref().is_some_and(|m| {
+            registry::installed_versions(db, &m.id)
+                .map(|versions| versions.iter().any(|p| p.plugin_cid != cid))
+                .unwrap_or(false)
+        });
         let scope = parsed.map(|m| m.scope).unwrap_or(PluginScope::Global);
         let present = matches!(registry::get_installed(db, &cid), Ok(Some(_)));
-        if scope == PluginScope::Course && !present {
+        if scope == PluginScope::Course && !present && !earlier_version {
             log::debug!(
                 "builtin plugin '{}' installs when a course first uses it",
                 bundle.slug
@@ -778,6 +812,70 @@ mod tests {
             on_disk, 1,
             "only MCQ takes up space before a course needs more"
         );
+    }
+
+    /// The bundled editor is 0.1.x: a lesson pinned to 0.1 finds it, one
+    /// pinned to an earlier 0.0 release does not (before 1.0 the minor
+    /// version is the breaking one, as for installed plugins).
+    #[test]
+    fn a_bundled_0_1_plugin_serves_0_1_lessons_only() {
+        let editor = bundle_ref(&EDITOR_JS_BUNDLE).unwrap();
+        assert!(editor.min_version.starts_with("0.1."));
+        let wants = |min: &str| find_bundle_for(&PluginRef::new(&editor.plugin_id, min));
+        assert!(wants("0.1.0").is_some());
+        assert!(wants("0.0.1").is_none());
+    }
+
+    /// A lesson authored against the previous build's editor, whose
+    /// manifest said something else (so its CID differed), still plays once
+    /// the app updates: startup brings the installed editor up to the
+    /// current manifest, and the lesson's name + minimum version resolves to
+    /// it.
+    #[test]
+    fn a_builtin_manifest_edit_leaves_an_existing_lesson_playable() {
+        let db = test_db();
+        let dir = TempDir::new().unwrap();
+
+        let mut old: serde_json::Value =
+            serde_json::from_slice(EDITOR_JS_BUNDLE.manifest_json).unwrap();
+        old["description"] = "An older description".into();
+        old["version"] = "0.1.0".into();
+        let old_manifest: &'static [u8] = Box::leak(serde_json::to_vec(&old).unwrap().into());
+        let previous_build = BuiltinBundle {
+            manifest_json: old_manifest,
+            ..EDITOR_JS_BUNDLE
+        };
+        let old_cid = verifier::compute_plugin_cid(old_manifest);
+        let current_cid = verifier::compute_plugin_cid(EDITOR_JS_BUNDLE.manifest_json);
+        assert_ne!(old_cid, current_cid);
+        registry::install_builtin(&db, dir.path(), &previous_build).unwrap();
+
+        let c = db.conn();
+        c.execute(
+            "INSERT INTO courses (id, title, author_address) VALUES ('c1', 'JS', 'addr')",
+            [],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO course_chapters (id, course_id, title, position) VALUES ('ch1', 'c1', 'One', 0)",
+            [],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO course_elements (id, chapter_id, title, element_type, position, plugin_id, plugin_min_version) \
+             VALUES ('el1', 'ch1', 'Double it', 'plugin', 0, ?1, '0.1.0')",
+            [old["id"].as_str().unwrap()],
+        )
+        .unwrap();
+
+        install_all_for_build(&db, dir.path(), "next-build");
+
+        let lesson = &registry::course_plugin_refs(&db, "c1").unwrap()[0];
+        let plays = registry::resolve(&db, lesson)
+            .unwrap()
+            .expect("lesson still plays");
+        assert_eq!(plays.plugin_cid, current_cid);
+        assert!(registry::get_installed(&db, &old_cid).unwrap().is_none());
     }
 
     #[test]

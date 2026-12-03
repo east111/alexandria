@@ -43,6 +43,7 @@ pub fn validate(manifest: &PluginManifest) -> Result<(), String> {
     if manifest.version.trim().is_empty() {
         return Err("plugin manifest 'version' must be non-empty".into());
     }
+    crate::plugins::identity::parse_version(&manifest.version)?;
     if manifest.kinds.is_empty() {
         return Err("plugin manifest must declare at least one kind".into());
     }
@@ -249,6 +250,16 @@ mod tests {
         assert_eq!(m.name, "Pitch Trainer");
         assert!(m.kinds.contains(&PluginKind::Interactive));
         assert_eq!(m.capabilities.len(), 1);
+    }
+
+    /// Lessons accept newer versions within a major, so a version has to be
+    /// comparable.
+    #[test]
+    fn rejects_a_version_that_is_not_semantic() {
+        let json =
+            sample_manifest_json("1").replace("\"version\": \"0.1.0\"", "\"version\": \"first\"");
+        let err = parse_and_validate(json.as_bytes()).unwrap_err();
+        assert!(err.contains("semantic version"), "{err}");
     }
 
     #[test]
