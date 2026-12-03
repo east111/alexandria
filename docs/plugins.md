@@ -207,8 +207,9 @@ Injected by `bootstrap.js`. The only surface a plugin needs:
 ### Authoring lesson content
 
 An interactive plugin can set `"authoring": true` in its manifest to open its
-own editor in the course composer. This requires `"kinds": ["interactive"]`
-and no grader. Read `init.payload.mode` to choose the author or learner view.
+own editor in the course composer. This requires the `interactive` kind; a
+graded plugin may also carry one (Chart Maker does). Read `init.payload.mode`
+to choose the author or learner view.
 Both receive the lesson configuration in `init.payload.content`.
 
 In author mode, send the complete public lesson configuration as a JSON
@@ -217,6 +218,8 @@ object. For example, Workout Assist can stage its built-in arm raise with
 The host accepts up to 2,000,000 UTF-8 bytes of serialized JSON. The event
 stages the change in the composer. **Save** writes it to the draft, and
 publishing the course makes the configuration available to learners by hash.
+Because the published configuration is public, the host refuses an
+`author_config` with a top-level `grader_private` block.
 
 ### Capabilities
 
@@ -293,6 +296,7 @@ Every built-in except `mcq` is course-scoped and installs on use.
 | `workout-assist` | interactive | Records a coach's demonstration and compares the learner's visible joint angles with the recorded poses. Only the learner's camera is mirrored; the coach clip plays as recorded and is compared as a mirror image |
 | `model-explorer` | interactive | 3D Model Explorer: turn, take apart and rebuild a model, then answer tap, name, order and reassemble challenges. Has an author-mode editor |
 | `language-lab` | graded, interactive | Dictation, reading, writing, sentence building and read-aloud practice with an on-device pronunciation check; see its `README.md`. Its settings appear once it is installed |
+| `chart-maker` | graded, interactive | Type a function and see its graph in a Normal or Scientific calculator, or find the function that draws a target graph; see its `README.md`. Has an author-mode editor |
 | `irl-review` | interactive | Upload work for human instructor review |
 | `editor-javascript` | graded | Write and run JavaScript with live evaluation; runs locally in a sandboxed Boa engine (pure-Rust JS → WebAssembly) against test cases; graded submissions are re-run by the host's deterministic grader |
 | `editor-typescript` | graded | Same, TypeScript — types are stripped in-engine (sucrase) then run on Boa |
@@ -328,6 +332,7 @@ macOS host. "Grader only" means the grader ran but the plugin screen did not.
 | `workout-assist` | not tested | not tested | not tested | not tested | not tested |
 | `model-explorer` | not tested | not tested | not tested | not tested | not tested |
 | `language-lab` | not tested | not tested | not tested | not tested | not tested |
+| `chart-maker` | not tested | not tested | not tested | not tested | not tested |
 | `irl-review` | not tested | not tested | not tested | not tested | not tested |
 | `editor-javascript` | not tested | not tested | not tested | not tested | 2026-12-02 emulator, grader only (CI) |
 | `editor-typescript` | not tested | not tested | not tested | not tested | not tested |
