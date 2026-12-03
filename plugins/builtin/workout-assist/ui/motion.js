@@ -81,10 +81,18 @@ function limbs(pose) {
 // A pose needs its torso and three limbs to be compared.
 export const trackable = (pose) => limbs(pose).length >= 4
 
+// The coach seen in a mirror: left and right keypoints swap and the picture flips across.
+const mirror = (pose) =>
+  pose.map((_, i) => {
+    const [x, y, score] = pose[i && (i % 2 ? i + 1 : i - 1)]
+    return [1000 - x, y, score]
+  })
+
 // Each limb both poses show, with the turn in degrees (clockwise on screen) that would bring the
-// learner's limb to the coach's direction. Worst first.
+// learner's limb to the coach's direction. Worst first. The learner follows the coach as in a
+// mirror, so the learner's left arm copies the coach's right; limbs keep the learner's names.
 export function compare(live, target) {
-  const goals = new Map(limbs(target).map((limb) => [limb.name, limb]))
+  const goals = new Map(limbs(mirror(target)).map((limb) => [limb.name, limb]))
   return limbs(live)
     .filter((limb) => goals.has(limb.name))
     .map((limb) => {

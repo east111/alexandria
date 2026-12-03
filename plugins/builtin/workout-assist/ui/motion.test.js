@@ -48,6 +48,28 @@ it('measures limbs against the torso, so leaning the whole body is one correctio
   expect(next.delta).toBeLessThan(0.001)
 })
 
+// One arm raised to the side, the other hanging, as in the demonstration.
+const leftUp = moved(lowered, { 7: raised[7], 9: raised[9] })
+const rightUp = moved(lowered, { 8: raised[8], 10: raised[10] })
+
+it('compares the learner with the coach as a mirror image', () => {
+  // Facing the coach, the learner copies the arm on the same side of the screen.
+  expect(compare(leftUp, rightUp)[0].delta).toBeLessThan(0.001)
+  expect(compare(rightUp, leftUp)[0].delta).toBeLessThan(0.001)
+  expect(compare(leftUp, leftUp)[0].delta).toBeCloseTo(90)
+})
+
+it("names the learner's own limb when copying the coach's other arm", () => {
+  // The coach raises their right arm; the learner, arms down, should raise their left.
+  const off = compare(lowered, rightUp).filter((limb) => limb.delta > 1)
+  expect(off.map((limb) => limb.name)).toEqual(['left arm', 'left forearm'])
+  expect(cue(off[0])).toBe('Raise your left arm · 90° off')
+  // Raising the same arm as the coach is the wrong arm, named by the learner's side.
+  const cues = compare(rightUp, rightUp).map(cue)
+  expect(cues).toContain('Lower your right arm · 90° off')
+  expect(cues).toContain('Raise your left arm · 90° off')
+})
+
 it('says which way to move the limb', () => {
   expect(cue(compare(lowered, raised)[0])).toMatch(
     /^Raise your (left|right) arm · 90° off$/,
