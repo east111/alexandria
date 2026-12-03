@@ -19,6 +19,7 @@ use crate::domain::plugin::{
     InstalledPlugin, IrlSubmission, PluginCapability, PluginCatalogEntry, PluginManifest,
     PluginPermissionRecord,
 };
+use crate::plugins::files::{self, DeviceStore};
 use crate::plugins::identity::PluginRef;
 use crate::plugins::settings as plugin_settings;
 #[cfg(grader)]
@@ -179,14 +180,11 @@ pub(crate) fn course_install_plan(
 /// enrolling stores for it.
 fn required_plugins(db: &Database, course_id: &str) -> Result<Vec<RequiredPlugin>, String> {
     let refs = registry::course_plugin_refs(db, course_id)?;
-    let mut counted: HashSet<String> = HashSet::new();
+    let mut counted: HashSet<&'static str> = HashSet::new();
     let mut out = Vec::with_capacity(refs.len());
     for plugin_ref in refs {
-        let size_bytes = builtin_install_plan(db, std::slice::from_ref(&plugin_ref))?
-            .into_iter()
-            .filter(|bundle| counted.insert(verifier::compute_plugin_cid(bundle.manifest_json)))
-            .map(bundle_size)
-            .sum();
+        let plan = builtin_install_plan(db, std::slice::from_ref(&plugin_ref))?;
+        let size_bytes = download_size(&plan, &mut counted);
         out.push(required_plugin(db, plugin_ref, size_bytes)?);
     }
     Ok(out)
@@ -355,10 +353,19 @@ pub struct AvailablePlugin {
     pub size_bytes: u64,
 }
 
-fn bundle_size(bundle: &registry::BuiltinBundle<'_>) -> u64 {
-    let ui: usize = bundle.ui_files.iter().map(|(_, bytes)| bytes.len()).sum();
-    let grader = bundle.grader_wasm.map_or(0, <[u8]>::len);
-    (bundle.manifest_json.len() + ui + grader) as u64
+/// Bytes downloading `plan`'s screen files takes, each distinct file once:
+/// files already in `counted` are not counted again, and are added to it.
+/// The manifest and grader are in the binary, so they cost no download.
+fn download_size(
+    plan: &[&'static registry::BuiltinBundle<'static>],
+    counted: &mut HashSet<&'static str>,
+) -> u64 {
+    plan.iter()
+        .filter_map(|bundle| manifest::parse_and_validate(bundle.manifest_json).ok())
+        .flat_map(|m| registry::builtin_screen_files(&m))
+        .filter(|file| counted.insert(file.blake3.as_str()))
+        .map(|file| file.size)
+        .sum()
 }
 
 fn available_plugins(db: &Database) -> Result<Vec<AvailablePlugin>, String> {
@@ -371,10 +378,8 @@ fn available_plugins(db: &Database) -> Result<Vec<AvailablePlugin>, String> {
         let parsed = manifest::parse_and_validate(bundle.manifest_json)?;
         // Count what choosing it would really store: the plugin and any of
         // the plugins it depends on that are not here yet.
-        let size_bytes = builtin_install_plan(db, std::slice::from_ref(&bundle_ref))?
-            .into_iter()
-            .map(bundle_size)
-            .sum();
+        let plan = builtin_install_plan(db, std::slice::from_ref(&bundle_ref))?;
+        let size_bytes = download_size(&plan, &mut HashSet::new());
         out.push(AvailablePlugin {
             plugin_id: bundle_ref.plugin_id,
             name: parsed.name,
@@ -390,29 +395,62 @@ fn available_plugins(db: &Database) -> Result<Vec<AvailablePlugin>, String> {
 struct PreparedBuiltin {
     bundle: &'static registry::BuiltinBundle<'static>,
     grader: Option<registry::PreparedGrader>,
+    /// The device store holding the bundle's screen files.
+    store: DeviceStore,
 }
 
 /// Compile a bundle's grader. Slow (seconds for the larger graders), so it
 /// runs only through [`prepare_off_lock`], never inside a `plugin_db` closure.
-fn prepare_builtin(bundle: &'static registry::BuiltinBundle<'static>) -> PreparedBuiltin {
+fn prepare_builtin(
+    bundle: &'static registry::BuiltinBundle<'static>,
+    store: DeviceStore,
+) -> PreparedBuiltin {
     PreparedBuiltin {
         bundle,
         grader: bundle.grader_wasm.map(registry::prepare_grader),
+        store,
     }
 }
 
-/// [`prepare_builtin`] on the blocking pool, refused once the profile that
-/// asked for it is locked or swapped (as `dev_seeds` does).
+/// This device's plugin file store, shared by every profile.
+pub(crate) fn device_store(state: &State<'_, AppState>) -> Result<DeviceStore, String> {
+    DeviceStore::open(&state.app_data_dir).map_err(|e| format!("plugin file store: {e}"))
+}
+
+/// Make sure the device store holds `bundle`'s screen files, downloading
+/// what is missing (own store, peers, then the network profile's origins).
+/// Nothing is downloaded for MCQ, whose screen is in the binary.
+pub(crate) async fn fetch_screen(
+    state: &State<'_, AppState>,
+    bundle: &'static registry::BuiltinBundle<'static>,
+) -> Result<DeviceStore, String> {
+    let store = device_store(state)?;
+    let m = manifest::parse_and_validate(bundle.manifest_json)?;
+    let screens = registry::builtin_screen_files(&m);
+    if screens.iter().all(|file| store.has(file)) {
+        return Ok(store);
+    }
+    let resolver = state.resolver.lock().await.as_ref().cloned();
+    files::fetch_files(&store, &screens, &files::ResolverSources::new(resolver))
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(store)
+}
+
+/// Fetch the bundle's screen, then [`prepare_builtin`] on the blocking pool,
+/// refused once the profile that asked for it is locked or swapped (as
+/// `dev_seeds` does).
 async fn prepare_off_lock(
     state: &State<'_, AppState>,
     bundle: &'static registry::BuiltinBundle<'static>,
 ) -> Result<PreparedBuiltin, String> {
+    let store = fetch_screen(state, bundle).await?;
     let lease = state.profile_lease();
     tokio::task::spawn_blocking(move || {
         if !lease.is_current() {
             return Err("Profile session is locked or has changed".to_string());
         }
-        let prepared = prepare_builtin(bundle);
+        let prepared = prepare_builtin(bundle, store);
         if !lease.is_current() {
             return Err("Profile session is locked or has changed".to_string());
         }
@@ -444,6 +482,7 @@ fn install_prepared(
         registry::install_builtin_prepared(
             db,
             plugins_dir,
+            &prepared.store,
             prepared.bundle,
             prepared.grader.as_ref(),
         )?;
@@ -1661,7 +1700,8 @@ pub(crate) mod install_on_use_tests {
     ) -> Result<bool, String> {
         let missing = missing_builtins(db, plugin_ref)?;
         for &bundle in &missing {
-            install_prepared(db, dir, &prepare_builtin(bundle))?;
+            let store = crate::plugins::files::test_store().clone();
+            install_prepared(db, dir, &prepare_builtin(bundle, store))?;
         }
         Ok(!missing.is_empty())
     }
@@ -1684,7 +1724,7 @@ pub(crate) mod install_on_use_tests {
     #[test]
     fn a_plugin_takes_up_space_only_once_it_is_used() {
         let (db, dir) = fresh();
-        builtins::install_all(&db, dir.path());
+        builtins::install_all(&db, dir.path(), crate::plugins::files::test_store());
         let waiting = available_plugins(&db).unwrap();
         assert_eq!(waiting.len(), builtins::BUILTIN_PLUGINS.len() - 1);
         assert!(waiting.iter().all(|p| p.size_bytes > 0));
@@ -1697,16 +1737,14 @@ pub(crate) mod install_on_use_tests {
                 .unwrap()
                 .size_bytes
         };
-        let languages: u64 = [
+        for language in [
             "editor-javascript",
             "editor-typescript",
             "editor-cpp",
             "editor-python",
-        ]
-        .into_iter()
-        .map(size)
-        .sum();
-        assert!(size("editors") > languages);
+        ] {
+            assert!(size("editors") > size(language));
+        }
 
         let irl = cid("irl-review");
         let irl_ref = plugin_ref("irl-review");
@@ -1764,13 +1802,18 @@ pub(crate) mod install_on_use_tests {
         let required = required_plugins(&db, "c").unwrap();
         assert_eq!(required.len(), 2);
         let plan = course_install_plan(&db, "c").unwrap();
-        let stored: u64 = plan.iter().map(|b| bundle_size(b)).sum();
+        let stored = download_size(&plan, &mut HashSet::new());
         assert_eq!(plan.len(), 5, "four editors and the collection");
         assert!(required.iter().all(|p| p.size_bytes > 0));
         assert_eq!(required.iter().map(|p| p.size_bytes).sum::<u64>(), stored);
 
         for bundle in plan {
-            install_prepared(&db, dir.path(), &prepare_builtin(bundle)).unwrap();
+            install_prepared(
+                &db,
+                dir.path(),
+                &prepare_builtin(bundle, crate::plugins::files::test_store().clone()),
+            )
+            .unwrap();
         }
         let required = required_plugins(&db, "c").unwrap();
         assert!(required.iter().all(|p| p.installed && p.size_bytes == 0));
@@ -2053,7 +2096,9 @@ mod grade_credential_tests {
         let dir = tempfile::tempdir().unwrap();
         let (plugin_cid, _, grader_cid, _) = bundled_mcq_identity();
         let bundle = crate::plugins::builtins::find_bundle_by_cid(&plugin_cid).unwrap();
-        let installed = registry::install_builtin(&db, dir.path(), bundle).unwrap();
+        let installed =
+            registry::install_builtin(&db, dir.path(), crate::plugins::files::test_store(), bundle)
+                .unwrap();
 
         let loaded = registry::load_grader(
             std::path::Path::new(&installed.install_path),

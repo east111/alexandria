@@ -273,7 +273,13 @@ async fn the_whole_demo_path_works_against_a_live_cloud() {
         .iter()
         .find(|b| b.slug == "mcq")
         .unwrap();
-    crate::plugins::registry::install_builtin(&db, plugin_dir.path(), mcq).unwrap();
+    crate::plugins::registry::install_builtin(
+        &db,
+        plugin_dir.path(),
+        crate::plugins::files::test_store(),
+        mcq,
+    )
+    .unwrap();
     let key = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
     let issuer = Issuer::from_key(key.clone());
     let did = issuer.did().clone();

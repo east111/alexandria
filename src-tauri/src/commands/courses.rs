@@ -1338,7 +1338,13 @@ mod tests {
             let workout = crate::plugins::builtins::bundle_ref(bundle).unwrap();
             {
                 let db = author.db.lock().unwrap();
-                crate::plugins::registry::install_builtin(&db, author.root.path(), bundle).unwrap();
+                crate::plugins::registry::install_builtin(
+                    &db,
+                    author.root.path(),
+                    crate::plugins::files::test_store(),
+                    bundle,
+                )
+                .unwrap();
                 db.conn()
                     .execute("DELETE FROM course_elements", [])
                     .unwrap();
@@ -1430,8 +1436,13 @@ mod tests {
             for bundle in
                 crate::commands::plugins::course_install_plan(&learner, &release.course_id).unwrap()
             {
-                crate::plugins::registry::install_builtin(&learner, plugins_dir.path(), bundle)
-                    .unwrap();
+                crate::plugins::registry::install_builtin(
+                    &learner,
+                    plugins_dir.path(),
+                    crate::plugins::files::test_store(),
+                    bundle,
+                )
+                .unwrap();
             }
             let installed = crate::plugins::registry::resolve(&learner, &editor)
                 .unwrap()

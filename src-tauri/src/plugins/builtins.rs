@@ -1,18 +1,19 @@
-//! First-party plugin bundles embedded in the host binary.
+//! First-party plugin bundles shipped with the host binary.
 //!
-//! Phase 2 — every built-in element type the app ships is, architecturally,
-//! a plugin. The bundle source lives at `plugins/builtin/<slug>/`; the
-//! bytes are pulled in here via `include_bytes!` and installed at startup
-//! through [`registry::install_builtin`]. Idempotent — same CID = no-op.
-//!
-//! Why this matters: it forces the plugin contract to be production-grade
-//! on day one (the host's own UI flows through it) and gives us a single
-//! dispatch path for built-ins and community plugins.
+//! Every built-in element type the app ships is, architecturally, a plugin.
+//! The bundle source lives at `plugins/builtin/<slug>/`. The binary embeds
+//! each built-in's manifest and grader via `include_bytes!`, but only MCQ
+//! (the one global plugin) embeds its screen. Every other built-in's screen
+//! files are listed by hash in [`screen_index`](crate::plugins::screen_index)
+//! and fetched into the device store when a course needs them; installing
+//! links them into the profile's plugin directory. See
+//! [`registry::install_builtin`]. Idempotent: same CID = no-op.
 
 use std::path::Path;
 
 use crate::db::Database;
 use crate::plugins::catalog;
+use crate::plugins::files::DeviceStore;
 use crate::plugins::identity::PluginRef;
 use crate::plugins::manifest;
 use crate::plugins::registry::{self, BuiltinBundle, InstallStats};
@@ -45,52 +46,14 @@ const MUSIC_TRAINER_BUNDLE: BuiltinBundle<'static> = BuiltinBundle {
     slug: "music-trainer",
     manifest_json: include_bytes!("../../../plugins/builtin/music-trainer/manifest.json"),
     grader_wasm: None,
-    ui_files: &[
-        (
-            "ui/index.html",
-            include_bytes!("../../../plugins/builtin/music-trainer/ui/index.html"),
-        ),
-        (
-            "ui/app.js",
-            include_bytes!("../../../plugins/builtin/music-trainer/ui/app.js"),
-        ),
-    ],
+    ui_files: &[],
 };
 
 const WORKOUT_ASSIST_BUNDLE: BuiltinBundle<'static> = BuiltinBundle {
     slug: "workout-assist",
     manifest_json: include_bytes!("../../../plugins/builtin/workout-assist/manifest.json"),
     grader_wasm: None,
-    ui_files: &[
-        (
-            "ui/index.html",
-            include_bytes!("../../../plugins/builtin/workout-assist/ui/index.html"),
-        ),
-        (
-            "ui/style.css",
-            include_bytes!("../../../plugins/builtin/workout-assist/ui/style.css"),
-        ),
-        (
-            "ui/motion.js",
-            include_bytes!("../../../plugins/builtin/workout-assist/ui/motion.js"),
-        ),
-        (
-            "ui/app.js",
-            include_bytes!("../../../plugins/builtin/workout-assist/ui/app.js"),
-        ),
-        (
-            "ui/vendor/movenet.js",
-            include_bytes!("../../../plugins/builtin/workout-assist/ui/vendor/movenet.js"),
-        ),
-        (
-            "ui/vendor/LICENSE-APACHE",
-            include_bytes!("../../../plugins/builtin/workout-assist/ui/vendor/LICENSE-APACHE"),
-        ),
-        (
-            "ui/vendor/NOTICE.txt",
-            include_bytes!("../../../plugins/builtin/workout-assist/ui/vendor/NOTICE.txt"),
-        ),
-    ],
+    ui_files: &[],
 };
 
 /// 3D Model Explorer — turn, take apart and rebuild 3D models (a DNA double
@@ -101,72 +64,7 @@ const MODEL_EXPLORER_BUNDLE: BuiltinBundle<'static> = BuiltinBundle {
     slug: "model-explorer",
     manifest_json: include_bytes!("../../../plugins/builtin/model-explorer/manifest.json"),
     grader_wasm: None,
-    ui_files: &[
-        (
-            "ui/index.html",
-            include_bytes!("../../../plugins/builtin/model-explorer/ui/index.html"),
-        ),
-        (
-            "ui/style.css",
-            include_bytes!("../../../plugins/builtin/model-explorer/ui/style.css"),
-        ),
-        (
-            "ui/ui.js",
-            include_bytes!("../../../plugins/builtin/model-explorer/ui/ui.js"),
-        ),
-        (
-            "ui/quiz.js",
-            include_bytes!("../../../plugins/builtin/model-explorer/ui/quiz.js"),
-        ),
-        (
-            "ui/viewer.js",
-            include_bytes!("../../../plugins/builtin/model-explorer/ui/viewer.js"),
-        ),
-        (
-            "ui/view.js",
-            include_bytes!("../../../plugins/builtin/model-explorer/ui/view.js"),
-        ),
-        (
-            "ui/learn.js",
-            include_bytes!("../../../plugins/builtin/model-explorer/ui/learn.js"),
-        ),
-        (
-            "ui/author.js",
-            include_bytes!("../../../plugins/builtin/model-explorer/ui/author.js"),
-        ),
-        (
-            "ui/app.js",
-            include_bytes!("../../../plugins/builtin/model-explorer/ui/app.js"),
-        ),
-        (
-            "ui/models/index.js",
-            include_bytes!("../../../plugins/builtin/model-explorer/ui/models/index.js"),
-        ),
-        (
-            "ui/models/dna.js",
-            include_bytes!("../../../plugins/builtin/model-explorer/ui/models/dna.js"),
-        ),
-        (
-            "ui/models/anatomy.js",
-            include_bytes!("../../../plugins/builtin/model-explorer/ui/models/anatomy.js"),
-        ),
-        (
-            "ui/models/anatomy-data.js",
-            include_bytes!("../../../plugins/builtin/model-explorer/ui/models/anatomy-data.js"),
-        ),
-        (
-            "ui/vendor/engine.js",
-            include_bytes!("../../../plugins/builtin/model-explorer/ui/vendor/engine.js"),
-        ),
-        (
-            "ui/vendor/LICENSE-MIT",
-            include_bytes!("../../../plugins/builtin/model-explorer/ui/vendor/LICENSE-MIT"),
-        ),
-        (
-            "ui/vendor/NOTICE.txt",
-            include_bytes!("../../../plugins/builtin/model-explorer/ui/vendor/NOTICE.txt"),
-        ),
-    ],
+    ui_files: &[],
 };
 
 /// Music Reviews — listens to a learner's instrument and marks each note
@@ -176,32 +74,7 @@ const MUSIC_REVIEWS_BUNDLE: BuiltinBundle<'static> = BuiltinBundle {
     slug: "music-reviews",
     manifest_json: include_bytes!("../../../plugins/builtin/music-reviews/manifest.json"),
     grader_wasm: None,
-    ui_files: &[
-        (
-            "ui/index.html",
-            include_bytes!("../../../plugins/builtin/music-reviews/ui/index.html"),
-        ),
-        (
-            "ui/app.js",
-            include_bytes!("../../../plugins/builtin/music-reviews/ui/app.js"),
-        ),
-        (
-            "ui/pitch.js",
-            include_bytes!("../../../plugins/builtin/music-reviews/ui/pitch.js"),
-        ),
-        (
-            "icon.svg",
-            include_bytes!("../../../plugins/builtin/music-reviews/icon.svg"),
-        ),
-        (
-            "screenshots/timeline.webp",
-            include_bytes!("../../../plugins/builtin/music-reviews/screenshots/timeline.webp"),
-        ),
-        (
-            "README.md",
-            include_bytes!("../../../plugins/builtin/music-reviews/README.md"),
-        ),
-    ],
+    ui_files: &[],
 };
 
 /// IRL Review — learner submits work in any format to the local
@@ -211,24 +84,7 @@ const IRL_REVIEW_BUNDLE: BuiltinBundle<'static> = BuiltinBundle {
     slug: "irl-review",
     manifest_json: include_bytes!("../../../plugins/builtin/irl-review/manifest.json"),
     grader_wasm: None,
-    ui_files: &[
-        (
-            "ui/index.html",
-            include_bytes!("../../../plugins/builtin/irl-review/ui/index.html"),
-        ),
-        (
-            "ui/app.js",
-            include_bytes!("../../../plugins/builtin/irl-review/ui/app.js"),
-        ),
-        (
-            "icon.svg",
-            include_bytes!("../../../plugins/builtin/irl-review/icon.svg"),
-        ),
-        (
-            "README.md",
-            include_bytes!("../../../plugins/builtin/irl-review/README.md"),
-        ),
-    ],
+    ui_files: &[],
 };
 
 /// Language Lab — language-practice activities (dictation, reading with a
@@ -242,36 +98,7 @@ const LANGUAGE_LAB_BUNDLE: BuiltinBundle<'static> = BuiltinBundle {
     grader_wasm: Some(include_bytes!(
         "../../../plugins/builtin/language-lab-grader/dist/language_lab_grader.wasm"
     )),
-    ui_files: &[
-        (
-            "ui/index.html",
-            include_bytes!("../../../plugins/builtin/language-lab/ui/index.html"),
-        ),
-        (
-            "ui/style.css",
-            include_bytes!("../../../plugins/builtin/language-lab/ui/style.css"),
-        ),
-        (
-            "ui/app.js",
-            include_bytes!("../../../plugins/builtin/language-lab/ui/app.js"),
-        ),
-        (
-            "ui/lang.js",
-            include_bytes!("../../../plugins/builtin/language-lab/ui/lang.js"),
-        ),
-        (
-            "ui/i18n.js",
-            include_bytes!("../../../plugins/builtin/language-lab/ui/i18n.js"),
-        ),
-        (
-            "icon.svg",
-            include_bytes!("../../../plugins/builtin/language-lab/icon.svg"),
-        ),
-        (
-            "README.md",
-            include_bytes!("../../../plugins/builtin/language-lab/README.md"),
-        ),
-    ],
+    ui_files: &[],
 };
 
 /// Code Editor: JavaScript — graded coding element (v0.1.1: lazy wasm load, main
@@ -288,40 +115,7 @@ const EDITOR_JS_BUNDLE: BuiltinBundle<'static> = BuiltinBundle {
     grader_wasm: Some(include_bytes!(
         "../../../plugins/builtin/editor-javascript/grader/dist/editor_javascript_grader.wasm"
     )),
-    ui_files: &[
-        (
-            "ui/index.html",
-            include_bytes!("../../../plugins/builtin/editor-javascript/ui/index.html"),
-        ),
-        (
-            "ui/style.css",
-            include_bytes!("../../../plugins/builtin/editor-javascript/ui/style.css"),
-        ),
-        (
-            "ui/config.js",
-            include_bytes!("../../../plugins/builtin/editor-javascript/ui/config.js"),
-        ),
-        (
-            "ui/app.js",
-            include_bytes!("../../../plugins/builtin/editor-javascript/ui/app.js"),
-        ),
-        (
-            "ui/vendor/cm6.js",
-            include_bytes!("../../../plugins/builtin/editor-javascript/ui/vendor/cm6.js"),
-        ),
-        (
-            "ui/vendor/runner-wasm.js",
-            include_bytes!("../../../plugins/builtin/editor-javascript/ui/vendor/runner-wasm.js"),
-        ),
-        (
-            "icon.svg",
-            include_bytes!("../../../plugins/builtin/editor-javascript/icon.svg"),
-        ),
-        (
-            "README.md",
-            include_bytes!("../../../plugins/builtin/editor-javascript/README.md"),
-        ),
-    ],
+    ui_files: &[],
 };
 
 /// Code Editor: TypeScript — graded coding element. Identical to the JavaScript
@@ -333,40 +127,7 @@ const EDITOR_TS_BUNDLE: BuiltinBundle<'static> = BuiltinBundle {
     grader_wasm: Some(include_bytes!(
         "../../../plugins/builtin/editor-typescript/grader/dist/editor_typescript_grader.wasm"
     )),
-    ui_files: &[
-        (
-            "ui/index.html",
-            include_bytes!("../../../plugins/builtin/editor-typescript/ui/index.html"),
-        ),
-        (
-            "ui/style.css",
-            include_bytes!("../../../plugins/builtin/editor-typescript/ui/style.css"),
-        ),
-        (
-            "ui/config.js",
-            include_bytes!("../../../plugins/builtin/editor-typescript/ui/config.js"),
-        ),
-        (
-            "ui/app.js",
-            include_bytes!("../../../plugins/builtin/editor-typescript/ui/app.js"),
-        ),
-        (
-            "ui/vendor/cm6.js",
-            include_bytes!("../../../plugins/builtin/editor-typescript/ui/vendor/cm6.js"),
-        ),
-        (
-            "ui/vendor/runner-wasm.js",
-            include_bytes!("../../../plugins/builtin/editor-typescript/ui/vendor/runner-wasm.js"),
-        ),
-        (
-            "icon.svg",
-            include_bytes!("../../../plugins/builtin/editor-typescript/icon.svg"),
-        ),
-        (
-            "README.md",
-            include_bytes!("../../../plugins/builtin/editor-typescript/README.md"),
-        ),
-    ],
+    ui_files: &[],
 };
 
 /// Code Editor: C++ — graded coding element. The learner writes C/C++,
@@ -379,40 +140,7 @@ const EDITOR_CPP_BUNDLE: BuiltinBundle<'static> = BuiltinBundle {
     grader_wasm: Some(include_bytes!(
         "../../../plugins/builtin/editor-cpp/grader/dist/editor_cpp_grader.wasm"
     )),
-    ui_files: &[
-        (
-            "ui/index.html",
-            include_bytes!("../../../plugins/builtin/editor-cpp/ui/index.html"),
-        ),
-        (
-            "ui/style.css",
-            include_bytes!("../../../plugins/builtin/editor-cpp/ui/style.css"),
-        ),
-        (
-            "ui/config.js",
-            include_bytes!("../../../plugins/builtin/editor-cpp/ui/config.js"),
-        ),
-        (
-            "ui/app.js",
-            include_bytes!("../../../plugins/builtin/editor-cpp/ui/app.js"),
-        ),
-        (
-            "ui/vendor/cm6.js",
-            include_bytes!("../../../plugins/builtin/editor-cpp/ui/vendor/cm6.js"),
-        ),
-        (
-            "ui/vendor/runner-wasm.js",
-            include_bytes!("../../../plugins/builtin/editor-cpp/ui/vendor/runner-wasm.js"),
-        ),
-        (
-            "icon.svg",
-            include_bytes!("../../../plugins/builtin/editor-cpp/icon.svg"),
-        ),
-        (
-            "README.md",
-            include_bytes!("../../../plugins/builtin/editor-cpp/README.md"),
-        ),
-    ],
+    ui_files: &[],
 };
 
 /// Code Editor: Python — graded coding element. The learner writes Python; it
@@ -425,40 +153,7 @@ const EDITOR_PYTHON_BUNDLE: BuiltinBundle<'static> = BuiltinBundle {
     grader_wasm: Some(include_bytes!(
         "../../../plugins/builtin/editor-python/grader/dist/editor_python_grader.wasm"
     )),
-    ui_files: &[
-        (
-            "ui/index.html",
-            include_bytes!("../../../plugins/builtin/editor-python/ui/index.html"),
-        ),
-        (
-            "ui/style.css",
-            include_bytes!("../../../plugins/builtin/editor-python/ui/style.css"),
-        ),
-        (
-            "ui/config.js",
-            include_bytes!("../../../plugins/builtin/editor-python/ui/config.js"),
-        ),
-        (
-            "ui/app.js",
-            include_bytes!("../../../plugins/builtin/editor-python/ui/app.js"),
-        ),
-        (
-            "ui/vendor/cm6.js",
-            include_bytes!("../../../plugins/builtin/editor-python/ui/vendor/cm6.js"),
-        ),
-        (
-            "ui/vendor/runner-wasm.js",
-            include_bytes!("../../../plugins/builtin/editor-python/ui/vendor/runner-wasm.js"),
-        ),
-        (
-            "icon.svg",
-            include_bytes!("../../../plugins/builtin/editor-python/icon.svg"),
-        ),
-        (
-            "README.md",
-            include_bytes!("../../../plugins/builtin/editor-python/README.md"),
-        ),
-    ],
+    ui_files: &[],
 };
 
 /// Code Editors (collection) — runs no code itself; its manifest declares the
@@ -470,28 +165,7 @@ const EDITORS_BUNDLE: BuiltinBundle<'static> = BuiltinBundle {
     slug: "editors",
     manifest_json: include_bytes!("../../../plugins/builtin/editors/manifest.json"),
     grader_wasm: None,
-    ui_files: &[
-        (
-            "ui/index.html",
-            include_bytes!("../../../plugins/builtin/editors/ui/index.html"),
-        ),
-        (
-            "ui/style.css",
-            include_bytes!("../../../plugins/builtin/editors/ui/style.css"),
-        ),
-        (
-            "ui/app.js",
-            include_bytes!("../../../plugins/builtin/editors/ui/app.js"),
-        ),
-        (
-            "icon.svg",
-            include_bytes!("../../../plugins/builtin/editors/icon.svg"),
-        ),
-        (
-            "README.md",
-            include_bytes!("../../../plugins/builtin/editors/README.md"),
-        ),
-    ],
+    ui_files: &[],
 };
 
 /// Every built-in plugin shipped with this binary. Mostly order-independent
@@ -602,11 +276,16 @@ pub fn find_bundle_by_id(id: &str) -> Option<&'static BuiltinBundle<'static>> {
 ///
 /// Errors on individual builtins are logged but do not fail the call —
 /// a corrupt embedded bundle should not block app startup.
-pub fn install_all(db: &Database, plugins_dir: &Path) -> InstallStats {
-    install_all_for_build(db, plugins_dir, BUILD_ID)
+pub fn install_all(db: &Database, plugins_dir: &Path, store: &DeviceStore) -> InstallStats {
+    install_all_for_build(db, plugins_dir, store, BUILD_ID)
 }
 
-fn install_all_for_build(db: &Database, plugins_dir: &Path, build: &str) -> InstallStats {
+fn install_all_for_build(
+    db: &Database,
+    plugins_dir: &Path,
+    store: &DeviceStore,
+    build: &str,
+) -> InstallStats {
     use crate::domain::plugin::PluginScope;
     use crate::plugins::verifier;
 
@@ -656,7 +335,7 @@ fn install_all_for_build(db: &Database, plugins_dir: &Path, build: &str) -> Inst
             continue;
         }
 
-        match registry::install_builtin(db, plugins_dir, bundle) {
+        match registry::install_builtin(db, plugins_dir, store, bundle) {
             Ok(plugin) => {
                 if scope == PluginScope::Global {
                     stats.installed += 1;
@@ -736,6 +415,17 @@ mod tests {
     use crate::plugins::verifier;
     use tempfile::TempDir;
 
+    fn store() -> &'static DeviceStore {
+        crate::plugins::files::test_store()
+    }
+
+    /// Put other bytes at an installed file's path. Downloaded screen files
+    /// are read-only links into the device store, so the link is replaced.
+    fn replace_file(path: &Path, bytes: &[u8]) {
+        let _ = std::fs::remove_file(path);
+        std::fs::write(path, bytes).unwrap();
+    }
+
     fn test_db() -> Database {
         let db = Database::open_in_memory().expect("db");
         db.run_migrations().expect("migrations");
@@ -747,7 +437,7 @@ mod tests {
         let db = test_db();
         let dir = TempDir::new().unwrap();
 
-        let stats = install_all(&db, dir.path());
+        let stats = install_all(&db, dir.path(), store());
         assert_eq!(stats.failed, 0, "no builtin should fail to install");
         // Startup installs only global-scoped builtins; everything else
         // waits for a course that uses it.
@@ -801,7 +491,13 @@ mod tests {
         let old_cid = verifier::compute_plugin_cid(old_manifest);
         let current_cid = verifier::compute_plugin_cid(EDITOR_JS_BUNDLE.manifest_json);
         assert_ne!(old_cid, current_cid);
-        registry::install_builtin(&db, dir.path(), &previous_build).unwrap();
+        registry::install_builtin(
+            &db,
+            dir.path(),
+            crate::plugins::files::test_store(),
+            &previous_build,
+        )
+        .unwrap();
 
         let c = db.conn();
         c.execute(
@@ -821,7 +517,7 @@ mod tests {
         )
         .unwrap();
 
-        install_all_for_build(&db, dir.path(), "next-build");
+        install_all_for_build(&db, dir.path(), store(), "next-build");
 
         let lesson = &registry::course_plugin_refs(&db, "c1").unwrap()[0];
         let plays = registry::resolve(&db, lesson)
@@ -864,7 +560,7 @@ mod tests {
     fn a_startup_with_a_new_build_refreshes_installed_course_plugins() {
         let db = test_db();
         let dir = TempDir::new().unwrap();
-        install_all_for_build(&db, dir.path(), "build-1");
+        install_all_for_build(&db, dir.path(), store(), "build-1");
 
         let listed = catalog::list_catalog(&db).unwrap();
         assert_eq!(listed.len(), BUILTIN_PLUGINS.len());
@@ -872,10 +568,16 @@ mod tests {
         let cid = verifier::compute_plugin_cid(IRL_REVIEW_BUNDLE.manifest_json);
         assert!(registry::get_installed(&db, &cid).unwrap().is_none());
 
-        registry::install_builtin(&db, dir.path(), &IRL_REVIEW_BUNDLE).unwrap();
+        registry::install_builtin(
+            &db,
+            dir.path(),
+            crate::plugins::files::test_store(),
+            &IRL_REVIEW_BUNDLE,
+        )
+        .unwrap();
         let page = dir.path().join(&cid).join("ui/index.html");
-        std::fs::write(&page, b"stale").unwrap();
-        let stats = install_all_for_build(&db, dir.path(), "build-2");
+        replace_file(&page, b"stale");
+        let stats = install_all_for_build(&db, dir.path(), store(), "build-2");
         assert_eq!(stats.failed, 0);
         assert_ne!(std::fs::read(&page).unwrap(), b"stale");
         assert!(registry::get_installed(&db, &cid).unwrap().is_some());
@@ -885,25 +587,31 @@ mod tests {
     fn install_all_refreshes_installed_course_builtins_but_installs_none() {
         let db = test_db();
         let dir = TempDir::new().unwrap();
-        registry::install_builtin(&db, dir.path(), &EDITOR_JS_BUNDLE).expect("install js editor");
+        registry::install_builtin(
+            &db,
+            dir.path(),
+            crate::plugins::files::test_store(),
+            &EDITOR_JS_BUNDLE,
+        )
+        .expect("install js editor");
         let js_cid = verifier::compute_plugin_cid(EDITOR_JS_BUNDLE.manifest_json);
         let ts_cid = verifier::compute_plugin_cid(EDITOR_TS_BUNDLE.manifest_json);
 
         // An app update ships new UI bytes under the same manifest (same CID):
         // simulate the stale on-disk copy from the previous version.
         let style = dir.path().join(&js_cid).join("ui/style.css");
-        std::fs::write(&style, "/* stale */").unwrap();
+        replace_file(&style, b"/* stale */");
 
-        let stats = install_all(&db, dir.path());
+        let stats = install_all(&db, dir.path(), store());
         assert_eq!(stats.failed, 0);
-        let (_, shipped) = EDITOR_JS_BUNDLE
-            .ui_files
-            .iter()
-            .find(|(path, _)| *path == "ui/style.css")
-            .expect("bundle ships style.css");
+        let shipped = std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../plugins/builtin/editor-javascript/ui/style.css"),
+        )
+        .unwrap();
         assert_eq!(
             std::fs::read(&style).unwrap(),
-            *shipped,
+            shipped,
             "stale UI file refreshed"
         );
         // A course-scoped builtin that was never installed stays uninstalled.
@@ -914,16 +622,22 @@ mod tests {
     fn a_second_startup_with_the_same_build_writes_no_plugin_files() {
         let db = test_db();
         let dir = TempDir::new().unwrap();
-        install_all_for_build(&db, dir.path(), "build-1");
-        registry::install_builtin(&db, dir.path(), &EDITOR_JS_BUNDLE).unwrap();
+        install_all_for_build(&db, dir.path(), store(), "build-1");
+        registry::install_builtin(
+            &db,
+            dir.path(),
+            crate::plugins::files::test_store(),
+            &EDITOR_JS_BUNDLE,
+        )
+        .unwrap();
         let cid = verifier::compute_plugin_cid(EDITOR_JS_BUNDLE.manifest_json);
         let course_page = dir.path().join(&cid).join("ui/style.css");
         let mcq_cid = mcq_plugin_cid();
         let mcq_page = dir.path().join(&mcq_cid).join(MCQ_BUNDLE.ui_files[0].0);
-        std::fs::write(&course_page, b"untouched").unwrap();
-        std::fs::write(&mcq_page, b"untouched").unwrap();
+        replace_file(&course_page, b"untouched");
+        replace_file(&mcq_page, b"untouched");
 
-        let stats = install_all_for_build(&db, dir.path(), "build-1");
+        let stats = install_all_for_build(&db, dir.path(), store(), "build-1");
 
         assert_eq!(stats.failed, 0);
         assert_eq!(std::fs::read(&course_page).unwrap(), b"untouched");
@@ -940,7 +654,7 @@ mod tests {
         let community = catalog::announcement_from_manifest("community-cid", &mcq, CATALOG_EPOCH);
         catalog::upsert_announcement(&db, &community, "gossip").unwrap();
 
-        install_all(&db, dir.path());
+        install_all(&db, dir.path(), store());
 
         assert!(catalog::get_entry(&db, "old-builtin-cid")
             .unwrap()
@@ -968,7 +682,13 @@ mod tests {
             EDITOR_PYTHON_BUNDLE,
             EDITORS_BUNDLE,
         ] {
-            registry::install_builtin(&db, dir.path(), &bundle).expect("install builtin");
+            registry::install_builtin(
+                &db,
+                dir.path(),
+                crate::plugins::files::test_store(),
+                &bundle,
+            )
+            .expect("install builtin");
         }
 
         let collection_cid = verifier::compute_plugin_cid(EDITORS_BUNDLE.manifest_json);
@@ -1008,7 +728,13 @@ mod tests {
 
         let db = test_db();
         let dir = TempDir::new().unwrap();
-        registry::install_builtin(&db, dir.path(), &EDITOR_JS_BUNDLE).expect("install js editor");
+        registry::install_builtin(
+            &db,
+            dir.path(),
+            crate::plugins::files::test_store(),
+            &EDITOR_JS_BUNDLE,
+        )
+        .expect("install js editor");
 
         let cid = verifier::compute_plugin_cid(EDITOR_JS_BUNDLE.manifest_json);
         let installed = registry::get_installed(&db, &cid)
@@ -1076,8 +802,13 @@ mod tests {
 
         let db = test_db();
         let dir = TempDir::new().unwrap();
-        registry::install_builtin(&db, dir.path(), &LANGUAGE_LAB_BUNDLE)
-            .expect("install language lab");
+        registry::install_builtin(
+            &db,
+            dir.path(),
+            crate::plugins::files::test_store(),
+            &LANGUAGE_LAB_BUNDLE,
+        )
+        .expect("install language lab");
         let cid = verifier::compute_plugin_cid(LANGUAGE_LAB_BUNDLE.manifest_json);
         let installed = registry::get_installed(&db, &cid)
             .unwrap()
@@ -1164,28 +895,85 @@ mod tests {
         assert!(refused.details["error"].is_string());
     }
 
-    /// Every file under `plugins/builtin/language-lab/ui/` (except tests) is
-    /// embedded, so a new UI module cannot ship missing from the bundle.
+    /// Only MCQ's screen is in the binary. Every other built-in's screen is
+    /// indexed by hash and downloaded, and no source file embeds a non-MCQ
+    /// `ui/` file.
     #[test]
-    fn language_lab_bundles_every_ui_file() {
-        let ui_dir =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/builtin/language-lab/ui");
-        let mut on_disk: Vec<String> = std::fs::read_dir(ui_dir)
+    fn only_mcq_embeds_its_screen() {
+        for bundle in BUILTIN_PLUGINS {
+            let m = manifest::parse_and_validate(bundle.manifest_json).unwrap();
+            if bundle.slug == "mcq" {
+                assert!(!bundle.ui_files.is_empty());
+                assert_eq!(registry::builtin_screen_files(&m).len(), 0);
+            } else {
+                assert!(
+                    bundle.ui_files.is_empty(),
+                    "{} embeds its screen",
+                    bundle.slug
+                );
+                assert!(
+                    !registry::builtin_screen_files(&m).is_empty(),
+                    "{} has no indexed screen",
+                    bundle.slug
+                );
+            }
+        }
+        let source = include_str!("builtins.rs");
+        for line in source.lines().filter(|l| l.contains("include_bytes!(")) {
+            if line.contains("/ui/") {
+                assert!(
+                    line.contains("/builtin/mcq/ui/"),
+                    "embedded screen file: {line}"
+                );
+            }
+        }
+    }
+
+    /// Installing a course plugin on a fresh device fetches its screen into
+    /// the device store (from the source tree in a debug build) and links
+    /// it into the profile; the plugin then grades from the binary.
+    #[cfg(grader)]
+    #[tokio::test]
+    async fn installing_an_editor_on_a_fresh_profile_fetches_its_screen_and_grades() {
+        use crate::plugins::files::{fetch_files, ResolverSources};
+        use crate::plugins::wasm_runtime::{GraderBudgets, GraderRuntime};
+
+        let device = TempDir::new().unwrap();
+        let fresh = DeviceStore::open(device.path()).unwrap();
+        let m = manifest::parse_and_validate(EDITOR_JS_BUNDLE.manifest_json).unwrap();
+        let screens = registry::builtin_screen_files(&m);
+        assert!(screens.iter().all(|f| !fresh.has(f)));
+
+        let db = test_db();
+        let dir = TempDir::new().unwrap();
+        let refused = registry::install_builtin(&db, dir.path(), &fresh, &EDITOR_JS_BUNDLE);
+        assert!(refused.is_err(), "nothing to link before the fetch");
+
+        let report = fetch_files(&fresh, &screens, &ResolverSources::new(None))
+            .await
+            .expect("fetch screen");
+        assert_eq!(report.fetched + report.skipped, screens.len());
+        assert!(report.fetched > 0);
+        let installed =
+            registry::install_builtin(&db, dir.path(), &fresh, &EDITOR_JS_BUNDLE).unwrap();
+        let root = Path::new(&installed.install_path);
+        for file in &screens {
+            let bytes = std::fs::read(root.join(&file.path)).unwrap();
+            assert_eq!(blake3::hash(&bytes).to_hex().as_str(), file.blake3);
+        }
+
+        let grader_cid = m.grader.unwrap().cid;
+        let wasm = registry::load_grader(root, &installed.plugin_cid, &grader_cid).unwrap();
+        let input = serde_json::to_vec(&serde_json::json!({
+            "version": "1",
+            "content": { "tests": [{ "name": "t", "stdin": "4", "expected_stdout": "8" }] },
+            "submission": { "source": "console.log(Number(readLine()) * 2);" },
+        }))
+        .unwrap();
+        let grade = GraderRuntime::new()
             .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .filter(|n| !n.contains(".test."))
-            .map(|n| format!("ui/{n}"))
-            .collect();
-        on_disk.sort();
-        let mut bundled: Vec<String> = LANGUAGE_LAB_BUNDLE
-            .ui_files
-            .iter()
-            .map(|(p, _)| p.to_string())
-            .filter(|p| p.starts_with("ui/"))
-            .collect();
-        bundled.sort();
-        assert_eq!(bundled, on_disk);
-        let manifest = manifest::parse_and_validate(LANGUAGE_LAB_BUNDLE.manifest_json).unwrap();
-        assert!(manifest.kinds.len() == 2 && manifest.grader.is_some());
+            .grade(&grader_cid, &wasm, None, &input, GraderBudgets::default())
+            .unwrap();
+        assert_eq!(grade.score, 1.0);
     }
 }

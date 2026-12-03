@@ -849,7 +849,8 @@ mod tests {
             .iter()
             .find(|b| b.slug == "mcq")
             .unwrap();
-        registry::install_builtin(&db, dir.path(), mcq).unwrap();
+        registry::install_builtin(&db, dir.path(), crate::plugins::files::test_store(), mcq)
+            .unwrap();
 
         db.conn()
             .execute_batch(
