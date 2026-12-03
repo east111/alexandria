@@ -1,4 +1,5 @@
 pub mod catalog;
+pub mod connection_limits;
 pub mod content;
 pub mod device_id;
 pub mod device_sync;
@@ -11,6 +12,7 @@ pub(crate) mod inbound;
 pub mod nat;
 pub mod network;
 pub mod opinions;
+pub mod peer_exchange;
 pub mod profile_fetch;
 pub mod rate_limit;
 pub mod registry;
