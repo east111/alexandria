@@ -20,7 +20,7 @@
           <canvas id="chart" aria-label="Chart of your functions. Drag to move, pinch or scroll to zoom, tap to read a point."></canvas>
           <button type="button" class="reset" id="reset">Reset</button>
         </section>
-        <section class="side">
+        <section class="side" id="side">
           <div class="task" id="task" hidden>
             <p>Type a function that draws the target graph.</p>
             <p class="legend"><span class="dot target"></span>Target <span class="dot"></span>Yours</p>
@@ -48,6 +48,42 @@
             <p class="result" id="result" role="status"></p>
           </div>
         </section>
+        <form class="author" id="author" aria-label="Lesson settings" hidden>
+          <fieldset>
+            <legend>Starting functions</legend>
+            <p class="hint">Learners start with these and can change them.</p>
+            <div class="field"><label class="fx"><span class="dot"></span><span class="lbl">y₁ =</span><input data-fn="0" aria-label="y₁ =" /></label><p class="err" hidden></p></div>
+            <div class="field"><label class="fx"><span class="dot"></span><span class="lbl">y₂ =</span><input data-fn="1" aria-label="y₂ =" /></label><p class="err" hidden></p></div>
+            <div class="field"><label class="fx"><span class="dot"></span><span class="lbl">y₃ =</span><input data-fn="2" aria-label="y₃ =" /></label><p class="err" hidden></p></div>
+            <div class="field"><label class="fx"><span class="dot"></span><span class="lbl">y₄ =</span><input data-fn="3" aria-label="y₄ =" /></label><p class="err" hidden></p></div>
+          </fieldset>
+          <fieldset>
+            <legend>Challenge</legend>
+            <div class="field">
+              <label class="fx target"><span class="dot target"></span><span class="lbl">Target =</span><input id="a-target" aria-label="Target graph" aria-describedby="a-target-hint" /></label>
+              <p class="err" hidden></p>
+              <p class="hint" id="a-target-hint">Leave empty to let learners plot freely. With a target, learners type one function that draws the same graph, and it is graded.</p>
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>Angles</legend>
+            <div class="opts">
+              <label class="opt"><input type="radio" name="a-angle" value="rad" checked />Radians</label>
+              <label class="opt"><input type="radio" name="a-angle" value="deg" />Degrees</label>
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>Axis ranges</legend>
+            <p class="hint">Leave empty to frame the graph automatically. A challenge is graded across the x range, or −10 to 10.</p>
+            <div class="field"><div class="ranges"><label>x min<input inputmode="decimal" data-bound="x_min" /></label><label>x max<input inputmode="decimal" data-bound="x_max" /></label></div><p class="err" hidden></p></div>
+            <div class="field"><div class="ranges"><label>y min<input inputmode="decimal" data-bound="y_min" /></label><label>y max<input inputmode="decimal" data-bound="y_max" /></label></div><p class="err" hidden></p></div>
+          </fieldset>
+          <fieldset>
+            <legend>Mode</legend>
+            <label class="opt"><input type="checkbox" id="a-lock" />Normal mode only</label>
+          </fieldset>
+          <p class="hint" id="a-status" role="status"></p>
+        </form>
       </div>
     </main>
     <script type="module" src="app.js"></script>

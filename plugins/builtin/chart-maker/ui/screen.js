@@ -6,6 +6,8 @@
 
 import { formatTick, ticks, tickStep } from './chart.js'
 import { compile } from './expr.js'
+import { MAX_FUNCTIONS, readConfig, viewOptions } from './config.js'
+import { mountAuthor } from './author.js'
 
 // Keypad layouts. Each key is [label, insert, class]; `insert` is the text
 // put in at the cursor, or one of the actions BACK and CLEAR.
@@ -101,7 +103,6 @@ export function press(value, start, end, insert) {
   return { value: value.slice(0, start) + insert + value.slice(end), cursor: start + insert.length }
 }
 
-const MAX_FUNCTIONS = 4
 const SUBSCRIPTS = ['₁', '₂', '₃', '₄']
 
 /** The compiled function for `source`, or null when it does not parse. */
@@ -117,13 +118,6 @@ function evaluateAt(fn, x) {
   } catch {
     return NaN
   }
-}
-
-/** An author's [min, max] pair, or null unless both are finite and ordered. */
-function range(pair) {
-  if (!Array.isArray(pair) || pair.length !== 2) return null
-  const [min, max] = pair.map(Number)
-  return Number.isFinite(min) && Number.isFinite(max) && min < max ? [min, max] : null
 }
 
 /** A value as the table and readout show it: up to three decimals, or — where undefined. */
@@ -151,6 +145,8 @@ export function mountScreen(doc, { alex, createChart }) {
   let target = null
   let authorAngle = 'rad'
   let submitting = false
+  // In author mode the settings form replaces the learner's controls.
+  let author = null
   const keyActions = new WeakMap()
 
   /** The functions on screen in this mode; Normal shows only the first. */
@@ -347,7 +343,7 @@ export function mountScreen(doc, { alex, createChart }) {
     if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return
     if (event.target.closest?.('input, textarea, select')) return
     const insert = event.key === 'Backspace' ? BACK : event.key.length === 1 && event.key !== ' ' ? event.key : null
-    if (insert === null || !chart) return
+    if (insert === null || !chart || author) return
     event.preventDefault()
     pressKey(insert).focus()
   }
@@ -424,7 +420,8 @@ export function mountScreen(doc, { alex, createChart }) {
     el('submit').disabled = true
     result.textContent = 'Checking…'
     try {
-      const response = await alex.submit({ expression, angle }, { activity: 'match_graph' })
+      // The grader takes the angle unit and range from the lesson, not the learner.
+      const response = await alex.submit({ expression }, { activity: 'match_graph' })
       const score = typeof response?.score === 'number' ? response.score : null
       result.textContent =
         score === null
@@ -463,32 +460,34 @@ export function mountScreen(doc, { alex, createChart }) {
   alex.onHost(({ type, payload }) => {
     if (type !== 'init') return
     chart?.destroy()
-    const content = payload?.content ?? {}
-    const starting = Array.isArray(content.functions)
-      ? content.functions.filter((f) => typeof f === 'string').slice(0, MAX_FUNCTIONS)
-      : []
-    functions = starting.length ? starting : ['sin(x)']
+    chart = null
+    author?.destroy()
+    author = null
+    const config = readConfig(payload?.content)
+    // The settings form replaces the learner's header and controls.
+    el('side').hidden = app.querySelector('.top').hidden = payload?.mode === 'author'
+    if (payload?.mode === 'author') {
+      openAuthor(config)
+      return
+    }
+    const starting = config.functions
+    functions = starting.length ? [...starting] : ['sin(x)']
     lastGood = []
     active = 0
     const saved = payload?.state && typeof payload.state === 'object' ? payload.state : {}
-    locked = content.mode_lock === 'normal'
+    locked = config.modeLock
     // Learners' choices are kept; an author previewing or a reviewer is not a learner.
     saving = !payload?.mode || payload.mode === 'learn'
     el('modes').hidden = locked
-    authorAngle = content.angle === 'deg' ? 'deg' : 'rad'
-    const goal = typeof content.target === 'string' && content.target.trim() ? content.target : ''
-    target = goal ? { source: goal } : null
-    if (target) functions = starting.length ? starting.slice(0, 1) : ['']
+    authorAngle = config.angle
+    target = config.target ? { source: config.target } : null
+    if (target) functions = starting.length ? [...starting] : ['']
     // A challenge is graded in the author's unit, so the learner cannot change it.
     el('task').hidden = el('check').hidden = !target
     for (const chip of el('options').querySelectorAll('[data-angle]')) chip.hidden = Boolean(target)
     const learnerAngle = !target && (saved.angle === 'deg' || saved.angle === 'rad') ? saved.angle : null
     setAngle(learnerAngle ?? authorAngle)
-    const x = range(content.x_range)
-    const y = range(content.y_range)
-    const options = {}
-    if (x && y) options.view = { xMin: x[0], xMax: x[1], yMin: y[0], yMax: y[1] }
-    else if (x) options.xRange = { xMin: x[0], xMax: x[1] }
+    const options = viewOptions(config)
     point = null
     options.onPoint = (next) => {
       point = next
@@ -498,11 +497,33 @@ export function mountScreen(doc, { alex, createChart }) {
     setMode(locked ? 'normal' : saved.mode === 'scientific' ? 'scientific' : 'normal')
     plot()
   })
+  /** The settings form, with the chart previewing its functions, target and ranges. */
+  function openAuthor(config) {
+    el('modes').hidden = true
+    locked = true
+    saving = false
+    let framed = null
+    author = mountAuthor(doc, {
+      alex,
+      settings: config,
+      draw({ functions: shown, target: goal, x, y }) {
+        const ranges = JSON.stringify([x, y])
+        if (ranges !== framed) {
+          chart?.destroy()
+          chart = createChart(el('chart'), viewOptions({ x, y }))
+          framed = ranges
+        }
+        chart.setCurves(goal ? [shown[0] ?? null, null, null, goal] : shown)
+      },
+    })
+  }
+
   alex.ready([])
 
   return {
     destroy() {
       doc.removeEventListener('keydown', onKey)
+      author?.destroy()
       chart?.destroy()
     },
   }
