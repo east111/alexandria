@@ -136,7 +136,8 @@ const attemptsLeft = computed(() => {
  *  starter only, in the editor's content shape, with no tests. */
 const pluginElement = computed<Element | null>(() => {
   const current = item.value
-  if (!current?.plugin) return null
+  // The device names the item's plugin (id + oldest version) before showing it.
+  if (!current?.plugin?.id || !current.plugin.min_version) return null
   return {
     id: `hosted:${attemptId.value}:${current.seq}`,
     chapter_id: '',
@@ -146,7 +147,8 @@ const pluginElement = computed<Element | null>(() => {
     content_inline: JSON.stringify({ prompt: current.question, starter_code: current.plugin.starter, tests: [] }),
     position: 0,
     duration_seconds: null,
-    plugin_cid: current.plugin.cid,
+    plugin_id: current.plugin.id,
+    plugin_min_version: current.plugin.min_version,
   }
 })
 const remainingLabel = computed(() => {

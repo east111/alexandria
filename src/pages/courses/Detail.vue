@@ -122,13 +122,13 @@ async function confirmEnrollWithPlugins() {
   installing.value = true
   installError.value = null
 
-  unlistenProgress = await listen<{ plugin_cid: string } & PluginProgress>(
+  unlistenProgress = await listen<{ plugin_id: string } & PluginProgress>(
     'plugin-install-progress',
     (event) => {
-      const { plugin_cid, step, index, total } = event.payload
+      const { plugin_id, step, index, total } = event.payload
       installProgress.value = {
         ...installProgress.value,
-        [plugin_cid]: { step, index, total },
+        [plugin_id]: { step, index, total },
       }
     },
   )

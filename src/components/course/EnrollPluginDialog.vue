@@ -1,7 +1,9 @@
 <script lang="ts">
 // Shared types (exported for the parent that orchestrates install + enroll).
 export interface RequiredPlugin {
-  plugin_cid: string
+  /** Manifest id; the course needs a version of it at least `min_version`. */
+  plugin_id: string
+  min_version: string
   name: string
   icon_path: string | null
   scope: string
@@ -38,7 +40,7 @@ const missingCount = computed(() => props.plugins.filter(p => !p.installed).leng
 
 // A plugin's live status: already installed, or its in-flight install step.
 function statusOf(p: RequiredPlugin): 'installed' | 'installing' | 'done' | 'failed' | 'pending' {
-  const step = props.progress[p.plugin_cid]?.step
+  const step = props.progress[p.plugin_id]?.step
   if (step === 'failed') return 'failed'
   if (step === 'installing') return 'installing'
   if (step === 'done' || p.installed) return 'installed'
@@ -51,7 +53,7 @@ const progressPct = computed(() => {
   const total = props.plugins.length
   if (total === 0) return 0
   const done = props.plugins.filter(
-    p => p.installed || props.progress[p.plugin_cid]?.step === 'done',
+    p => p.installed || props.progress[p.plugin_id]?.step === 'done',
   ).length
   return Math.round((done / total) * 100)
 })
@@ -68,7 +70,7 @@ const progressPct = computed(() => {
     <ul class="flex flex-col gap-2">
       <li
         v-for="p in plugins"
-        :key="p.plugin_cid"
+        :key="p.plugin_id"
         class="flex items-center gap-3 rounded-lg border border-border p-3"
       >
         <svg class="w-5 h-5 shrink-0 text-muted-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6">

@@ -83,6 +83,10 @@ fn plugin(id: &str) -> Result<&'static crate::plugins::registry::BuiltinBundle<'
         .find(|b| Some(b.slug) == id.strip_prefix("plugin:"))
         .ok_or_else(|| "Unknown bundled plugin".into())
 }
+/// The manifest id stored data names a bundled plugin seed by.
+fn plugin_id(id: &str) -> Result<String, String> {
+    Ok(crate::plugins::builtins::bundle_ref(plugin(id)?)?.plugin_id)
+}
 fn mutations(conn: &Connection, item: &SeedResource) -> Result<Vec<Mutation>, String> {
     let (kind, key) = item.id.split_once(':').ok_or("Invalid seed")?;
     let mut changes = vec![];
@@ -284,39 +288,39 @@ fn mutations(conn: &Connection, item: &SeedResource) -> Result<Vec<Mutation>, St
             );
         }
         "plugin" => {
-            let cid = crate::plugins::verifier::compute_plugin_cid(plugin(&item.id)?.manifest_json);
+            let id = plugin_id(&item.id)?;
             add(
                 "plugin_irl_submissions",
-                "plugin_cid=?1",
-                &cid,
+                "plugin_id=?1",
+                &id,
                 "Plugin review submissions",
                 None,
             );
             add(
                 "plugin_element_state",
-                "plugin_cid=?1",
-                &cid,
+                "plugin_id=?1",
+                &id,
                 "Plugin exercise state",
                 None,
             );
             add(
                 "plugin_permissions",
-                "plugin_cid=?1",
-                &cid,
+                "plugin_id=?1",
+                &id,
                 "Plugin permission grants",
                 None,
             );
             add(
                 "plugin_dependencies",
-                "plugin_cid=?1 OR dependency_cid=?1",
-                &cid,
+                "plugin_cid IN (SELECT plugin_cid FROM plugin_installed WHERE plugin_id=?1) OR dependency_id=?1",
+                &id,
                 "Plugin dependency links",
                 None,
             );
             add(
                 "plugin_installed",
-                "plugin_cid=?1",
-                &cid,
+                "plugin_id=?1",
+                &id,
                 "Installed plugin (cached files retained)",
                 None,
             );
@@ -364,17 +368,16 @@ fn protected_reason(
         || item.id.starts_with("thumbnail:")
     {
         let (kind, key) = item.id.split_once(':').ok_or("Invalid seed")?;
+        // A plugin is referenced by its manifest id; media by content hash.
         let cid = match kind {
-            "plugin" => {
-                crate::plugins::verifier::compute_plugin_cid(plugin(&item.id)?.manifest_json)
-            }
+            "plugin" => plugin_id(&item.id)?,
             "media" => super::demo_resources::media_cid(key)?,
             _ => blake3::hash(super::demo_resources::thumbnail_bytes(key)?)
                 .to_hex()
                 .to_string(),
         };
         let sql = if kind == "plugin" {
-            "SELECT DISTINCT c.course_id FROM course_elements e JOIN course_chapters c ON e.chapter_id=c.id WHERE e.plugin_cid=?1"
+            "SELECT DISTINCT c.course_id FROM course_elements e JOIN course_chapters c ON e.chapter_id=c.id WHERE e.plugin_id=?1"
         } else {
             "SELECT id FROM courses WHERE thumbnail_cid=?1 UNION SELECT c.course_id FROM course_elements e JOIN course_chapters c ON e.chapter_id=c.id WHERE e.content_cid=?1 OR e.plugin_config_cid=?1 OR instr(e.content_inline,?1)>0"
         };
@@ -390,7 +393,7 @@ fn protected_reason(
         let shared = if kind == "plugin" {
             any(
                 db.conn(),
-                "SELECT EXISTS(SELECT 1 FROM assessment_items WHERE plugin_cid=?1)",
+                "SELECT EXISTS(SELECT 1 FROM assessment_items WHERE plugin_id=?1)",
                 &cid,
             )?
         } else {
@@ -414,20 +417,21 @@ fn protected_reason(
         }
     }
     if item.id.starts_with("plugin:") {
-        let cid = crate::plugins::verifier::compute_plugin_cid(plugin(&item.id)?.manifest_json);
+        let id = plugin_id(&item.id)?;
         let selected_plugins = selected
             .iter()
             .filter(|id| id.starts_with("plugin:"))
-            .map(|id| {
-                plugin(id).map(|b| crate::plugins::verifier::compute_plugin_cid(b.manifest_json))
-            })
+            .map(|id| plugin_id(id))
             .collect::<Result<BTreeSet<_>, _>>()?;
         let mut stmt = db
             .conn()
-            .prepare("SELECT plugin_cid FROM plugin_dependencies WHERE dependency_cid=?1")
+            .prepare(
+                "SELECT p.plugin_id FROM plugin_dependencies d \
+                 JOIN plugin_installed p ON p.plugin_cid = d.plugin_cid WHERE d.dependency_id=?1",
+            )
             .map_err(|e| e.to_string())?;
         for row in stmt
-            .query_map([&cid], |r| r.get::<_, String>(0))
+            .query_map([&id], |r| r.get::<_, String>(0))
             .map_err(|e| e.to_string())?
         {
             if !selected_plugins.contains(&row.map_err(|e| e.to_string())?) {

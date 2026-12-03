@@ -25,6 +25,7 @@ use crate::assessment::hosted::{
 use crate::credentials::collect::Outcome;
 use crate::credentials::Issuer;
 use crate::db::executor::DatabaseWorkload;
+use crate::plugins::identity::PluginRef;
 use crate::profile::scope::ProfileState as State;
 use crate::AppState;
 
@@ -84,24 +85,38 @@ fn platform() -> &'static dyn PlatformKey {
 /// ([`super::plugins::ensure_installed`]).
 async fn with_plugin_installed(
     state: &State<'_, AppState>,
-    attempt: AttemptState,
+    mut attempt: AttemptState,
 ) -> Result<AttemptState, String> {
-    if let Some(cid) = item_plugin(&attempt)? {
-        super::plugins::ensure_installed(state, &cid).await?;
+    if let Some(plugin_ref) = name_item_plugin(&mut attempt)? {
+        super::plugins::ensure_installed(state, &plugin_ref).await?;
     }
     Ok(attempt)
 }
 
-/// The plugin the attempt's current item names, if any. A plugin the app does
-/// not ship is refused as `plugin_not_bundled`.
-fn item_plugin(attempt: &AttemptState) -> Result<Option<String>, String> {
-    let Some(plugin) = attempt.item.as_ref().and_then(|i| i.plugin.as_ref()) else {
+/// The plugin the attempt's current item names, if any, as a reference the
+/// screen resolves like a lesson's: the item's `id` and `min_version` are
+/// filled in when the service named the plugin by `cid`. A plugin the app
+/// does not ship is refused as `plugin_not_bundled`.
+fn name_item_plugin(attempt: &mut AttemptState) -> Result<Option<PluginRef>, String> {
+    use crate::plugins::builtins;
+    let Some(plugin) = attempt.item.as_mut().and_then(|i| i.plugin.as_mut()) else {
         return Ok(None);
     };
-    if crate::plugins::builtins::find_bundle_by_cid(&plugin.cid).is_none() {
+    let bundled = match (&plugin.id, &plugin.min_version) {
+        (Some(id), Some(min)) => builtins::find_bundle_for(&PluginRef::new(id, min)),
+        // An exact-manifest name has to be a manifest this app ships.
+        _ => builtins::find_bundle_by_cid(&plugin.cid),
+    };
+    let Some(bundle) = bundled else {
         return Err(HostedError::PluginNotBundled.into_command_error());
-    }
-    Ok(Some(plugin.cid.clone()))
+    };
+    let plugin_ref = match (&plugin.id, &plugin.min_version) {
+        (Some(id), Some(min)) => PluginRef::new(id, min),
+        _ => builtins::bundle_ref(bundle)?,
+    };
+    plugin.id = Some(plugin_ref.plugin_id.clone());
+    plugin.min_version = Some(plugin_ref.min_version.clone());
+    Ok(Some(plugin_ref))
 }
 
 /// The terms of a hosted attempt from the request `request_id`: what goes to
@@ -339,12 +354,16 @@ mod tests {
     fn install_item_plugin(
         db: &Database,
         plugins_dir: &Path,
-        attempt: &AttemptState,
-    ) -> Result<(), String> {
-        if let Some(cid) = item_plugin(attempt)? {
-            crate::commands::plugins::install_on_use_tests::install_now(db, plugins_dir, &cid)?;
+        mut attempt: AttemptState,
+    ) -> Result<AttemptState, String> {
+        if let Some(plugin_ref) = name_item_plugin(&mut attempt)? {
+            crate::commands::plugins::install_on_use_tests::install_now(
+                db,
+                plugins_dir,
+                &plugin_ref,
+            )?;
         }
-        Ok(())
+        Ok(attempt)
     }
 
     fn fresh() -> (Database, tempfile::TempDir) {
@@ -362,6 +381,10 @@ mod tests {
     }
 
     fn attempt_on_plugin(plugin_cid: &str) -> AttemptState {
+        attempt_with(serde_json::json!({ "cid": plugin_cid, "starter": "" }))
+    }
+
+    fn attempt_with(plugin: serde_json::Value) -> AttemptState {
         serde_json::from_value(serde_json::json!({
             "attempt": {
                 "id": "a1", "status": "open", "opened_at": "2026-12-03T00:00:00Z",
@@ -372,7 +395,7 @@ mod tests {
                 "seq": 1, "probe": false, "kind": "plugin", "question": "Write it",
                 "options": [], "select": "submission", "time_limit_ms": 60000,
                 "sent_at": "2026-12-03T00:00:00Z", "remaining_ms": 60000,
-                "plugin": { "cid": plugin_cid, "starter": "" }
+                "plugin": plugin
             }
         }))
         .unwrap()
@@ -381,7 +404,16 @@ mod tests {
     #[test]
     fn an_item_in_the_editors_collection_brings_every_language_editor() {
         let (db, dir) = fresh();
-        install_item_plugin(&db, dir.path(), &attempt_on_plugin(&cid("editors"))).unwrap();
+        let shown =
+            install_item_plugin(&db, dir.path(), attempt_on_plugin(&cid("editors"))).unwrap();
+        // The screen gets the plugin's name, as a lesson would carry it.
+        let plugin = shown.item.unwrap().plugin.unwrap();
+        let editors = crate::commands::plugins::install_on_use_tests::plugin_ref("editors");
+        assert_eq!(plugin.id.as_deref(), Some(editors.plugin_id.as_str()));
+        assert_eq!(
+            plugin.min_version.as_deref(),
+            Some(editors.min_version.as_str())
+        );
         for slug in [
             "editors",
             "editor-javascript",
@@ -400,7 +432,7 @@ mod tests {
     fn an_item_in_a_plugin_the_app_does_not_ship_is_refused() {
         let (db, dir) = fresh();
         let error =
-            install_item_plugin(&db, dir.path(), &attempt_on_plugin(&"0".repeat(64))).unwrap_err();
+            install_item_plugin(&db, dir.path(), attempt_on_plugin(&"0".repeat(64))).unwrap_err();
         assert_eq!(
             error,
             HostedError::PluginNotBundled.into_command_error(),
@@ -408,5 +440,35 @@ mod tests {
         );
         assert!(error.starts_with("hosted_attempt:plugin_not_bundled:"));
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    /// A service that names the plugin by id and minimum version keeps
+    /// working when a built-in's manifest changes; a major the app does not
+    /// ship is refused.
+    #[test]
+    fn an_item_naming_its_plugin_by_id_and_version_is_shown_in_it() {
+        let (db, dir) = fresh();
+        let js = crate::commands::plugins::install_on_use_tests::plugin_ref("editor-javascript");
+        install_item_plugin(
+            &db,
+            dir.path(),
+            attempt_with(serde_json::json!({
+                "id": js.plugin_id, "min_version": "0.1.0", "starter": ""
+            })),
+        )
+        .unwrap();
+        assert!(registry::get_installed(&db, &cid("editor-javascript"))
+            .unwrap()
+            .is_some());
+
+        let error = install_item_plugin(
+            &db,
+            dir.path(),
+            attempt_with(serde_json::json!({
+                "id": js.plugin_id, "min_version": "1.0.0", "starter": ""
+            })),
+        )
+        .unwrap_err();
+        assert!(error.starts_with("hosted_attempt:plugin_not_bundled:"));
     }
 }

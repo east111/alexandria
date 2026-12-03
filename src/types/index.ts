@@ -216,11 +216,12 @@ export interface Element {
   content_inline: string | null
   position: number
   duration_seconds: number | null
-  /** Plugin bundle CID (Phase 1+ of the community plugin system).
-   *  Non-null when `element_type === 'plugin'`. */
-  plugin_cid?: string | null
-  /** Human-readable version string for display. Dispatch is by CID. */
-  plugin_version?: string | null
+  /** Manifest id (`did:key:<author>#<slug>`) of the plugin the lesson plays
+   *  in. Non-null when `element_type === 'plugin'`. */
+  plugin_id?: string | null
+  /** Oldest plugin version the lesson accepts: any installed version with the
+   *  same major and at least this one plays it (`plugin_resolve`). */
+  plugin_min_version?: string | null
   /** CID of per-element plugin configuration passed at `init`. */
   plugin_config_cid?: string | null
 }
@@ -231,8 +232,8 @@ export interface CreateElementRequest {
   content_hash?: string | null
   duration_seconds?: number | null
   content_inline?: string | null
-  plugin_cid?: string | null
-  plugin_version?: string | null
+  plugin_id?: string | null
+  plugin_min_version?: string | null
   plugin_config_cid?: string | null
 }
 
@@ -243,8 +244,8 @@ export interface UpdateElementRequest {
   position?: number | null
   duration_seconds?: number | null
   content_inline?: string | null
-  plugin_cid?: string | null
-  plugin_version?: string | null
+  plugin_id?: string | null
+  plugin_min_version?: string | null
   plugin_config_cid?: string | null
 }
 
@@ -3117,7 +3118,8 @@ export interface PluginGraderRef {
 
 /** A built-in plugin this device can use but has not stored yet. */
 export interface AvailablePlugin {
-  plugin_cid: string
+  /** Manifest id; a lesson stores it with `version` as its minimum. */
+  plugin_id: string
   name: string
   version: string
   /** Bytes the plugin takes up once installed. */
@@ -3126,7 +3128,10 @@ export interface AvailablePlugin {
 
 /** A plugin installed on this node. */
 export interface InstalledPlugin {
+  /** BLAKE3 of this exact version's manifest: its directory and asset URL. */
   plugin_cid: string
+  /** Manifest id shared by every version of the plugin. */
+  plugin_id: string
   name: string
   version: string
   author_did: string
@@ -3191,7 +3196,8 @@ export interface InboxItem {
 /** One row in the IRL Review submission inbox. */
 export interface IrlSubmission {
   id: string
-  plugin_cid: string
+  /** The reviewing plugin's manifest id. */
+  plugin_id: string
   element_id: string | null
   enrollment_id: string | null
   learner_did: string
@@ -3211,7 +3217,8 @@ export interface IrlSubmission {
 
 /** A persisted capability grant record. */
 export interface PluginPermissionRecord {
-  plugin_cid: string
+  /** Grants follow the plugin's manifest id across versions. */
+  plugin_id: string
   capability: PluginCapability
   scope: PluginPermissionScope
   granted_at: string
@@ -3763,8 +3770,12 @@ export interface HostedTermsReply {
 /** One item, held in memory while shown and never stored. */
 /** The bundled plugin a hosted plugin item is shown in (`wire::PluginRef`). */
 export interface HostedPluginRef {
-  /** The plugin's `plugin_cid`. */
-  cid: string
+  /** Exact bundled manifest CID, from services that name the plugin that way. */
+  cid?: string
+  /** Manifest id; the device fills it in before the item is shown. */
+  id?: string | null
+  /** Oldest version that shows the item; filled in with `id`. */
+  min_version?: string | null
   /** The code the editor opens with. */
   starter: string
 }

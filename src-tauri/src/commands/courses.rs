@@ -19,6 +19,7 @@ use crate::domain::course_document::{
 use crate::p2p::catalog;
 use crate::p2p::types::SignedGossipMessage;
 use crate::packages::{self, ExecutorDb, PackageDb, PackageDirs};
+use crate::plugins::identity::PluginRef;
 use ed25519_dalek::SigningKey;
 
 /// List all courses in the local database.
@@ -465,7 +466,7 @@ pub(crate) async fn prepare_course_document_core(
 
     // Read course data off the async runtime before iroh calls.
     let read_course_id = course_id.to_string();
-    let (mut payload, inline_lessons) = db
+    let (mut payload, inline_lessons, lesson_plugin_ids) = db
         .run("courses.publish.read", move |db| {
             let course = get_course_by_id(db.conn(), &read_course_id)?;
             if course.author_address != signer_address {
@@ -515,6 +516,9 @@ pub(crate) async fn prepare_course_document_core(
 
             // Store lesson text and public visual-editor configurations by hash.
             let mut inline_lessons = Vec::new();
+            // Each inline lesson's plugin name, to check the draft did not
+            // change while the document was being built.
+            let mut lesson_plugin_ids = std::collections::HashMap::new();
             let mut chapters = Vec::new();
             for (ch_id, ch_title, ch_desc, ch_pos) in &chapter_rows {
                 let elements: Vec<DocumentElement> = {
@@ -522,8 +526,8 @@ pub(crate) async fn prepare_course_document_core(
                         .conn()
                         .prepare(
                             "SELECT e.id, e.title, e.element_type, e.content_cid, e.position, e.duration_seconds, e.content_inline, \
-                                    CASE WHEN e.element_type = 'plugin' AND json_extract(p.manifest_json, '$.authoring') = 1 THEN e.plugin_cid END \
-                                 FROM course_elements e LEFT JOIN plugin_installed p ON p.plugin_cid = e.plugin_cid WHERE e.chapter_id = ?1 ORDER BY e.position ASC",
+                                    e.plugin_id, e.plugin_min_version \
+                                 FROM course_elements e WHERE e.chapter_id = ?1 ORDER BY e.position ASC",
                         )
                         .map_err(|e| e.to_string())?;
 
@@ -531,9 +535,18 @@ pub(crate) async fn prepare_course_document_core(
                         .query_map(params![ch_id], |row| {
                             let el_id: String = row.get(0)?;
                             let element_type: String = row.get(2)?;
-                            let plugin_cid: Option<String> = row.get(7)?;
+                            let plugin_id: Option<String> = row.get(7)?;
+                            let plugin_cid = match (&plugin_id, element_type.as_str()) {
+                                (Some(id), "plugin") => {
+                                    let min: Option<String> = row.get(8)?;
+                                    document_plugin_cid(db, &PluginRef::new(id, min.unwrap_or_default()))
+                                        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(7, rusqlite::types::Type::Text, e.into()))?
+                                }
+                                _ => None,
+                            };
                             if element_type == "text" || plugin_cid.is_some() {
                                 if let Some(text) = row.get::<_, Option<String>>(6)? {
+                                    lesson_plugin_ids.insert(el_id.clone(), plugin_id.clone());
                                     inline_lessons.push(content_course::InlineLesson { id: el_id.clone(), body: text, plugin_cid: plugin_cid.clone() });
                                 }
                             }
@@ -620,6 +633,7 @@ pub(crate) async fn prepare_course_document_core(
                     tutor_policy,
                 },
                 inline_lessons,
+                lesson_plugin_ids,
             ))
         })
         .await?;
@@ -690,8 +704,8 @@ pub(crate) async fn prepare_course_document_core(
                         "SELECT EXISTS(SELECT 1 FROM course_elements e \
                              JOIN course_chapters ch ON ch.id = e.chapter_id \
                              WHERE e.id = ?1 AND ch.course_id = ?2 \
-                             AND e.content_inline = ?3 AND e.element_type = ?4 AND e.plugin_cid IS ?5)",
-                        params![lesson.id, update_course_id, lesson.body, if lesson.plugin_cid.is_some() { "plugin" } else { "text" }, lesson.plugin_cid],
+                             AND e.content_inline = ?3 AND e.element_type = ?4 AND e.plugin_id IS ?5)",
+                        params![lesson.id, update_course_id, lesson.body, if lesson.plugin_cid.is_some() { "plugin" } else { "text" }, lesson_plugin_ids.get(&lesson.id).cloned().flatten()],
                         |row| row.get(0),
                     )
                     .map_err(|error| error.to_string())?;
@@ -777,6 +791,26 @@ pub(crate) async fn prepare_course_document_core(
 
 /// The archive hash of every package element in a course document, refused
 /// when a package element has none.
+/// The plugin a published lesson's public configuration is bound to, as the
+/// course document names it today: the manifest CID of the installed version
+/// the lesson resolves to, and only for a plugin with a visual editor
+/// (`authoring`). The draft names the plugin by id and minimum version; the
+/// signed document carrying that name for every plugin lesson is a later
+/// change.
+fn document_plugin_cid(
+    db: &crate::db::Database,
+    plugin_ref: &PluginRef,
+) -> Result<Option<String>, String> {
+    let Some(installed) = crate::plugins::registry::resolve(db, plugin_ref)? else {
+        return Ok(None);
+    };
+    let authoring =
+        crate::plugins::manifest::parse_and_validate(installed.manifest_json.as_bytes())
+            .map(|m| m.authoring)
+            .unwrap_or(false);
+    Ok(authoring.then_some(installed.plugin_cid))
+}
+
 fn package_hashes(payload: &CourseDocumentPayload) -> Result<Vec<String>, String> {
     let mut hashes = Vec::new();
     for element in payload
@@ -1298,7 +1332,8 @@ mod tests {
                 db.conn()
                     .execute("DELETE FROM course_elements", [])
                     .unwrap();
-                db.conn().execute("INSERT INTO course_elements (id,chapter_id,title,element_type,position,plugin_cid,content_inline) VALUES ('workout','chapter-1','Arm raise','plugin',0,?1,?2)", params![cid,config]).unwrap();
+                let workout = crate::plugins::builtins::bundle_ref(bundle).unwrap();
+                db.conn().execute("INSERT INTO course_elements (id,chapter_id,title,element_type,position,plugin_id,plugin_min_version,content_inline) VALUES ('workout','chapter-1','Arm raise','plugin',0,?1,?2,?3)", params![workout.plugin_id,workout.min_version,config]).unwrap();
             }
             author.node.set_content_key([11; 32]).await;
             let prepared = author.prepare(true).await.unwrap();

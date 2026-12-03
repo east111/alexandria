@@ -58,7 +58,7 @@ fn list_elements_db(db: &crate::db::Database, chapter_id: &str) -> Result<Vec<El
         .conn()
         .prepare(
             "SELECT id, chapter_id, title, element_type, content_cid, content_inline, position, duration_seconds, \
-             plugin_cid, plugin_version, plugin_config_cid \
+             plugin_id, plugin_min_version, plugin_config_cid \
              FROM course_elements WHERE chapter_id = ?1 ORDER BY position ASC",
         )
         .map_err(|e| e.to_string())?;
@@ -74,8 +74,8 @@ fn list_elements_db(db: &crate::db::Database, chapter_id: &str) -> Result<Vec<El
                 content_inline: row.get(5)?,
                 position: row.get(6)?,
                 duration_seconds: row.get(7)?,
-                plugin_cid: row.get(8)?,
-                plugin_version: row.get(9)?,
+                plugin_id: row.get(8)?,
+                plugin_min_version: row.get(9)?,
                 plugin_config_cid: row.get(10)?,
             })
         })
@@ -136,7 +136,7 @@ fn create_element_db(
 
     db.conn()
         .execute(
-            "INSERT INTO course_elements (id, chapter_id, title, element_type, content_cid, content_inline, position, duration_seconds, plugin_cid, plugin_version, plugin_config_cid) \
+            "INSERT INTO course_elements (id, chapter_id, title, element_type, content_cid, content_inline, position, duration_seconds, plugin_id, plugin_min_version, plugin_config_cid) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 id,
@@ -147,8 +147,8 @@ fn create_element_db(
                 req.content_inline,
                 next_pos,
                 req.duration_seconds,
-                req.plugin_cid,
-                req.plugin_version,
+                req.plugin_id,
+                req.plugin_min_version,
                 req.plugin_config_cid,
             ],
         )
@@ -163,8 +163,8 @@ fn create_element_db(
         content_inline: req.content_inline,
         position: next_pos,
         duration_seconds: req.duration_seconds,
-        plugin_cid: req.plugin_cid,
-        plugin_version: req.plugin_version,
+        plugin_id: req.plugin_id,
+        plugin_min_version: req.plugin_min_version,
         plugin_config_cid: req.plugin_config_cid,
     })
 }
@@ -195,7 +195,7 @@ fn update_element_db(
     let current: Option<(String, Option<String>)> = db
         .conn()
         .query_row(
-            "SELECT element_type, plugin_cid FROM course_elements WHERE id = ?1",
+            "SELECT element_type, plugin_id FROM course_elements WHERE id = ?1",
             params![element_id],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
@@ -216,7 +216,7 @@ fn update_element_db(
     }
     let element_type = req.element_type.as_deref().unwrap_or(&current_type);
     if element_type == PACKAGE_ELEMENT_TYPE {
-        if req.plugin_cid.is_some() || req.plugin_config_cid.is_some() {
+        if req.plugin_id.is_some() || req.plugin_config_cid.is_some() {
             return Err(format!(
                 "{SELF_REPORTED}: a package element carries no grading configuration"
             ));
@@ -231,7 +231,7 @@ fn update_element_db(
 
     // Config and media belong to their original plugin. Rebinding the
     // element must not disclose the old lesson to its replacement.
-    if req.plugin_cid.is_some() && req.plugin_cid != previous_plugin {
+    if req.plugin_id.is_some() && req.plugin_id != previous_plugin {
         if req.content_inline.is_none() {
             set_clauses.push("content_inline = NULL");
         }
@@ -267,12 +267,12 @@ fn update_element_db(
         set_clauses.push("content_inline = ?");
         values.push(Box::new(inline.clone()));
     }
-    if let Some(ref cid) = req.plugin_cid {
-        set_clauses.push("plugin_cid = ?");
-        values.push(Box::new(cid.clone()));
+    if let Some(ref id) = req.plugin_id {
+        set_clauses.push("plugin_id = ?");
+        values.push(Box::new(id.clone()));
     }
-    if let Some(ref v) = req.plugin_version {
-        set_clauses.push("plugin_version = ?");
+    if let Some(ref v) = req.plugin_min_version {
+        set_clauses.push("plugin_min_version = ?");
         values.push(Box::new(v.clone()));
     }
     if let Some(ref cfg) = req.plugin_config_cid {
@@ -305,7 +305,7 @@ fn update_element_db(
     db.conn()
         .query_row(
             "SELECT id, chapter_id, title, element_type, content_cid, content_inline, position, duration_seconds, \
-             plugin_cid, plugin_version, plugin_config_cid \
+             plugin_id, plugin_min_version, plugin_config_cid \
              FROM course_elements WHERE id = ?1",
             params![element_id],
             |row| {
@@ -318,8 +318,8 @@ fn update_element_db(
                     content_inline: row.get(5)?,
                     position: row.get(6)?,
                     duration_seconds: row.get(7)?,
-                    plugin_cid: row.get(8)?,
-                    plugin_version: row.get(9)?,
+                    plugin_id: row.get(8)?,
+                    plugin_min_version: row.get(9)?,
                     plugin_config_cid: row.get(10)?,
                 })
             },
@@ -589,15 +589,15 @@ mod tests {
                 content_hash: Some(PACKAGE.into()),
                 duration_seconds: None,
                 content_inline: None,
-                plugin_cid: None,
-                plugin_version: None,
+                plugin_id: None,
+                plugin_min_version: None,
                 plugin_config_cid: None,
             },
         )
         .expect("a package element over an imported package")
     }
 
-    fn change(element_type: Option<&str>, plugin_cid: Option<&str>) -> UpdateElementRequest {
+    fn change(element_type: Option<&str>, plugin_id: Option<&str>) -> UpdateElementRequest {
         UpdateElementRequest {
             title: None,
             element_type: element_type.map(str::to_string),
@@ -605,8 +605,8 @@ mod tests {
             position: None,
             duration_seconds: None,
             content_inline: None,
-            plugin_cid: plugin_cid.map(str::to_string),
-            plugin_version: None,
+            plugin_id: plugin_id.map(str::to_string),
+            plugin_min_version: None,
             plugin_config_cid: None,
         }
     }
@@ -673,8 +673,8 @@ mod tests {
                 content_hash: Some(unknown),
                 duration_seconds: None,
                 content_inline: None,
-                plugin_cid: None,
-                plugin_version: None,
+                plugin_id: None,
+                plugin_min_version: None,
                 plugin_config_cid: None,
             },
         )

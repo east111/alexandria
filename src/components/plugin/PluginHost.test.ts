@@ -26,11 +26,13 @@ const { PluginIframe, resolveSubmit } = vi.hoisted(() => {
 vi.mock('./PluginIframe.vue', () => ({ default: PluginIframe }))
 
 const manifest = { name: 'Code runner', kinds: ['graded'], grader: 'grader.wasm', capabilities: [], entry: 'index.html', author_did: 'did:key:z' } as unknown as PluginManifest
-const element = { id: 'el-1', plugin_cid: 'cid-1', content_inline: '{}' } as unknown as Element
+const element = { id: 'el-1', plugin_id: 'did:key:z#runner', plugin_min_version: '1.2.0', content_inline: '{}' } as unknown as Element
+/** The installed version `plugin_resolve` picks for the lesson. */
+const resolved = { plugin_cid: 'cid-1-9', plugin_id: 'did:key:z#runner', version: '1.9.0', enabled: true }
 
 function backend(grade: () => Promise<unknown>) {
   invoke.mockImplementation(async (command) => {
-    if (command === 'plugin_list') return []
+    if (command === 'plugin_resolve') return resolved
     if (command === 'plugin_get_manifest') return manifest
     if (command === 'plugin_list_permissions') return []
     if (command === 'plugin_load_element_state') return null
@@ -83,7 +85,8 @@ it('shows a failed install with a retry that installs again', async () => {
       if (installs === 1) throw new Error('No space left on device')
       return true
     }
-    if (command === 'plugin_list' || command === 'plugin_list_permissions') return []
+    if (command === 'plugin_list_permissions') return []
+    if (command === 'plugin_resolve') return resolved
     if (command === 'plugin_get_manifest') return manifest
     return null
   })
@@ -105,7 +108,8 @@ it('routes public configuration only to the visual authoring editor', async () =
   const configuration = { preset: 'arm-raise' }
   invoke.mockImplementation(async command => {
     if (command === 'plugin_get_manifest') return { ...manifest, authoring: true, kinds: ['interactive'], grader: null }
-    if (command === 'plugin_list' || command === 'plugin_list_permissions') return []
+    if (command === 'plugin_list_permissions') return []
+    if (command === 'plugin_resolve') return resolved
     return null
   })
   for (const mode of ['learn', 'author'] as const) {
@@ -115,4 +119,20 @@ it('routes public configuration only to the visual authoring editor', async () =
     expect(wrapper.emitted('author-config')).toEqual(mode === 'author' ? [[JSON.stringify(configuration)]] : undefined)
     wrapper.unmount()
   }
+})
+
+it('plays a lesson in the installed version it resolves to and grades by the plugin name', async () => {
+  backend(() => Promise.resolve({ version: '1', score: 1, details: null }))
+  const wrapper = mount(PluginHost, { props: { element, enrollmentId: 'enr-1' }, global: { mocks: { $t: (key: string) => key } } })
+  await flushPromises()
+  const lesson = { pluginId: 'did:key:z#runner', minVersion: '1.2.0' }
+  expect(invoke).toHaveBeenCalledWith('plugin_ensure_installed', lesson)
+  expect(invoke).toHaveBeenCalledWith('plugin_resolve', lesson)
+  expect(invoke).toHaveBeenCalledWith('plugin_get_manifest', { pluginCid: 'cid-1-9' })
+  expect(invoke).toHaveBeenCalledWith('plugin_list_permissions', { pluginId: 'did:key:z#runner' })
+  expect(wrapper.getComponent(PluginIframe).vm.$attrs['plugin-cid']).toBe('cid-1-9')
+  wrapper.getComponent(PluginIframe).vm.$emit('submit', 1, { answer: 1 }, null)
+  await flushPromises()
+  expect(invoke).toHaveBeenCalledWith('plugin_submit_and_grade', expect.objectContaining(lesson))
+  wrapper.unmount()
 })
