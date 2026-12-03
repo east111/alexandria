@@ -37,7 +37,7 @@ const grouped = computed(() => {
   const builtins: PluginCatalogEntry[] = []
   const community: PluginCatalogEntry[] = []
   for (const e of entries.value) {
-    if (e.source === 'builtin') builtins.push(e)
+    if (e.first_party) builtins.push(e)
     else community.push(e)
   }
   return { builtins, community }

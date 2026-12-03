@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "network_id": "preprod",
-  "profile_revision": 3,
+  "profile_revision": 4,
   "cardano_network": "preprod",
   "cardano_network_magic": 1,
   "relays": [
@@ -48,6 +48,9 @@
   },
   "subject_qualification_policy_digests": [
     "aa865fde03b37ff6d49e8c45c655c68065d9e21fb1c834ad32bcc4146857eb40"
+  ],
+  "first_party_plugin_publishers": [
+    "did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z"
   ],
   "cloud_https_origin": null,
   "cloud_service_id": null,
