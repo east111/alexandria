@@ -536,18 +536,26 @@ pub(crate) async fn prepare_course_document_core(
                             let el_id: String = row.get(0)?;
                             let element_type: String = row.get(2)?;
                             let plugin_id: Option<String> = row.get(7)?;
-                            let plugin_cid = match (&plugin_id, element_type.as_str()) {
+                            // Every plugin lesson names its plugin, so a
+                            // learner's device knows what to install.
+                            let plugin = match (&plugin_id, element_type.as_str()) {
                                 (Some(id), "plugin") => {
                                     let min: Option<String> = row.get(8)?;
-                                    document_plugin_cid(db, &PluginRef::new(id, min.unwrap_or_default()))
-                                        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(7, rusqlite::types::Type::Text, e.into()))?
+                                    Some(PluginRef::new(id, min.unwrap_or_default()))
                                 }
                                 _ => None,
                             };
-                            if element_type == "text" || plugin_cid.is_some() {
+                            // Only lesson text and the configuration of a
+                            // plugin with a visual editor are made public.
+                            let public_body = match &plugin {
+                                Some(plugin_ref) => has_visual_editor(db, plugin_ref)
+                                    .map_err(|e| rusqlite::Error::FromSqlConversionFailure(7, rusqlite::types::Type::Text, e.into()))?,
+                                None => element_type == "text",
+                            };
+                            if public_body {
                                 if let Some(text) = row.get::<_, Option<String>>(6)? {
                                     lesson_plugin_ids.insert(el_id.clone(), plugin_id.clone());
-                                    inline_lessons.push(content_course::InlineLesson { id: el_id.clone(), body: text, plugin_cid: plugin_cid.clone() });
+                                    inline_lessons.push(content_course::InlineLesson { id: el_id.clone(), body: text, plugin: plugin.clone() });
                                 }
                             }
                             Ok(DocumentElement {
@@ -560,7 +568,7 @@ pub(crate) async fn prepare_course_document_core(
                                 // video_chapters are joined in below after the
                                 // element list is materialised, to keep the row
                                 // closure free of outer borrows.
-                                plugin_cid,
+                                plugin,
                                 video_chapters: Vec::new(),
                             })
                         })
@@ -652,6 +660,11 @@ pub(crate) async fn prepare_course_document_core(
     content_course::materialize_public_lessons(node, &mut payload, &inline_lessons)
         .await
         .map_err(|error| error.to_string())?;
+    let public_plugin_lesson_ids: Vec<String> = inline_lessons
+        .iter()
+        .filter(|lesson| lesson.plugin.is_some())
+        .map(|lesson| lesson.id.clone())
+        .collect();
     if publish {
         // A package travels like any other file of a published course: its
         // archive goes into the served store, pinned, before the course is
@@ -705,7 +718,7 @@ pub(crate) async fn prepare_course_document_core(
                              JOIN course_chapters ch ON ch.id = e.chapter_id \
                              WHERE e.id = ?1 AND ch.course_id = ?2 \
                              AND e.content_inline = ?3 AND e.element_type = ?4 AND e.plugin_id IS ?5)",
-                        params![lesson.id, update_course_id, lesson.body, if lesson.plugin_cid.is_some() { "plugin" } else { "text" }, lesson_plugin_ids.get(&lesson.id).cloned().flatten()],
+                        params![lesson.id, update_course_id, lesson.body, if lesson.plugin.is_some() { "plugin" } else { "text" }, lesson_plugin_ids.get(&lesson.id).cloned().flatten()],
                         |row| row.get(0),
                     )
                     .map_err(|error| error.to_string())?;
@@ -778,7 +791,7 @@ pub(crate) async fn prepare_course_document_core(
         .chapters
         .iter()
         .flat_map(|c| &c.elements)
-        .filter(|e| e.plugin_cid.is_some())
+        .filter(|e| e.plugin.is_some() && public_plugin_lesson_ids.contains(&e.id))
         .filter_map(|e| e.content_hash.clone())
         .collect();
     Ok(PreparedCourse {
@@ -789,28 +802,25 @@ pub(crate) async fn prepare_course_document_core(
     })
 }
 
-/// The archive hash of every package element in a course document, refused
-/// when a package element has none.
-/// The plugin a published lesson's public configuration is bound to, as the
-/// course document names it today: the manifest CID of the installed version
-/// the lesson resolves to, and only for a plugin with a visual editor
-/// (`authoring`). The draft names the plugin by id and minimum version; the
-/// signed document carrying that name for every plugin lesson is a later
-/// change.
-fn document_plugin_cid(
-    db: &crate::db::Database,
-    plugin_ref: &PluginRef,
-) -> Result<Option<String>, String> {
-    let Some(installed) = crate::plugins::registry::resolve(db, plugin_ref)? else {
-        return Ok(None);
+/// Whether a plugin lesson's configuration is public: only for a plugin with
+/// a visual editor (`authoring`), judged by the version the lesson resolves
+/// to (installed, else the one this app bundles). A graded plugin's lesson
+/// configuration can hold what a learner must not see, so it stays private.
+fn has_visual_editor(db: &crate::db::Database, plugin_ref: &PluginRef) -> Result<bool, String> {
+    let manifest_json = match crate::plugins::registry::resolve(db, plugin_ref)? {
+        Some(installed) => installed.manifest_json.into_bytes(),
+        None => match crate::plugins::builtins::find_bundle_for(plugin_ref) {
+            Some(bundle) => bundle.manifest_json.to_vec(),
+            None => return Ok(false),
+        },
     };
-    let authoring =
-        crate::plugins::manifest::parse_and_validate(installed.manifest_json.as_bytes())
-            .map(|m| m.authoring)
-            .unwrap_or(false);
-    Ok(authoring.then_some(installed.plugin_cid))
+    Ok(crate::plugins::manifest::parse_and_validate(&manifest_json)
+        .map(|m| m.authoring)
+        .unwrap_or(false))
 }
 
+/// The archive hash of every package element in a course document, refused
+/// when a package element has none.
 fn package_hashes(payload: &CourseDocumentPayload) -> Result<Vec<String>, String> {
     let mut hashes = Vec::new();
     for element in payload
@@ -1325,7 +1335,7 @@ mod tests {
                 .iter()
                 .find(|b| b.slug == "workout-assist")
                 .unwrap();
-            let cid = crate::plugins::verifier::compute_plugin_cid(bundle.manifest_json);
+            let workout = crate::plugins::builtins::bundle_ref(bundle).unwrap();
             {
                 let db = author.db.lock().unwrap();
                 crate::plugins::registry::install_builtin(&db, author.root.path(), bundle).unwrap();
@@ -1345,13 +1355,88 @@ mod tests {
             .await
             .unwrap();
             let lesson = &release.chapters[0].elements[0];
-            assert_eq!(lesson.plugin_cid.as_ref(), Some(&cid));
+            assert_eq!(lesson.plugin.as_ref(), Some(&workout));
             let hash = lesson.content_hash.as_ref().unwrap();
             assert_eq!(prepared.public_plugin_lessons, std::slice::from_ref(hash));
             assert_eq!(
                 content::get_bytes(&author.node, hash).await.unwrap(),
                 config.as_bytes()
             );
+            author.node.shutdown().await.unwrap();
+        }
+
+        /// A graded plugin's lesson travels by name and minimum version: a
+        /// second profile that imports the published course and enrols
+        /// installs the editor. Its lesson configuration stays private.
+        #[tokio::test]
+        async fn enrolling_in_a_published_course_with_an_editor_lesson_installs_the_editor() {
+            let author = Author::new().await;
+            author.course_with(None);
+            let bundle = crate::plugins::builtins::BUILTIN_PLUGINS
+                .iter()
+                .find(|b| b.slug == "editor-javascript")
+                .unwrap();
+            let editor = crate::plugins::builtins::bundle_ref(bundle).unwrap();
+            {
+                let db = author.db.lock().unwrap();
+                db.conn()
+                    .execute("DELETE FROM course_elements", [])
+                    .unwrap();
+                db.conn()
+                    .execute(
+                        "INSERT INTO course_elements \
+                         (id, chapter_id, title, element_type, position, plugin_id, plugin_min_version, content_inline) \
+                         VALUES ('editor', 'chapter-1', 'Double it', 'plugin', 0, ?1, ?2, '{\"tests\":\"hidden\"}')",
+                        params![editor.plugin_id, editor.min_version],
+                    )
+                    .unwrap();
+            }
+            let prepared = author.prepare(true).await.unwrap();
+            let release = content_course::resolve_course_document(
+                &author.node,
+                &prepared.result.content_hash,
+            )
+            .await
+            .unwrap();
+            let lesson = &release.chapters[0].elements[0];
+            assert_eq!(lesson.plugin.as_ref(), Some(&editor));
+            assert!(
+                lesson.content_hash.is_none(),
+                "graded configuration stays private"
+            );
+            assert!(prepared.public_plugin_lessons.is_empty());
+
+            // A second profile imports the course and enrols.
+            let learner = test_db();
+            let plugins_dir = TempDir::new().unwrap();
+            crate::commands::catalog::hydrate_catalog_course_db(
+                learner.conn(),
+                &crate::commands::catalog::CatalogHydrateRow {
+                    course_id: release.course_id.clone(),
+                    author_address: release.author_address.clone(),
+                    content_cid: prepared.result.content_hash.clone(),
+                    version: 1,
+                },
+                &release,
+            )
+            .unwrap();
+            let required =
+                crate::plugins::registry::course_plugin_refs(&learner, &release.course_id).unwrap();
+            assert_eq!(required, vec![editor.clone()]);
+            assert!(crate::plugins::registry::resolve(&learner, &editor)
+                .unwrap()
+                .is_none());
+
+            for bundle in
+                crate::commands::plugins::course_install_plan(&learner, &release.course_id).unwrap()
+            {
+                crate::plugins::registry::install_builtin(&learner, plugins_dir.path(), bundle)
+                    .unwrap();
+            }
+            let installed = crate::plugins::registry::resolve(&learner, &editor)
+                .unwrap()
+                .expect("enrolling installs the editor");
+            assert_eq!(installed.plugin_id, editor.plugin_id);
             author.node.shutdown().await.unwrap();
         }
 
