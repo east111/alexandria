@@ -1,7 +1,7 @@
 # Alexandria — Architecture
 
 Status: live
-Updated: 2026-12-01
+Updated: 2026-12-03
 
 > Offline-first, trustless, multi-platform.
 
@@ -413,7 +413,12 @@ See [Interview Assistant](interview-assistant.md).
 When resolving content by CID or hash:
 
 1. **Local iroh store** — instant, offline
-2. **iroh peer fetch** — pull from PinBoard pinners over the P2P network
+2. **iroh peer fetch** — pull from PinBoard pinners over the P2P network.
+   Every peer fetch carries a byte limit: the size the course states for the
+   content, or the 1 GiB imported-package ceiling (`UNSTATED_SIZE_MAX_BYTES`)
+   when it states none. The blob's verified size is read before the rest is
+   requested; a blob over the limit is stopped, nothing of it is kept, and the
+   next provider is tried
 3. **Public URL fallback** — fetch from the mapped public URL origin over HTTP, then cache into the iroh store
 
 ### Content Types
