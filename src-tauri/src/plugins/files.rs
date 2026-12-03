@@ -435,7 +435,11 @@ impl DeviceStore {
     /// linked: a test that writes into an installed file must not reach the
     /// source tree.
     pub fn fill_from_source(&self, files: &[&ScreenFile]) {
-        let builtin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/builtin");
+        // On a device the build machine's source tree is not there: the
+        // Android test runner pushes `plugins/builtin/` and names it here.
+        let builtin = std::env::var_os("ALEXANDRIA_PLUGIN_SOURCE")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/builtin"));
         for file in files {
             let dest = self.path_of(&file.blake3);
             if dest.exists() {
