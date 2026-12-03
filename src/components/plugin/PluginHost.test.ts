@@ -75,6 +75,31 @@ it('in a hosted attempt hands the submission to the page and grades, stores and 
   wrapper.unmount()
 })
 
+it('shows a failed install with a retry that installs again', async () => {
+  let installs = 0
+  invoke.mockImplementation(async command => {
+    if (command === 'plugin_ensure_installed') {
+      installs += 1
+      if (installs === 1) throw new Error('No space left on device')
+      return true
+    }
+    if (command === 'plugin_list' || command === 'plugin_list_permissions') return []
+    if (command === 'plugin_get_manifest') return manifest
+    return null
+  })
+  const wrapper = mount(PluginHost, { props: { element }, global: { mocks: { $t: (key: string) => key } } })
+  await flushPromises()
+  expect(wrapper.text()).toContain('plugins.host.installFailed')
+  expect(wrapper.findComponent(PluginIframe).exists()).toBe(false)
+  expect(invoke).not.toHaveBeenCalledWith('plugin_get_manifest', expect.anything())
+  await wrapper.get('[data-testid="plugin-install-retry"]').trigger('click')
+  await flushPromises()
+  expect(installs).toBe(2)
+  expect(wrapper.text()).not.toContain('plugins.host.installFailed')
+  expect(wrapper.findComponent(PluginIframe).exists()).toBe(true)
+  wrapper.unmount()
+})
+
 it('routes public configuration only to the visual authoring editor', async () => {
   backend(async () => null)
   const configuration = { preset: 'arm-raise' }

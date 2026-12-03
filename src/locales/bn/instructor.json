@@ -204,7 +204,8 @@
       "configLabel": "উপাদান কনফিগ (init-এ প্লাগইনে পাঠানো JSON — যেমন একটি codejudge সমস্যার সংজ্ঞা)",
       "invalidJson": "অবৈধ JSON।",
       "errPickFirst": "প্রথমে একটি প্লাগইন বেছে নিন।",
-      "errFixConfig": "সংরক্ষণের আগে কনফিগ JSON ঠিক করুন।"
+      "errFixConfig": "সংরক্ষণের আগে কনফিগ JSON ঠিক করুন।",
+      "installFailed": "প্লাগইনটি ইনস্টল করা যায়নি: {error}"
     }
   },
   "studio": {

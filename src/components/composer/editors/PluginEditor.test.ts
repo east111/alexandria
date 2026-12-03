@@ -67,3 +67,32 @@ it('stores a plugin on the device only when the author picks it', async () => {
   expect(wrapper.get('option[value="model"]').text()).toBe('3D Model Explorer v0.1.0')
   wrapper.unmount()
 })
+
+it('shows a failed install of the lesson plugin with a retry', async () => {
+  invoke.mockReset()
+  const element = { id: 'lesson', plugin_cid: 'model', content_inline: null } as Element
+  let installs = 0
+  invoke.mockImplementation(async (cmd: string) => {
+    if (cmd === 'plugin_ensure_installed') {
+      installs += 1
+      if (installs === 1) throw 'No space left on device'
+      return true
+    }
+    if (cmd === 'plugin_list' || cmd === 'plugin_list_available') return []
+    return element
+  })
+  const wrapper = mount(PluginEditor, {
+    props: { element },
+    global: {
+      mocks: { $t: (key: string) => key },
+      stubs: { PluginHost: true, AppButton: { template: '<button><slot /></button>' }, AppBadge: true },
+    },
+  })
+  await flushPromises()
+  expect(wrapper.text()).toContain('instructor.editors.plugin.installFailed')
+  await wrapper.get('[data-testid="plugin-install-retry"]').trigger('click')
+  await flushPromises()
+  expect(installs).toBe(2)
+  expect(wrapper.text()).not.toContain('instructor.editors.plugin.installFailed')
+  wrapper.unmount()
+})

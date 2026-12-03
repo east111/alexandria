@@ -248,17 +248,22 @@ pub async fn install_course_plugins(
             },
         );
 
-        // install_builtin writes the bundle AND precompiles the grader (the
-        // slow part), so a single "installing" step covers both.
+        // Compiling the grader is the slow part and runs off the database
+        // lock; the lock is held only to write the bundle. One "installing"
+        // step covers both.
         let install_plugins_dir = plugins_dir.clone();
-        let install_bundle = *bundle;
-        let result = plugin_db(
-            &state,
-            DatabaseWorkload::Learner,
-            "plugin.install-course-builtin",
-            move |db| registry::install_builtin(db, &install_plugins_dir, install_bundle),
-        )
-        .await;
+        let result = match prepare_off_lock(&state, bundle).await {
+            Ok(prepared) => {
+                plugin_db(
+                    &state,
+                    DatabaseWorkload::Learner,
+                    "plugin.install-course-builtin",
+                    move |db| install_prepared(db, &install_plugins_dir, &prepared),
+                )
+                .await
+            }
+            Err(e) => Err(e),
+        };
 
         match result {
             Ok(_) => {
@@ -338,22 +343,110 @@ fn available_plugins(db: &Database) -> Result<Vec<AvailablePlugin>, String> {
     Ok(out)
 }
 
+/// A built-in bundle whose grader is already compiled, so installing it under
+/// the database lock only writes files and rows.
+struct PreparedBuiltin {
+    bundle: &'static registry::BuiltinBundle<'static>,
+    grader: Option<registry::PreparedGrader>,
+}
+
+/// Compile a bundle's grader. Slow (seconds for the larger graders), so it
+/// runs only through [`prepare_off_lock`], never inside a `plugin_db` closure.
+fn prepare_builtin(bundle: &'static registry::BuiltinBundle<'static>) -> PreparedBuiltin {
+    PreparedBuiltin {
+        bundle,
+        grader: bundle.grader_wasm.map(registry::prepare_grader),
+    }
+}
+
+/// [`prepare_builtin`] on the blocking pool, refused once the profile that
+/// asked for it is locked or swapped (as `dev_seeds` does).
+async fn prepare_off_lock(
+    state: &State<'_, AppState>,
+    bundle: &'static registry::BuiltinBundle<'static>,
+) -> Result<PreparedBuiltin, String> {
+    let lease = state.profile_lease();
+    tokio::task::spawn_blocking(move || {
+        if !lease.is_current() {
+            return Err("Profile session is locked or has changed".to_string());
+        }
+        let prepared = prepare_builtin(bundle);
+        if !lease.is_current() {
+            return Err("Profile session is locked or has changed".to_string());
+        }
+        Ok(prepared)
+    })
+    .await
+    .map_err(|e| format!("Grader preparation failed: {e}"))?
+}
+
+/// The bundles from a built-in plugin's install plan (it and what it depends
+/// on, dependencies first) that this device has not stored yet. Empty for a
+/// plugin the app does not ship.
+fn missing_builtins(
+    db: &Database,
+    plugin_cid: &str,
+) -> Result<Vec<&'static registry::BuiltinBundle<'static>>, String> {
+    let mut missing = Vec::new();
+    for bundle in builtin_install_plan(&[plugin_cid.to_string()]) {
+        let cid = verifier::compute_plugin_cid(bundle.manifest_json);
+        if registry::get_installed(db, &cid)?.is_none() {
+            missing.push(bundle);
+        }
+    }
+    Ok(missing)
+}
+
+/// Write a prepared bundle, unless another call stored it meanwhile. Runs
+/// under the database lock and compiles nothing.
+fn install_prepared(
+    db: &Database,
+    plugins_dir: &std::path::Path,
+    prepared: &PreparedBuiltin,
+) -> Result<(), String> {
+    let cid = verifier::compute_plugin_cid(prepared.bundle.manifest_json);
+    if registry::get_installed(db, &cid)?.is_none() {
+        registry::install_builtin_prepared(
+            db,
+            plugins_dir,
+            prepared.bundle,
+            prepared.grader.as_ref(),
+        )?;
+    }
+    Ok(())
+}
+
 /// Install a built-in plugin and anything it depends on, unless it is already
 /// here. Returns whether this call stored anything new. A plugin the app does
 /// not ship is left alone: the caller reports it as not installed.
-fn ensure_installed(
-    db: &Database,
-    plugins_dir: &std::path::Path,
+///
+/// The database lock is held only to read the plan and to write each bundle;
+/// graders compile between the two.
+pub(crate) async fn ensure_installed(
+    state: &State<'_, AppState>,
     plugin_cid: &str,
 ) -> Result<bool, String> {
-    if registry::get_installed(db, plugin_cid)?.is_some() {
-        return Ok(false);
+    let wanted = plugin_cid.to_string();
+    let missing = plugin_db(
+        state,
+        DatabaseWorkload::Learner,
+        "plugin.ensure-plan",
+        move |db| missing_builtins(db, &wanted),
+    )
+    .await?;
+    let plugins_dir = state.plugins_dir()?;
+    for &bundle in &missing {
+        let prepared = prepare_off_lock(state, bundle).await?;
+        let dir = plugins_dir.clone();
+        plugin_db(
+            state,
+            DatabaseWorkload::Learner,
+            "plugin.ensure-installed",
+            move |db| install_prepared(db, &dir, &prepared),
+        )
+        .await?;
     }
-    let plan = builtin_install_plan(&[plugin_cid.to_string()]);
-    for bundle in &plan {
-        registry::install_builtin(db, plugins_dir, bundle)?;
-    }
-    Ok(!plan.is_empty())
+    Ok(!missing.is_empty())
 }
 
 /// Built-in plugins that are not stored on this device yet.
@@ -379,14 +472,7 @@ pub async fn plugin_ensure_installed(
     state: State<'_, AppState>,
     plugin_cid: String,
 ) -> Result<bool, String> {
-    let plugins_dir = state.plugins_dir()?;
-    plugin_db(
-        &state,
-        DatabaseWorkload::Learner,
-        "plugin.ensure-installed",
-        move |db| ensure_installed(db, &plugins_dir, &plugin_cid),
-    )
-    .await
+    ensure_installed(&state, &plugin_cid).await
 }
 
 /// Uninstall a plugin by CID. Removes the bundle directory and cascades
@@ -1460,6 +1546,30 @@ mod install_on_use_tests {
         verifier::compute_plugin_cid(bundle.manifest_json)
     }
 
+    /// `ensure_installed` without the executor: plan, compile, write.
+    fn install_now(db: &Database, dir: &std::path::Path, plugin_cid: &str) -> Result<bool, String> {
+        let missing = missing_builtins(db, plugin_cid)?;
+        for &bundle in &missing {
+            install_prepared(db, dir, &prepare_builtin(bundle))?;
+        }
+        Ok(!missing.is_empty())
+    }
+
+    /// Compiling a grader takes seconds. Done inside a `plugin_db` closure it
+    /// holds the database executor that long, so every install command
+    /// compiles first (`prepare_off_lock`) and only writes under the lock.
+    #[test]
+    fn installing_never_compiles_a_grader_under_the_database_lock() {
+        let source = include_str!("plugins.rs");
+        let commands = source.split("#[cfg(test)]").next().unwrap();
+        // `install_builtin` compiles the grader itself; only the prepared
+        // variant, handed an already compiled grader, may run under the lock.
+        assert!(!commands.contains("registry::install_builtin("));
+        // The one prepared install takes a `PreparedBuiltin`, whose grader
+        // was compiled before the lock was taken.
+        assert_eq!(commands.matches("install_builtin_prepared(").count(), 1);
+    }
+
     #[test]
     fn a_plugin_takes_up_space_only_once_it_is_used() {
         let (db, dir) = fresh();
@@ -1489,10 +1599,10 @@ mod install_on_use_tests {
 
         let irl = cid("irl-review");
         assert!(!dir.path().join(&irl).exists());
-        assert!(ensure_installed(&db, dir.path(), &irl).unwrap());
+        assert!(install_now(&db, dir.path(), &irl).unwrap());
         assert!(dir.path().join(&irl).join("ui/index.html").exists());
         // Asking again stores nothing new.
-        assert!(!ensure_installed(&db, dir.path(), &irl).unwrap());
+        assert!(!install_now(&db, dir.path(), &irl).unwrap());
         assert!(available_plugins(&db)
             .unwrap()
             .iter()
@@ -1504,7 +1614,7 @@ mod install_on_use_tests {
     #[test]
     fn using_a_collection_brings_what_it_depends_on() {
         let (db, dir) = fresh();
-        assert!(ensure_installed(&db, dir.path(), &cid("editors")).unwrap());
+        assert!(install_now(&db, dir.path(), &cid("editors")).unwrap());
         for slug in [
             "editor-javascript",
             "editor-typescript",
@@ -1518,7 +1628,7 @@ mod install_on_use_tests {
     #[test]
     fn a_plugin_the_app_does_not_ship_is_left_alone() {
         let (db, dir) = fresh();
-        assert!(!ensure_installed(&db, dir.path(), &"0".repeat(64)).unwrap());
+        assert!(!install_now(&db, dir.path(), &"0".repeat(64)).unwrap());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 }
