@@ -420,6 +420,82 @@ button {
   font-size: 13px;
 }
 
+/* ── Author editor ── */
+.author {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  margin-top: 12px;
+}
+.author fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.author legend {
+  padding: 0;
+  margin-bottom: 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.hint {
+  margin: 0 2px 4px;
+  font-size: 12px;
+  color: var(--dim);
+}
+.author .field {
+  margin-top: 8px;
+}
+.author .field .hint {
+  margin-top: 6px;
+}
+.app .author .fx .dot {
+  display: block;
+}
+.author .field:nth-of-type(2) .dot {
+  background: var(--c2);
+}
+.author .field:nth-of-type(3) .dot {
+  background: var(--c3);
+}
+.author .field:nth-of-type(4) .dot {
+  background: var(--c4);
+}
+.author .fx.target .dot {
+  background: var(--c4);
+}
+.author .ranges {
+  grid-template-columns: repeat(2, 1fr);
+  margin-top: 0;
+}
+.author .ranges input {
+  min-height: 36px;
+}
+.author .ranges:has([aria-invalid='true']) label {
+  border-color: var(--c2);
+}
+.opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.opt input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--brand);
+}
+
 /* ── Desktop: chart on the left, controls on the right ── */
 @media (min-width: 760px) {
   .app {
@@ -437,7 +513,8 @@ button {
     height: clamp(360px, calc(100vh - 92px), 760px);
   }
   .line:first-child,
-  .task {
+  .task,
+  .author {
     margin-top: 0;
   }
   .task + .rows .line:first-child {

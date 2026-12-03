@@ -145,15 +145,26 @@ describe('chart options', () => {
   })
 
   it("starts with the author's angle unit and axis ranges", () => {
-    const { chart } = mount({ content: { angle: 'deg', x_range: [-360, 360], y_range: [-2, 2] } })
+    const { chart } = mount({ content: { angle: 'deg', x_min: -360, x_max: 360, y_min: -2, y_max: 2 } })
     expect(chart().options.view).toEqual({ xMin: -360, xMax: 360, yMin: -2, yMax: 2 })
     expect(chart().curves[0](90)).toBeCloseTo(1)
   })
 
   it('frames the chart across the x range when the author set only that', () => {
-    const { chart } = mount({ content: { x_range: [0, 5] } })
+    const { chart } = mount({ content: { x_min: 0, x_max: 5 } })
     expect(chart().options.view).toBeUndefined()
     expect(chart().options.xRange).toEqual({ xMin: 0, xMax: 5 })
+  })
+
+  it('shows the default x range beside a y range the author set alone', () => {
+    const { chart } = mount({ content: { y_min: -1, y_max: 1 } })
+    expect(chart().options.view).toEqual({ xMin: -10, xMax: 10, yMin: -1, yMax: 1 })
+  })
+
+  it('ignores a range that is not finite and ordered', () => {
+    const { chart } = mount({ content: { x_min: 5, x_max: 0, y_min: 'a', y_max: 1 } })
+    expect(chart().options.view).toBeUndefined()
+    expect(chart().options.xRange).toBeUndefined()
   })
 
   it('lets the learner type axis ranges', () => {
@@ -220,7 +231,8 @@ describe('match-the-graph challenge', () => {
     type(inputs()[0], 'x^2-1')
     click($('#submit'))
     await vi.waitFor(() => expect($('#result').textContent).toBe('It matches the target graph.'))
-    expect(alex.submit).toHaveBeenCalledWith({ expression: 'x^2-1', angle: 'deg' }, { activity: 'match_graph' })
+    // The grader reads the angle unit from the lesson, so the learner sends only the function.
+    expect(alex.submit).toHaveBeenCalledWith({ expression: 'x^2-1' }, { activity: 'match_graph' })
     alex.submit.mockResolvedValueOnce({ score: 0 })
     type(inputs()[0], 'x^2')
     click($('#submit'))
