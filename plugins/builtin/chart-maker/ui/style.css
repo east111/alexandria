@@ -1,0 +1,446 @@
+/* Colours come from the host's --theme-* tokens; the fallbacks only show when
+   the page is opened outside the app. Function colours match the chart's
+   curve slots (primary, error, success, warning). */
+:root {
+  color-scheme: light dark;
+  --fb-bg: rgb(247 246 243);
+  --fb-fg: rgb(23 25 35);
+  --fb-surface: #fff;
+  --fb-soft: rgb(233 231 226);
+  --fb-dim: rgb(75 85 99);
+  --fb-line: rgb(209 211 216);
+  --fb-brand: rgb(79 70 229);
+  --fb-on-brand: #fff;
+  --fb-error: #dc2626;
+  --fb-success: #16a34a;
+  --fb-warning: #d97706;
+  --bg: var(--theme-background, var(--fb-bg));
+  --fg: var(--theme-foreground, var(--fb-fg));
+  --surface: var(--theme-card, var(--fb-surface));
+  --soft: var(--theme-muted, var(--fb-soft));
+  --dim: var(--theme-muted-foreground, var(--fb-dim));
+  --line: var(--theme-border, var(--fb-line));
+  --brand: var(--theme-primary, var(--fb-brand));
+  --on-brand: var(--theme-primary-foreground, var(--fb-on-brand));
+  --c1: var(--brand);
+  --c2: var(--theme-error, var(--fb-error));
+  --c3: var(--theme-success, var(--fb-success));
+  --c4: var(--theme-warning, var(--fb-warning));
+  --op: color-mix(in srgb, var(--brand) 11%, var(--surface));
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font: 14px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif;
+  color: var(--fg);
+  background: var(--bg);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fb-bg: rgb(17 24 39);
+    --fb-fg: rgb(249 250 251);
+    --fb-surface: rgb(31 41 55);
+    --fb-soft: rgb(31 41 55);
+    --fb-dim: rgb(156 163 175);
+    --fb-line: rgb(55 65 81);
+    --fb-brand: rgb(129 140 248);
+    --fb-on-brand: rgb(17 24 39);
+    --fb-error: #f87171;
+    --fb-success: #4ade80;
+    --fb-warning: #fbbf24;
+  }
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  background: var(--bg);
+}
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+button {
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+[hidden] {
+  display: none !important;
+}
+
+.app {
+  padding: 12px 16px calc(16px + env(safe-area-inset-bottom));
+  max-width: 1400px;
+  margin: 0 auto;
+}
+
+/* ── Header ── */
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+  min-height: 44px;
+}
+.seg {
+  display: inline-flex;
+  flex: none;
+  /* Darker than a card in both themes, so the selected tab stands out. */
+  background: color-mix(in srgb, var(--soft) 65%, var(--bg));
+  border-radius: 10px;
+  padding: 3px;
+}
+.seg button {
+  min-height: 38px;
+  min-width: 96px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dim);
+  font-size: 13px;
+}
+.seg button[aria-selected='true'] {
+  background: var(--surface);
+  color: var(--fg);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
+}
+.status {
+  margin: 0;
+  line-height: 1.5;
+  font: 12px var(--mono);
+  color: var(--dim);
+  text-align: right;
+}
+
+.status span {
+  white-space: nowrap;
+}
+
+/* ── Chart ── */
+.chart {
+  position: relative;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  height: clamp(200px, 58vw, 340px);
+}
+.chart canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.reset {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  font-size: 12px;
+}
+/* Small controls keep a 44 px touch target around them. */
+.reset::after,
+.chip::after,
+.remove::after,
+.add::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+.chip,
+.remove,
+.add {
+  position: relative;
+}
+
+/* ── Functions ── */
+.side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.task {
+  margin: 10px 0 0;
+  font-size: 13px;
+}
+.task p {
+  margin: 0 0 4px;
+}
+.legend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--dim);
+  font-size: 12px;
+}
+.legend .dot:not(:first-child) {
+  margin-left: 8px;
+}
+.dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--c1);
+}
+.dot.target {
+  background: var(--c4);
+}
+.rows {
+  display: flex;
+  flex-direction: column;
+}
+.line {
+  margin-top: 8px;
+}
+.fx {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 4px 0 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font: 16px var(--mono);
+}
+.fx:focus-within {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 25%, transparent);
+}
+.fx:has([aria-invalid='true']) {
+  border-color: var(--c2);
+}
+.line:nth-child(2) .dot {
+  background: var(--c2);
+}
+.line:nth-child(3) .dot {
+  background: var(--c3);
+}
+.line:nth-child(4) .dot {
+  background: var(--c4);
+}
+.app[data-mode='normal'] .fx .dot {
+  display: none;
+}
+.lbl {
+  color: var(--dim);
+  white-space: nowrap;
+}
+.fx input {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font: inherit;
+  padding: 0;
+}
+.remove {
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dim);
+  font-size: 13px;
+}
+.err {
+  margin: 4px 2px 0;
+  font-size: 12px;
+  color: var(--c2);
+}
+.add {
+  align-self: flex-start;
+  min-height: 32px;
+  margin-top: 6px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--brand);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* ── Options ── */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.chip {
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 12px;
+}
+.chip[aria-pressed='true'],
+.chip[aria-expanded='true'] {
+  border-color: var(--brand);
+  color: var(--brand);
+  font-weight: 500;
+}
+.ranges {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-top: 10px;
+}
+.ranges label {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 11px;
+  color: var(--dim);
+}
+.ranges label:focus-within {
+  border-color: var(--brand);
+}
+.ranges input {
+  width: 100%;
+  min-height: 28px;
+  border: 0;
+  outline: 0;
+  padding: 0;
+  background: transparent;
+  font: 13px var(--mono);
+  color: var(--fg);
+}
+.ranges input[aria-invalid='true'] {
+  color: var(--c2);
+}
+.values {
+  width: 100%;
+  margin-top: 10px;
+  border-collapse: separate;
+  border-spacing: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  font: 12px var(--mono);
+}
+.values th,
+.values td {
+  padding: 4px 8px;
+  text-align: right;
+  border-bottom: 1px solid var(--line);
+}
+.values tr:last-child td {
+  border-bottom: 0;
+}
+.values th {
+  color: var(--dim);
+  font-weight: 500;
+}
+
+/* ── Keypad ── */
+.keys {
+  margin-top: 10px;
+}
+.pad {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: repeat(5, 1fr);
+}
+.pad + .pad {
+  margin-top: 6px;
+}
+.pad.cols-2 {
+  grid-template-columns: repeat(2, 1fr);
+}
+.pad.cols-1 {
+  grid-template-columns: 1fr;
+}
+.k {
+  min-height: 44px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 16px;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.k:active {
+  filter: brightness(0.94);
+}
+.k.op {
+  background: var(--op);
+  color: var(--brand);
+  font-weight: 600;
+}
+.k.fn {
+  font-size: 14px;
+}
+.k.mut {
+  color: var(--dim);
+}
+
+/* ── Challenge ── */
+.check {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.primary {
+  min-height: 44px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--brand);
+  color: var(--on-brand);
+  font-weight: 600;
+}
+.primary:disabled {
+  opacity: 0.6;
+}
+.result {
+  margin: 0;
+  font-size: 13px;
+}
+
+/* ── Desktop: chart on the left, controls on the right ── */
+@media (min-width: 760px) {
+  .app {
+    padding: 16px 20px;
+  }
+  .body {
+    display: grid;
+    grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr);
+    gap: 16px;
+    align-items: start;
+  }
+  .chart {
+    position: sticky;
+    top: 16px;
+    height: clamp(360px, calc(100vh - 92px), 760px);
+  }
+  .line:first-child,
+  .task {
+    margin-top: 0;
+  }
+  .task + .rows .line:first-child {
+    margin-top: 8px;
+  }
+}
