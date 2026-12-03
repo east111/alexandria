@@ -16,9 +16,9 @@ describe('useNetwork', () => {
   })
 
   it('shows sizes in decimal megabytes with one decimal', () => {
-    expect(formatDownloadSize(7_300_000, 'en')).toBe('7.3 MB')
-    expect(formatDownloadSize(17_000_000, 'en')).toBe('17.0 MB')
-    expect(formatDownloadSize(420_000, 'en')).toBe('420 kB')
+    expect(formatDownloadSize(7_300_000, 'en')).toBe('7.3\u00a0MB')
+    expect(formatDownloadSize(17_000_000, 'en')).toBe('17.0\u00a0MB')
+    expect(formatDownloadSize(420_000, 'en')).toBe('420\u00a0kB')
   })
 
   it('reads the backend answer and treats a failure as metered', async () => {

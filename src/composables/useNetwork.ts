@@ -19,7 +19,10 @@ export function formatDownloadSize(bytes: number, locale: string): string {
     unit: large ? 'megabyte' : 'kilobyte',
     minimumFractionDigits: large ? 1 : 0,
     maximumFractionDigits: large ? 1 : 0,
-  }).format(bytes / (large ? 1_000_000 : 1_000))
+  })
+    .format(bytes / (large ? 1_000_000 : 1_000))
+    // Keep the number and its unit on one line ("25.1 MB", never "25.1 / MB").
+    .replace(/ /g, '\u00a0')
 }
 
 // Module-level singleton: every caller shares the last known answer.

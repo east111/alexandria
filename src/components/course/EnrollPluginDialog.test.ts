@@ -27,15 +27,15 @@ it('lists what each activity downloads, what is already here, and the total', ()
   render([plugin('Workout Assist', 7_300_000), plugin('Code Editor: Python', 9_700_000), plugin('Multiple Choice Question', 0, true)], false)
   const text = body().textContent ?? ''
   expect(text).toContain('courses.enrollPlugins.bodyDownload:2')
-  expect(text).toContain('7.3 MB')
-  expect(text).toContain('9.7 MB')
+  expect(text).toContain('7.3\u00a0MB')
+  expect(text).toContain('9.7\u00a0MB')
   expect(text).toContain('courses.enrollPlugins.status.onDevice')
-  expect(byTest('enroll-download-total')?.textContent).toBe('17.0 MB')
+  expect(byTest('enroll-download-total')?.textContent).toBe('17.0\u00a0MB')
   expect(byTest('enroll-download')?.textContent).toContain('courses.enrollPlugins.enrollAndDownload')
   expect(byTest('enroll-wifi-note')).toBeNull()
 })
 
-it('on mobile data waits for Wi-Fi only above 20 MB', async () => {
+it('on mobile data waits for Wi-Fi only above 20\u00a0MB', async () => {
   render([plugin('Code Editors', 25_100_000), plugin('Workout Assist', 7_300_000)], true)
   expect(byTest('enroll-wifi-note')?.textContent).toContain('courses.enrollPlugins.meteredNote')
   expect(byTest('enroll-download')).toBeNull()
