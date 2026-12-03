@@ -63,6 +63,35 @@
           "path": "$DESKTOP/**/.*"
         }
       ]
+    },
+    {
+      "identifier": "fs:allow-stat",
+      "comment": [
+        "Same scope as fs:allow-read-file: useSkillBootstrap.ts checks a picked",
+        "document's size before reading it."
+      ],
+      "allow": [
+        {
+          "path": "$DOWNLOAD/**"
+        },
+        {
+          "path": "$DOCUMENT/**"
+        },
+        {
+          "path": "$DESKTOP/**"
+        }
+      ],
+      "deny": [
+        {
+          "path": "$DOWNLOAD/**/.*"
+        },
+        {
+          "path": "$DOCUMENT/**/.*"
+        },
+        {
+          "path": "$DESKTOP/**/.*"
+        }
+      ]
     }
   ]
 }
