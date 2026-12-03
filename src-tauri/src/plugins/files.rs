@@ -134,6 +134,40 @@ impl DeviceStore {
         self.root.join(format!("{blake3}{PARTIAL_SUFFIX}"))
     }
 
+    /// Delete every stored file no profile links any more and that is older
+    /// than `grace`. Partial downloads are left to the fetch that owns them.
+    /// Returns how many files were deleted. Profiles hold hard links to
+    /// stored files, so a file whose link count is one is used by nobody;
+    /// a profile holding a copy (where links were refused) does not need it.
+    /// Only Unix exposes link counts, so elsewhere nothing is deleted.
+    pub fn collect_garbage(&self, grace: std::time::Duration) -> io::Result<usize> {
+        let mut deleted = 0;
+        for entry in std::fs::read_dir(&self.root)?.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.ends_with(PARTIAL_SUFFIX) {
+                continue;
+            }
+            let meta = entry.metadata()?;
+            if !meta.is_file() || !unlinked(&meta) {
+                continue;
+            }
+            let age = meta
+                .modified()
+                .ok()
+                .and_then(|m| m.elapsed().ok())
+                .unwrap_or_default();
+            if age < grace {
+                continue;
+            }
+            match std::fs::remove_file(entry.path()) {
+                Ok(()) => deleted += 1,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(deleted)
+    }
+
     /// Place every one of `files` at `dest_dir/<path>`, pointing at the
     /// stored copy. Each file must already be in the store.
     pub fn link_into(&self, files: &[&ScreenFile], dest_dir: &Path) -> Result<(), FilesError> {
@@ -167,6 +201,18 @@ impl DeviceStore {
         }
         Ok(())
     }
+}
+
+/// Whether no profile links this stored file.
+#[cfg(unix)]
+fn unlinked(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    meta.nlink() == 1
+}
+
+#[cfg(not(unix))]
+fn unlinked(_meta: &std::fs::Metadata) -> bool {
+    false
 }
 
 /// Stored files are read-only: profiles hold hard links to them, so a write
@@ -368,6 +414,25 @@ pub fn available_bytes(_path: &Path) -> Option<u64> {
     None
 }
 
+#[cfg(test)]
+impl DeviceStore {
+    /// Copy `files` into the store from `plugins/builtin/`. Copied, never
+    /// linked: a test that writes into an installed file must not reach the
+    /// source tree.
+    pub fn fill_from_source(&self, files: &[&ScreenFile]) {
+        let builtin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/builtin");
+        for file in files {
+            let dest = self.path_of(&file.blake3);
+            if dest.exists() {
+                continue;
+            }
+            std::fs::copy(builtin.join(&file.slug).join(&file.path), &dest)
+                .expect("copy screen file into store");
+            set_read_only(&dest).expect("store files are read-only");
+        }
+    }
+}
+
 /// A device store for tests holding every indexed screen file of this
 /// build, copied from `plugins/builtin/`. Shared by the whole
 /// test binary.
@@ -376,18 +441,8 @@ pub fn test_store() -> &'static DeviceStore {
     static STORE: std::sync::LazyLock<DeviceStore> = std::sync::LazyLock::new(|| {
         let dir = tempfile::TempDir::new().expect("temp dir").keep();
         let store = DeviceStore::open(&dir).expect("open test store");
-        let builtin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/builtin");
-        for file in screen_index::all() {
-            let dest = store.path_of(&file.blake3);
-            if dest.exists() {
-                continue;
-            }
-            // Copied, never linked: a test that writes into an installed file
-            // must not reach the source tree.
-            let src = builtin.join(&file.slug).join(&file.path);
-            std::fs::copy(&src, &dest).expect("copy screen file into test store");
-            set_read_only(&dest).expect("store files are read-only");
-        }
+        let all: Vec<&ScreenFile> = screen_index::all().iter().collect();
+        store.fill_from_source(&all);
         store
     });
     &STORE

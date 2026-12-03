@@ -24,6 +24,7 @@ pub mod catalog;
 pub mod files;
 pub mod identity;
 pub mod irl_review;
+pub mod lifecycle;
 pub mod manifest;
 pub mod publisher;
 pub mod registry;

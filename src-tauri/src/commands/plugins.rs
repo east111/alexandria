@@ -21,6 +21,7 @@ use crate::domain::plugin::{
 };
 use crate::plugins::files::{self, DeviceStore};
 use crate::plugins::identity::PluginRef;
+use crate::plugins::lifecycle;
 use crate::plugins::settings as plugin_settings;
 #[cfg(grader)]
 use crate::plugins::wasm_runtime::{GraderBudgets, ScoreRecord};
@@ -121,6 +122,27 @@ struct PluginInstallProgress {
     error: Option<String>,
 }
 
+/// The installed version `plugin_ref` resolves to, if its screen is on disk.
+/// A released plugin (row kept, screen removed) resolves to nothing, so the
+/// next use downloads its screen again.
+fn resolve_ready(db: &Database, plugin_ref: &PluginRef) -> Result<Option<InstalledPlugin>, String> {
+    Ok(registry::resolve(db, plugin_ref)?.filter(lifecycle::screen_present))
+}
+
+/// Release the screens this profile no longer keeps (see
+/// [`lifecycle::release_unused`]). Best effort: failures are logged.
+pub(crate) fn release_unused_plugins(db: &Database, store: &DeviceStore) {
+    match lifecycle::release_unused(db, store, lifecycle::STORE_GRACE) {
+        Ok(report) if !report.released.is_empty() || report.deleted_files > 0 => log::info!(
+            "plugins: released {:?}; deleted {} stored files",
+            report.released,
+            report.deleted_files
+        ),
+        Ok(_) => {}
+        Err(e) => log::warn!("plugins: release failed: {e}"),
+    }
+}
+
 /// The built-in bundles to store so every reference in `wanted` resolves:
 /// for each reference no installed version satisfies, the built-in that does,
 /// plus the built-ins it depends on that are not installed in any version.
@@ -134,7 +156,7 @@ fn builtin_install_plan(
     let mut chosen: HashSet<String> = HashSet::new();
     let mut stack: Vec<&'static registry::BuiltinBundle<'static>> = Vec::new();
     for plugin_ref in wanted {
-        if registry::resolve(db, plugin_ref)?.is_some() {
+        if resolve_ready(db, plugin_ref)?.is_some() {
             continue;
         }
         if let Some(bundle) = builtins::find_bundle_for(plugin_ref) {
@@ -147,7 +169,10 @@ fn builtin_install_plan(
         }
         let m = manifest::parse_and_validate(bundle.manifest_json)?;
         for dep_id in &m.dependencies {
-            if !registry::installed_versions(db, dep_id)?.is_empty() {
+            if registry::installed_versions(db, dep_id)?
+                .iter()
+                .any(lifecycle::screen_present)
+            {
                 continue;
             }
             if let Some(dep) = builtins::find_bundle_by_id(dep_id) {
@@ -158,7 +183,9 @@ fn builtin_install_plan(
     let mut plan = Vec::new();
     for bundle in builtins::BUILTIN_PLUGINS {
         let cid = verifier::compute_plugin_cid(bundle.manifest_json);
-        if chosen.contains(&cid) && registry::get_installed(db, &cid)?.is_none() {
+        let stored =
+            registry::get_installed(db, &cid)?.is_some_and(|p| lifecycle::screen_present(&p));
+        if chosen.contains(&cid) && !stored {
             plan.push(bundle);
         }
     }
@@ -212,7 +239,7 @@ fn required_plugin(
     plugin_ref: PluginRef,
     size_bytes: u64,
 ) -> Result<RequiredPlugin, String> {
-    let installed = registry::resolve(db, &plugin_ref)?;
+    let installed = resolve_ready(db, &plugin_ref)?;
     // Prefer the installed manifest; fall back to the embedded builtin
     // manifest so not-yet-installed plugins still show a name + icon.
     let manifest = match &installed {
@@ -372,7 +399,7 @@ fn available_plugins(db: &Database) -> Result<Vec<AvailablePlugin>, String> {
     let mut out = Vec::new();
     for bundle in builtins::BUILTIN_PLUGINS {
         let bundle_ref = builtins::bundle_ref(bundle)?;
-        if registry::resolve(db, &bundle_ref)?.is_some() {
+        if resolve_ready(db, &bundle_ref)?.is_some() {
             continue;
         }
         let parsed = manifest::parse_and_validate(bundle.manifest_json)?;
@@ -478,7 +505,8 @@ fn install_prepared(
     prepared: &PreparedBuiltin,
 ) -> Result<(), String> {
     let cid = verifier::compute_plugin_cid(prepared.bundle.manifest_json);
-    if registry::get_installed(db, &cid)?.is_none() {
+    let ready = registry::get_installed(db, &cid)?.is_some_and(|p| lifecycle::screen_present(&p));
+    if !ready {
         registry::install_builtin_prepared(
             db,
             plugins_dir,
@@ -564,7 +592,7 @@ pub async fn plugin_resolve(
         &state,
         DatabaseWorkload::Learner,
         "plugin.resolve",
-        move |db| registry::resolve(db, &PluginRef::new(plugin_id, min_version)),
+        move |db| resolve_ready(db, &PluginRef::new(plugin_id, min_version)),
     )
     .await
 }
@@ -1629,6 +1657,7 @@ pub async fn irl_post_review(
     skill_ratings_json: String,
 ) -> Result<(), String> {
     check_rate_limit(&state, "irl_post_review")?;
+    let store = device_store(&state)?;
 
     plugin_db(
         &state,
@@ -1642,7 +1671,10 @@ pub async fn irl_post_review(
                 score,
                 &feedback,
                 &skill_ratings_json,
-            )
+            )?;
+            // A plugin installed only for this review goes again.
+            release_unused_plugins(db, &store);
+            Ok(())
         },
     )
     .await

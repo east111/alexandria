@@ -24,7 +24,7 @@ use crate::plugins::identity::PluginRef;
 use crate::plugins::screen_index::{self, ScreenFile};
 use crate::plugins::{manifest, verifier};
 
-const MANIFEST_FILENAME: &str = "manifest.json";
+pub(crate) const MANIFEST_FILENAME: &str = "manifest.json";
 const SIGNATURE_FILENAME: &str = "manifest.sig";
 pub const GRADER_FILENAME: &str = "grader.wasm";
 

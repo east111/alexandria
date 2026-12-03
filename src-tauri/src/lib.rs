@@ -637,6 +637,7 @@ impl AppState {
                             stats.installed,
                             stats.failed
                         );
+                        commands::plugins::release_unused_plugins(db, &store);
                     }
                     Err(e) => log::error!("builtin plugins: plugin file store unavailable: {e}"),
                 }
@@ -1729,6 +1730,8 @@ pub fn run() {
             // Enrollment
             commands::enrollment::list_enrollments,
             commands::enrollment::enroll,
+            commands::enrollment::leave_course,
+            commands::enrollment::restart_course,
             commands::enrollment::update_progress,
             commands::enrollment::get_progress,
             commands::enrollment::record_element_submission,

@@ -44,6 +44,49 @@ pub async fn enroll(state: State<'_, AppState>, course_id: String) -> Result<Enr
     Ok(enrolled)
 }
 
+/// Leave a course: the enrolment becomes `dropped` (progress and
+/// credentials stay), then the plugins no other course on this profile keeps
+/// are released, freeing their downloaded screens.
+#[tauri::command]
+pub async fn leave_course(
+    state: State<'_, AppState>,
+    enrollment_id: String,
+) -> Result<Enrollment, String> {
+    let store = super::plugins::device_store(&state)?;
+    state
+        .db_executor
+        .execute(
+            DatabaseWorkload::Learner,
+            state.profile_lease(),
+            "enrollment.leave",
+            move |db| {
+                let left = enrollment::leave(db, &enrollment_id).map_err(|e| e.to_string())?;
+                super::plugins::release_unused_plugins(db, &store);
+                Ok(left)
+            },
+        )
+        .await
+}
+
+/// Start a completed or left course again from the beginning. The caller
+/// installs the course's plugins first (`install_course_plugins`), as for a
+/// new enrolment.
+#[tauri::command]
+pub async fn restart_course(
+    state: State<'_, AppState>,
+    enrollment_id: String,
+) -> Result<Enrollment, String> {
+    state
+        .db_executor
+        .execute(
+            DatabaseWorkload::Learner,
+            state.profile_lease(),
+            "enrollment.restart",
+            move |db| enrollment::restart(db, &enrollment_id).map_err(|e| e.to_string()),
+        )
+        .await
+}
+
 /// Best effort: fetches and records the package archives a course carries.
 async fn prefetch_packages(state: &State<'_, AppState>, course_id: String) {
     let Some(resolver) = state.resolver.lock().await.as_ref().cloned() else {
