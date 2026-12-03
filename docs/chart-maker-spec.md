@@ -1,8 +1,8 @@
 # Chart Maker: plot a function, or find the function for a graph
 
-Status: draft
+Status: implemented
 Updated: 2026-12-03
-Triage: ready-for-agent
+Triage: done
 Repos: alexandria
 Blocked by: alexandria/docs/plugin-downloads/08-platform-record-and-docs.md
 
