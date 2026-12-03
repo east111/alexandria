@@ -340,6 +340,7 @@ dependencies = [
  "alexandria-decisions",
  "alexandria-learning-contracts",
  "alexandria-personhood",
+ "alexandria-plugin-screens",
  "alexandria-studio",
  "alexandria-verify",
  "anyhow",
@@ -463,6 +464,15 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.18",
  "zeroize",
+]
+
+[[package]]
+name = "alexandria-plugin-screens"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -26,6 +26,7 @@ pub mod irl_review;
 pub mod manifest;
 pub mod publisher;
 pub mod registry;
+pub mod screen_index;
 pub mod settings;
 pub mod verifier;
 // The grade envelope is platform-independent, so this module is always compiled.

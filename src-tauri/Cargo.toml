@@ -44,6 +44,9 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [build-dependencies]
 tauri-build = { version = "2.5.4", features = [] }
 cc = "1"
+# Indexes the built-in plugin screen files embedded in the binary.
+alexandria-plugin-screens = { path = "../crates/alexandria-plugin-screens" }
+serde_json = "1.0"
 
 [dependencies]
 # Loads a local .env (dev) so BLOCKFROST_PROJECT_ID etc. are available; no-op in
@@ -80,6 +83,7 @@ pdf-extract = "0.12"
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+alexandria-plugin-screens = { path = "../crates/alexandria-plugin-screens" }
 semver = "1"
 # RFC 8785 JSON Canonicalization Scheme — used by VC signing/verification
 # to produce a byte-identical representation before signing.
