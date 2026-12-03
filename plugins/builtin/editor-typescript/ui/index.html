@@ -7,32 +7,38 @@
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
-    <main id="app">
-      <section id="problem">
+    <main id="app" data-tab="task">
+      <nav class="tabs" id="tabs" role="tablist" aria-label="Sections"></nav>
+
+      <section id="task" class="pane scroll">
         <h1 id="title">TypeScript</h1>
         <div id="statement"></div>
-        <div id="samples"></div>
+        <div id="examples"></div>
       </section>
 
-      <section id="workbench">
-        <div id="editor-wrap">
-          <div id="editor"></div>
+      <section id="code" class="pane">
+        <div class="bar">
+          <span class="label" id="lang"></span>
+          <button class="btn quiet" id="reset" type="button" disabled>Start over</button>
         </div>
-
-        <div id="io">
-          <label class="io-label" for="stdin">stdin</label>
-          <textarea id="stdin" spellcheck="false" placeholder="Input passed to readLine() / one line per row"></textarea>
-          <div class="toolbar">
-            <button id="run" type="button" disabled>Run</button>
-            <button id="test" type="button" disabled>Run tests</button>
-            <button id="submit" type="button" disabled>Submit for grading</button>
-            <span id="status"></span>
-          </div>
-          <label class="io-label">output</label>
-          <pre id="console" aria-live="polite"></pre>
-          <div id="results"></div>
-        </div>
+        <div id="editor"></div>
       </section>
+
+      <section id="result" class="pane">
+        <div class="scroll" id="output" aria-live="polite"></div>
+        <details class="stdin">
+          <summary>Input used by Run</summary>
+          <textarea id="stdin" spellcheck="false" autocapitalize="off" aria-label="Input used by Run"></textarea>
+        </details>
+      </section>
+
+      <footer id="actions">
+        <button class="btn" id="run" type="button" disabled>Run</button>
+        <button class="btn" id="test" type="button" disabled>Run tests</button>
+        <label class="switch"><input type="checkbox" id="live" /> Run as I type</label>
+        <span class="grow"></span>
+        <button class="btn primary" id="submit" type="button" disabled>Submit</button>
+      </footer>
     </main>
 
     <script src="config.js"></script>

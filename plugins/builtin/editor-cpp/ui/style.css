@@ -1,139 +1,483 @@
+/* Colours come from the host's --theme-* tokens; the fallbacks only show when
+   the page is opened outside the app. */
 :root {
-  /* Host theme tokens (applied by the plugin bootstrap) with the original
-     dark palette as the standalone fallback. */
-  --bg: var(--theme-background, #1e1e2e);
-  --panel: var(--theme-card, #252536);
-  --fg: var(--theme-foreground, #e4e4ef);
-  --muted: var(--theme-muted-foreground, #9aa0b4);
-  --border: var(--theme-border, #363650);
-  --ok: #4ac97e;
-  --bad: #e5678a;
-  --accent: var(--theme-primary, #7aa2f7);
-  --accent-fg: var(--theme-primary-foreground, #0b1020);
-  --well: var(--panel);
-}
-
-* { box-sizing: border-box; }
-
-html, body {
-  margin: 0;
-  height: 100%;
-  background: var(--bg);
+  color-scheme: light dark;
+  --fb-bg: #fff;
+  --fb-fg: #14181d;
+  --fb-surface: #fff;
+  --fb-soft: #eceff3;
+  --fb-dim: #667085;
+  --fb-line: #dde2e8;
+  --bg: var(--theme-background, var(--fb-bg));
+  --fg: var(--theme-foreground, var(--fb-fg));
+  --surface: var(--theme-card, var(--fb-surface));
+  --soft: var(--theme-muted, var(--fb-soft));
+  --dim: var(--theme-muted-foreground, var(--fb-dim));
+  --line: var(--theme-border, var(--fb-line));
+  --brand: var(--theme-primary, var(--fb-fg));
+  --on-brand: var(--theme-primary-foreground, var(--fb-bg));
+  --ok: #1a9d4e;
+  --bad: #d92d20;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font: 14px/1.45 system-ui, sans-serif;
   color: var(--fg);
-  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-}
-
-#app {
-  display: grid;
-  grid-template-columns: minmax(220px, 1fr) minmax(0, 2fr);
-  gap: 12px;
-  height: 100vh;
-  padding: 12px;
-}
-
-#problem, #workbench { min-width: 0; }
-
-#problem {
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 14px;
-  overflow: auto;
-}
-
-#title { margin: 0 0 8px; font-size: 16px; }
-#statement { color: var(--fg); }
-#statement code, #console, #samples { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-
-.sample {
-  white-space: pre-wrap;
   background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 8px;
-  margin-top: 8px;
-  font-size: 12px;
 }
-.sample i { color: var(--muted); font-style: normal; display: block; margin-top: 4px; }
-
-#workbench { display: flex; flex-direction: column; min-height: 0; gap: 10px; }
-
-#editor-wrap {
-  flex: 1 1 55%;
-  min-height: 160px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fb-bg: #101317;
+    --fb-fg: #eef1f4;
+    --fb-surface: #171b21;
+    --fb-soft: #0b0d10;
+    --fb-dim: #98a2b3;
+    --fb-line: #2a3038;
+  }
+}
+:root[data-scheme='dark'] {
+  --ok: #3ccb78;
+  --bad: #ff6b5e;
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  height: 100%;
+  margin: 0;
   overflow: hidden;
 }
-#editor { height: 100%; }
-.cm-editor { height: 100%; }
-.cm-scroller { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-
-#io { flex: 1 1 45%; display: flex; flex-direction: column; min-height: 0; gap: 6px; }
-.io-label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
-
-#stdin {
-  resize: vertical;
-  min-height: 34px;
-  max-height: 120px;
-  background: var(--panel);
-  color: var(--fg);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 6px 8px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
+button,
+textarea {
+  font: inherit;
+  color: inherit;
 }
-
-.toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.toggle { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; cursor: pointer; user-select: none; }
-.toggle input { cursor: pointer; }
-.tests-head { margin-top: 10px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 button {
-  background: var(--accent);
-  color: var(--accent-fg);
-  border: 0;
-  border-radius: 8px;
-  padding: 6px 12px;
-  font-weight: 600;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
-button:disabled { opacity: .5; cursor: default; }
-button#run, button#test { background: transparent; color: var(--fg); border: 1px solid var(--border); }
-#status { color: var(--muted); font-size: 12px; }
-
-#console {
-  flex: 1 1 auto;
-  min-height: 40px;
+button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+[hidden] {
+  display: none !important;
+}
+h1,
+h2,
+p {
   margin: 0;
-  overflow: auto;
-  white-space: pre-wrap;
-  background: var(--well);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 8px;
-  font-size: 12px;
 }
 
-#results { display: flex; flex-direction: column; gap: 4px; }
-.verdict { font-weight: 700; padding: 4px 0; }
-.verdict.ok { color: var(--ok); }
-.verdict.bad { color: var(--bad); }
-.case { display: grid; grid-template-columns: 16px auto 1fr; gap: 6px; font-size: 12px; }
-.case .mark { text-align: center; }
-.case.ok .mark { color: var(--ok); }
-.case.bad .mark { color: var(--bad); }
-.case .detail { color: var(--muted); white-space: pre-wrap; }
-.muted { color: var(--muted); }
-.bad { color: var(--bad); }
+/* ---------- layout: task beside the code, or one pane at a time on a phone ---------- */
+#app {
+  height: 100%;
+  display: grid;
+  grid-template-columns: minmax(240px, 1fr) minmax(0, 2fr);
+  grid-template-rows: minmax(0, 1fr) minmax(120px, 34%) auto;
+  grid-template-areas: 'task code' 'task result' 'task actions';
+}
+.tabs {
+  display: none;
+}
+#task {
+  grid-area: task;
+  border-right: 1px solid var(--line);
+  background: var(--surface);
+}
+#code {
+  grid-area: code;
+  display: flex;
+  flex-direction: column;
+}
+#result {
+  grid-area: result;
+  border-top: 1px solid var(--line);
+}
+#actions {
+  grid-area: actions;
+}
+.pane {
+  min-width: 0;
+  min-height: 0;
+}
+.scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px;
+}
+.label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
 
-/* Narrow frames (phones): stack and let the page scroll as one column, so
-   the output and test results stay reachable instead of being squeezed into
-   a fixed-height grid row. */
+/* ---------- the task ---------- */
+#task h1 {
+  font-size: 17px;
+  line-height: 1.3;
+}
+#statement {
+  margin-top: 8px;
+  line-height: 1.55;
+}
+#statement code {
+  font: 0.92em var(--mono);
+  background: var(--soft);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+#examples {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 18px;
+}
+.example {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--bg);
+}
+.example header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  font-weight: 600;
+  font-size: 13px;
+}
+.io {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-top: 1px solid var(--line);
+}
+.io > div {
+  min-width: 0;
+  padding: 7px 10px 9px;
+}
+.io > div + div {
+  border-left: 1px solid var(--line);
+}
+.io pre,
+.out,
+.diff pre {
+  margin: 3px 0 0;
+  font: 12.5px/1.45 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.mark {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dim);
+  white-space: nowrap;
+}
+.pass .mark,
+.mark.pass {
+  color: var(--ok);
+}
+.fail .mark,
+.mark.fail {
+  color: var(--bad);
+}
+.example.pass {
+  border-color: color-mix(in srgb, var(--ok) 55%, var(--line));
+}
+.example.fail {
+  border-color: color-mix(in srgb, var(--bad) 55%, var(--line));
+}
+
+/* ---------- the editor ---------- */
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px 6px 16px;
+  border-bottom: 1px solid var(--line);
+}
+#editor {
+  flex: 1;
+  min-height: 0;
+  --code-bg: var(--bg);
+}
+#editor .cm-editor {
+  height: 100%;
+  background: var(--code-bg);
+  color: var(--fg);
+}
+#editor .cm-editor.cm-focused {
+  outline: none;
+}
+#editor .cm-scroller {
+  font: 13px/1.55 var(--mono);
+}
+#editor .cm-gutters {
+  background: var(--code-bg);
+  color: var(--dim);
+  border: 0;
+}
+#editor .cm-activeLine,
+#editor .cm-activeLineGutter {
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+}
+#editor .cm-content {
+  caret-color: var(--fg);
+  padding: 10px 0;
+}
+#editor .cm-cursor {
+  border-left-color: var(--fg);
+}
+
+/* ---------- results ---------- */
+#result {
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+}
+#result .scroll {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px;
+}
+.empty {
+  margin: auto;
+  max-width: 34ch;
+  text-align: center;
+  color: var(--dim);
+}
+.verdict {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.verdict b {
+  font-size: 16px;
+}
+.verdict.pass b {
+  color: var(--ok);
+}
+.verdict.fail b {
+  color: var(--bad);
+}
+.verdict span {
+  color: var(--dim);
+}
+.verdict .score {
+  font-size: 34px;
+  font-weight: 750;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.case {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  padding: 8px 10px;
+}
+.case > header {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 13px;
+}
+.diff {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 6px;
+}
+.diff > div {
+  min-width: 0;
+}
+.out {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+}
+.out.err {
+  color: var(--bad);
+}
+.note {
+  color: var(--dim);
+  font-size: 13px;
+}
+.note.fail {
+  color: var(--bad);
+}
+
+/* ---------- input for Run ---------- */
+.stdin {
+  border-top: 1px solid var(--line);
+  padding: 8px 16px;
+}
+.stdin summary {
+  cursor: pointer;
+  color: var(--dim);
+  font-size: 13px;
+}
+.stdin textarea {
+  display: block;
+  width: 100%;
+  min-height: 52px;
+  max-height: 120px;
+  margin-top: 6px;
+  padding: 7px 9px;
+  resize: vertical;
+  font: 12.5px/1.45 var(--mono);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+/* ---------- actions ---------- */
+#actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+.grow {
+  flex: 1;
+}
+.btn {
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.btn:hover:not(:disabled) {
+  background: var(--soft);
+}
+.btn.primary {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: var(--on-brand);
+}
+.btn.primary:hover:not(:disabled) {
+  background: var(--theme-primary-hover, var(--brand));
+}
+.btn.quiet {
+  border-color: transparent;
+  background: none;
+  color: var(--dim);
+  font-weight: 500;
+  min-height: 30px;
+  padding: 0 8px;
+}
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--dim);
+  font-size: 13px;
+  cursor: pointer;
+  user-select: none;
+}
+.switch input {
+  accent-color: var(--brand);
+  margin: 0;
+}
+
+/* ---------- phone: one pane at a time, actions always in reach ---------- */
 @media (max-width: 720px) {
-  #app { grid-template-columns: 1fr; grid-template-rows: auto auto; height: auto; min-height: 100%; }
-  #problem { overflow: visible; }
-  #editor-wrap { flex: none; height: 45vh; min-height: 200px; }
-  #io { flex: none; }
-  #console { flex: none; min-height: 80px; max-height: 40vh; }
+  #app {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-areas: 'tabs' 'pane' 'actions';
+  }
+  .tabs {
+    grid-area: tabs;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+    margin: 10px 12px 8px;
+    padding: 3px;
+    border-radius: 11px;
+    background: var(--soft);
+  }
+  .tabs button {
+    min-height: 34px;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: var(--dim);
+    font-weight: 600;
+  }
+  .tabs button[aria-selected='true'] {
+    background: var(--bg);
+    color: var(--fg);
+    box-shadow: 0 1px 3px rgb(0 0 0 / 0.14);
+  }
+  .tabs .dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    margin-left: 6px;
+    border-radius: 50%;
+    vertical-align: 1px;
+  }
+  .tabs .dot.pass {
+    background: var(--ok);
+  }
+  .tabs .dot.fail {
+    background: var(--bad);
+  }
+  #task,
+  #code,
+  #result {
+    grid-area: pane;
+    border: 0;
+    border-top: 1px solid var(--line);
+  }
+  #app[data-tab='task'] > :is(#code, #result),
+  #app[data-tab='code'] > :is(#task, #result),
+  #app[data-tab='result'] > :is(#task, #code) {
+    display: none;
+  }
+  .grow {
+    display: none;
+  }
+  #actions {
+    padding: 10px 12px;
+  }
+  #actions .btn {
+    flex: 1;
+    min-height: 44px;
+    padding: 0 8px;
+  }
+  #actions .btn.primary {
+    flex: 1.5;
+  }
+  .switch {
+    display: none;
+  }
+}
+/* Text under 16px makes iOS zoom the page when the keyboard opens. */
+@media (pointer: coarse) {
+  #editor .cm-scroller {
+    font-size: 16px;
+  }
+  .stdin textarea {
+    font-size: 16px;
+  }
 }

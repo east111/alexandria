@@ -2,8 +2,9 @@
 
 Non-authoritative source material. Profile creation, mnemonic restore, and
 unlock import the nine full courses as profile-owned drafts using inline
-text and quizzes, plus Plugins Showcase and the bundled plugins.
-Existing course edits are preserved. The seven video tutorials and external
+text and quizzes, plus Plugins Showcase. They install no plugins: each
+plugin installs when a course using it is enrolled in or one of its
+activities is opened. Existing course edits are preserved. The seven video tutorials and external
 placeholder media are excluded. **Instructor → My courses → Load example
 courses** remains available to restore missing example drafts.
 Nothing in this source corpus is authoritative: there are no signed rows, identities,
@@ -30,8 +31,8 @@ attribution, before redistributing or embedding any of these files.
 ## Plugins Showcase
 
 Open **Instructor → My courses → Load plugin showcase** to open or create the
-showcase draft. A fresh import includes eight lessons and resolves each to its
-current bundled plugin. If an existing draft predates Workout Assist, add a
+showcase draft and install its plugins. A fresh import includes ten lessons
+and resolves each to its current bundled plugin. If an existing draft predates Workout Assist, add a
 plugin element and select **Workout Assist** in its editor.
 
 ### Language Lab
@@ -53,7 +54,8 @@ The check runs on your device.
 3. Replay the take and choose **Save** in the composer. Publishing the course
    shares the recorded poses and the silent video if the device captured one.
 4. As a learner, start the camera and follow the demonstration from the same
-   angle and at the same pace. When a joint differs by at least 15°, the plugin
+   angle and at the same pace, as you would a mirror: only your own view is
+   mirrored. When a joint differs by at least 15°, the plugin
    highlights the largest visible difference and shows both angles. Choose
    **Finish practice** after receiving feedback.
 

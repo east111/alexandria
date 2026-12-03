@@ -248,17 +248,22 @@ pub async fn install_course_plugins(
             },
         );
 
-        // install_builtin writes the bundle AND precompiles the grader (the
-        // slow part), so a single "installing" step covers both.
+        // Compiling the grader is the slow part and runs off the database
+        // lock; the lock is held only to write the bundle. One "installing"
+        // step covers both.
         let install_plugins_dir = plugins_dir.clone();
-        let install_bundle = *bundle;
-        let result = plugin_db(
-            &state,
-            DatabaseWorkload::Learner,
-            "plugin.install-course-builtin",
-            move |db| registry::install_builtin(db, &install_plugins_dir, install_bundle),
-        )
-        .await;
+        let result = match prepare_off_lock(&state, bundle).await {
+            Ok(prepared) => {
+                plugin_db(
+                    &state,
+                    DatabaseWorkload::Learner,
+                    "plugin.install-course-builtin",
+                    move |db| install_prepared(db, &install_plugins_dir, &prepared),
+                )
+                .await
+            }
+            Err(e) => Err(e),
+        };
 
         match result {
             Ok(_) => {
@@ -292,6 +297,182 @@ pub async fn install_course_plugins(
     }
 
     Ok(())
+}
+
+/// A built-in plugin this device can use but has not stored yet. Listed in the
+/// course composer so an author can pick it; choosing it installs it.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct AvailablePlugin {
+    pub plugin_cid: String,
+    pub name: String,
+    pub version: String,
+    /// Bytes the plugin takes up once installed.
+    pub size_bytes: u64,
+}
+
+fn bundle_size(bundle: &registry::BuiltinBundle<'_>) -> u64 {
+    let ui: usize = bundle.ui_files.iter().map(|(_, bytes)| bytes.len()).sum();
+    let grader = bundle.grader_wasm.map_or(0, <[u8]>::len);
+    (bundle.manifest_json.len() + ui + grader) as u64
+}
+
+fn available_plugins(db: &Database) -> Result<Vec<AvailablePlugin>, String> {
+    let mut out = Vec::new();
+    for bundle in builtins::BUILTIN_PLUGINS {
+        let cid = verifier::compute_plugin_cid(bundle.manifest_json);
+        if registry::get_installed(db, &cid)?.is_some() {
+            continue;
+        }
+        let parsed = manifest::parse_and_validate(bundle.manifest_json)?;
+        // Count what choosing it would really store: the plugin and any of
+        // the plugins it depends on that are not here yet.
+        let mut size_bytes = 0;
+        for part in builtin_install_plan(std::slice::from_ref(&cid)) {
+            let part_cid = verifier::compute_plugin_cid(part.manifest_json);
+            if registry::get_installed(db, &part_cid)?.is_none() {
+                size_bytes += bundle_size(part);
+            }
+        }
+        out.push(AvailablePlugin {
+            plugin_cid: cid,
+            name: parsed.name,
+            version: parsed.version,
+            size_bytes,
+        });
+    }
+    Ok(out)
+}
+
+/// A built-in bundle whose grader is already compiled, so installing it under
+/// the database lock only writes files and rows.
+struct PreparedBuiltin {
+    bundle: &'static registry::BuiltinBundle<'static>,
+    grader: Option<registry::PreparedGrader>,
+}
+
+/// Compile a bundle's grader. Slow (seconds for the larger graders), so it
+/// runs only through [`prepare_off_lock`], never inside a `plugin_db` closure.
+fn prepare_builtin(bundle: &'static registry::BuiltinBundle<'static>) -> PreparedBuiltin {
+    PreparedBuiltin {
+        bundle,
+        grader: bundle.grader_wasm.map(registry::prepare_grader),
+    }
+}
+
+/// [`prepare_builtin`] on the blocking pool, refused once the profile that
+/// asked for it is locked or swapped (as `dev_seeds` does).
+async fn prepare_off_lock(
+    state: &State<'_, AppState>,
+    bundle: &'static registry::BuiltinBundle<'static>,
+) -> Result<PreparedBuiltin, String> {
+    let lease = state.profile_lease();
+    tokio::task::spawn_blocking(move || {
+        if !lease.is_current() {
+            return Err("Profile session is locked or has changed".to_string());
+        }
+        let prepared = prepare_builtin(bundle);
+        if !lease.is_current() {
+            return Err("Profile session is locked or has changed".to_string());
+        }
+        Ok(prepared)
+    })
+    .await
+    .map_err(|e| format!("Grader preparation failed: {e}"))?
+}
+
+/// The bundles from a built-in plugin's install plan (it and what it depends
+/// on, dependencies first) that this device has not stored yet. Empty for a
+/// plugin the app does not ship.
+fn missing_builtins(
+    db: &Database,
+    plugin_cid: &str,
+) -> Result<Vec<&'static registry::BuiltinBundle<'static>>, String> {
+    let mut missing = Vec::new();
+    for bundle in builtin_install_plan(&[plugin_cid.to_string()]) {
+        let cid = verifier::compute_plugin_cid(bundle.manifest_json);
+        if registry::get_installed(db, &cid)?.is_none() {
+            missing.push(bundle);
+        }
+    }
+    Ok(missing)
+}
+
+/// Write a prepared bundle, unless another call stored it meanwhile. Runs
+/// under the database lock and compiles nothing.
+fn install_prepared(
+    db: &Database,
+    plugins_dir: &std::path::Path,
+    prepared: &PreparedBuiltin,
+) -> Result<(), String> {
+    let cid = verifier::compute_plugin_cid(prepared.bundle.manifest_json);
+    if registry::get_installed(db, &cid)?.is_none() {
+        registry::install_builtin_prepared(
+            db,
+            plugins_dir,
+            prepared.bundle,
+            prepared.grader.as_ref(),
+        )?;
+    }
+    Ok(())
+}
+
+/// Install a built-in plugin and anything it depends on, unless it is already
+/// here. Returns whether this call stored anything new. A plugin the app does
+/// not ship is left alone: the caller reports it as not installed.
+///
+/// The database lock is held only to read the plan and to write each bundle;
+/// graders compile between the two.
+pub(crate) async fn ensure_installed(
+    state: &State<'_, AppState>,
+    plugin_cid: &str,
+) -> Result<bool, String> {
+    let wanted = plugin_cid.to_string();
+    let missing = plugin_db(
+        state,
+        DatabaseWorkload::Learner,
+        "plugin.ensure-plan",
+        move |db| missing_builtins(db, &wanted),
+    )
+    .await?;
+    let plugins_dir = state.plugins_dir()?;
+    for &bundle in &missing {
+        let prepared = prepare_off_lock(state, bundle).await?;
+        let dir = plugins_dir.clone();
+        plugin_db(
+            state,
+            DatabaseWorkload::Learner,
+            "plugin.ensure-installed",
+            move |db| install_prepared(db, &dir, &prepared),
+        )
+        .await?;
+    }
+    Ok(!missing.is_empty())
+}
+
+/// Built-in plugins that are not stored on this device yet.
+#[tauri::command]
+pub async fn plugin_list_available(
+    state: State<'_, AppState>,
+) -> Result<Vec<AvailablePlugin>, String> {
+    plugin_db(
+        &state,
+        DatabaseWorkload::Learner,
+        "plugin.list-available",
+        available_plugins,
+    )
+    .await
+}
+
+/// Store a built-in plugin the first time something needs it: an author
+/// picking it for a lesson, or an activity being opened outside enrolment
+/// (an author previewing their own course, an instructor opening a review).
+/// Plugins take up space only from this point or from enrolment.
+#[tauri::command]
+pub async fn plugin_ensure_installed(
+    state: State<'_, AppState>,
+    plugin_cid: String,
+) -> Result<bool, String> {
+    ensure_installed(&state, &plugin_cid).await
 }
 
 /// Uninstall a plugin by CID. Removes the bundle directory and cascades
@@ -685,7 +866,8 @@ pub async fn plugin_list_permissions(
 /// Run a graded plugin's WASM grader against a learner's submission and
 /// persist the reproducibility bundle to `element_submissions`. Phase 2.
 ///
-/// The host loads `grader.wasm` from the installed plugin bundle, hands
+/// The host loads the plugin's grader (embedded bytes for a built-in, the
+/// bundle's `grader.wasm` for a community plugin), hands
 /// `(content, submission)` to the deterministic Wasmtime runtime, and
 /// returns the resulting `ScoreRecord`. Any verifier — anywhere on the
 /// network, any time later — can fetch the persisted CIDs and re-run
@@ -742,11 +924,10 @@ pub async fn plugin_submit_and_grade(
     // paths this way; this was the last one that did not.
     let bundle_dir = state.plugins_dir()?.join(&plugin_cid);
 
-    // Resolve manifest + grader path in a short DB-lock scope so we don't
-    // hold the lock across grader execution.
+    // Resolve the manifest in a short DB-lock scope so we don't hold the
+    // lock across grader execution.
     let resolved_plugin_cid = plugin_cid.clone();
-    let resolved_bundle_dir = bundle_dir.clone();
-    let (manifest, manifest_json, grader_path, cwasm_path, grader_cid) = plugin_db(
+    let (manifest, manifest_json, grader_cid) = plugin_db(
         &state,
         DatabaseWorkload::Learner,
         "plugin.grade-resolve",
@@ -761,39 +942,16 @@ pub async fn plugin_submit_and_grade(
                     "plugin manifest has no grader (Phase 2 graded path requires one)".to_string()
                 })?
                 .clone();
-            let grader_path = resolved_bundle_dir.join(registry::GRADER_FILENAME);
-            let cwasm_path = resolved_bundle_dir.join(registry::grader_cwasm_filename());
-            Ok((
-                manifest,
-                installed.manifest_json,
-                grader_path,
-                cwasm_path,
-                grader.cid,
-            ))
+            Ok((manifest, installed.manifest_json, grader.cid))
         },
     )
     .await?;
 
-    let wasm_bytes =
-        registry::read_file_with_limit(&grader_path, registry::COMMUNITY_MAX_FILE_BYTES).map_err(
-            |e| {
-                format!(
-                    "failed to read grader.wasm at {}: {e}",
-                    grader_path.display()
-                )
-            },
-        )?;
-
-    // Sanity check: the bytes on disk must match the cid in the manifest.
-    // The plugin install flow already verified the manifest signature, but
-    // a tampered grader.wasm sitting next to a valid manifest would slip
-    // through without this re-check.
-    let computed = blake3::hash(&wasm_bytes).to_hex().to_string();
-    if computed != grader_cid {
-        return Err(format!(
-            "grader.wasm hash mismatch: manifest declared {grader_cid}, on-disk is {computed}"
-        ));
-    }
+    // Built-ins grade from the bytes embedded in the binary; community
+    // plugins from their on-disk `grader.wasm`. Either way the bytes are
+    // checked against the manifest's grader CID before anything runs.
+    let wasm_bytes = registry::load_grader(&bundle_dir, &plugin_cid, &grader_cid)?;
+    let cwasm_path = bundle_dir.join(registry::grader_cwasm_filename());
 
     let issuance_block = credential_trust(
         &plugin_cid,
@@ -1348,6 +1506,115 @@ pub async fn plugin_browse_catalog(
 }
 
 #[cfg(test)]
+pub(crate) mod install_on_use_tests {
+    use super::*;
+
+    fn fresh() -> (Database, tempfile::TempDir) {
+        let db = Database::open_in_memory().unwrap();
+        db.run_migrations().unwrap();
+        (db, tempfile::tempdir().unwrap())
+    }
+
+    fn cid(slug: &str) -> String {
+        let bundle = builtins::BUILTIN_PLUGINS
+            .iter()
+            .find(|b| b.slug == slug)
+            .unwrap();
+        verifier::compute_plugin_cid(bundle.manifest_json)
+    }
+
+    /// `ensure_installed` without the executor: plan, compile, write.
+    pub(crate) fn install_now(
+        db: &Database,
+        dir: &std::path::Path,
+        plugin_cid: &str,
+    ) -> Result<bool, String> {
+        let missing = missing_builtins(db, plugin_cid)?;
+        for &bundle in &missing {
+            install_prepared(db, dir, &prepare_builtin(bundle))?;
+        }
+        Ok(!missing.is_empty())
+    }
+
+    /// Compiling a grader takes seconds. Done inside a `plugin_db` closure it
+    /// holds the database executor that long, so every install command
+    /// compiles first (`prepare_off_lock`) and only writes under the lock.
+    #[test]
+    fn installing_never_compiles_a_grader_under_the_database_lock() {
+        let source = include_str!("plugins.rs");
+        let commands = source.split("#[cfg(test)]").next().unwrap();
+        // `install_builtin` compiles the grader itself; only the prepared
+        // variant, handed an already compiled grader, may run under the lock.
+        assert!(!commands.contains("registry::install_builtin("));
+        // The one prepared install takes a `PreparedBuiltin`, whose grader
+        // was compiled before the lock was taken.
+        assert_eq!(commands.matches("install_builtin_prepared(").count(), 1);
+    }
+
+    #[test]
+    fn a_plugin_takes_up_space_only_once_it_is_used() {
+        let (db, dir) = fresh();
+        builtins::install_all(&db, dir.path());
+        let waiting = available_plugins(&db).unwrap();
+        assert_eq!(waiting.len(), builtins::BUILTIN_PLUGINS.len() - 1);
+        assert!(waiting.iter().all(|p| p.size_bytes > 0));
+        // A collection costs what it brings with it, not just its own page.
+        let size = |slug: &str| {
+            let wanted = cid(slug);
+            waiting
+                .iter()
+                .find(|p| p.plugin_cid == wanted)
+                .unwrap()
+                .size_bytes
+        };
+        let languages: u64 = [
+            "editor-javascript",
+            "editor-typescript",
+            "editor-cpp",
+            "editor-python",
+        ]
+        .into_iter()
+        .map(size)
+        .sum();
+        assert!(size("editors") > languages);
+
+        let irl = cid("irl-review");
+        assert!(!dir.path().join(&irl).exists());
+        assert!(install_now(&db, dir.path(), &irl).unwrap());
+        assert!(dir.path().join(&irl).join("ui/index.html").exists());
+        // Asking again stores nothing new.
+        assert!(!install_now(&db, dir.path(), &irl).unwrap());
+        assert!(available_plugins(&db)
+            .unwrap()
+            .iter()
+            .all(|p| p.plugin_cid != irl));
+        // Nothing else arrived with it.
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn using_a_collection_brings_what_it_depends_on() {
+        let (db, dir) = fresh();
+        assert!(install_now(&db, dir.path(), &cid("editors")).unwrap());
+        for slug in [
+            "editor-javascript",
+            "editor-typescript",
+            "editor-cpp",
+            "editor-python",
+        ] {
+            assert!(registry::get_installed(&db, &cid(slug)).unwrap().is_some());
+        }
+    }
+
+    #[test]
+    fn a_plugin_the_app_does_not_ship_is_left_alone() {
+        let (db, dir) = fresh();
+        assert!(!install_now(&db, dir.path(), &"0".repeat(64)).unwrap());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+}
+
+#[cfg(test)]
 mod grade_credential_tests {
     use super::*;
     use crate::crypto::did::derive_did_key;
@@ -1558,6 +1825,49 @@ mod grade_credential_tests {
         let reason = credential_trust(&plugin_cid, manifest, &grader_cid, b"copied-key grader")
             .unwrap()
             .expect("copied identity with different bytes must be blocked");
+        assert!(reason.contains("grader bytes do not exactly match"));
+    }
+
+    /// The grade command's own path: install a built-in, load its grader the
+    /// way the command does, and hand those bytes to the credential gate.
+    /// The embedded grader is trusted; an altered one is not.
+    #[test]
+    fn a_builtin_grader_loaded_from_the_binary_is_trusted_and_an_altered_one_is_not() {
+        let db = Database::open_in_memory().unwrap();
+        db.run_migrations().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let (plugin_cid, _, grader_cid, _) = bundled_mcq_identity();
+        let bundle = crate::plugins::builtins::find_bundle_by_cid(&plugin_cid).unwrap();
+        let installed = registry::install_builtin(&db, dir.path(), bundle).unwrap();
+
+        let loaded = registry::load_grader(
+            std::path::Path::new(&installed.install_path),
+            &plugin_cid,
+            &grader_cid,
+        )
+        .unwrap();
+        assert_eq!(
+            credential_trust(
+                &plugin_cid,
+                installed.manifest_json.as_bytes(),
+                &grader_cid,
+                &loaded
+            )
+            .unwrap(),
+            None
+        );
+
+        let mut altered = loaded.into_owned();
+        let last = altered.len() - 1;
+        altered[last] ^= 0xff;
+        let reason = credential_trust(
+            &plugin_cid,
+            installed.manifest_json.as_bytes(),
+            &grader_cid,
+            &altered,
+        )
+        .unwrap()
+        .expect("an altered grader must not issue credentials");
         assert!(reason.contains("grader bytes do not exactly match"));
     }
 

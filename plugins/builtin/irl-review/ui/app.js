@@ -1,456 +1,478 @@
-// IRL Review — file upload + skill tag input + comment. On submit, asks
-// the host to queue the work to the local instructor inbox; polls the
-// host for review replies.
+// IRL Review: the learner attaches files, lists the skills to rate and adds a
+// note; the host queues it to the instructor's inbox and reports the reply.
 //
-// Talks to the host through window.alex. Submissions use alex.submit()
-// with metadata.type = 'irl_review' so PluginHost routes to the
-// irl_submit_for_review IPC. Reply lookups use alex.emitEvent('irl_refresh')
-// which the host answers via an onHost message with the latest rows.
+// `alex.submit()` carries `type: 'irl_review'` so the host routes it to the
+// review inbox. `alex.emitEvent('irl_refresh')` answers with the learner's
+// submissions and any replies.
 
-(function () {
-  'use strict';
+;(function () {
+  'use strict'
 
-  let config = {
+  const POLL_MS = 30000
+  const THUMB_MAX_BYTES = 4 * 1024 * 1024
+  const MIME = {
+    png: 'image/png',
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    gif: 'image/gif',
+    webp: 'image/webp',
+    heic: 'image/heic',
+    pdf: 'application/pdf',
+    mp4: 'video/mp4',
+    mov: 'video/quicktime',
+    webm: 'video/webm',
+    mp3: 'audio/mpeg',
+    m4a: 'audio/mp4',
+    wav: 'audio/wav',
+    ogg: 'audio/ogg',
+    txt: 'text/plain',
+  }
+  const STATUS = {
+    pending: 'Waiting for review',
+    reviewed: 'Reviewed',
+    rejected: 'Sent back',
+  }
+
+  const config = {
     default_skills: [],
     prompt: '',
     accept: '*/*',
     max_file_bytes: 20 * 1024 * 1024,
-  };
-
-  const state = {
-    files: [], // { name, mime, size, data_b64 }
-    skills: [], // string[]
-  };
-
-  // ----- DOM refs -----
-  const promptEl = document.getElementById('prompt');
-  const dropEl = document.getElementById('drop');
-  const filesInput = document.getElementById('files');
-  const acceptHint = document.getElementById('accept-hint');
-  const fileListEl = document.getElementById('file-list');
-  const skillInput = document.getElementById('skill-input');
-  const skillTagsEl = document.getElementById('skill-tags');
-  const commentEl = document.getElementById('comment');
-  const submitBtn = document.getElementById('submit-btn');
-  const refreshBtn = document.getElementById('refresh');
-  const statusEl = document.getElementById('status');
-  const reviewsListEl = document.getElementById('reviews-list');
-  const form = document.getElementById('submit-form');
-
-  // ----- Rendering -----
-  function applyConfig() {
-    if (config.prompt) {
-      promptEl.textContent = config.prompt;
-      promptEl.hidden = false;
-    } else {
-      promptEl.hidden = true;
-    }
-    filesInput.accept = config.accept;
-    acceptHint.textContent =
-      config.accept && config.accept !== '*/*' ? `Accepted: ${config.accept}` : '';
-    state.skills = [...config.default_skills];
-    renderSkills();
   }
+  /** Attached files: `{ name, mime, size, data_b64 }`. */
+  let files = []
+  let skills = []
+  let sending = false
+
+  const el = (id) => document.getElementById(id)
+
+  /** `h('p', { class: 'dim' }, 'text')`; null and false children are skipped. */
+  function h(tag, props, ...children) {
+    const node = document.createElement(tag)
+    for (const [key, value] of Object.entries(props || {})) {
+      if (value == null || value === false) continue
+      if (key.startsWith('on')) node.addEventListener(key.slice(2), value)
+      else if (key === 'class') node.className = value
+      else if (key === 'style') node.style.cssText = value
+      else node.setAttribute(key, value === true ? '' : value)
+    }
+    node.append(...children.flat(3).filter((c) => c != null && c !== false))
+    return node
+  }
+
+  const bytes = (n) =>
+    n < 1024
+      ? n + ' B'
+      : n < 1024 * 1024
+        ? Math.round(n / 1024) + ' KB'
+        : +(n / 1024 / 1024).toFixed(1) + ' MB'
+  const percent = (value) => Math.round((Number(value) || 0) * 100) + '%'
+  const parse = (json, fallback) => {
+    try {
+      return JSON.parse(json) ?? fallback
+    } catch {
+      return fallback
+    }
+  }
+
+  function say(message, tone) {
+    el('status').textContent = message || ''
+    el('status').className = 'say ' + (tone || '')
+  }
+
+  // ---------- what the lesson accepts ----------
+  const accepted = () =>
+    config.accept
+      .split(',')
+      .map((part) => part.trim().toLowerCase())
+      .filter((part) => part && part !== '*/*')
+  /** "audio/*,application/pdf" → "audio or PDF". */
+  function acceptedWords() {
+    const words = accepted().map((part) => {
+      if (part.endsWith('/*'))
+        return part === 'image/*' ? 'images' : part.slice(0, -2)
+      return (part.split(/[/.]/).pop() || part).toUpperCase()
+    })
+    if (!words.length) return 'any kind of file'
+    const last = words.pop()
+    const list = words.length ? words.join(', ') + ' or ' + last : last
+    return list[0].toUpperCase() + list.slice(1)
+  }
+  function allowed(name, mime) {
+    const rules = accepted()
+    if (!rules.length) return true
+    const ext = '.' + (name.split('.').pop() || '').toLowerCase()
+    return rules.some((rule) =>
+      rule.endsWith('/*')
+        ? mime.startsWith(rule.slice(0, -1))
+        : rule === mime || rule === ext,
+    )
+  }
+
+  // ---------- files ----------
+  const base64 = (data) => {
+    let binary = ''
+    for (let i = 0; i < data.length; i += 0x8000)
+      binary += String.fromCharCode.apply(null, data.subarray(i, i + 0x8000))
+    return btoa(binary)
+  }
+  const mimeOf = (name, type) =>
+    type || MIME[(name.split('.').pop() || '').toLowerCase()] || 'application/octet-stream'
+
+  /** Attach one file given its name, size and a way to read its bytes. */
+  async function attach(name, size, type, read) {
+    const mime = mimeOf(name, type)
+    if (!allowed(name, mime))
+      return say(name + ' is not a kind of file this lesson accepts.', 'bad')
+    if (size > config.max_file_bytes)
+      return say(
+        name + ' is larger than ' + bytes(config.max_file_bytes) + '.',
+        'bad',
+      )
+    files.push({ name, mime, size, data_b64: base64(await read()) })
+    say('')
+    renderFiles()
+  }
+
+  function thumb(file) {
+    if (file.mime.startsWith('image/') && file.size <= THUMB_MAX_BYTES)
+      return h('img', {
+        class: 'thumb',
+        alt: '',
+        src: 'data:' + file.mime + ';base64,' + file.data_b64,
+      })
+    const kind = file.mime.startsWith('audio/')
+      ? 'AUDIO'
+      : file.mime.startsWith('video/')
+        ? 'VIDEO'
+        : file.mime.startsWith('image/')
+          ? 'IMG'
+          : (file.name.split('.').pop() || 'FILE').slice(0, 4).toUpperCase()
+    return h('span', { class: 'thumb' }, kind)
+  }
+  const fileRow = (file, action) =>
+    h(
+      'li',
+      { class: 'file' },
+      thumb(file),
+      h(
+        'span',
+        { class: 'name' },
+        h('b', null, file.name),
+        h('span', { class: 'dim small' }, bytes(file.size || 0)),
+      ),
+      action,
+    )
 
   function renderFiles() {
-    fileListEl.innerHTML = '';
-    state.files.forEach((f, i) => {
-      const row = document.createElement('div');
-      row.className = 'file-row';
-      const label = document.createElement('div');
-      label.textContent = f.name;
-      const meta = document.createElement('span');
-      meta.className = 'meta';
-      meta.textContent = `${formatBytes(f.size)} · ${f.mime || 'unknown'}`;
-      label.appendChild(meta);
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.textContent = 'Remove';
-      remove.addEventListener('click', () => {
-        state.files.splice(i, 1);
-        renderFiles();
-      });
-      row.appendChild(label);
-      row.appendChild(remove);
-      fileListEl.appendChild(row);
-    });
+    el('files').replaceChildren(
+      ...files.map((file, i) =>
+        fileRow(
+          file,
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'btn icon',
+              'aria-label': 'Remove ' + file.name,
+              onclick() {
+                files.splice(i, 1)
+                renderFiles()
+              },
+            },
+            '×',
+          ),
+        ),
+      ),
+    )
+    el('drop').firstElementChild.textContent = files.length
+      ? 'Add another file'
+      : 'Add files'
+    el('send').disabled = sending || !files.length
+    if (!files.length && !el('status').textContent)
+      say('Add at least one file to send.')
   }
 
+  function download(file) {
+    try {
+      const data = Uint8Array.from(atob(file.data_b64 || ''), (c) =>
+        c.charCodeAt(0),
+      )
+      const url = URL.createObjectURL(
+        new Blob([data], { type: file.mime || 'application/octet-stream' }),
+      )
+      const link = h('a', { href: url, download: file.name || 'download' })
+      document.body.append(link)
+      link.click()
+      link.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 1500)
+    } catch {
+      say(file.name + ' could not be saved.', 'bad')
+    }
+  }
+
+  // The sandboxed iframe cannot open a file dialog itself, so the host does.
+  el('drop').onclick = async () => {
+    try {
+      const picked = await alex.pickFiles({ multiple: true })
+      for (const file of picked?.files ?? [])
+        await attach(file.name, file.size, '', async () =>
+          file.data instanceof Uint8Array ? file.data : new Uint8Array(file.data),
+        )
+    } catch {
+      say('The file picker could not be opened.', 'bad')
+    }
+  }
+  el('drop').ondragover = (e) => {
+    e.preventDefault()
+    el('drop').classList.add('over')
+  }
+  el('drop').ondragleave = () => el('drop').classList.remove('over')
+  el('drop').ondrop = async (e) => {
+    e.preventDefault()
+    el('drop').classList.remove('over')
+    for (const file of e.dataTransfer?.files ?? [])
+      await attach(
+        file.name,
+        file.size,
+        file.type,
+        async () => new Uint8Array(await file.arrayBuffer()),
+      )
+  }
+
+  // ---------- skills ----------
   function renderSkills() {
-    skillTagsEl.innerHTML = '';
-    state.skills.forEach((s, i) => {
-      const tag = document.createElement('span');
-      tag.className = 'skill-tag';
-      tag.textContent = s;
-      const x = document.createElement('button');
-      x.type = 'button';
-      x.textContent = '×';
-      x.setAttribute('aria-label', `Remove ${s}`);
-      x.addEventListener('click', () => {
-        state.skills.splice(i, 1);
-        renderSkills();
-      });
-      tag.appendChild(x);
-      skillTagsEl.appendChild(tag);
-    });
+    const input = el('skill')
+    el('skills').replaceChildren(
+      ...skills.map((skill, i) =>
+        h(
+          'span',
+          { class: 'chip' },
+          skill,
+          h(
+            'button',
+            {
+              type: 'button',
+              'aria-label': 'Remove ' + skill,
+              onclick() {
+                skills.splice(i, 1)
+                renderSkills()
+              },
+            },
+            '×',
+          ),
+        ),
+      ),
+      input,
+    )
   }
-
-  function formatBytes(n) {
-    if (n < 1024) return `${n} B`;
-    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-    return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  function addSkill(refocus) {
+    const input = el('skill')
+    const name = input.value.replace(/,/g, ' ').trim()
+    input.value = ''
+    if (!name || skills.some((s) => s.toLowerCase() === name.toLowerCase()))
+      return
+    skills.push(name)
+    renderSkills()
+    if (refocus) input.focus()
   }
-
-  function setStatus(msg, kind) {
-    statusEl.textContent = msg || '';
-    statusEl.style.color =
-      kind === 'error' ? '#dc2626' : kind === 'ok' ? '#16a34a' : '';
-  }
-
-  // Trigger a browser download for a stored attachment ({ name, mime, data_b64 }).
-  // Requires the iframe's `allow-downloads` sandbox token.
-  function downloadFile(f) {
-    try {
-      const bin = atob(f.data_b64 || '');
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      const blob = new Blob([bytes], { type: f.mime || 'application/octet-stream' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = f.name || 'download';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1500);
-    } catch (err) {
-      setStatus(`Could not download "${f.name}": ${err && err.message ? err.message : err}`, 'error');
-    }
-  }
-
-  // Load a past submission back into the editable form (view / resubmit).
-  function loadSubmissionIntoForm(payload, skills) {
-    commentEl.value = payload && payload.comment ? payload.comment : '';
-    state.files = payload && Array.isArray(payload.files) ? payload.files.map((f) => ({ ...f })) : [];
-    state.skills = Array.isArray(skills) ? [...skills] : [];
-    renderFiles();
-    renderSkills();
-    setStatus('Loaded a past submission into the form above.', 'ok');
-    if (form && form.scrollIntoView) form.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }
-
-  function renderReviews(submissions) {
-    if (!submissions || submissions.length === 0) {
-      reviewsListEl.innerHTML = '<p class="sub">No submissions yet.</p>';
-      return;
-    }
-    reviewsListEl.innerHTML = '';
-    submissions.forEach((s) => {
-      const card = document.createElement('div');
-      card.className = 'review-card';
-
-      const row = document.createElement('div');
-      row.className = 'row';
-      const left = document.createElement('div');
-      const created = new Date(s.created_at);
-      left.textContent = `Submitted ${created.toLocaleString()}`;
-      const badge = document.createElement('span');
-      badge.className = `badge ${s.status}`;
-      badge.textContent = s.status;
-      row.appendChild(left);
-      row.appendChild(badge);
-      card.appendChild(row);
-
-      let submissionPayload = {};
-      try { submissionPayload = JSON.parse(s.submission_json || '{}'); } catch (_) {}
-      if (submissionPayload.comment) {
-        const c = document.createElement('p');
-        c.style.margin = '4px 0';
-        c.style.fontSize = '13px';
-        c.textContent = `“${submissionPayload.comment}”`;
-        card.appendChild(c);
-      }
-
-      let skills = [];
-      try { skills = JSON.parse(s.skills_json || '[]'); } catch (_) {}
-      if (skills.length > 0) {
-        const sk = document.createElement('div');
-        sk.className = 'sub';
-        sk.style.marginTop = '4px';
-        sk.textContent = `Skills declared: ${skills.join(', ')}`;
-        card.appendChild(sk);
-      }
-
-      if (s.status === 'reviewed') {
-        const sc = document.createElement('div');
-        sc.style.marginTop = '8px';
-        sc.style.fontWeight = '600';
-        sc.textContent = `Score: ${Math.round((s.score || 0) * 100)}%`;
-        card.appendChild(sc);
-
-        if (s.feedback) {
-          const fb = document.createElement('p');
-          fb.style.margin = '6px 0';
-          fb.style.fontSize = '13px';
-          fb.textContent = s.feedback;
-          card.appendChild(fb);
-        }
-
-        if (s.skill_ratings_json) {
-          let ratings = {};
-          try { ratings = JSON.parse(s.skill_ratings_json); } catch (_) {}
-          const keys = Object.keys(ratings);
-          if (keys.length > 0) {
-            const grid = document.createElement('div');
-            grid.className = 'skill-ratings';
-            keys.forEach((k) => {
-              const name = document.createElement('div');
-              name.textContent = k;
-              const val = document.createElement('div');
-              val.textContent = `${Math.round((Number(ratings[k]) || 0) * 100)}%`;
-              grid.appendChild(name);
-              grid.appendChild(val);
-            });
-            card.appendChild(grid);
-          }
-        }
-      }
-
-      // Attachments — downloadable from the snapshot.
-      const attachedFiles = Array.isArray(submissionPayload.files) ? submissionPayload.files : [];
-      if (attachedFiles.length > 0) {
-        const filesWrap = document.createElement('div');
-        filesWrap.style.marginTop = '8px';
-        const heading = document.createElement('div');
-        heading.className = 'sub';
-        heading.textContent = 'Attachments';
-        filesWrap.appendChild(heading);
-        attachedFiles.forEach((f) => {
-          const frow = document.createElement('div');
-          frow.className = 'file-row';
-          const nm = document.createElement('div');
-          nm.textContent = f.name;
-          const meta = document.createElement('span');
-          meta.className = 'meta';
-          meta.textContent = ` ${formatBytes(f.size || 0)} · ${f.mime || 'unknown'}`;
-          nm.appendChild(meta);
-          const dl = document.createElement('button');
-          dl.type = 'button';
-          dl.textContent = 'Download';
-          dl.addEventListener('click', (e) => {
-            e.stopPropagation();
-            downloadFile(f);
-          });
-          frow.appendChild(nm);
-          frow.appendChild(dl);
-          filesWrap.appendChild(frow);
-        });
-        card.appendChild(filesWrap);
-      }
-
-      // Click the card (outside the download buttons) to load this submission
-      // back into the editable form above.
-      card.style.cursor = 'pointer';
-      card.title = 'Click to load this submission into the form';
-      card.addEventListener('click', () => loadSubmissionIntoForm(submissionPayload, skills));
-
-      reviewsListEl.appendChild(card);
-    });
-  }
-
-  // ----- File handling -----
-  async function addFile(file) {
-    if (file.size > config.max_file_bytes) {
-      setStatus(`File "${file.name}" exceeds ${formatBytes(config.max_file_bytes)} cap.`, 'error');
-      return;
-    }
-    const b64 = await fileToBase64(file);
-    state.files.push({
-      name: file.name,
-      mime: file.type || 'application/octet-stream',
-      size: file.size,
-      data_b64: b64,
-    });
-    renderFiles();
-  }
-
-  function fileToBase64(file) {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onerror = () => reject(reader.error);
-      reader.onload = () => {
-        const result = String(reader.result || '');
-        const comma = result.indexOf(',');
-        resolve(comma >= 0 ? result.slice(comma + 1) : result);
-      };
-      reader.readAsDataURL(file);
-    });
-  }
-
-  function uint8ToBase64(u8) {
-    let s = '';
-    const chunk = 0x8000;
-    for (let i = 0; i < u8.length; i += chunk) {
-      s += String.fromCharCode.apply(null, u8.subarray(i, i + chunk));
-    }
-    return btoa(s);
-  }
-
-  const MIME_BY_EXT = {
-    png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif',
-    webp: 'image/webp', pdf: 'application/pdf', mp4: 'video/mp4', mov: 'video/quicktime',
-    mp3: 'audio/mpeg', wav: 'audio/wav', txt: 'text/plain',
-  };
-
-  // Files chosen through the host's native picker (the sandboxed iframe can't
-  // show its own). Each: { name, size, data: Uint8Array }.
-  async function addPickedFile(f) {
-    if (f.size > config.max_file_bytes) {
-      setStatus(`File "${f.name}" exceeds ${formatBytes(config.max_file_bytes)} cap.`, 'error');
-      return;
-    }
-    const ext = (f.name.split('.').pop() || '').toLowerCase();
-    state.files.push({
-      name: f.name,
-      mime: MIME_BY_EXT[ext] || 'application/octet-stream',
-      size: f.size,
-      data_b64: uint8ToBase64(f.data instanceof Uint8Array ? f.data : new Uint8Array(f.data)),
-    });
-    renderFiles();
-  }
-
-  filesInput.addEventListener('change', async () => {
-    for (const f of Array.from(filesInput.files || [])) await addFile(f);
-    filesInput.value = '';
-  });
-
-  // The sandboxed iframe can't open a native file dialog from <input type=file>,
-  // so route clicks through the host's picker via the alex bridge.
-  dropEl.addEventListener('click', async (e) => {
-    e.preventDefault();
-    try {
-      const res = await alex.pickFiles({ multiple: true });
-      if (res && Array.isArray(res.files)) {
-        for (const f of res.files) await addPickedFile(f);
-      }
-    } catch (err) {
-      setStatus(`Could not open file picker: ${err && err.message ? err.message : err}`, 'error');
-    }
-  });
-
-  dropEl.addEventListener('dragover', (e) => {
-    e.preventDefault();
-    dropEl.classList.add('drag-over');
-  });
-  dropEl.addEventListener('dragleave', () => dropEl.classList.remove('drag-over'));
-  dropEl.addEventListener('drop', async (e) => {
-    e.preventDefault();
-    dropEl.classList.remove('drag-over');
-    for (const f of Array.from(e.dataTransfer && e.dataTransfer.files ? e.dataTransfer.files : [])) {
-      await addFile(f);
-    }
-  });
-
-  // ----- Skill tag input -----
-  skillInput.addEventListener('keydown', (e) => {
+  el('skill').onkeydown = (e) => {
     if (e.key === 'Enter' || e.key === ',') {
-      e.preventDefault();
-      const val = skillInput.value.trim().replace(/,$/, '');
-      if (val && !state.skills.includes(val)) {
-        state.skills.push(val);
-        renderSkills();
-      }
-      skillInput.value = '';
-    }
-  });
-
-  // ----- Submit -----
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    if (state.files.length === 0) {
-      setStatus('Attach at least one file before submitting.', 'error');
-      return;
-    }
-    submitBtn.disabled = true;
-    setStatus('Submitting…');
-
-    try {
-      const submission = {
-        files: state.files,
-        comment: commentEl.value.trim(),
-      };
-      const resp = await alex.submit(submission, {
-        type: 'irl_review',
-        skills: state.skills,
-      });
-      const id = (resp && resp.submission_id) || '';
-      setStatus(
-        id
-          ? `Submitted (id ${id.slice(0, 8)}). An instructor will review.`
-          : 'Submitted. An instructor will review.',
-        'ok',
-      );
-      state.files = [];
-      commentEl.value = '';
-      renderFiles();
-      void alex.complete(1, null);
-      await refreshSubmissions();
-    } catch (err) {
-      setStatus(`Submit failed: ${err.message || err}`, 'error');
-    } finally {
-      submitBtn.disabled = false;
-    }
-  });
-
-  // ----- Refresh: ask host for my submissions -----
-  let lastRefreshAt = 0;
-  async function refreshSubmissions(showFeedback) {
-    lastRefreshAt = Date.now();
-    try {
-      const resp = await alex.emitEvent('irl_refresh', {});
-      const submissions = (resp && resp.submissions) || [];
-      renderReviews(submissions);
-      if (showFeedback) {
-        const reviewed = submissions.filter((s) => s.status === 'reviewed').length;
-        const n = submissions.length;
-        setStatus(
-          n === 0
-            ? 'No submissions yet.'
-            : `${n} submission${n === 1 ? '' : 's'}${reviewed ? `, ${reviewed} reviewed` : ' — awaiting review'}.`,
-          'ok',
-        );
-      }
-    } catch (err) {
-      setStatus(`Could not load submissions: ${err.message || err}`, 'error');
+      e.preventDefault()
+      addSkill(true)
+    } else if (e.key === 'Backspace' && !e.target.value && skills.length) {
+      skills.pop()
+      renderSkills()
+      el('skill').focus()
     }
   }
-  // Manual refresh checks for new instructor review replies (status/score/
-  // feedback). Show a status line so the button visibly does something even
-  // when nothing changed.
-  refreshBtn.addEventListener('click', () => {
-    setStatus('Checking for updates…');
-    void refreshSubmissions(true);
-  });
+  el('skill').onblur = () => addSkill(false)
 
-  // Poll periodically for review replies — host returns instantly from
-  // the in-memory SQLite read so the cost is negligible.
-  setInterval(() => {
-    if (Date.now() - lastRefreshAt > 25000) void refreshSubmissions();
-  }, 30000);
-
-  // ----- Host wiring -----
-  alex.onHost((msg) => {
-    if (msg.type === 'init') {
-      const content = (msg.payload && msg.payload.content) || {};
-      if (Array.isArray(content.default_skills)) config.default_skills = content.default_skills;
-      if (typeof content.prompt === 'string') config.prompt = content.prompt;
-      if (typeof content.accept === 'string') config.accept = content.accept;
-      if (typeof content.max_file_bytes === 'number') config.max_file_bytes = content.max_file_bytes;
-      applyConfig();
-      void refreshSubmissions();
+  // ---------- sending ----------
+  el('form').onsubmit = async (e) => {
+    e.preventDefault()
+    if (sending || !files.length) return
+    sending = true
+    el('send').disabled = true
+    say('Sending…')
+    try {
+      await alex.submit(
+        { files, comment: el('comment').value.trim() },
+        { type: 'irl_review', skills },
+      )
+      files = []
+      el('comment').value = ''
+      sending = false
+      renderFiles()
+      say('Sent. The reply will appear under “What you have sent”.', 'good')
+      void alex.complete(1, null)
+      await refresh()
+    } catch (err) {
+      sending = false
+      renderFiles()
+      say('That did not send. ' + (err?.message || ''), 'bad')
     }
-  });
+  }
 
-  applyConfig();
-  void alex.ready([]);
-})();
+  // ---------- replies ----------
+  function reuse(payload, declared) {
+    el('comment').value = payload.comment || ''
+    files = (payload.files ?? []).map((file) => ({ mime: '', size: 0, ...file }))
+    skills = [...declared]
+    renderFiles()
+    renderSkills()
+    say('Copied into the form. Change what you need, then send it again.')
+    el('form').scrollIntoView({ behavior: 'smooth', block: 'start' })
+    el('form').scrollTop = 0
+  }
+
+  function card(row) {
+    const payload = parse(row.submission_json, {})
+    const declared = parse(row.skills_json, [])
+    const ratings = Object.entries(parse(row.skill_ratings_json, {}))
+    const sent = new Date(row.created_at)
+    const reviewed = row.status === 'reviewed'
+    return h(
+      'article',
+      { class: 'card' },
+      h(
+        'div',
+        { class: 'head' },
+        h(
+          'span',
+          { class: 'dim small' },
+          isNaN(sent)
+            ? ''
+            : sent.toLocaleString(undefined, {
+                dateStyle: 'medium',
+                timeStyle: 'short',
+              }),
+        ),
+        h(
+          'span',
+          { class: 'badge ' + row.status },
+          STATUS[row.status] || row.status,
+        ),
+      ),
+      reviewed &&
+        h(
+          'div',
+          { class: 'score' },
+          h('b', null, percent(row.score)),
+          h('span', { class: 'dim small' }, 'overall'),
+        ),
+      reviewed &&
+        ratings.length > 0 &&
+        h(
+          'div',
+          { class: 'rating' },
+          ratings.map(([skill, value]) => [
+            h('span', null, skill),
+            h(
+              'span',
+              { class: 'track' },
+              h('i', { style: 'width:' + percent(value) }),
+            ),
+            h('span', { class: 'pct' }, percent(value)),
+          ]),
+        ),
+      row.feedback && h('p', { class: 'quote' }, row.feedback),
+      !reviewed &&
+        declared.length > 0 &&
+        h('p', { class: 'dim small' }, 'To rate: ' + declared.join(', ')),
+      payload.comment &&
+        h('p', { class: 'dim small' }, 'Your note: ' + payload.comment),
+      payload.files?.length > 0 &&
+        h(
+          'ul',
+          { class: 'files' },
+          payload.files.map((file) =>
+            fileRow(
+              { mime: '', size: 0, ...file },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  class: 'btn sm',
+                  onclick: () => download(file),
+                },
+                'Save',
+              ),
+            ),
+          ),
+        ),
+      h(
+        'div',
+        null,
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'btn sm',
+            onclick: () => reuse(payload, declared),
+          },
+          'Change and send again',
+        ),
+      ),
+    )
+  }
+
+  let lastRefresh = 0
+  async function refresh(announce) {
+    lastRefresh = Date.now()
+    try {
+      const rows = (await alex.emitEvent('irl_refresh', {}))?.submissions ?? []
+      el('list').replaceChildren(
+        ...(rows.length
+          ? rows.map(card)
+          : [
+              h(
+                'p',
+                { class: 'empty' },
+                'Nothing sent yet. Your work and the reviewer’s reply will show here.',
+              ),
+            ]),
+      )
+      if (announce) {
+        const waiting = rows.filter((row) => row.status === 'pending').length
+        el('refresh').textContent = waiting ? 'No reply yet' : 'Up to date'
+        setTimeout(() => (el('refresh').textContent = 'Check for replies'), 2000)
+      }
+    } catch {
+      if (announce) say('Your submissions could not be loaded.', 'bad')
+    }
+  }
+  el('refresh').onclick = () => refresh(true)
+  // Replies arrive whenever the reviewer gets to them; the host answers from
+  // a local read, so asking again is cheap.
+  setInterval(() => {
+    if (Date.now() - lastRefresh > POLL_MS - 5000) void refresh()
+  }, POLL_MS)
+
+  // ---------- host ----------
+  function apply() {
+    el('prompt').textContent = config.prompt
+    el('prompt').hidden = !config.prompt
+    el('accepts').textContent =
+      acceptedWords() + ' · up to ' + bytes(config.max_file_bytes) + ' each'
+    skills = [...config.default_skills]
+    renderSkills()
+    renderFiles()
+  }
+
+  alex.onHost((message) => {
+    if (message.type !== 'init') return
+    const content = message.payload?.content || {}
+    if (Array.isArray(content.default_skills))
+      config.default_skills = content.default_skills.map(String)
+    if (typeof content.prompt === 'string') config.prompt = content.prompt
+    if (typeof content.accept === 'string') config.accept = content.accept
+    if (typeof content.max_file_bytes === 'number')
+      config.max_file_bytes = content.max_file_bytes
+    apply()
+    void refresh()
+  })
+
+  apply()
+  void alex.ready([])
+})()

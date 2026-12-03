@@ -7,7 +7,7 @@
   "description": "Practise a new language: dictation, reading with a tap-to-translate glossary, guided writing, sentence building and read-aloud recordings with an on-device pronunciation check. Instructions in Hindi and English.",
   "author_did": "did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z",
   "kinds": ["graded", "interactive"],
-  "scope": "global",
+  "scope": "course",
   "capabilities": ["microphone", "ml_inference"],
   "grader": {
     "cid": "8cf06182f528aecfd2da4dd977c4e72701e9c5a536733988f70d9ccef06618f6",

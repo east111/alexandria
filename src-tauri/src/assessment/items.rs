@@ -273,6 +273,8 @@ pub fn map_selection_to_original(selected_positions: &[usize], option_order: &[u
 struct ResolvedGrader {
     cid: String,
     #[cfg(desktop)]
+    plugin_cid: String,
+    #[cfg(desktop)]
     install_path: String,
 }
 
@@ -302,6 +304,8 @@ fn resolve_grader(db: &Database, item: &AssessmentItem) -> Result<ResolvedGrader
 
     Ok(ResolvedGrader {
         cid: grader.cid.clone(),
+        #[cfg(desktop)]
+        plugin_cid,
         #[cfg(desktop)]
         install_path: installed.install_path,
     })
@@ -384,10 +388,10 @@ fn run_prober(
 ) -> Result<Option<ProbeRecord>, String> {
     use std::path::Path;
 
-    let wasm_path = Path::new(&resolved.install_path).join(registry::GRADER_FILENAME);
-    let cwasm_path = Path::new(&resolved.install_path).join(registry::grader_cwasm_filename());
-    let wasm_bytes = std::fs::read(&wasm_path)
-        .map_err(|e| format!("failed to read grader.wasm for item {}: {e}", item.id))?;
+    let bundle_dir = Path::new(&resolved.install_path);
+    let cwasm_path = bundle_dir.join(registry::grader_cwasm_filename());
+    let wasm_bytes = registry::load_grader(bundle_dir, &resolved.plugin_cid, &resolved.cid)
+        .map_err(|e| format!("grader for item {}: {e}", item.id))?;
     let envelope = crate::plugins::grade_contract::ProbeInput {
         version: crate::plugins::grade_contract::PROBE_ENVELOPE_VERSION.to_string(),
         content: content.clone(),
@@ -433,22 +437,12 @@ fn run_grader(
 ) -> Result<ScoreRecord, String> {
     use std::path::Path;
 
-    let wasm_path = Path::new(&resolved.install_path).join(registry::GRADER_FILENAME);
-    let cwasm_path = Path::new(&resolved.install_path).join(registry::grader_cwasm_filename());
-
-    let wasm_bytes = std::fs::read(&wasm_path)
-        .map_err(|e| format!("failed to read grader.wasm for item {}: {e}", item.id))?;
-
-    // Re-check the bytes against the declared CID. Install already verified
-    // the manifest signature, but a grader.wasm swapped on disk next to a
-    // valid manifest would otherwise grade unnoticed.
-    let computed = blake3::hash(&wasm_bytes).to_hex().to_string();
-    if computed != resolved.cid {
-        return Err(format!(
-            "grader.wasm hash mismatch for item {}: manifest declared {}, on-disk is {computed}",
-            item.id, resolved.cid
-        ));
-    }
+    // Built-ins load from the binary, community graders from disk; both are
+    // checked against the declared CID before they run.
+    let bundle_dir = Path::new(&resolved.install_path);
+    let cwasm_path = bundle_dir.join(registry::grader_cwasm_filename());
+    let wasm_bytes = registry::load_grader(bundle_dir, &resolved.plugin_cid, &resolved.cid)
+        .map_err(|e| format!("grader for item {}: {e}", item.id))?;
 
     let envelope = GradeInput {
         version: "1".to_string(),

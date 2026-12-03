@@ -33,7 +33,7 @@ import { useLocalApi } from '@/composables/useLocalApi'
 import { announceCredentialsChanged } from '@/composables/credentialEvents'
 import PluginIframe from './PluginIframe.vue'
 import PermissionPrompt from './PermissionPrompt.vue'
-import { AppSpinner, AppAlert } from '@/components/ui'
+import { AppSpinner, AppAlert, AppButton } from '@/components/ui'
 import type { SpeechCheckResult } from '@/types'
 import type {
   Element,
@@ -88,6 +88,10 @@ const loading = ref(true)
 // never sees a blank rectangle.
 const pluginReady = ref(false)
 const loadError = ref<string | null>(null)
+/** Storing the plugin on this device failed (disk full, a write error). Shown
+ *  in the activity frame with a retry instead of falling through to the
+ *  manifest lookup, which would only report "not installed". */
+const installError = ref<string | null>(null)
 const refusalReason = ref<string | null>(null)
 /** Non-fatal notice shown alongside a running plugin — currently the
  *  "grading runs on desktop" message on mobile. Unlike `refusalReason` this
@@ -163,10 +167,27 @@ const grantedCapabilities = computed<PluginCapability[]>(() => {
 // When granting a `once` capability we also need to actually emit it
 // to the iframe for this single render. We clear it on teardown.
 
-onMounted(async () => {
+onMounted(() => {
   void invoke('frontend_log', { message: `[PluginHost] onMounted pluginCid=${pluginCid.value || '<empty>'} elementId=${props.element.id}` })
+  void load()
+})
+
+async function load() {
+  loading.value = true
+  loadError.value = null
+  installError.value = null
   if (!pluginCid.value) {
     loadError.value = t('plugins.host.noCid')
+    loading.value = false
+    return
+  }
+  // A plugin is stored on this device the first time one of its activities
+  // opens. A plugin the app does not ship resolves `false` and fails below as
+  // not installed; a failed write (disk full) rejects and is shown with a retry.
+  try {
+    await invoke<boolean>('plugin_ensure_installed', { pluginCid: pluginCid.value })
+  } catch (e) {
+    installError.value = t('plugins.host.installFailed', { error: String(e) })
     loading.value = false
     return
   }
@@ -220,7 +241,7 @@ onMounted(async () => {
   } finally {
     loading.value = false
   }
-})
+}
 
 // Mirror the granted media capabilities into the platform layer.
 //
@@ -623,6 +644,15 @@ function onIframeError(msg: string) {
     <div v-if="loading" class="flex items-center justify-center p-10">
       <AppSpinner size="lg" :label="$t('plugins.host.loading')" />
     </div>
+
+    <AppAlert v-else-if="installError" variant="error" role="alert">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <span>{{ installError }}</span>
+        <AppButton size="sm" variant="outline" data-testid="plugin-install-retry" @click="load">
+          {{ $t('common.actions.retry') }}
+        </AppButton>
+      </div>
+    </AppAlert>
 
     <AppAlert v-else-if="loadError" variant="error">
       {{ loadError }}

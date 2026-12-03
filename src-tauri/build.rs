@@ -6,6 +6,10 @@ fn main() {
     // doesn't track them by default.
     println!("cargo:rerun-if-changed=src/plugins/bootstrap.js");
     println!("cargo:rerun-if-changed=../plugins/builtin");
+    println!(
+        "cargo:rustc-env=ALEX_BUILTIN_PLUGINS_FINGERPRINT={}",
+        builtin_plugins_fingerprint(std::path::Path::new("../plugins/builtin"))
+    );
 
     // On iOS, the `if-watch` crate (pulled in by libp2p's QUIC transport)
     // references macOS-only SCDynamicStore symbols from SystemConfiguration.
@@ -80,4 +84,41 @@ fn main() {
         println!("cargo:rustc-link-lib=framework=AVFoundation");
         println!("cargo:rustc-link-lib=framework=CoreFoundation");
     }
+}
+
+/// Fingerprint of every file under the embedded built-in plugin tree, so the
+/// app can tell whether this build carries different plugin bytes from the
+/// one that last refreshed a profile's installed plugins. Paths are sorted
+/// and length-prefixed so the value depends only on content.
+fn builtin_plugins_fingerprint(root: &std::path::Path) -> String {
+    use std::hash::Hasher;
+
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else {
+                out.push(path);
+            }
+        }
+    }
+
+    let mut files = Vec::new();
+    walk(root, &mut files);
+    files.sort();
+    let mut hasher = std::hash::DefaultHasher::new();
+    for path in files {
+        let rel = path.strip_prefix(root).unwrap_or(&path);
+        let rel = rel.to_string_lossy();
+        let bytes = std::fs::read(&path).unwrap_or_default();
+        hasher.write_usize(rel.len());
+        hasher.write(rel.as_bytes());
+        hasher.write_usize(bytes.len());
+        hasher.write(&bytes);
+    }
+    format!("{:016x}", hasher.finish())
 }

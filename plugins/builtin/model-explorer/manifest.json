@@ -1,0 +1,16 @@
+{
+  "id": "did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z#model-explorer",
+  "version": "0.1.0",
+  "api_version": "1",
+  "host_min_version": "0.10.0-alpha",
+  "name": "3D Model Explorer",
+  "description": "Turn, take apart and rebuild 3D models, then answer challenges by tapping, naming, ordering and reassembling their parts.",
+  "author_did": "did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z",
+  "kinds": ["interactive"],
+  "authoring": true,
+  "scope": "course",
+  "capabilities": [],
+  "subject_tags": ["biology", "anatomy", "chemistry", "engineering"],
+  "platforms": ["macos", "windows", "linux", "ios", "android"],
+  "entry": "ui/index.html"
+}

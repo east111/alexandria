@@ -2248,6 +2248,8 @@ pub fn run() {
             // enrollment, with a per-plugin progress event.
             commands::plugins::course_required_plugins,
             commands::plugins::install_course_plugins,
+            commands::plugins::plugin_list_available,
+            commands::plugins::plugin_ensure_installed,
             // IRL Review — local instructor inbox
             commands::plugins::irl_submit_for_review,
             commands::plugins::irl_list_my_submissions,

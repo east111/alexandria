@@ -198,13 +198,15 @@
     },
     "plugin": {
       "heading": "प्लगइन बाइंडिंग",
-      "installedLabel": "इंस्टॉल किया गया प्लगइन",
+      "installedLabel": "प्लगइन",
       "pickOption": "एक प्लगइन चुनें…",
       "noneInstalled": "कोई सक्षम प्लगइन इंस्टॉल नहीं — सेटिंग्स → प्लगइन के अंतर्गत एक जोड़ें।",
       "configLabel": "तत्व कॉन्फ़िग (init पर प्लगइन को पास किया गया JSON — उदा. एक codejudge समस्या परिभाषा)",
       "invalidJson": "अमान्य JSON।",
       "errPickFirst": "पहले एक प्लगइन चुनें।",
-      "errFixConfig": "सहेजने से पहले कॉन्फ़िग JSON ठीक करें।"
+      "errFixConfig": "सहेजने से पहले कॉन्फ़िग JSON ठीक करें।",
+      "installFailed": "प्लगइन इंस्टॉल नहीं हो सका: {error}",
+      "downloadsOnSave": "पाठ सहेजने पर {name} डाउनलोड होगा ({size})।"
     }
   },
   "studio": {
