@@ -793,9 +793,9 @@ mod tests {
     }
 
     /// End-to-end wiring of the graded-submission path, minus the Tauri
-    /// `AppState`: install the JavaScript editor builtin, read `grader.wasm`
-    /// back off disk, re-verify its hash against the manifest (exactly as
-    /// `plugin_submit_and_grade` does), then grade a correct and a wrong
+    /// `AppState`: install the JavaScript editor builtin, load its grader the
+    /// way `plugin_submit_and_grade` does (from the binary, hash-checked
+    /// against the manifest), then grade a correct and a wrong
     /// submission through the real Wasmtime sandbox and assert the scores.
     #[cfg(grader)]
     #[test]
@@ -813,15 +813,22 @@ mod tests {
         let manifest = registry::get_manifest(&db, &cid).unwrap();
         let grader_cid = manifest.grader.expect("editor has grader").cid;
 
-        // Read the grader off disk and re-verify — the same tamper check the
-        // command performs before every grade.
-        let grader_path = Path::new(&installed.install_path).join(registry::GRADER_FILENAME);
-        let wasm = std::fs::read(&grader_path).expect("grader.wasm on disk");
-        assert_eq!(
-            blake3::hash(&wasm).to_hex().to_string(),
-            grader_cid,
-            "on-disk grader hash must match the manifest"
+        // A built-in's grader stays in the binary: nothing executable is
+        // written into its plugin directory.
+        let bundle_dir = Path::new(&installed.install_path);
+        let wasm_files: Vec<_> = std::fs::read_dir(bundle_dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "wasm"))
+            .collect();
+        assert!(
+            wasm_files.is_empty(),
+            "grader written to disk: {wasm_files:?}"
         );
+
+        // Grading loads the embedded bytes, checked against the manifest.
+        let wasm = registry::load_grader(bundle_dir, &cid, &grader_cid).expect("load grader");
+        assert_eq!(&*wasm, EDITOR_JS_BUNDLE.grader_wasm.unwrap());
 
         // The demo "double the number" challenge: one visible + hidden tests.
         let content = serde_json::json!({
@@ -876,10 +883,8 @@ mod tests {
             .grader
             .expect("language lab has a grader")
             .cid;
-        let wasm =
-            std::fs::read(Path::new(&installed.install_path).join(registry::GRADER_FILENAME))
-                .expect("grader.wasm on disk");
-        assert_eq!(blake3::hash(&wasm).to_hex().to_string(), grader_cid);
+        let wasm = registry::load_grader(Path::new(&installed.install_path), &cid, &grader_cid)
+            .expect("load grader");
 
         let runtime = GraderRuntime::new().expect("runtime");
         let grade = |content: &serde_json::Value, submission: serde_json::Value| {

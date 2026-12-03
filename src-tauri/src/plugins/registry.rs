@@ -5,6 +5,7 @@
 //! Installed bundles live at `plugins_dir/<plugin_cid>/` where the cid is
 //! the hex-encoded BLAKE3 of the manifest bytes.
 
+use std::borrow::Cow;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -61,10 +62,10 @@ const GRADER_BACKEND: &str = "pulley";
 #[cfg(not(target_os = "ios"))]
 const GRADER_BACKEND: &str = "cranelift";
 
-/// Filename for a grader's precompiled `.cwasm` sibling of `grader.wasm`,
+/// Filename for a grader's precompiled `.cwasm` in its plugin directory,
 /// written at install time so the first grade of a session is a fast
 /// `deserialize` instead of a cranelift compile. Host/arch/wasmtime-version
-/// specific and always regenerable from `grader.wasm`, so it is never shipped
+/// specific and always regenerable from the grader bytes, so it is never shipped
 /// or verified.
 ///
 /// Made unique per OS + arch + backend: Wasmtime already refuses to
@@ -692,8 +693,8 @@ pub(crate) fn install_builtin_prepared(
                 "builtin grader hash mismatch: manifest declared {declared}, embedded is {computed}"
             ));
         }
-        fs::write(dest_dir.join(GRADER_FILENAME), grader_bytes)
-            .map_err(|e| format!("failed to write builtin grader: {e}"))?;
+        // The grader itself stays in the binary (see `load_grader`); only
+        // the regenerable compiled cache goes on disk.
         write_builtin_grader(&dest_dir, grader_bytes, prepared)?;
     }
 
@@ -777,8 +778,13 @@ fn refresh_builtin_files(
         .map_err(|e| format!("failed to refresh builtin manifest: {e}"))?;
 
     if let Some(grader_bytes) = bundle.grader_wasm {
-        fs::write(dest_dir.join(GRADER_FILENAME), grader_bytes)
-            .map_err(|e| format!("failed to refresh builtin grader: {e}"))?;
+        // Builds before graders ran from the binary copied `grader.wasm`
+        // here; nothing reads it now, so drop it.
+        match fs::remove_file(dest_dir.join(GRADER_FILENAME)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("failed to remove stale builtin grader: {e}")),
+        }
         // The grader bytes are keyed by the (stable) manifest CID, so the
         // `.cwasm` from the initial install is still valid — only (re)compile
         // when it's missing, so we don't pay a multi-MB cranelift compile on
@@ -802,6 +808,51 @@ fn refresh_builtin_files(
             .map_err(|e| format!("failed to refresh builtin ui file '{rel_path}': {e}"))?;
     }
     Ok(())
+}
+
+/// Load the grader bytes for an installed plugin, checked against the grader
+/// CID its manifest declares.
+///
+/// A built-in's grader runs straight from the bytes embedded in the binary;
+/// nothing executable is written to its plugin directory (Apple guideline
+/// 2.5.2 forbids running downloaded code outside WebKit, and the binary is
+/// the trust root anyway). The `plugin_cid` is BLAKE3 of the manifest, so a
+/// CID that names an embedded bundle pins that bundle's exact grader.
+/// Community plugins grade from the `grader.wasm` in `bundle_dir`, whose
+/// bytes are re-hashed here so a file swapped after install is refused.
+///
+/// The compiled `.cwasm` cache stays in `bundle_dir` either way, bound to
+/// the grader CID by its digest record.
+pub fn load_grader(
+    bundle_dir: &Path,
+    plugin_cid: &str,
+    grader_cid: &str,
+) -> Result<Cow<'static, [u8]>, String> {
+    let bytes = match crate::plugins::builtins::find_bundle_by_cid(plugin_cid) {
+        Some(bundle) => Cow::Borrowed(
+            bundle
+                .grader_wasm
+                .ok_or_else(|| format!("built-in plugin '{}' has no grader", bundle.slug))?,
+        ),
+        None => {
+            let grader_path = bundle_dir.join(GRADER_FILENAME);
+            Cow::Owned(
+                read_file_with_limit(&grader_path, COMMUNITY_MAX_FILE_BYTES).map_err(|e| {
+                    format!(
+                        "failed to read grader.wasm at {}: {e}",
+                        grader_path.display()
+                    )
+                })?,
+            )
+        }
+    };
+    let computed = blake3::hash(&bytes).to_hex().to_string();
+    if computed != grader_cid {
+        return Err(format!(
+            "grader hash mismatch: manifest declared {grader_cid}, loaded grader is {computed}"
+        ));
+    }
+    Ok(bytes)
 }
 
 /// Static descriptor of a built-in plugin bundle. The host embeds these
@@ -1726,9 +1777,9 @@ mod tests {
         assert!(!Path::new(&installed.install_path)
             .join(grader_cwasm_filename())
             .exists());
-        assert!(Path::new(&installed.install_path)
-            .join(GRADER_FILENAME)
-            .exists());
+        // The install still succeeds; grading loads the embedded grader and
+        // compiles it on first use.
+        assert!(get_installed(&db, &installed.plugin_cid).unwrap().is_some());
     }
 
     #[test]
@@ -1788,6 +1839,104 @@ mod tests {
         let err = install_from_directory(&db, plugins_dir.path(), src.path())
             .expect_err("an unlisted bundle file must be refused");
         assert!(err.contains("does not list"), "{err}");
+    }
+
+    /// A community plugin has no embedded bytes, so it keeps grading from the
+    /// `grader.wasm` it shipped, and a file swapped after install is refused.
+    #[test]
+    #[cfg(grader)]
+    fn a_community_plugin_grades_from_its_on_disk_grader() {
+        use crate::plugins::wasm_runtime::{GraderBudgets, GraderRuntime};
+
+        let db = test_db();
+        let plugins_dir = TempDir::new().unwrap();
+        let src = TempDir::new().unwrap();
+        let (_, sk) = build_bundle_with_key(src.path(), "quiz", &[]);
+
+        // A community copy of the MCQ grader under its own manifest.
+        let wasm = include_bytes!("../../../plugins/builtin/mcq-grader/dist/mcq_grader.wasm");
+        let grader_cid = blake3::hash(wasm).to_hex().to_string();
+        fs::write(src.path().join(GRADER_FILENAME), wasm).unwrap();
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(src.path().join(MANIFEST_FILENAME)).unwrap()).unwrap();
+        manifest["kinds"] = serde_json::json!(["graded"]);
+        manifest["grader"] = serde_json::json!({
+            "cid": grader_cid,
+            "blake3": grader_cid,
+            "entrypoint": "alex_grade",
+        });
+        fs::write(
+            src.path().join(MANIFEST_FILENAME),
+            serde_json::to_string_pretty(&manifest).unwrap(),
+        )
+        .unwrap();
+        let ui_digest = blake3::hash(&fs::read(src.path().join("ui/index.html")).unwrap())
+            .to_hex()
+            .to_string();
+        add_files_map(
+            src.path(),
+            &sk,
+            &[
+                ("ui/index.html", &ui_digest),
+                (GRADER_FILENAME, &grader_cid),
+            ],
+        );
+
+        let installed = install_from_directory(&db, plugins_dir.path(), src.path()).unwrap();
+        let bundle_dir = Path::new(&installed.install_path);
+        assert!(bundle_dir.join(GRADER_FILENAME).exists());
+
+        let bytes = load_grader(bundle_dir, &installed.plugin_cid, &grader_cid).unwrap();
+        assert_eq!(&*bytes, &wasm[..]);
+        let input = serde_json::to_vec(&serde_json::json!({
+            "version": "1",
+            "content": { "kind": "single", "options": ["A", "B"], "correct_indices": [1] },
+            "submission": { "selected_indices": [1] },
+        }))
+        .unwrap();
+        let record = GraderRuntime::new()
+            .unwrap()
+            .grade(
+                &grader_cid,
+                &bytes,
+                Some(&bundle_dir.join(grader_cwasm_filename())),
+                &input,
+                GraderBudgets::default(),
+            )
+            .unwrap();
+        assert_eq!(record.score, 1.0);
+
+        fs::write(bundle_dir.join(GRADER_FILENAME), b"\0asm swapped").unwrap();
+        let error = load_grader(bundle_dir, &installed.plugin_cid, &grader_cid)
+            .expect_err("a swapped community grader must be refused");
+        assert!(error.contains("hash mismatch"), "{error}");
+    }
+
+    /// A built-in's grader comes from the binary, so a `grader.wasm` planted
+    /// in its directory is never what runs.
+    #[test]
+    fn a_planted_grader_beside_a_builtin_is_ignored() {
+        let db = test_db();
+        let dir = TempDir::new().unwrap();
+        let bundle = crate::plugins::builtins::find_bundle_by_cid(
+            &crate::plugins::builtins::mcq_plugin_cid(),
+        )
+        .unwrap();
+        let installed = install_builtin(&db, dir.path(), bundle).unwrap();
+        let bundle_dir = Path::new(&installed.install_path);
+        fs::write(bundle_dir.join(GRADER_FILENAME), b"\0asm planted").unwrap();
+
+        let grader_cid = get_manifest(&db, &installed.plugin_cid)
+            .unwrap()
+            .grader
+            .unwrap()
+            .cid;
+        let bytes = load_grader(bundle_dir, &installed.plugin_cid, &grader_cid).unwrap();
+        assert_eq!(&*bytes, bundle.grader_wasm.unwrap());
+
+        // A later startup refresh clears the stray file away.
+        install_builtin(&db, dir.path(), bundle).unwrap();
+        assert!(!bundle_dir.join(GRADER_FILENAME).exists());
     }
 
     /// A bundle whose files match installs normally.

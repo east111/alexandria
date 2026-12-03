@@ -1664,11 +1664,10 @@ mod tests {
         submit(&ctx, &[answer("q1", &[0]), answer("q2", &[0])]);
         let probe = &start(&ctx)[0];
         render_probe_db(&ctx.db, &probe.id, LEARNER, NOW_MS).unwrap();
+        // The built-in grader runs from the binary, so a missing bundle
+        // directory no longer stops it; uninstalling the plugin does.
         ctx.conn()
-            .execute(
-                "UPDATE plugin_installed SET install_path = '/nonexistent/grader'",
-                [],
-            )
+            .execute("DELETE FROM plugin_installed", [])
             .unwrap();
         respond(&ctx, probe, &["a"], NOW_MS + 3_000);
         let s = summary(&ctx);

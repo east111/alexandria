@@ -780,7 +780,8 @@ pub async fn plugin_list_permissions(
 /// Run a graded plugin's WASM grader against a learner's submission and
 /// persist the reproducibility bundle to `element_submissions`. Phase 2.
 ///
-/// The host loads `grader.wasm` from the installed plugin bundle, hands
+/// The host loads the plugin's grader (embedded bytes for a built-in, the
+/// bundle's `grader.wasm` for a community plugin), hands
 /// `(content, submission)` to the deterministic Wasmtime runtime, and
 /// returns the resulting `ScoreRecord`. Any verifier — anywhere on the
 /// network, any time later — can fetch the persisted CIDs and re-run
@@ -837,11 +838,10 @@ pub async fn plugin_submit_and_grade(
     // paths this way; this was the last one that did not.
     let bundle_dir = state.plugins_dir()?.join(&plugin_cid);
 
-    // Resolve manifest + grader path in a short DB-lock scope so we don't
-    // hold the lock across grader execution.
+    // Resolve the manifest in a short DB-lock scope so we don't hold the
+    // lock across grader execution.
     let resolved_plugin_cid = plugin_cid.clone();
-    let resolved_bundle_dir = bundle_dir.clone();
-    let (manifest, manifest_json, grader_path, cwasm_path, grader_cid) = plugin_db(
+    let (manifest, manifest_json, grader_cid) = plugin_db(
         &state,
         DatabaseWorkload::Learner,
         "plugin.grade-resolve",
@@ -856,39 +856,16 @@ pub async fn plugin_submit_and_grade(
                     "plugin manifest has no grader (Phase 2 graded path requires one)".to_string()
                 })?
                 .clone();
-            let grader_path = resolved_bundle_dir.join(registry::GRADER_FILENAME);
-            let cwasm_path = resolved_bundle_dir.join(registry::grader_cwasm_filename());
-            Ok((
-                manifest,
-                installed.manifest_json,
-                grader_path,
-                cwasm_path,
-                grader.cid,
-            ))
+            Ok((manifest, installed.manifest_json, grader.cid))
         },
     )
     .await?;
 
-    let wasm_bytes =
-        registry::read_file_with_limit(&grader_path, registry::COMMUNITY_MAX_FILE_BYTES).map_err(
-            |e| {
-                format!(
-                    "failed to read grader.wasm at {}: {e}",
-                    grader_path.display()
-                )
-            },
-        )?;
-
-    // Sanity check: the bytes on disk must match the cid in the manifest.
-    // The plugin install flow already verified the manifest signature, but
-    // a tampered grader.wasm sitting next to a valid manifest would slip
-    // through without this re-check.
-    let computed = blake3::hash(&wasm_bytes).to_hex().to_string();
-    if computed != grader_cid {
-        return Err(format!(
-            "grader.wasm hash mismatch: manifest declared {grader_cid}, on-disk is {computed}"
-        ));
-    }
+    // Built-ins grade from the bytes embedded in the binary; community
+    // plugins from their on-disk `grader.wasm`. Either way the bytes are
+    // checked against the manifest's grader CID before anything runs.
+    let wasm_bytes = registry::load_grader(&bundle_dir, &plugin_cid, &grader_cid)?;
+    let cwasm_path = bundle_dir.join(registry::grader_cwasm_filename());
 
     let issuance_block = credential_trust(
         &plugin_cid,
@@ -1734,6 +1711,49 @@ mod grade_credential_tests {
         let reason = credential_trust(&plugin_cid, manifest, &grader_cid, b"copied-key grader")
             .unwrap()
             .expect("copied identity with different bytes must be blocked");
+        assert!(reason.contains("grader bytes do not exactly match"));
+    }
+
+    /// The grade command's own path: install a built-in, load its grader the
+    /// way the command does, and hand those bytes to the credential gate.
+    /// The embedded grader is trusted; an altered one is not.
+    #[test]
+    fn a_builtin_grader_loaded_from_the_binary_is_trusted_and_an_altered_one_is_not() {
+        let db = Database::open_in_memory().unwrap();
+        db.run_migrations().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let (plugin_cid, _, grader_cid, _) = bundled_mcq_identity();
+        let bundle = crate::plugins::builtins::find_bundle_by_cid(&plugin_cid).unwrap();
+        let installed = registry::install_builtin(&db, dir.path(), bundle).unwrap();
+
+        let loaded = registry::load_grader(
+            std::path::Path::new(&installed.install_path),
+            &plugin_cid,
+            &grader_cid,
+        )
+        .unwrap();
+        assert_eq!(
+            credential_trust(
+                &plugin_cid,
+                installed.manifest_json.as_bytes(),
+                &grader_cid,
+                &loaded
+            )
+            .unwrap(),
+            None
+        );
+
+        let mut altered = loaded.into_owned();
+        let last = altered.len() - 1;
+        altered[last] ^= 0xff;
+        let reason = credential_trust(
+            &plugin_cid,
+            installed.manifest_json.as_bytes(),
+            &grader_cid,
+            &altered,
+        )
+        .unwrap()
+        .expect("an altered grader must not issue credentials");
         assert!(reason.contains("grader bytes do not exactly match"));
     }
 
