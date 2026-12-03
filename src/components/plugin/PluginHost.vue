@@ -3,7 +3,9 @@
  * Top-level host for an element that dispatches to a community plugin.
  *
  * Responsibilities:
- *  - Load the manifest and permission grants for the plugin CID
+ *  - Resolve the lesson's plugin (manifest id + oldest accepted version) to
+ *    the installed version that plays it, then load that version's manifest
+ *    and the plugin's permission grants
  *    referenced by the element.
  *  - Mount `PluginIframe` with the current granted-capability set.
  *  - Present `PermissionPrompt` when the plugin requests a capability.
@@ -125,7 +127,12 @@ const pendingQueue = ref<PendingCapability[]>([])
 
 const iframeRef = ref<InstanceType<typeof PluginIframe> | null>(null)
 
-const pluginCid = computed(() => props.element.plugin_cid ?? '')
+/** The plugin the lesson names, and the oldest version it accepts. */
+const pluginId = computed(() => props.element.plugin_id ?? '')
+const minVersion = computed(() => props.element.plugin_min_version ?? '')
+/** The installed version that plays the lesson (`plugin_resolve`): its
+ *  manifest, settings and files. Grants and saved state follow `pluginId`. */
+const pluginCid = ref('')
 
 /** Parsed `content_inline` JSON passed to the iframe in `init`. Plugins
  *  see this as `msg.payload.content` and use it to configure their UI
@@ -168,7 +175,7 @@ const grantedCapabilities = computed<PluginCapability[]>(() => {
 // to the iframe for this single render. We clear it on teardown.
 
 onMounted(() => {
-  void invoke('frontend_log', { message: `[PluginHost] onMounted pluginCid=${pluginCid.value || '<empty>'} elementId=${props.element.id}` })
+  void invoke('frontend_log', { message: `[PluginHost] onMounted pluginId=${pluginId.value || '<empty>'} elementId=${props.element.id}` })
   void load()
 })
 
@@ -176,7 +183,7 @@ async function load() {
   loading.value = true
   loadError.value = null
   installError.value = null
-  if (!pluginCid.value) {
+  if (!pluginId.value || !minVersion.value) {
     loadError.value = t('plugins.host.noCid')
     loading.value = false
     return
@@ -185,17 +192,25 @@ async function load() {
   // opens. A plugin the app does not ship resolves `false` and fails below as
   // not installed; a failed write (disk full) rejects and is shown with a retry.
   try {
-    await invoke<boolean>('plugin_ensure_installed', { pluginCid: pluginCid.value })
+    await invoke<boolean>('plugin_ensure_installed', {
+      pluginId: pluginId.value,
+      minVersion: minVersion.value,
+    })
   } catch (e) {
     installError.value = t('plugins.host.installFailed', { error: String(e) })
     loading.value = false
     return
   }
   try {
-    const [list, m, perms, savedState, settings] = await Promise.all([
-      invoke<InstalledPlugin[]>('plugin_list'),
+    const installed = await invoke<InstalledPlugin | null>('plugin_resolve', {
+      pluginId: pluginId.value,
+      minVersion: minVersion.value,
+    })
+    if (!installed) throw new Error(`${pluginId.value} ${minVersion.value} is not installed`)
+    pluginCid.value = installed.plugin_cid
+    const [m, perms, savedState, settings] = await Promise.all([
       invoke<PluginManifest>('plugin_get_manifest', { pluginCid: pluginCid.value }),
-      invoke<PluginPermissionRecord[]>('plugin_list_permissions', { pluginCid: pluginCid.value }),
+      invoke<PluginPermissionRecord[]>('plugin_list_permissions', { pluginId: pluginId.value }),
       props.hosted || props.mode === 'author'
         ? Promise.resolve(null)
         : invoke<string | null>('plugin_load_element_state', { elementId: props.element.id }).catch(
@@ -213,8 +228,7 @@ async function load() {
         // Corrupt/legacy blob — ignore and start fresh.
       }
     }
-    const installed = list.find((p) => p.plugin_cid === pluginCid.value)
-    if (installed && !installed.enabled) {
+    if (!installed.enabled) {
       refusalReason.value = t('plugins.host.disabled')
       manifest.value = m
       permissions.value = perms
@@ -338,13 +352,13 @@ async function onPermissionDecision(decision: 'once' | 'session' | 'always' | 'd
   if (decision === 'always') {
     try {
       await invoke('plugin_grant_capability', {
-        pluginCid: pluginCid.value,
+        pluginId: pluginId.value,
         capability: pending.name,
         scope: 'always' as PluginPermissionScope,
       })
       // Reload permissions so the granted-capability computed updates.
       permissions.value = await invoke<PluginPermissionRecord[]>('plugin_list_permissions', {
-        pluginCid: pluginCid.value,
+        pluginId: pluginId.value,
       })
     } catch (e) {
       console.error('[alex] failed to persist capability grant', e)
@@ -400,7 +414,7 @@ function onPersistState(blob: unknown) {
   if (props.hosted) return
   void invoke('plugin_save_element_state', {
     elementId: props.element.id,
-    pluginCid: pluginCid.value,
+    pluginId: pluginId.value,
     stateJson: JSON.stringify(blob),
   }).catch((e) => console.debug('[alex] persist_state save failed', e))
 }
@@ -441,7 +455,7 @@ async function onEmitEvent(requestId: number, type: string, payload: unknown) {
   if (type === 'irl_refresh') {
     try {
       const submissions = await invoke<IrlSubmission[]>('irl_list_my_submissions', {
-        pluginCid: pluginCid.value,
+        pluginId: pluginId.value,
       })
       iframeRef.value?.resolveEvent(requestId, { submissions })
     } catch (e) {
@@ -546,7 +560,7 @@ async function onSubmit(requestId: number, submission: unknown, metadata: unknow
     const skills = Array.isArray(meta?.skills) ? (meta.skills as unknown[]) : []
     try {
       const submissionId = await invoke<string>('irl_submit_for_review', {
-        pluginCid: pluginCid.value,
+        pluginId: pluginId.value,
         elementId: props.element.id,
         enrollmentId: props.enrollmentId ?? null,
         submissionJson: JSON.stringify(submission ?? {}),
@@ -576,7 +590,8 @@ async function onSubmit(requestId: number, submission: unknown, metadata: unknow
 
   try {
     const score = await invoke<ScoreRecord>('plugin_submit_and_grade', {
-      pluginCid: pluginCid.value,
+      pluginId: pluginId.value,
+      minVersion: minVersion.value,
       elementId: props.element.id,
       enrollmentId: props.enrollmentId,
       contentJson,

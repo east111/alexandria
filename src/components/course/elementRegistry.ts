@@ -178,7 +178,7 @@ const builtinRegistry = new Map<string, ElementBinding>([
     events: () => ({}),
   }],
   // Phase 1 of the community plugin system: an element with
-  // element_type === 'plugin' and a non-NULL plugin_cid dispatches to a
+  // element_type === 'plugin' and a non-NULL plugin_id dispatches to a
   // sandboxed iframe via PluginHost. Built-ins remain in this registry
   // unchanged; plugins are an additional dispatch path, not a replacement.
   // Phase 2 wires `enrollmentId` through so graded plugins can persist

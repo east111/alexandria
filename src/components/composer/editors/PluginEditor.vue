@@ -9,6 +9,7 @@ import { useLocalApi } from '@/composables/useLocalApi'
 import { AppAlert, AppBadge, AppButton } from '@/components/ui'
 import PluginHost from '@/components/plugin/PluginHost.vue'
 import type { AvailablePlugin, Element, InstalledPlugin, PluginManifest } from '@/types'
+import { newestPerPlugin } from '@/utils/pluginVersion'
 
 const props = defineProps<{ element: Element }>()
 const emit = defineEmits<{ updated: [Element]; dirty: [boolean] }>()
@@ -19,7 +20,8 @@ const { t, locale } = useI18n()
 const plugins = ref<InstalledPlugin[]>([])
 const available = ref<AvailablePlugin[]>([])
 const installing = ref(false)
-const selectedCid = ref(props.element.plugin_cid ?? '')
+/** Manifest id of the picked plugin; a lesson names a plugin, not a version. */
+const selectedId = ref(props.element.plugin_id ?? '')
 const configJson = ref('')
 let savedConfigJson = ''
 const configLoaded = ref(false)
@@ -31,10 +33,19 @@ const error = ref('')
  *  error). Kept apart from `error` so it can offer a retry. */
 const installError = ref('')
 
-const enabledPlugins = computed(() => plugins.value.filter(p => p.enabled))
-const selectedPlugin = computed(() => plugins.value.find(p => p.plugin_cid === selectedCid.value) ?? null)
+const enabledPlugins = computed(() => newestPerPlugin(plugins.value.filter(p => p.enabled)))
+const selectedPlugin = computed(() => enabledPlugins.value.find(p => p.plugin_id === selectedId.value) ?? null)
 const pendingDownload = computed(() =>
-  selectedPlugin.value ? null : available.value.find(p => p.plugin_cid === selectedCid.value) ?? null,
+  selectedPlugin.value ? null : available.value.find(p => p.plugin_id === selectedId.value) ?? null,
+)
+const keepsPlugin = computed(() => selectedId.value === props.element.plugin_id)
+/** The oldest version the lesson accepts: what it was saved with while the
+ *  plugin is unchanged, otherwise the version it is being written against. */
+const minVersion = computed(() =>
+  (keepsPlugin.value ? props.element.plugin_min_version : null)
+    ?? selectedPlugin.value?.version
+    ?? pendingDownload.value?.version
+    ?? null,
 )
 
 const visualEditor = computed(() => {
@@ -67,8 +78,8 @@ function changePlugin() {
   // A waiting plugin is only held in the draft here; save() stores it.
   error.value = ''
   installError.value = ''
-  configJson.value = selectedCid.value === props.element.plugin_cid ? savedConfigJson : ''
-  authorJson.value = selectedCid.value === props.element.plugin_cid ? props.element.content_inline ?? '' : ''
+  configJson.value = keepsPlugin.value ? savedConfigJson : ''
+  authorJson.value = keepsPlugin.value ? props.element.content_inline ?? '' : ''
   dirty.value = true
 }
 
@@ -84,11 +95,14 @@ const configValid = computed(() => {
 
 /** Opening a lesson that already uses a plugin counts as using it. */
 async function installLessonPlugin() {
-  if (!props.element.plugin_cid) return
+  if (!props.element.plugin_id || !props.element.plugin_min_version) return
   installing.value = true
   installError.value = ''
   try {
-    await invoke('plugin_ensure_installed', { pluginCid: props.element.plugin_cid })
+    await invoke('plugin_ensure_installed', {
+      pluginId: props.element.plugin_id,
+      minVersion: props.element.plugin_min_version,
+    })
   } catch (e) {
     installError.value = t('instructor.editors.plugin.installFailed', { error: String(e) })
   } finally {
@@ -118,7 +132,7 @@ onMounted(async () => {
 })
 
 async function save() {
-  if (!selectedCid.value) {
+  if (!selectedId.value) {
     error.value = t('instructor.editors.plugin.errPickFirst')
     return
   }
@@ -133,7 +147,10 @@ async function save() {
       installing.value = true
       installError.value = ''
       try {
-        await invoke('plugin_ensure_installed', { pluginCid: pendingDownload.value.plugin_cid })
+        await invoke('plugin_ensure_installed', {
+          pluginId: pendingDownload.value.plugin_id,
+          minVersion: pendingDownload.value.version,
+        })
         await loadPlugins()
       } catch (e) {
         installError.value = t('instructor.editors.plugin.installFailed', { error: String(e) })
@@ -142,7 +159,7 @@ async function save() {
         installing.value = false
       }
     }
-    let configCid: string | null = selectedCid.value === props.element.plugin_cid ? props.element.plugin_config_cid ?? null : null
+    let configCid: string | null = keepsPlugin.value ? props.element.plugin_config_cid ?? null : null
     if (!visualEditor.value && configJson.value.trim()) {
       const bytes = Array.from(new TextEncoder().encode(configJson.value))
       const result = await invoke<{ hash: string }>('content_add', { data: bytes })
@@ -151,8 +168,8 @@ async function save() {
     const updated = await invoke<Element>('update_element', {
       elementId: props.element.id,
       req: {
-        plugin_cid: selectedCid.value,
-        plugin_version: selectedPlugin.value?.version ?? null,
+        plugin_id: selectedId.value,
+        plugin_min_version: minVersion.value,
         ...(visualEditor.value
           ? { content_inline: authorJson.value || '{}' }
           : { plugin_config_cid: configCid }),
@@ -179,16 +196,16 @@ async function save() {
     <div>
       <label class="mb-1 block text-xs font-medium text-muted-foreground">{{ $t('instructor.editors.plugin.installedLabel') }}</label>
       <select
-        v-model="selectedCid"
+        v-model="selectedId"
         :disabled="saving || installing || !configLoaded"
         class="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
         @change="changePlugin"
       >
         <option value="">{{ $t('instructor.editors.plugin.pickOption') }}</option>
-        <option v-for="p in enabledPlugins" :key="p.plugin_cid" :value="p.plugin_cid">
+        <option v-for="p in enabledPlugins" :key="p.plugin_id" :value="p.plugin_id">
           {{ p.name }} v{{ p.version }}
         </option>
-        <option v-for="p in available" :key="p.plugin_cid" :value="p.plugin_cid">
+        <option v-for="p in available" :key="p.plugin_id" :value="p.plugin_id">
           {{ p.name }} v{{ p.version }} · +{{ size(p.size_bytes) }}
         </option>
       </select>
@@ -221,9 +238,9 @@ async function save() {
     </p>
     <PluginHost
       v-else-if="visualEditor && configLoaded"
-      :key="selectedCid"
+      :key="selectedId"
       class="min-h-128"
-      :element="{ ...element, plugin_cid: selectedCid, content_inline: authorJson || null, content_cid: selectedCid === element.plugin_cid ? element.content_cid : null }"
+      :element="{ ...element, plugin_id: selectedId, plugin_min_version: minVersion, content_inline: authorJson || null, content_cid: keepsPlugin ? element.content_cid : null }"
       mode="author"
       @author-config="stageConfig"
     />

@@ -78,9 +78,10 @@ async function load() {
       loadError.value = t('plugins.settingsPage.notInstalled')
       return
     }
+    const pluginId = plugin.value.plugin_id
     const [m, perms, settings, manifests] = await Promise.all([
       invoke<PluginManifest>('plugin_get_manifest', { pluginCid: props.cid }),
-      invoke<PluginPermissionRecord[]>('plugin_list_permissions', { pluginCid: props.cid }).catch(
+      invoke<PluginPermissionRecord[]>('plugin_list_permissions', { pluginId }).catch(
         () => [] as PluginPermissionRecord[],
       ),
       invoke<PluginSettingValues>('plugin_get_settings', { pluginCid: props.cid }),
@@ -291,10 +292,11 @@ function scopeLabel(scope: string): string {
 async function revoke(cap: PluginCapability) {
   actionError.value = null
   try {
-    await invoke('plugin_revoke_capability', { pluginCid: props.cid, capability: cap })
-    permissions.value = await invoke<PluginPermissionRecord[]>('plugin_list_permissions', {
-      pluginCid: props.cid,
-    })
+    // Grants belong to the plugin (manifest id), not to this version.
+    const pluginId = plugin.value?.plugin_id
+    if (!pluginId) return
+    await invoke('plugin_revoke_capability', { pluginId, capability: cap })
+    permissions.value = await invoke<PluginPermissionRecord[]>('plugin_list_permissions', { pluginId })
   } catch (e) {
     actionError.value = t('settings.plugins.revokeFailed', { msg: String(e) })
   }
