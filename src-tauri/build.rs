@@ -10,6 +10,7 @@ fn main() {
         "cargo:rustc-env=ALEX_BUILTIN_PLUGINS_FINGERPRINT={}",
         builtin_plugins_fingerprint(std::path::Path::new("../plugins/builtin"))
     );
+    write_plugin_screen_index();
 
     // On iOS, the `if-watch` crate (pulled in by libp2p's QUIC transport)
     // references macOS-only SCDynamicStore symbols from SystemConfiguration.
@@ -84,6 +85,20 @@ fn main() {
         println!("cargo:rustc-link-lib=framework=AVFoundation");
         println!("cargo:rustc-link-lib=framework=CoreFoundation");
     }
+}
+
+/// The hash and size of every built-in screen file, embedded by
+/// `plugins::screen_index`. A device fetches each file by that hash.
+fn write_plugin_screen_index() {
+    let files = alexandria_plugin_screens::index(std::path::Path::new("../plugins/builtin"))
+        .expect("index the built-in plugin screen files");
+    let out = std::path::PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"))
+        .join(alexandria_plugin_screens::INDEX_FILENAME);
+    std::fs::write(
+        out,
+        serde_json::to_vec(&files).expect("serialize the screen index"),
+    )
+    .expect("write the screen index");
 }
 
 /// Fingerprint of every file under the embedded built-in plugin tree, so the
