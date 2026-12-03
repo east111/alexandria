@@ -1456,7 +1456,7 @@ async fn swarm_event_loop(
         signer: Option<PeerId>,
         data: &[u8],
     ) -> gossipsub::MessageAcceptance {
-        use super::peer_exchange::{plan_dials, PlannedDials};
+        use super::peer_exchange::PlannedDials;
 
         let Some(signer) = signer else {
             return gossipsub::MessageAcceptance::Ignore;
@@ -1468,11 +1468,10 @@ async fn swarm_event_loop(
                 return gossipsub::MessageAcceptance::Ignore;
             }
         };
-        let dials = match plan_dials(
+        let dials = match record.plan_dials(
             &signer,
             &msg,
             |peer| swarm.is_connected(peer),
-            record,
             std::time::Instant::now(),
         ) {
             PlannedDials::NotBound => {

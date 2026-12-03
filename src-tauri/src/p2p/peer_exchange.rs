@@ -5,7 +5,7 @@
 //! gossip layer, and dials a bounded number of its addresses:
 //! [`MAX_DIALS_PER_ANNOUNCEMENT`] from one announcement,
 //! [`MAX_DIALS_PER_MINUTE`] across all of them, and the same peer again only
-//! after [`REDIAL_COOLDOWN`]. [`plan_dials`] is the one place that decision
+//! after [`REDIAL_COOLDOWN`]. [`DialRecord::plan_dials`] is the one place that decision
 //! is made; the swarm loop dials exactly what it returns.
 
 use std::collections::{HashMap, VecDeque};
@@ -71,60 +71,60 @@ impl DialRecord {
             budget_logged: false,
         }
     }
-}
 
-/// Decide which addresses to dial for one announcement.
-///
-/// `signer` is the gossip-layer author of the message (verified by
-/// gossipsub before the application sees it); `is_connected` reports
-/// whether the swarm already holds a connection to a peer.
-pub fn plan_dials(
-    signer: &PeerId,
-    message: &PeerExchangeMessage,
-    is_connected: impl Fn(&PeerId) -> bool,
-    record: &mut DialRecord,
-    now: Instant,
-) -> PlannedDials {
-    let Ok(named) = message.peer_id.parse::<PeerId>() else {
-        return PlannedDials::NotBound;
-    };
-    if named != *signer {
-        return PlannedDials::NotBound;
-    }
-    if named == record.local || is_connected(&named) {
-        return PlannedDials::Bound(Vec::new());
-    }
-
-    record.forget_expired(now);
-    if record.last_dialled.contains_key(&named) {
-        return PlannedDials::Bound(Vec::new());
-    }
-
-    let mut dials: Vec<Multiaddr> = message
-        .addresses
-        .iter()
-        .filter_map(|text| dialable(text, &named, record.loopback_only))
-        .take(MAX_DIALS_PER_ANNOUNCEMENT)
-        .collect();
-    let budget = MAX_DIALS_PER_MINUTE.saturating_sub(record.recent_dials.len());
-    if dials.len() > budget {
-        dials.truncate(budget);
-        if !record.budget_logged {
-            log::debug!("Peer exchange: dial budget reached; further dials dropped this minute");
-            record.budget_logged = true;
+    /// Decide which addresses to dial for one announcement, and record the
+    /// dials it returns.
+    ///
+    /// `signer` is the gossip-layer author of the message (verified by
+    /// gossipsub before the application sees it); `is_connected` reports
+    /// whether the swarm already holds a connection to a peer.
+    pub fn plan_dials(
+        &mut self,
+        signer: &PeerId,
+        message: &PeerExchangeMessage,
+        is_connected: impl Fn(&PeerId) -> bool,
+        now: Instant,
+    ) -> PlannedDials {
+        let Ok(named) = message.peer_id.parse::<PeerId>() else {
+            return PlannedDials::NotBound;
+        };
+        if named != *signer {
+            return PlannedDials::NotBound;
         }
+        if named == self.local || is_connected(&named) {
+            return PlannedDials::Bound(Vec::new());
+        }
+
+        self.forget_expired(now);
+        if self.last_dialled.contains_key(&named) {
+            return PlannedDials::Bound(Vec::new());
+        }
+
+        let mut dials: Vec<Multiaddr> = message
+            .addresses
+            .iter()
+            .filter_map(|text| dialable(text, &named, self.loopback_only))
+            .take(MAX_DIALS_PER_ANNOUNCEMENT)
+            .collect();
+        let budget = MAX_DIALS_PER_MINUTE.saturating_sub(self.recent_dials.len());
+        if dials.len() > budget {
+            dials.truncate(budget);
+            if !self.budget_logged {
+                log::debug!(
+                    "Peer exchange: dial budget reached; further dials dropped this minute"
+                );
+                self.budget_logged = true;
+            }
+        }
+
+        if !dials.is_empty() {
+            self.last_dialled.insert(named, now);
+            self.recent_dials
+                .extend(std::iter::repeat_n(now, dials.len()));
+        }
+        PlannedDials::Bound(dials)
     }
 
-    if !dials.is_empty() {
-        record.last_dialled.insert(named, now);
-        record
-            .recent_dials
-            .extend(std::iter::repeat_n(now, dials.len()));
-    }
-    PlannedDials::Bound(dials)
-}
-
-impl DialRecord {
     /// Drop cooldowns that have run out and dials older than the budget
     /// window, so the record stays bounded by the dial budget.
     fn forget_expired(&mut self, now: Instant) {
@@ -257,11 +257,10 @@ mod tests {
     fn announcement_naming_another_peer_is_not_bound() {
         let (signer, named) = (peer(), peer());
         let mut record = DialRecord::new(peer(), false);
-        let plan = plan_dials(
+        let plan = record.plan_dials(
             &signer,
             &announce(&named, &["/ip4/203.0.113.7/tcp/4001"]),
             no_one_connected,
-            &mut record,
             Instant::now(),
         );
         assert_eq!(plan, PlannedDials::NotBound);
@@ -275,13 +274,7 @@ mod tests {
             peer_id: "not-a-peer-id".into(),
             addresses: vec!["/ip4/203.0.113.7/tcp/4001".into()],
         };
-        let plan = plan_dials(
-            &signer,
-            &message,
-            no_one_connected,
-            &mut record,
-            Instant::now(),
-        );
+        let plan = record.plan_dials(&signer, &message, no_one_connected, Instant::now());
         assert_eq!(plan, PlannedDials::NotBound);
     }
 
@@ -290,11 +283,10 @@ mod tests {
         let signer = peer();
         let mut record = DialRecord::new(peer(), false);
         let addresses = ["/ip4/203.0.113.7/tcp/4001", "/ip6/2001:db8::1/tcp/4001"];
-        let plan = plan_dials(
+        let plan = record.plan_dials(
             &signer,
             &announce(&signer, &addresses),
             no_one_connected,
-            &mut record,
             Instant::now(),
         );
         assert_eq!(plan, dialled(&signer, &addresses));
@@ -306,11 +298,10 @@ mod tests {
         let mut record = DialRecord::new(peer(), false);
         let all = tcp_addresses(12);
         let all: Vec<&str> = all.iter().map(String::as_str).collect();
-        let plan = plan_dials(
+        let plan = record.plan_dials(
             &signer,
             &announce(&signer, &all),
             no_one_connected,
-            &mut record,
             Instant::now(),
         );
         assert_eq!(plan, dialled(&signer, &all[..8]));
@@ -342,11 +333,10 @@ mod tests {
             &circuit,
         ];
         let mut record = DialRecord::new(peer(), false);
-        let plan = plan_dials(
+        let plan = record.plan_dials(
             &signer,
             &announce(&signer, &addresses),
             no_one_connected,
-            &mut record,
             Instant::now(),
         );
         assert_eq!(
@@ -362,11 +352,10 @@ mod tests {
         let direct = format!("/ip4/203.0.113.7/tcp/4001/p2p/{signer}");
         let circuit = format!("/ip4/198.51.100.4/tcp/4001/p2p/{relay}/p2p-circuit/p2p/{signer}");
         let mut record = DialRecord::new(peer(), false);
-        let plan = plan_dials(
+        let plan = record.plan_dials(
             &signer,
             &announce(&signer, &[&direct, &circuit]),
             no_one_connected,
-            &mut record,
             Instant::now(),
         );
         assert_eq!(
@@ -380,11 +369,10 @@ mod tests {
         let signer = peer();
         let quic = "/ip4/203.0.113.7/udp/4001/quic-v1";
         let mut record = DialRecord::new(peer(), false);
-        let plan = plan_dials(
+        let plan = record.plan_dials(
             &signer,
             &announce(&signer, &[quic]),
             no_one_connected,
-            &mut record,
             Instant::now(),
         );
         let expected = if QUIC_DIALABLE {
@@ -401,29 +389,26 @@ mod tests {
         let mut record = DialRecord::new(peer(), false);
         let addresses = ["/ip4/203.0.113.7/tcp/4001"];
         let start = Instant::now();
-        let first = plan_dials(
+        let first = record.plan_dials(
             &signer,
             &announce(&signer, &addresses),
             no_one_connected,
-            &mut record,
             start,
         );
         assert_eq!(first, dialled(&signer, &addresses));
 
-        let repeat = plan_dials(
+        let repeat = record.plan_dials(
             &signer,
             &announce(&signer, &addresses),
             no_one_connected,
-            &mut record,
             start + Duration::from_secs(9 * 60),
         );
         assert_eq!(repeat, PlannedDials::Bound(vec![]));
 
-        let after = plan_dials(
+        let after = record.plan_dials(
             &signer,
             &announce(&signer, &addresses),
             no_one_connected,
-            &mut record,
             start + Duration::from_secs(10 * 60 + 1),
         );
         assert_eq!(after, dialled(&signer, &addresses));
@@ -438,11 +423,10 @@ mod tests {
         let mut total = 0;
         for _ in 0..5 {
             let signer = peer();
-            match plan_dials(
+            match record.plan_dials(
                 &signer,
                 &announce(&signer, &addresses),
                 no_one_connected,
-                &mut record,
                 start + Duration::from_secs(1),
             ) {
                 PlannedDials::Bound(dials) => total += dials.len(),
@@ -453,11 +437,10 @@ mod tests {
 
         // The budget refills once the window has passed.
         let signer = peer();
-        let later = plan_dials(
+        let later = record.plan_dials(
             &signer,
             &announce(&signer, &addresses),
             no_one_connected,
-            &mut record,
             start + Duration::from_secs(62),
         );
         assert_eq!(later, dialled(&signer, &addresses));
@@ -468,11 +451,10 @@ mod tests {
         let signer = peer();
         let connected: HashSet<PeerId> = [signer].into_iter().collect();
         let mut record = DialRecord::new(peer(), false);
-        let plan = plan_dials(
+        let plan = record.plan_dials(
             &signer,
             &announce(&signer, &["/ip4/203.0.113.7/tcp/4001"]),
             |p| connected.contains(p),
-            &mut record,
             Instant::now(),
         );
         assert_eq!(plan, PlannedDials::Bound(vec![]));
@@ -488,21 +470,19 @@ mod tests {
         ];
 
         let mut normal = DialRecord::new(peer(), false);
-        let plan = plan_dials(
+        let plan = normal.plan_dials(
             &signer,
             &announce(&signer, &addresses),
             no_one_connected,
-            &mut normal,
             Instant::now(),
         );
         assert_eq!(plan, PlannedDials::Bound(vec![]));
 
         let mut fixture = DialRecord::new(peer(), true);
-        let plan = plan_dials(
+        let plan = fixture.plan_dials(
             &signer,
             &announce(&signer, &addresses),
             no_one_connected,
-            &mut fixture,
             Instant::now(),
         );
         assert_eq!(plan, dialled(&signer, &addresses));
@@ -512,11 +492,10 @@ mod tests {
     fn an_announcement_of_the_local_peer_dials_nothing() {
         let local = peer();
         let mut record = DialRecord::new(local, false);
-        let plan = plan_dials(
+        let plan = record.plan_dials(
             &local,
             &announce(&local, &["/ip4/203.0.113.7/tcp/4001"]),
             no_one_connected,
-            &mut record,
             Instant::now(),
         );
         assert_eq!(plan, PlannedDials::Bound(vec![]));
