@@ -1,7 +1,7 @@
 # Plugin store: reviewed listings, paid plugins and licences
 
 Status: draft
-Updated: 2026-11-20
+Updated: 2026-12-04
 Triage: needs-triage
 Repos: alexandria, alexandria-cloud
 
@@ -121,6 +121,7 @@ New terms, to be added to the glossary when the work starts.
 
 - A plugin author submits a bundle from the app, with the listing text, screenshots and prices. The submission is signed with the author's key, which is the key the manifest already names.
 - Review is per version, because it is the bytes that are reviewed. The reviewer sees the bundle, the capabilities it declares and the changes since the last approved version.
+- **Every platform.** A submitted manifest lists all five platforms (macOS, Windows, Linux, iOS, Android) and names its tests in `test_record`. Review checks the record backs each platform. The app already refuses to install a community plugin whose manifest leaves a platform out, naming the missing ones (`manifest::require_every_platform`), so the store and the app apply the same rule.
 - Review checks that the bundle is complete and matches its manifest, that the listing describes what the plugin does, that the declared capabilities are ones it needs, and that it does not imitate another plugin or author. The written checklist is settled in the first ticket of phase 1 and published for authors.
 - Approval produces a version approval and an updated store listing, both signed with the store key. Refusal produces a reason the author sees.
 - The store keeps serving every approved bundle for as long as it runs, including versions and plugins no longer on sale.
@@ -139,7 +140,7 @@ New terms, to be added to the glossary when the work starts.
 
 ### Licences and scopes
 
-A licence names the plugin by its id, so it covers every version of that plugin, including later ones. It names the course author's DID, its scope, when it was issued and an opaque order reference. It carries no price and no payment details.
+A licence names the plugin by its id (publisher DID and slug), not by a manifest hash, so it covers every version of that plugin, including later ones, as lessons do (see [plugins.md](plugins.md#identity--addressing)). It names the course author's DID, its scope, when it was issued and an opaque order reference. It carries no price and no payment details.
 
 | Scope | What it covers | Bound to |
 |---|---|---|

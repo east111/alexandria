@@ -1,7 +1,7 @@
 # Network Profiles
 
 Status: live
-Updated: 2026-12-03
+Updated: 2026-12-04
 
 The version-1 preprod profile is implemented in the main app. Moving the
 remaining wire protocol IDs under the namespace is still to do (see
@@ -99,7 +99,8 @@ The main app currently reads the profile for:
 - relay registry HTTPS origins;
 - username receipt-issuer trust;
 - first-party plugin publishers;
-- plugin file origins;
+- plugin file origins, tried after the device's own store and peers when a
+  built-in plugin screen downloads ([plugins.md](plugins.md#downloads));
 - stake-registry founder verification keys;
 - the embedded bootstrap-registry digest;
 - the optional governance anchor; and
