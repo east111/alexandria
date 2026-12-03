@@ -1,7 +1,7 @@
 # Building Alexandria
 
 Status: live
-Updated: 2026-10-27
+Updated: 2026-12-03
 
 System requirements, prerequisites, optional Cardano setup, and desktop
 development builds. iOS and Android are in [building for mobile](building-mobile.md);
@@ -105,9 +105,9 @@ faster build without live video.
 The app opens a native window backed by a local webview. Every profile open
 runs migrations, installs or refreshes the bundled taxonomy, goal templates
 and question banks, and starts the iroh content store. This temporary demo
-build also installs the demo courses, bundled assessments and plugins, and
-classroom templates for each profile; it does not fabricate credentials or
-enrolments. New and mnemonic-restored profiles pin the bundled
+build also installs the demo courses, bundled assessments and classroom
+templates for each profile; it does not fabricate credentials or enrolments.
+Plugins other than MCQ install on use ([plugins](plugins.md#scope-and-install-on-use)). New and mnemonic-restored profiles pin the bundled
 [default-network demo genesis](default-network-genesis.md); existing profiles
 keep their trust decisions. See [demo setup](demo/setup.md).
 

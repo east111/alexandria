@@ -34,6 +34,10 @@ The check needs an English language pack. If it is missing, the activity
 offers a button to open this plugin's settings, where **Pronunciation
 language packs** downloads it. Audio never leaves the device for this check.
 
+Language Lab installs when a course that uses it is enrolled in or one of
+its activities is opened. Its settings, including the language packs,
+appear only once it is installed.
+
 ## Send to instructor
 
 **Send to instructor** puts the recording in the instructor inbox (Settings
