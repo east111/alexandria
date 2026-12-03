@@ -233,5 +233,18 @@
       "failed": "失败",
       "willInstall": "将安装"
     }
+  },
+  "leave": {
+    "title": "退出{course}？",
+    "body": "你已完成本课程。退出后，它的插件将从此设备中移除。你的凭证和学习进度会保留，你可以随时重新开始本课程。",
+    "pluginsHeading": "本课程使用的插件",
+    "sharedNote": "其他课程仍需要的插件会保留安装。",
+    "leave": "退出并移除插件",
+    "keep": "保留课程",
+    "leaveCourse": "退出课程",
+    "restart": "重新开始课程",
+    "statusCompleted": "已完成",
+    "statusLeft": "已退出",
+    "failed": "无法退出课程：{error}"
   }
 }

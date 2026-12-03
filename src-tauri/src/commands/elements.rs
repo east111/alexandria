@@ -176,13 +176,19 @@ pub async fn update_element(
     element_id: String,
     req: UpdateElementRequest,
 ) -> Result<Element, String> {
+    let store = super::plugins::device_store(&state)?;
     state
         .db_executor
         .execute(
             DatabaseWorkload::Instructor,
             state.profile_lease(),
             "elements.update",
-            move |db| update_element_db(db, &element_id, req),
+            move |db| {
+                let element = update_element_db(db, &element_id, req)?;
+                // A lesson that stopped using a plugin may release it.
+                super::plugins::release_unused_plugins(db, &store);
+                Ok(element)
+            },
         )
         .await
 }
@@ -931,13 +937,18 @@ fn list_video_chapters_db(
 /// Delete an element.
 #[tauri::command]
 pub async fn delete_element(state: State<'_, AppState>, element_id: String) -> Result<(), String> {
+    let store = super::plugins::device_store(&state)?;
     state
         .db_executor
         .execute(
             DatabaseWorkload::Instructor,
             state.profile_lease(),
             "elements.delete",
-            move |db| delete_element_db(db, &element_id),
+            move |db| {
+                delete_element_db(db, &element_id)?;
+                super::plugins::release_unused_plugins(db, &store);
+                Ok(())
+            },
         )
         .await
 }

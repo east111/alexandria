@@ -305,13 +305,18 @@ fn update_course_db(
 /// Delete a course.
 #[tauri::command]
 pub async fn delete_course(state: State<'_, AppState>, course_id: String) -> Result<(), String> {
+    let store = super::plugins::device_store(&state)?;
     state
         .db_executor
         .execute(
             DatabaseWorkload::Instructor,
             state.profile_lease(),
             "courses.delete",
-            move |db| delete_course_db(db, &course_id),
+            move |db| {
+                delete_course_db(db, &course_id)?;
+                super::plugins::release_unused_plugins(db, &store);
+                Ok(())
+            },
         )
         .await
 }

@@ -174,6 +174,7 @@ async function mintAndCelebrate() {
     endorsementMissingEvidence: receipt?.endorsement_missing_evidence ?? [],
     isTutorial: isTutorial.value,
     unmetElements: completionStatus.value?.unmet_elements ?? [],
+    enrollmentId: enrollment.value?.id,
   })
 }
 

@@ -11,6 +11,7 @@ import EnrollPluginDialog, {
   type RequiredPlugin,
   type PluginProgress,
 } from '@/components/course/EnrollPluginDialog.vue'
+import LeaveCourseDialog from '@/components/course/LeaveCourseDialog.vue'
 import type { Course, Chapter, Element, Enrollment } from '@/types'
 
 const { t } = useI18n()
@@ -64,7 +65,9 @@ onMounted(async () => {
     ])
     course.value = c
     chapters.value = chs
-    enrollment.value = enrollments.find(e => e.course_id === courseId) ?? null
+    // An active run wins over an earlier completed or left one.
+    const forCourse = enrollments.filter(e => e.course_id === courseId)
+    enrollment.value = forCourse.find(e => e.status === 'active') ?? forCourse[0] ?? null
 
     // Load elements for each chapter
     for (const ch of chs) {
@@ -85,6 +88,16 @@ const installProgress = ref<Record<string, PluginProgress>>({})
 const installError = ref<string | null>(null)
 let unlistenProgress: UnlistenFn | null = null
 
+/** A first enrolment, or starting a finished run again. */
+async function startRun(): Promise<Enrollment> {
+  if (!course.value) throw new Error('no course')
+  const previous = enrollment.value
+  if (previous && previous.status !== 'active') {
+    return invoke<Enrollment>('restart_course', { enrollmentId: previous.id })
+  }
+  return invoke<Enrollment>('enroll', { courseId: course.value.id })
+}
+
 async function enroll() {
   if (!course.value) return
   enrolling.value = true
@@ -100,7 +113,7 @@ async function enroll() {
 
     // No plugins, or all already installed → enroll directly, no dialog.
     if (plugins.length === 0 || plugins.every(p => p.installed)) {
-      enrollment.value = await invoke<Enrollment>('enroll', { courseId: course.value.id })
+      enrollment.value = await startRun()
       return
     }
 
@@ -135,7 +148,7 @@ async function confirmEnrollWithPlugins() {
 
   try {
     await invoke('install_course_plugins', { courseId: course.value.id })
-    enrollment.value = await invoke<Enrollment>('enroll', { courseId: course.value.id })
+    enrollment.value = await startRun()
     pluginDialogOpen.value = false
   } catch (e) {
     installError.value = String(e)
@@ -146,6 +159,38 @@ async function confirmEnrollWithPlugins() {
       unlistenProgress()
       unlistenProgress = null
     }
+  }
+}
+
+// --- Leaving a finished course frees the plugins only it used ---
+const leaveDialogOpen = ref(false)
+const leavePluginNames = ref<string[]>([])
+const leaving = ref(false)
+const leaveError = ref<string | null>(null)
+
+async function askToLeave() {
+  if (!course.value) return
+  leaveError.value = null
+  try {
+    const plugins = await invoke<RequiredPlugin[]>('course_required_plugins', { courseId: course.value.id })
+    leavePluginNames.value = plugins.map(p => p.name)
+  } catch {
+    leavePluginNames.value = []
+  }
+  leaveDialogOpen.value = true
+}
+
+async function confirmLeave() {
+  if (!enrollment.value || leaving.value) return
+  leaving.value = true
+  leaveError.value = null
+  try {
+    enrollment.value = await invoke<Enrollment>('leave_course', { enrollmentId: enrollment.value.id })
+    leaveDialogOpen.value = false
+  } catch (e) {
+    leaveError.value = String(e)
+  } finally {
+    leaving.value = false
   }
 }
 
@@ -280,9 +325,38 @@ function elementTypeLabel(elementType: string): string {
             </svg>
             {{ $t('courses.detail.continueLearning') }}
           </AppButton>
-          <div v-else class="flex justify-end">
-            <StatusBadge :status="enrollment.status" />
-          </div>
+          <template v-else>
+            <div class="flex justify-end">
+              <span
+                class="badge"
+                :class="enrollment.status === 'completed' ? 'badge-success' : 'badge-secondary'"
+                data-testid="enrollment-status"
+              >
+                {{ enrollment.status === 'completed' ? $t('courses.leave.statusCompleted') : $t('courses.leave.statusLeft') }}
+              </span>
+            </div>
+            <AppButton
+              :loading="enrolling"
+              variant="primary"
+              class="w-full sm:w-auto"
+              data-testid="restart-course"
+              @click="enroll"
+            >
+              <svg class="w-4 h-4 me-1" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+              </svg>
+              {{ $t('courses.leave.restart') }}
+            </AppButton>
+            <AppButton
+              v-if="enrollment.status === 'completed'"
+              variant="ghost"
+              size="sm"
+              data-testid="leave-course"
+              @click="askToLeave"
+            >
+              {{ $t('courses.leave.leaveCourse') }}
+            </AppButton>
+          </template>
           <AppButton
             variant="ghost"
             size="sm"
@@ -409,6 +483,15 @@ function elementTypeLabel(elementType: string): string {
       </div>
     </div>
 
+    <LeaveCourseDialog
+      :open="leaveDialogOpen"
+      :course-title="course?.title ?? ''"
+      :plugin-names="leavePluginNames"
+      :leaving="leaving"
+      :error="leaveError"
+      @leave="confirmLeave"
+      @keep="leaveDialogOpen = false"
+    />
     <EnrollPluginDialog
       :open="pluginDialogOpen"
       :plugins="requiredPlugins"

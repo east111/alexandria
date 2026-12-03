@@ -61,9 +61,21 @@ interface CompletionPayload {
   endorsementMissingEvidence?: CourseEvidenceRequirement[]
   isTutorial?: boolean
   unmetElements?: UnmetElement[]
+  /** The enrolment that finished. When the celebration closes, the learner
+   *  is offered to leave the course and remove its plugins. */
+  enrollmentId?: string
+}
+
+/** A finished course the learner may leave (see LeaveCourseOffer). */
+export interface LeaveOffer {
+  enrollmentId: string
+  courseId: string
+  courseTitle: string
 }
 
 const isOpen = ref(false)
+const leaveOffer = ref<LeaveOffer | null>(null)
+let pendingLeave: LeaveOffer | null = null
 const courseTitle = ref('')
 const courseId = ref('')
 const isTutorial = ref(false)
@@ -102,6 +114,8 @@ function stopTimers() {
 
 onProfileLocked(() => {
   generation += 1
+  leaveOffer.value = null
+  pendingLeave = null
   stopTimers()
   isOpen.value = false
   courseTitle.value = ''
@@ -260,6 +274,9 @@ export function useCourseCompletion() {
     const active = () => current === generation && session === getProfileSessionToken() && isOpen.value
     courseTitle.value = p.courseTitle
     courseId.value = p.courseId
+    pendingLeave = p.enrollmentId && !p.isTutorial
+      ? { enrollmentId: p.enrollmentId, courseId: p.courseId, courseTitle: p.courseTitle }
+      : null
     isTutorial.value = !!p.isTutorial
     txHash.value = p.txHash
     witnessStatus.value = p.witnessStatus ?? 'not_requested'
@@ -337,10 +354,18 @@ export function useCourseCompletion() {
     generation += 1
     isOpen.value = false
     stopTimers()
+    if (pendingLeave) leaveOffer.value = pendingLeave
+    pendingLeave = null
+  }
+
+  function clearLeaveOffer() {
+    leaveOffer.value = null
   }
 
   return {
     isOpen: readonly(isOpen),
+    leaveOffer: readonly(leaveOffer),
+    clearLeaveOffer,
     courseTitle: readonly(courseTitle),
     courseId: readonly(courseId),
     isTutorial: readonly(isTutorial),

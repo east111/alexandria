@@ -26,6 +26,10 @@ pub enum EnrollmentError {
     NoVerifiedDocument,
     #[error("already enrolled in this course")]
     AlreadyEnrolled,
+    #[error("no such enrolment")]
+    NotEnrolled,
+    #[error("only a completed or left course can be restarted")]
+    NotFinished,
     #[error("verified course document CID must be canonical lowercase 32-byte hex")]
     NonCanonicalCid,
     #[error("invalid verified course document version")]
@@ -166,27 +170,89 @@ pub fn enroll(db: &crate::db::Database, course_id: &str) -> Result<Enrollment, E
         ],
     )?;
 
-    let enrollment = db.conn().query_row(
-        "SELECT id, course_id, course_document_cid, course_document_version, completion_policy_json, \
-                enrolled_at, completed_at, status, updated_at \
-         FROM enrollments WHERE id = ?1",
-        params![id],
-        |row| {
-            Ok(Enrollment {
-                id: row.get(0)?,
-                course_id: row.get(1)?,
-                course_document_cid: row.get(2)?,
-                course_document_version: row.get(3)?,
-                completion_policy_json: row.get(4)?,
-                enrolled_at: row.get(5)?,
-                completed_at: row.get(6)?,
-                status: row.get(7)?,
-                updated_at: row.get(8)?,
-            })
-        },
-    )?;
+    let enrollment = get(db, &id)?.ok_or(EnrollmentError::NotEnrolled)?;
     learning_records::log_unwritten(learning_records::record_enrolment(db.conn(), &enrollment));
     Ok(enrollment)
+}
+
+/// One enrolment by id.
+fn get(db: &crate::db::Database, id: &str) -> Result<Option<Enrollment>, EnrollmentError> {
+    Ok(db
+        .conn()
+        .query_row(
+            "SELECT id, course_id, course_document_cid, course_document_version, completion_policy_json, \
+                    enrolled_at, completed_at, status, updated_at \
+             FROM enrollments WHERE id = ?1",
+            params![id],
+            |row| {
+                Ok(Enrollment {
+                    id: row.get(0)?,
+                    course_id: row.get(1)?,
+                    course_document_cid: row.get(2)?,
+                    course_document_version: row.get(3)?,
+                    completion_policy_json: row.get(4)?,
+                    enrolled_at: row.get(5)?,
+                    completed_at: row.get(6)?,
+                    status: row.get(7)?,
+                    updated_at: row.get(8)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
+/// Leaves a course: the enrolment becomes `dropped`. Its progress, recorded
+/// answers and credentials stay. The caller then releases the plugins no
+/// other course keeps (see [`crate::plugins::lifecycle`]).
+pub fn leave(db: &crate::db::Database, enrollment_id: &str) -> Result<Enrollment, EnrollmentError> {
+    let changed = db.conn().execute(
+        "UPDATE enrollments SET status = 'dropped', updated_at = datetime('now') WHERE id = ?1",
+        params![enrollment_id],
+    )?;
+    if changed == 0 {
+        return Err(EnrollmentError::NotEnrolled);
+    }
+    get(db, enrollment_id)?.ok_or(EnrollmentError::NotEnrolled)
+}
+
+/// Starts a completed or left course again, against the same course
+/// document: the enrolment becomes `active` with no progress. Recorded
+/// answers and credentials stay, as evidence of the earlier run. Refused
+/// while another enrolment in the course is active.
+pub fn restart(
+    db: &crate::db::Database,
+    enrollment_id: &str,
+) -> Result<Enrollment, EnrollmentError> {
+    let current = get(db, enrollment_id)?.ok_or(EnrollmentError::NotEnrolled)?;
+    if current.status == "active" {
+        return Err(EnrollmentError::NotFinished);
+    }
+    let other_active: bool = db.conn().query_row(
+        "SELECT COUNT(*) > 0 FROM enrollments WHERE course_id = ?1 AND status = 'active'",
+        params![current.course_id],
+        |row| row.get(0),
+    )?;
+    if other_active {
+        return Err(EnrollmentError::AlreadyEnrolled);
+    }
+    let tx = db.conn().unchecked_transaction()?;
+    tx.execute(
+        "DELETE FROM element_progress WHERE enrollment_id = ?1",
+        params![enrollment_id],
+    )?;
+    tx.execute(
+        "DELETE FROM plugin_element_state WHERE element_id IN ( \
+             SELECT e.id FROM course_elements e JOIN course_chapters c ON c.id = e.chapter_id \
+             WHERE c.course_id = ?1)",
+        params![current.course_id],
+    )?;
+    tx.execute(
+        "UPDATE enrollments SET status = 'active', completed_at = NULL, \
+             enrolled_at = datetime('now'), updated_at = datetime('now') WHERE id = ?1",
+        params![enrollment_id],
+    )?;
+    tx.commit()?;
+    get(db, enrollment_id)?.ok_or(EnrollmentError::NotEnrolled)
 }
 
 fn validate_course_binding(
@@ -459,7 +525,7 @@ pub fn latest_submission(
 
 #[cfg(test)]
 mod tests {
-    use super::{enroll, list, EnrollmentError};
+    use super::{enroll, leave, list, restart, EnrollmentError};
     use crate::crypto::hash::entity_id;
     use crate::db::Database;
     use alexandria_verify::course::{
@@ -649,6 +715,82 @@ mod tests {
             )
             .unwrap();
         (enrollment_id, "c1".into())
+    }
+
+    #[test]
+    fn leaving_keeps_progress_and_restarting_starts_over() {
+        let db = test_db();
+        let (enrollment_id, _) = setup_enrollment(&db);
+        db.conn()
+            .execute(
+                "INSERT INTO course_chapters (id, course_id, title, position) VALUES ('ch1', 'c1', 'Ch', 0)",
+                [],
+            )
+            .unwrap();
+        db.conn()
+            .execute(
+                "INSERT INTO course_elements (id, chapter_id, title, element_type, position) \
+                 VALUES ('el1', 'ch1', 'Lesson', 'text', 0)",
+                [],
+            )
+            .unwrap();
+        db.conn()
+            .execute(
+                "INSERT INTO element_progress (id, enrollment_id, element_id, status) \
+                 VALUES ('p1', ?1, 'el1', 'completed')",
+                params![enrollment_id],
+            )
+            .unwrap();
+        db.conn()
+            .execute(
+                "INSERT INTO plugin_element_state (element_id, plugin_id, state_json) VALUES ('el1', 'x', '{}')",
+                [],
+            )
+            .unwrap();
+        db.conn()
+            .execute(
+                "UPDATE enrollments SET status = 'completed', completed_at = datetime('now') WHERE id = ?1",
+                params![enrollment_id],
+            )
+            .unwrap();
+        let count = |sql: &str| -> i64 { db.conn().query_row(sql, [], |r| r.get(0)).unwrap() };
+
+        let left = leave(&db, &enrollment_id).unwrap();
+        assert_eq!(left.status, "dropped");
+        assert_eq!(count("SELECT COUNT(*) FROM element_progress"), 1);
+        assert!(matches!(
+            leave(&db, "missing"),
+            Err(EnrollmentError::NotEnrolled)
+        ));
+
+        let again = restart(&db, &enrollment_id).unwrap();
+        // Progress and plugin state are cleared; an active run cannot be
+        // restarted again.
+        assert_eq!(again.status, "active");
+        assert!(again.completed_at.is_none());
+        assert_eq!(count("SELECT COUNT(*) FROM element_progress"), 0);
+        assert_eq!(count("SELECT COUNT(*) FROM plugin_element_state"), 0);
+        assert!(matches!(
+            restart(&db, &enrollment_id),
+            Err(EnrollmentError::NotFinished)
+        ));
+    }
+
+    #[test]
+    fn restarting_is_refused_while_another_run_of_the_course_is_active() {
+        let db = test_db();
+        let (enrollment_id, _) = setup_enrollment(&db);
+        leave(&db, &enrollment_id).unwrap();
+        db.conn()
+            .execute(
+                "INSERT INTO enrollments (id, course_id) VALUES ('newer', 'c1')",
+                [],
+            )
+            .unwrap();
+        assert!(matches!(
+            restart(&db, &enrollment_id),
+            Err(EnrollmentError::AlreadyEnrolled)
+        ));
     }
 
     #[test]

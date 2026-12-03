@@ -240,7 +240,7 @@ fn import_examples(conn: &rusqlite::Connection, plugin_only: bool) -> Result<usi
     import_selected(conn, plugin_only, None)
 }
 
-pub(super) fn import_selected(
+pub(crate) fn import_selected(
     conn: &rusqlite::Connection,
     plugin_only: bool,
     selected: Option<&str>,
@@ -418,6 +418,26 @@ fn write_chapters(
     )
     .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// Whether `course_id` is an example course nobody has edited since it was
+/// imported: its recorded import snapshot still matches its rows. A course
+/// with no recorded snapshot is not one.
+pub(crate) fn is_untouched_example(
+    conn: &rusqlite::Connection,
+    course_id: &str,
+) -> Result<bool, String> {
+    let recorded: Option<String> = conn
+        .query_row(
+            "SELECT value FROM app_settings WHERE key=?1",
+            [snapshot_key(course_id)],
+            |r| r.get(0),
+        )
+        .ok();
+    match recorded {
+        Some(recorded) => Ok(recorded == db_snapshot(conn, course_id)?),
+        None => Ok(false),
+    }
 }
 
 fn snapshot_key(course_id: &str) -> String {

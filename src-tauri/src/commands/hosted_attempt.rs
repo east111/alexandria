@@ -88,6 +88,8 @@ async fn with_plugin_installed(
     mut attempt: AttemptState,
 ) -> Result<AttemptState, String> {
     if let Some(plugin_ref) = name_item_plugin(&mut attempt)? {
+        // Kept on the device until the attempt closes.
+        crate::plugins::lifecycle::hold(&plugin_ref.plugin_id);
         super::plugins::ensure_installed(state, &plugin_ref).await?;
     }
     Ok(attempt)
@@ -261,6 +263,7 @@ pub async fn hosted_attempt_close(
         .close(&attempt_id, &body, platform())
         .await
         .map_err(HostedError::into_command_error)?;
+    crate::plugins::lifecycle::release_holds();
     Ok(outcome(&state, &directory_url, reply).await)
 }
 
