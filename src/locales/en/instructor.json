@@ -239,7 +239,7 @@
     },
     "plugin": {
       "heading": "Plugin binding",
-      "installedLabel": "Installed plugin",
+      "installedLabel": "Plugin",
       "pickOption": "Pick a plugin…",
       "noneInstalled": "No enabled plugins installed — add one under Settings → Plugins.",
       "configLabel": "Element config (JSON passed to the plugin at init — e.g. a codejudge problem definition)",

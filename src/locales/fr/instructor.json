@@ -198,7 +198,7 @@
     },
     "plugin": {
       "heading": "Liaison d'extension",
-      "installedLabel": "Extension installée",
+      "installedLabel": "Extension",
       "pickOption": "Choisir une extension…",
       "noneInstalled": "Aucune extension activée installée — ajoutez-en une dans Paramètres → Extensions.",
       "configLabel": "Configuration de l'élément (JSON transmis à l'extension à l'initialisation — ex. une définition de problème codejudge)",

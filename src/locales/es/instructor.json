@@ -198,7 +198,7 @@
     },
     "plugin": {
       "heading": "Enlace de plugin",
-      "installedLabel": "Plugin instalado",
+      "installedLabel": "Plugin",
       "pickOption": "Elige un plugin…",
       "noneInstalled": "No hay plugins habilitados instalados: añade uno en Ajustes → Plugins.",
       "configLabel": "Configuración del elemento (JSON pasado al plugin al iniciar, p. ej. la definición de un problema de codejudge)",

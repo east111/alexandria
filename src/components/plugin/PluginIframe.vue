@@ -466,7 +466,15 @@ function resolveSubmit(requestId: number, payload: unknown, error?: string) {
 
 function resolvePickFiles(requestId: number, payload: unknown, error?: string) {
   if (!pendingResponses.delete(requestId)) return
-  sendResponse(requestId, payload, error)
+  // Posted as-is: file bytes are typed arrays, which the JSON round-trip in
+  // `sendResponse` would turn into empty objects. The host builds this payload
+  // from plain values, so there are no reactive proxies to strip.
+  hostPort.value?.postMessage({
+    api_version: API_VERSION,
+    response_id: requestId,
+    payload,
+    error: error ?? null,
+  })
 }
 
 /** Host resolves a pending `emit_event` request with a custom payload

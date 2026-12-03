@@ -1,20 +1,23 @@
 <script setup lang="ts">
-// Plugin element editor: bind an installed plugin (e.g. a code editor) and
-// author its per-element config, stored as a blob → plugin_config_cid.
+// Plugin element editor: bind a plugin (e.g. a code editor) and author its
+// per-element config, stored as a blob → plugin_config_cid. A plugin that is
+// not on this device yet is stored when the author picks it.
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useLocalApi } from '@/composables/useLocalApi'
 import { AppBadge, AppButton } from '@/components/ui'
 import PluginHost from '@/components/plugin/PluginHost.vue'
-import type { Element, InstalledPlugin, PluginManifest } from '@/types'
+import type { AvailablePlugin, Element, InstalledPlugin, PluginManifest } from '@/types'
 
 const props = defineProps<{ element: Element }>()
 const emit = defineEmits<{ updated: [Element]; dirty: [boolean] }>()
 
 const { invoke } = useLocalApi()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const plugins = ref<InstalledPlugin[]>([])
+const available = ref<AvailablePlugin[]>([])
+const installing = ref(false)
 const selectedCid = ref(props.element.plugin_cid ?? '')
 const configJson = ref('')
 let savedConfigJson = ''
@@ -37,7 +40,38 @@ function stageConfig(json: string) {
   authorJson.value = json
   dirty.value = true
 }
-function changePlugin() {
+function size(bytes: number) {
+  const large = bytes >= 1_000_000
+  return new Intl.NumberFormat(locale.value, {
+    style: 'unit',
+    unit: large ? 'megabyte' : 'kilobyte',
+    maximumFractionDigits: large ? 1 : 0,
+  }).format(bytes / (large ? 1_000_000 : 1_000))
+}
+async function loadPlugins() {
+  const [installed, waiting] = await Promise.all([
+    invoke<InstalledPlugin[]>('plugin_list').catch(() => []),
+    invoke<AvailablePlugin[]>('plugin_list_available').catch(() => []),
+  ])
+  plugins.value = installed
+  available.value = waiting
+}
+async function changePlugin() {
+  const waiting = available.value.find(p => p.plugin_cid === selectedCid.value)
+  if (waiting) {
+    installing.value = true
+    error.value = ''
+    try {
+      await invoke('plugin_ensure_installed', { pluginCid: waiting.plugin_cid })
+      await loadPlugins()
+    } catch (e) {
+      error.value = String(e)
+      selectedCid.value = props.element.plugin_cid ?? ''
+      return
+    } finally {
+      installing.value = false
+    }
+  }
   configJson.value = selectedCid.value === props.element.plugin_cid ? savedConfigJson : ''
   authorJson.value = selectedCid.value === props.element.plugin_cid ? props.element.content_inline ?? '' : ''
   dirty.value = true
@@ -54,7 +88,11 @@ const configValid = computed(() => {
 })
 
 onMounted(async () => {
-  plugins.value = await invoke<InstalledPlugin[]>('plugin_list').catch(() => [])
+  // Opening a lesson that already uses a plugin counts as using it.
+  if (props.element.plugin_cid) {
+    await invoke('plugin_ensure_installed', { pluginCid: props.element.plugin_cid }).catch(() => false)
+  }
+  await loadPlugins()
   // Load existing config blob for display, best-effort.
   if (props.element.plugin_config_cid) {
     try {
@@ -117,7 +155,7 @@ async function save() {
       <label class="mb-1 block text-xs font-medium text-muted-foreground">{{ $t('instructor.editors.plugin.installedLabel') }}</label>
       <select
         v-model="selectedCid"
-        :disabled="saving || !configLoaded"
+        :disabled="saving || installing || !configLoaded"
         class="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
         @change="changePlugin"
       >
@@ -125,8 +163,11 @@ async function save() {
         <option v-for="p in enabledPlugins" :key="p.plugin_cid" :value="p.plugin_cid">
           {{ p.name }} v{{ p.version }}
         </option>
+        <option v-for="p in available" :key="p.plugin_cid" :value="p.plugin_cid">
+          {{ p.name }} v{{ p.version }} · +{{ size(p.size_bytes) }}
+        </option>
       </select>
-      <p v-if="!enabledPlugins.length" class="mt-1 text-xs text-warning">
+      <p v-if="!enabledPlugins.length && !available.length" class="mt-1 text-xs text-warning">
         {{ $t('instructor.editors.plugin.noneInstalled') }}
       </p>
     </div>
@@ -136,8 +177,9 @@ async function save() {
       <code class="truncate">{{ selectedPlugin.plugin_cid.slice(0, 24) }}…</code>
     </div>
 
+    <p v-if="installing" class="text-sm text-muted-foreground" role="status">{{ $t('plugins.host.loading') }}</p>
     <PluginHost
-      v-if="visualEditor && configLoaded"
+      v-else-if="visualEditor && configLoaded"
       :key="selectedCid"
       class="min-h-128"
       :element="{ ...element, plugin_cid: selectedCid, content_inline: authorJson || null, content_cid: selectedCid === element.plugin_cid ? element.content_cid : null }"

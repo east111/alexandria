@@ -92,6 +92,82 @@ const WORKOUT_ASSIST_BUNDLE: BuiltinBundle<'static> = BuiltinBundle {
     ],
 };
 
+/// 3D Model Explorer — turn, take apart and rebuild 3D models (a DNA double
+/// helix, the human body, or a model the instructor uploads) and answer
+/// challenges by tapping, naming, ordering and reassembling their parts.
+/// Interactive and self-checked (no grader). Requests no capabilities.
+const MODEL_EXPLORER_BUNDLE: BuiltinBundle<'static> = BuiltinBundle {
+    slug: "model-explorer",
+    manifest_json: include_bytes!("../../../plugins/builtin/model-explorer/manifest.json"),
+    grader_wasm: None,
+    ui_files: &[
+        (
+            "ui/index.html",
+            include_bytes!("../../../plugins/builtin/model-explorer/ui/index.html"),
+        ),
+        (
+            "ui/style.css",
+            include_bytes!("../../../plugins/builtin/model-explorer/ui/style.css"),
+        ),
+        (
+            "ui/ui.js",
+            include_bytes!("../../../plugins/builtin/model-explorer/ui/ui.js"),
+        ),
+        (
+            "ui/quiz.js",
+            include_bytes!("../../../plugins/builtin/model-explorer/ui/quiz.js"),
+        ),
+        (
+            "ui/viewer.js",
+            include_bytes!("../../../plugins/builtin/model-explorer/ui/viewer.js"),
+        ),
+        (
+            "ui/view.js",
+            include_bytes!("../../../plugins/builtin/model-explorer/ui/view.js"),
+        ),
+        (
+            "ui/learn.js",
+            include_bytes!("../../../plugins/builtin/model-explorer/ui/learn.js"),
+        ),
+        (
+            "ui/author.js",
+            include_bytes!("../../../plugins/builtin/model-explorer/ui/author.js"),
+        ),
+        (
+            "ui/app.js",
+            include_bytes!("../../../plugins/builtin/model-explorer/ui/app.js"),
+        ),
+        (
+            "ui/models/index.js",
+            include_bytes!("../../../plugins/builtin/model-explorer/ui/models/index.js"),
+        ),
+        (
+            "ui/models/dna.js",
+            include_bytes!("../../../plugins/builtin/model-explorer/ui/models/dna.js"),
+        ),
+        (
+            "ui/models/anatomy.js",
+            include_bytes!("../../../plugins/builtin/model-explorer/ui/models/anatomy.js"),
+        ),
+        (
+            "ui/models/anatomy-data.js",
+            include_bytes!("../../../plugins/builtin/model-explorer/ui/models/anatomy-data.js"),
+        ),
+        (
+            "ui/vendor/engine.js",
+            include_bytes!("../../../plugins/builtin/model-explorer/ui/vendor/engine.js"),
+        ),
+        (
+            "ui/vendor/LICENSE-MIT",
+            include_bytes!("../../../plugins/builtin/model-explorer/ui/vendor/LICENSE-MIT"),
+        ),
+        (
+            "ui/vendor/NOTICE.txt",
+            include_bytes!("../../../plugins/builtin/model-explorer/ui/vendor/NOTICE.txt"),
+        ),
+    ],
+};
+
 /// Music Reviews — listens to a learner's instrument and marks each note
 /// in a target sequence correct or wrong using live autocorrelation
 /// pitch detection. Interactive (no grader). Requests microphone.
@@ -427,6 +503,7 @@ pub const BUILTIN_PLUGINS: &[BuiltinBundle<'static>] = &[
     MUSIC_TRAINER_BUNDLE,
     MUSIC_REVIEWS_BUNDLE,
     WORKOUT_ASSIST_BUNDLE,
+    MODEL_EXPLORER_BUNDLE,
     IRL_REVIEW_BUNDLE,
     LANGUAGE_LAB_BUNDLE,
     EDITOR_JS_BUNDLE,
@@ -450,6 +527,11 @@ pub fn mcq_plugin_cid() -> String {
     crate::plugins::verifier::compute_plugin_cid(MCQ_BUNDLE.manifest_json)
 }
 
+/// The catalog keeps the newest announcement time it has seen, so a fixed
+/// floor lets a builtin's row be refreshed on every start without its listed
+/// date moving.
+const CATALOG_EPOCH: &str = "1970-01-01T00:00:00+00:00";
+
 pub fn find_bundle_by_cid(cid: &str) -> Option<&'static BuiltinBundle<'static>> {
     BUILTIN_PLUGINS
         .iter()
@@ -467,14 +549,19 @@ pub fn find_bundle_by_id(id: &str) -> Option<&'static BuiltinBundle<'static>> {
     })
 }
 
-/// Install every embedded *global*-scoped built-in plugin if not already
-/// present. Called from `AppState::open_database` once the DB is unlocked and
-/// migrated.
+/// Bring this machine's built-in plugins up to date. Called from
+/// `AppState::open_database` once the DB is unlocked and migrated.
 ///
-/// Course-scoped builtins (the code editors + the `editors` collection) are
-/// **not** installed here — profile content setup installs them after identity
-/// initialization. Enrollment also repairs missing course dependencies (see
-/// `commands::plugins::install_course_plugins`).
+/// A plugin takes up space on a device only once something on that device
+/// uses it, so only *global*-scoped builtins install here, and MCQ is the only
+/// one. Everything else is course-scoped: it installs when a learner enrols in
+/// a course that needs it (`commands::plugins::install_course_plugins`) or when
+/// one of its activities is first opened (`commands::plugins::plugin_ensure_installed`).
+/// A course-scoped builtin that is already installed has its files refreshed
+/// here, so an app update reaches it.
+///
+/// Every builtin is listed in the plugin catalog whether or not it is
+/// installed, so authors can find it.
 ///
 /// Errors on individual builtins are logged but do not fail the call —
 /// a corrupt embedded bundle should not block app startup.
@@ -489,54 +576,38 @@ pub fn install_all(db: &Database, plugins_dir: &Path) -> InstallStats {
     // enrollment is never pruned on the next startup.
     let mut keep_cids: Vec<String> = Vec::with_capacity(BUILTIN_PLUGINS.len());
     for bundle in BUILTIN_PLUGINS {
-        keep_cids.push(verifier::compute_plugin_cid(bundle.manifest_json));
+        let cid = verifier::compute_plugin_cid(bundle.manifest_json);
+        keep_cids.push(cid.clone());
 
-        let scope = manifest::parse_and_validate(bundle.manifest_json)
-            .map(|m| m.scope)
-            .unwrap_or(PluginScope::Global);
-        if scope == PluginScope::Course {
-            // Not installed until a course needs it — but once installed, its
-            // files must follow app updates like any other builtin. The CID is
-            // the manifest hash, so a UI-only change keeps the same CID and
-            // nothing else would rewrite the stale files on disk.
-            let cid = verifier::compute_plugin_cid(bundle.manifest_json);
-            match registry::get_installed(db, &cid) {
-                Ok(Some(_)) => {
-                    if let Err(e) = registry::install_builtin(db, plugins_dir, bundle) {
-                        log::warn!("builtin plugin '{}' failed to refresh: {e}", bundle.slug);
-                    }
-                }
-                Ok(None) => log::debug!(
-                    "builtin plugin '{}' is course-scoped — deferred to enrollment",
-                    bundle.slug
-                ),
-                Err(e) => log::warn!("builtin plugin '{}' lookup failed: {e}", bundle.slug),
+        let parsed = manifest::parse_and_validate(bundle.manifest_json).ok();
+        if let Some(parsed) = &parsed {
+            let announcement = catalog::announcement_from_manifest(&cid, parsed, CATALOG_EPOCH);
+            if let Err(e) = catalog::upsert_announcement(db, &announcement, "builtin") {
+                log::warn!("failed to seed builtin '{}' into catalog: {e}", bundle.slug);
             }
+        }
+
+        let scope = parsed.map(|m| m.scope).unwrap_or(PluginScope::Global);
+        let present = matches!(registry::get_installed(db, &cid), Ok(Some(_)));
+        if scope == PluginScope::Course && !present {
+            log::debug!(
+                "builtin plugin '{}' installs when a course first uses it",
+                bundle.slug
+            );
             continue;
         }
 
         match registry::install_builtin(db, plugins_dir, bundle) {
             Ok(plugin) => {
-                stats.installed += 1;
+                if scope == PluginScope::Global {
+                    stats.installed += 1;
+                }
                 log::info!(
-                    "builtin plugin installed: {} v{} ({})",
+                    "builtin plugin ready: {} v{} ({})",
                     plugin.name,
                     plugin.version,
                     plugin.plugin_cid
                 );
-
-                // Surface built-ins in the plugin catalog so the browse
-                // UI lists them alongside community plugins.
-                if let Ok(parsed) = manifest::parse_and_validate(bundle.manifest_json) {
-                    let announcement = catalog::announcement_from_manifest(
-                        &plugin.plugin_cid,
-                        &parsed,
-                        &plugin.installed_at,
-                    );
-                    if let Err(e) = catalog::upsert_announcement(db, &announcement, "builtin") {
-                        log::warn!("failed to seed builtin '{}' into catalog: {e}", bundle.slug);
-                    }
-                }
             }
             Err(e) => {
                 stats.failed += 1;
@@ -580,10 +651,8 @@ mod tests {
 
         let stats = install_all(&db, dir.path());
         assert_eq!(stats.failed, 0, "no builtin should fail to install");
-        // Startup installs only global-scoped builtins; the course-scoped
-        // editor plugins + `editors` collection are
-        // deferred to first enrollment. mcq/music×2/irl/language-lab are the
-        // globals.
+        // Startup installs only global-scoped builtins; everything else
+        // waits for a course that uses it.
         let global_count = BUILTIN_PLUGINS
             .iter()
             .filter(|b| {
@@ -593,6 +662,61 @@ mod tests {
             })
             .count();
         assert_eq!(stats.installed, global_count);
+        let on_disk = std::fs::read_dir(dir.path()).unwrap().count();
+        assert_eq!(
+            on_disk, 1,
+            "only MCQ takes up space before a course needs more"
+        );
+    }
+
+    #[test]
+    fn mcq_is_the_only_builtin_installed_by_default() {
+        let global: Vec<&str> = BUILTIN_PLUGINS
+            .iter()
+            .filter(|b| {
+                manifest::parse_and_validate(b.manifest_json).unwrap().scope
+                    == crate::domain::plugin::PluginScope::Global
+            })
+            .map(|b| b.slug)
+            .collect();
+        assert_eq!(global, ["mcq"]);
+    }
+
+    #[test]
+    fn every_builtin_supports_every_platform() {
+        for bundle in BUILTIN_PLUGINS {
+            let mut platforms = manifest::parse_and_validate(bundle.manifest_json)
+                .unwrap()
+                .platforms;
+            platforms.sort();
+            assert_eq!(
+                platforms,
+                ["android", "ios", "linux", "macos", "windows"],
+                "{} must run everywhere the app does",
+                bundle.slug
+            );
+        }
+    }
+
+    #[test]
+    fn startup_lists_every_builtin_and_refreshes_only_installed_ones() {
+        let db = test_db();
+        let dir = TempDir::new().unwrap();
+        install_all(&db, dir.path());
+
+        let listed = catalog::list_catalog(&db).unwrap();
+        assert_eq!(listed.len(), BUILTIN_PLUGINS.len());
+
+        let cid = verifier::compute_plugin_cid(IRL_REVIEW_BUNDLE.manifest_json);
+        assert!(registry::get_installed(&db, &cid).unwrap().is_none());
+
+        registry::install_builtin(&db, dir.path(), &IRL_REVIEW_BUNDLE).unwrap();
+        let page = dir.path().join(&cid).join("ui/index.html");
+        std::fs::write(&page, b"stale").unwrap();
+        let stats = install_all(&db, dir.path());
+        assert_eq!(stats.failed, 0);
+        assert_ne!(std::fs::read(&page).unwrap(), b"stale");
+        assert!(registry::get_installed(&db, &cid).unwrap().is_some());
     }
 
     #[test]

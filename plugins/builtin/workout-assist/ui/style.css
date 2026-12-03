@@ -1,72 +1,293 @@
+/* Colours come from the host's --theme-* tokens; the fallbacks only show when
+   the page is opened outside the app. The two screens stay dark in both
+   themes so the skeleton lines read against any camera picture. */
 :root {
   color-scheme: light dark;
-  font-family: system-ui, sans-serif;
-  color: var(--theme-foreground, #e8ebe9);
-  background: var(--theme-background, #15201d);
+  --fb-bg: #fff;
+  --fb-fg: #14181d;
+  --fb-surface: #fff;
+  --fb-dim: #667085;
+  --fb-line: #dde2e8;
+  --bg: var(--theme-background, var(--fb-bg));
+  --fg: var(--theme-foreground, var(--fb-fg));
+  --surface: var(--theme-card, var(--fb-surface));
+  --dim: var(--theme-muted-foreground, var(--fb-dim));
+  --line: var(--theme-border, var(--fb-line));
+  --brand: var(--theme-primary, var(--fb-fg));
+  --on-brand: var(--theme-primary-foreground, var(--fb-bg));
+  --screen: #101c1c;
+  --coach: #fac078;
+  --you: #65ead3;
+  font: 14px/1.45 system-ui, sans-serif;
+  color: var(--fg);
+  background: var(--bg);
 }
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fb-bg: #101317;
+    --fb-fg: #eef1f4;
+    --fb-surface: #171b21;
+    --fb-dim: #98a2b3;
+    --fb-line: #2a3038;
+  }
+}
+* {
+  box-sizing: border-box;
+}
+html,
 body {
+  height: 100%;
   margin: 0;
-}
-main {
-  max-width: 54rem;
-  margin: auto;
-  padding: 1rem;
-}
-h1 {
-  font-size: 1.35rem;
-  margin: 0;
-}
-header p,
-#status {
-  font-size: 0.95rem;
-  line-height: 1.45;
-}
-.views {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0.75rem;
-}
-figure {
-  margin: 0;
-  min-width: 0;
-}
-figcaption {
-  font-size: 0.78rem;
-  font-weight: 650;
-  margin-bottom: 0.4rem;
-}
-.stage {
-  position: relative;
-  background: #152323;
-  border-radius: 0.65rem;
-  aspect-ratio: 1;
   overflow: hidden;
 }
-video,
-canvas {
-  position: absolute;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
+p,
+figure {
+  margin: 0;
 }
 button {
   font: inherit;
-  border: 1px solid currentColor;
-  background: transparent;
   color: inherit;
-  border-radius: 0.45rem;
-  padding: 0.5rem 0.8rem;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 button:disabled {
-  opacity: 0.55;
+  cursor: default;
+  opacity: 0.5;
+}
+:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+[hidden] {
+  display: none !important;
+}
+
+.app {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.lead {
+  padding: 12px 16px 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/* ---------- the two screens: side by side, each as large as fits ---------- */
+.views {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  padding: 12px 16px;
+}
+.view {
+  min-width: 0;
+  min-height: 0;
+  container-type: size;
+  display: grid;
+  place-items: center;
+}
+.screen {
+  position: relative;
+  width: min(100cqw, 100cqh);
+  height: min(100cqw, 100cqh);
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--screen);
+  color: #fff;
+}
+/* Both pictures are flipped like a mirror, so the learner's left is on the
+   left of both screens. The joints are compared unflipped. */
+.screen video,
+.screen canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  transform: scaleX(-1);
+}
+figcaption {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 0.55);
+  font-size: 12px;
+  font-weight: 600;
+}
+#coach figcaption {
+  color: var(--coach);
+}
+#you figcaption {
+  color: var(--you);
+}
+.idle {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  text-align: center;
+  color: rgb(255 255 255 / 0.6);
+}
+/* The cue is read from across a room, so it is large and high-contrast. */
+.cue {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgb(0 0 0 / 0.72);
+  border-left: 5px solid var(--coach);
+  font-size: clamp(16px, 5cqw, 28px);
+  font-weight: 700;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.cue[data-tone='good'] {
+  border-color: #3ccb78;
+  color: #7ff0ae;
+}
+.cue[data-tone='quiet'] {
+  border-color: transparent;
+  font-size: clamp(14px, 3.6cqw, 18px);
+  font-weight: 500;
+}
+.count {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 0.45);
+  font-size: 44cqw;
+  font-weight: 800;
+  line-height: 1;
+}
+.meter {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 5px;
+  background: rgb(255 255 255 / 0.2);
+}
+.meter i {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: #ff5a4f;
+}
+
+/* ---------- status and actions ---------- */
+.bottom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+#status {
+  flex: 1 1 220px;
+  color: var(--dim);
 }
 .actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-top: 0.8rem;
+  gap: 8px;
 }
-output {
-  font-variant-numeric: tabular-nums;
+.btn {
+  min-height: 40px;
+  padding: 0 16px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--fg) 7%, var(--bg));
+}
+/* The demonstration loops by itself while the camera is on. */
+#preview:disabled {
+  display: none;
+}
+.btn.primary {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: var(--on-brand);
+}
+.btn.primary:hover:not(:disabled) {
+  background: var(--theme-primary-hover, var(--brand));
+}
+
+/* ---------- phone: one large screen, the other tucked into its corner ---------- */
+@media (max-width: 679px) {
+  .lead {
+    padding: 10px 12px 0;
+  }
+  .views {
+    position: relative;
+    display: block;
+    padding: 10px 12px;
+  }
+  .view {
+    width: 100%;
+    height: 100%;
+    align-items: start;
+  }
+  /* Before the camera is on, only the coach is worth showing. */
+  .views:not([data-live]) #you {
+    display: none;
+  }
+  .views[data-live] .view.small {
+    position: absolute;
+    z-index: 1;
+    top: 20px;
+    right: 22px;
+    width: 30%;
+    height: auto;
+    aspect-ratio: 1;
+    cursor: pointer;
+  }
+  .view.small .screen {
+    width: 100%;
+    height: 100%;
+    border: 2px solid rgb(255 255 255 / 0.85);
+    box-shadow: 0 6px 20px rgb(0 0 0 / 0.4);
+  }
+  .view.small :is(.cue, .idle) {
+    display: none;
+  }
+  .view.small figcaption {
+    top: 6px;
+    left: 6px;
+    max-width: calc(100% - 12px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11px;
+  }
+  .bottom {
+    padding: 10px 12px;
+  }
+  #status {
+    flex-basis: 100%;
+  }
+  .actions {
+    flex: 1;
+  }
+  .actions .btn {
+    flex: 1;
+    min-height: 44px;
+    padding: 0 10px;
+  }
 }

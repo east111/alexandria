@@ -30,7 +30,7 @@ attribution, before redistributing or embedding any of these files.
 ## Plugins Showcase
 
 Open **Instructor → My courses → Load plugin showcase** to open or create the
-showcase draft. A fresh import includes eight lessons and resolves each to its
+showcase draft. A fresh import includes ten lessons and resolves each to its
 current bundled plugin. If an existing draft predates Workout Assist, add a
 plugin element and select **Workout Assist** in its editor.
 

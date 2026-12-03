@@ -171,6 +171,9 @@ onMounted(async () => {
     return
   }
   try {
+    // A plugin is stored on this device the first time one of its activities
+    // opens. A plugin the app does not ship fails below as not installed.
+    await invoke<boolean>('plugin_ensure_installed', { pluginCid: pluginCid.value }).catch(() => false)
     const [list, m, perms, savedState, settings] = await Promise.all([
       invoke<InstalledPlugin[]>('plugin_list'),
       invoke<PluginManifest>('plugin_get_manifest', { pluginCid: pluginCid.value }),

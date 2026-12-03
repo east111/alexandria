@@ -294,6 +294,101 @@ pub async fn install_course_plugins(
     Ok(())
 }
 
+/// A built-in plugin this device can use but has not stored yet. Listed in the
+/// course composer so an author can pick it; choosing it installs it.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct AvailablePlugin {
+    pub plugin_cid: String,
+    pub name: String,
+    pub version: String,
+    /// Bytes the plugin takes up once installed.
+    pub size_bytes: u64,
+}
+
+fn bundle_size(bundle: &registry::BuiltinBundle<'_>) -> u64 {
+    let ui: usize = bundle.ui_files.iter().map(|(_, bytes)| bytes.len()).sum();
+    let grader = bundle.grader_wasm.map_or(0, <[u8]>::len);
+    (bundle.manifest_json.len() + ui + grader) as u64
+}
+
+fn available_plugins(db: &Database) -> Result<Vec<AvailablePlugin>, String> {
+    let mut out = Vec::new();
+    for bundle in builtins::BUILTIN_PLUGINS {
+        let cid = verifier::compute_plugin_cid(bundle.manifest_json);
+        if registry::get_installed(db, &cid)?.is_some() {
+            continue;
+        }
+        let parsed = manifest::parse_and_validate(bundle.manifest_json)?;
+        // Count what choosing it would really store: the plugin and any of
+        // the plugins it depends on that are not here yet.
+        let mut size_bytes = 0;
+        for part in builtin_install_plan(std::slice::from_ref(&cid)) {
+            let part_cid = verifier::compute_plugin_cid(part.manifest_json);
+            if registry::get_installed(db, &part_cid)?.is_none() {
+                size_bytes += bundle_size(part);
+            }
+        }
+        out.push(AvailablePlugin {
+            plugin_cid: cid,
+            name: parsed.name,
+            version: parsed.version,
+            size_bytes,
+        });
+    }
+    Ok(out)
+}
+
+/// Install a built-in plugin and anything it depends on, unless it is already
+/// here. Returns whether this call stored anything new. A plugin the app does
+/// not ship is left alone: the caller reports it as not installed.
+fn ensure_installed(
+    db: &Database,
+    plugins_dir: &std::path::Path,
+    plugin_cid: &str,
+) -> Result<bool, String> {
+    if registry::get_installed(db, plugin_cid)?.is_some() {
+        return Ok(false);
+    }
+    let plan = builtin_install_plan(&[plugin_cid.to_string()]);
+    for bundle in &plan {
+        registry::install_builtin(db, plugins_dir, bundle)?;
+    }
+    Ok(!plan.is_empty())
+}
+
+/// Built-in plugins that are not stored on this device yet.
+#[tauri::command]
+pub async fn plugin_list_available(
+    state: State<'_, AppState>,
+) -> Result<Vec<AvailablePlugin>, String> {
+    plugin_db(
+        &state,
+        DatabaseWorkload::Learner,
+        "plugin.list-available",
+        available_plugins,
+    )
+    .await
+}
+
+/// Store a built-in plugin the first time something needs it: an author
+/// picking it for a lesson, or an activity being opened outside enrolment
+/// (an author previewing their own course, an instructor opening a review).
+/// Plugins take up space only from this point or from enrolment.
+#[tauri::command]
+pub async fn plugin_ensure_installed(
+    state: State<'_, AppState>,
+    plugin_cid: String,
+) -> Result<bool, String> {
+    let plugins_dir = state.plugins_dir()?;
+    plugin_db(
+        &state,
+        DatabaseWorkload::Learner,
+        "plugin.ensure-installed",
+        move |db| ensure_installed(db, &plugins_dir, &plugin_cid),
+    )
+    .await
+}
+
 /// Uninstall a plugin by CID. Removes the bundle directory and cascades
 /// deletion of `plugin_permissions`. Does *not* affect any course elements
 /// that reference the plugin — they will simply fail to mount with a
@@ -1345,6 +1440,87 @@ pub async fn plugin_browse_catalog(
         catalog::list_catalog,
     )
     .await
+}
+
+#[cfg(test)]
+mod install_on_use_tests {
+    use super::*;
+
+    fn fresh() -> (Database, tempfile::TempDir) {
+        let db = Database::open_in_memory().unwrap();
+        db.run_migrations().unwrap();
+        (db, tempfile::tempdir().unwrap())
+    }
+
+    fn cid(slug: &str) -> String {
+        let bundle = builtins::BUILTIN_PLUGINS
+            .iter()
+            .find(|b| b.slug == slug)
+            .unwrap();
+        verifier::compute_plugin_cid(bundle.manifest_json)
+    }
+
+    #[test]
+    fn a_plugin_takes_up_space_only_once_it_is_used() {
+        let (db, dir) = fresh();
+        builtins::install_all(&db, dir.path());
+        let waiting = available_plugins(&db).unwrap();
+        assert_eq!(waiting.len(), builtins::BUILTIN_PLUGINS.len() - 1);
+        assert!(waiting.iter().all(|p| p.size_bytes > 0));
+        // A collection costs what it brings with it, not just its own page.
+        let size = |slug: &str| {
+            let wanted = cid(slug);
+            waiting
+                .iter()
+                .find(|p| p.plugin_cid == wanted)
+                .unwrap()
+                .size_bytes
+        };
+        let languages: u64 = [
+            "editor-javascript",
+            "editor-typescript",
+            "editor-cpp",
+            "editor-python",
+        ]
+        .into_iter()
+        .map(size)
+        .sum();
+        assert!(size("editors") > languages);
+
+        let irl = cid("irl-review");
+        assert!(!dir.path().join(&irl).exists());
+        assert!(ensure_installed(&db, dir.path(), &irl).unwrap());
+        assert!(dir.path().join(&irl).join("ui/index.html").exists());
+        // Asking again stores nothing new.
+        assert!(!ensure_installed(&db, dir.path(), &irl).unwrap());
+        assert!(available_plugins(&db)
+            .unwrap()
+            .iter()
+            .all(|p| p.plugin_cid != irl));
+        // Nothing else arrived with it.
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn using_a_collection_brings_what_it_depends_on() {
+        let (db, dir) = fresh();
+        assert!(ensure_installed(&db, dir.path(), &cid("editors")).unwrap());
+        for slug in [
+            "editor-javascript",
+            "editor-typescript",
+            "editor-cpp",
+            "editor-python",
+        ] {
+            assert!(registry::get_installed(&db, &cid(slug)).unwrap().is_some());
+        }
+    }
+
+    #[test]
+    fn a_plugin_the_app_does_not_ship_is_left_alone() {
+        let (db, dir) = fresh();
+        assert!(!ensure_installed(&db, dir.path(), &"0".repeat(64)).unwrap());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
 }
 
 #[cfg(test)]
