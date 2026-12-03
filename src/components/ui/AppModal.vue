@@ -6,6 +6,8 @@ interface Props {
   open: boolean
   title?: string
   mobileFullscreen?: boolean
+  /** On a phone, sit at the bottom of the screen as an inset sheet. */
+  phoneSheet?: boolean
   maxWidth?: string
 }
 
@@ -38,7 +40,7 @@ function onBackdropClick(e: MouseEvent) {
         data-backdrop
         data-modal-layer
         :style="{ '--modal-depth': layer }"
-        :class="{ 'modal-fullscreen': mobileFullscreen }"
+        :class="{ 'modal-fullscreen': mobileFullscreen, 'modal-sheet': phoneSheet }"
         class="modal-backdrop fixed inset-0 flex items-center justify-center p-4 md:p-8"
         @click="onBackdropClick"
       >
@@ -107,6 +109,23 @@ function onBackdropClick(e: MouseEvent) {
     border-radius: 0;
     box-shadow: none;
   }
+}
+/*
+ * A phone sheet still stands off the screen: inset from every edge, rounded,
+ * and clear of the home indicator.
+ */
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) and (max-width: 950px) {
+  .modal-sheet {
+    align-items: flex-end;
+    padding: max(12px, var(--sat, env(safe-area-inset-top))) max(12px, var(--sar, env(safe-area-inset-right))) max(12px, calc(var(--sab, env(safe-area-inset-bottom)) + 8px)) max(12px, var(--sal, env(safe-area-inset-left)));
+  }
+  .modal-sheet .modal-surface-card {
+    max-height: 100%;
+    padding: 1.25rem;
+    border-radius: 1rem;
+  }
+  .modal-sheet.modal-surface-enter-from .modal-surface-card { transform: translateY(24px); }
+  .modal-sheet.modal-surface-leave-to .modal-surface-card { transform: translateY(12px); }
 }
 .modal-surface-enter-active { transition: opacity var(--transition-base); }
 .modal-surface-leave-active { transition: opacity var(--transition-fast); pointer-events: none; }

@@ -291,6 +291,9 @@ if (screen === 'motion') {
     notEndedByPlayer: backend.notEndedByPlayer,
     navigate: (path: string) => router.push(path),
   } })
+} else if (screen === 'confirm-dialog') {
+  const { default: ConfirmDialogFixture } = await import('./ConfirmDialogFixture.vue')
+  createApp(ConfirmDialogFixture).use(i18n).mount('#app')
 } else if (screen === 'skill-atlas') {
   // Keep the props-only fixture free of unrelated page lifecycle and global CSS.
   const { default: SkillAtlasFixture } = await import('./SkillAtlasFixture.vue')
