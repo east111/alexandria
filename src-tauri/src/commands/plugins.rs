@@ -19,7 +19,9 @@ use crate::domain::plugin::{
     InstalledPlugin, IrlSubmission, PluginCapability, PluginCatalogEntry, PluginManifest,
     PluginPermissionRecord,
 };
+use crate::plugins::files::{self, DeviceStore};
 use crate::plugins::identity::PluginRef;
+use crate::plugins::lifecycle;
 use crate::plugins::settings as plugin_settings;
 #[cfg(grader)]
 use crate::plugins::wasm_runtime::{GraderBudgets, ScoreRecord};
@@ -99,10 +101,51 @@ pub struct RequiredPlugin {
     /// `"global"` or `"course"`.
     pub scope: String,
     pub installed: bool,
-    /// Bytes enrolling stores for this plugin: its bundle and the
-    /// dependencies it brings that no earlier plugin in the list already
-    /// brings. Zero once installed. The course's download size is the sum.
+    /// Bytes enrolling downloads for this plugin: its screen files and those
+    /// of the dependencies it brings, less any file an earlier plugin in the
+    /// list already brings or this device already holds. Zero once
+    /// installed. The course's download size is the sum.
     pub size_bytes: u64,
+}
+
+/// Progress emitted on `plugin-download-progress` while opening an activity
+/// downloads its plugin: `done` of `total` bytes.
+#[derive(Debug, Clone, serde::Serialize)]
+struct PluginDownloadProgress {
+    plugin_id: String,
+    done: u64,
+    total: u64,
+}
+
+/// What opening an activity would download, for the activity's download
+/// states (`plugin_download_state`).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct PluginDownloadState {
+    /// The plugin's display name.
+    pub name: String,
+    /// Bytes still to download before the activity can open; zero when
+    /// everything it needs is on this device.
+    pub bytes: u64,
+    /// The installed version serves an earlier build's screen while this
+    /// build's downloads; a graded activity on it runs as practice.
+    pub updating: bool,
+}
+
+/// Download progress callback: `(downloaded, total)` bytes.
+pub(crate) type Progress<'a> = &'a (dyn Fn(u64, u64) + Send + Sync);
+
+/// Marks on a download error the activity shows as its own state: short of
+/// space (followed by the extra bytes needed) or no source had the files.
+pub const DOWNLOAD_NEED_SPACE: &str = "plugin-download:need-space:";
+pub const DOWNLOAD_UNAVAILABLE: &str = "plugin-download:unavailable:";
+
+/// A download failure as a command error, marked for the UI.
+fn download_error(error: files::FilesError) -> String {
+    match &error {
+        files::FilesError::NeedSpace { needed } => format!("{DOWNLOAD_NEED_SPACE}{needed} {error}"),
+        files::FilesError::Unavailable { .. } => format!("{DOWNLOAD_UNAVAILABLE} {error}"),
+        files::FilesError::Io(_) => error.to_string(),
+    }
 }
 
 /// Per-plugin progress emitted on the `plugin-install-progress` event while a
@@ -120,6 +163,27 @@ struct PluginInstallProgress {
     error: Option<String>,
 }
 
+/// The installed version `plugin_ref` resolves to, if its screen is on disk.
+/// A released plugin (row kept, screen removed) resolves to nothing, so the
+/// next use downloads its screen again.
+fn resolve_ready(db: &Database, plugin_ref: &PluginRef) -> Result<Option<InstalledPlugin>, String> {
+    Ok(registry::resolve(db, plugin_ref)?.filter(lifecycle::screen_present))
+}
+
+/// Release the screens this profile no longer keeps (see
+/// [`lifecycle::release_unused`]). Best effort: failures are logged.
+pub(crate) fn release_unused_plugins(db: &Database, store: &DeviceStore) {
+    match lifecycle::release_unused(db, store, lifecycle::STORE_GRACE) {
+        Ok(report) if !report.released.is_empty() || report.deleted_files > 0 => log::info!(
+            "plugins: released {:?}; deleted {} stored files",
+            report.released,
+            report.deleted_files
+        ),
+        Ok(_) => {}
+        Err(e) => log::warn!("plugins: release failed: {e}"),
+    }
+}
+
 /// The built-in bundles to store so every reference in `wanted` resolves:
 /// for each reference no installed version satisfies, the built-in that does,
 /// plus the built-ins it depends on that are not installed in any version.
@@ -133,7 +197,7 @@ fn builtin_install_plan(
     let mut chosen: HashSet<String> = HashSet::new();
     let mut stack: Vec<&'static registry::BuiltinBundle<'static>> = Vec::new();
     for plugin_ref in wanted {
-        if registry::resolve(db, plugin_ref)?.is_some() {
+        if resolve_ready(db, plugin_ref)?.is_some() {
             continue;
         }
         if let Some(bundle) = builtins::find_bundle_for(plugin_ref) {
@@ -146,7 +210,10 @@ fn builtin_install_plan(
         }
         let m = manifest::parse_and_validate(bundle.manifest_json)?;
         for dep_id in &m.dependencies {
-            if !registry::installed_versions(db, dep_id)?.is_empty() {
+            if registry::installed_versions(db, dep_id)?
+                .iter()
+                .any(lifecycle::screen_present)
+            {
                 continue;
             }
             if let Some(dep) = builtins::find_bundle_by_id(dep_id) {
@@ -157,7 +224,9 @@ fn builtin_install_plan(
     let mut plan = Vec::new();
     for bundle in builtins::BUILTIN_PLUGINS {
         let cid = verifier::compute_plugin_cid(bundle.manifest_json);
-        if chosen.contains(&cid) && registry::get_installed(db, &cid)?.is_none() {
+        let stored =
+            registry::get_installed(db, &cid)?.is_some_and(|p| lifecycle::screen_present(&p));
+        if chosen.contains(&cid) && !stored {
             plan.push(bundle);
         }
     }
@@ -176,17 +245,18 @@ pub(crate) fn course_install_plan(
 }
 
 /// The plugins a course's lessons name, whether each is installed, and what
-/// enrolling stores for it.
-fn required_plugins(db: &Database, course_id: &str) -> Result<Vec<RequiredPlugin>, String> {
+/// enrolling downloads for it.
+fn required_plugins(
+    db: &Database,
+    course_id: &str,
+    store: &DeviceStore,
+) -> Result<Vec<RequiredPlugin>, String> {
     let refs = registry::course_plugin_refs(db, course_id)?;
-    let mut counted: HashSet<String> = HashSet::new();
+    let mut counted: HashSet<&'static str> = HashSet::new();
     let mut out = Vec::with_capacity(refs.len());
     for plugin_ref in refs {
-        let size_bytes = builtin_install_plan(db, std::slice::from_ref(&plugin_ref))?
-            .into_iter()
-            .filter(|bundle| counted.insert(verifier::compute_plugin_cid(bundle.manifest_json)))
-            .map(bundle_size)
-            .sum();
+        let plan = builtin_install_plan(db, std::slice::from_ref(&plugin_ref))?;
+        let size_bytes = download_size(&plan, &mut counted, store);
         out.push(required_plugin(db, plugin_ref, size_bytes)?);
     }
     Ok(out)
@@ -199,11 +269,12 @@ pub async fn course_required_plugins(
     state: State<'_, AppState>,
     course_id: String,
 ) -> Result<Vec<RequiredPlugin>, String> {
+    let store = device_store(&state)?;
     plugin_db(
         &state,
         DatabaseWorkload::Learner,
         "plugin.course-required",
-        move |db| required_plugins(db, &course_id),
+        move |db| required_plugins(db, &course_id, &store),
     )
     .await
 }
@@ -214,7 +285,7 @@ fn required_plugin(
     plugin_ref: PluginRef,
     size_bytes: u64,
 ) -> Result<RequiredPlugin, String> {
-    let installed = registry::resolve(db, &plugin_ref)?;
+    let installed = resolve_ready(db, &plugin_ref)?;
     // Prefer the installed manifest; fall back to the embedded builtin
     // manifest so not-yet-installed plugins still show a name + icon.
     let manifest = match &installed {
@@ -296,7 +367,7 @@ pub async fn install_course_plugins(
         // lock; the lock is held only to write the bundle. One "installing"
         // step covers both.
         let install_plugins_dir = plugins_dir.clone();
-        let result = match prepare_off_lock(&state, bundle).await {
+        let result = match prepare_off_lock(&state, bundle, &|_, _| {}).await {
             Ok(prepared) => {
                 plugin_db(
                     &state,
@@ -355,26 +426,35 @@ pub struct AvailablePlugin {
     pub size_bytes: u64,
 }
 
-fn bundle_size(bundle: &registry::BuiltinBundle<'_>) -> u64 {
-    let ui: usize = bundle.ui_files.iter().map(|(_, bytes)| bytes.len()).sum();
-    let grader = bundle.grader_wasm.map_or(0, <[u8]>::len);
-    (bundle.manifest_json.len() + ui + grader) as u64
+/// Bytes downloading `plan`'s screen files takes, each distinct file once:
+/// files `store` holds cost nothing, and files already in `counted` are not
+/// counted again (the rest are added to it). The manifest and grader are in
+/// the binary, so they cost no download.
+fn download_size(
+    plan: &[&'static registry::BuiltinBundle<'static>],
+    counted: &mut HashSet<&'static str>,
+    store: &DeviceStore,
+) -> u64 {
+    plan.iter()
+        .filter_map(|bundle| manifest::parse_and_validate(bundle.manifest_json).ok())
+        .flat_map(|m| registry::builtin_screen_files(&m))
+        .filter(|file| !store.has(file) && counted.insert(file.blake3.as_str()))
+        .map(|file| file.size)
+        .sum()
 }
 
-fn available_plugins(db: &Database) -> Result<Vec<AvailablePlugin>, String> {
+fn available_plugins(db: &Database, store: &DeviceStore) -> Result<Vec<AvailablePlugin>, String> {
     let mut out = Vec::new();
     for bundle in builtins::BUILTIN_PLUGINS {
         let bundle_ref = builtins::bundle_ref(bundle)?;
-        if registry::resolve(db, &bundle_ref)?.is_some() {
+        if resolve_ready(db, &bundle_ref)?.is_some() {
             continue;
         }
         let parsed = manifest::parse_and_validate(bundle.manifest_json)?;
         // Count what choosing it would really store: the plugin and any of
         // the plugins it depends on that are not here yet.
-        let size_bytes = builtin_install_plan(db, std::slice::from_ref(&bundle_ref))?
-            .into_iter()
-            .map(bundle_size)
-            .sum();
+        let plan = builtin_install_plan(db, std::slice::from_ref(&bundle_ref))?;
+        let size_bytes = download_size(&plan, &mut HashSet::new(), store);
         out.push(AvailablePlugin {
             plugin_id: bundle_ref.plugin_id,
             name: parsed.name,
@@ -390,29 +470,94 @@ fn available_plugins(db: &Database) -> Result<Vec<AvailablePlugin>, String> {
 struct PreparedBuiltin {
     bundle: &'static registry::BuiltinBundle<'static>,
     grader: Option<registry::PreparedGrader>,
+    /// The device store holding the bundle's screen files.
+    store: DeviceStore,
 }
 
 /// Compile a bundle's grader. Slow (seconds for the larger graders), so it
 /// runs only through [`prepare_off_lock`], never inside a `plugin_db` closure.
-fn prepare_builtin(bundle: &'static registry::BuiltinBundle<'static>) -> PreparedBuiltin {
+fn prepare_builtin(
+    bundle: &'static registry::BuiltinBundle<'static>,
+    store: DeviceStore,
+) -> PreparedBuiltin {
     PreparedBuiltin {
         bundle,
         grader: bundle.grader_wasm.map(registry::prepare_grader),
+        store,
     }
 }
 
-/// [`prepare_builtin`] on the blocking pool, refused once the profile that
-/// asked for it is locked or swapped (as `dev_seeds` does).
+/// This device's plugin file store, shared by every profile.
+pub(crate) fn device_store(state: &State<'_, AppState>) -> Result<DeviceStore, String> {
+    DeviceStore::open(&state.app_data_dir).map_err(|e| format!("plugin file store: {e}"))
+}
+
+/// Make sure the device store holds `bundle`'s screen files, downloading
+/// what is missing (own store, peers, then the network profile's origins).
+/// Nothing is downloaded for MCQ, whose screen is in the binary.
+pub(crate) async fn fetch_screen(
+    state: &State<'_, AppState>,
+    bundle: &'static registry::BuiltinBundle<'static>,
+) -> Result<DeviceStore, String> {
+    fetch_screen_with_progress(state, bundle, &|_, _| {}).await
+}
+
+/// [`fetch_screen`], reporting the bytes downloaded to `progress`. A
+/// failure to download is marked for the UI ([`download_error`]).
+async fn fetch_screen_with_progress(
+    state: &State<'_, AppState>,
+    bundle: &'static registry::BuiltinBundle<'static>,
+    progress: Progress<'_>,
+) -> Result<DeviceStore, String> {
+    let store = device_store(state)?;
+    let m = manifest::parse_and_validate(bundle.manifest_json)?;
+    let screens = registry::builtin_screen_files(&m);
+    if screens.iter().all(|file| store.has(file)) {
+        return Ok(store);
+    }
+    let resolver = state.resolver.lock().await.as_ref().cloned();
+    files::fetch_files_with_progress(
+        &store,
+        &screens,
+        &files::ResolverSources::new(resolver),
+        progress,
+    )
+    .await
+    .map_err(download_error)?;
+    offer_screen(state, &store, &screens).await;
+    Ok(store)
+}
+
+/// Offer freshly stored screen files to peers (see [`crate::plugins::sharing`]).
+async fn offer_screen(
+    state: &State<'_, AppState>,
+    store: &DeviceStore,
+    screens: &[&crate::plugins::screen_index::ScreenFile],
+) {
+    crate::plugins::sharing::offer_and_announce(
+        &state.content_node,
+        &state.discovery,
+        store,
+        screens,
+    )
+    .await;
+}
+
+/// Fetch the bundle's screen, then [`prepare_builtin`] on the blocking pool,
+/// refused once the profile that asked for it is locked or swapped (as
+/// `dev_seeds` does).
 async fn prepare_off_lock(
     state: &State<'_, AppState>,
     bundle: &'static registry::BuiltinBundle<'static>,
+    progress: Progress<'_>,
 ) -> Result<PreparedBuiltin, String> {
+    let store = fetch_screen_with_progress(state, bundle, progress).await?;
     let lease = state.profile_lease();
     tokio::task::spawn_blocking(move || {
         if !lease.is_current() {
             return Err("Profile session is locked or has changed".to_string());
         }
-        let prepared = prepare_builtin(bundle);
+        let prepared = prepare_builtin(bundle, store);
         if !lease.is_current() {
             return Err("Profile session is locked or has changed".to_string());
         }
@@ -440,14 +585,100 @@ fn install_prepared(
     prepared: &PreparedBuiltin,
 ) -> Result<(), String> {
     let cid = verifier::compute_plugin_cid(prepared.bundle.manifest_json);
-    if registry::get_installed(db, &cid)?.is_none() {
+    let ready = registry::get_installed(db, &cid)?.is_some_and(|p| lifecycle::screen_present(&p));
+    if !ready {
         registry::install_builtin_prepared(
             db,
             plugins_dir,
+            &prepared.store,
             prepared.bundle,
             prepared.grader.as_ref(),
         )?;
     }
+    Ok(())
+}
+
+/// Built-ins whose screen update is downloading, by manifest id.
+static SCREEN_UPDATES: std::sync::Mutex<std::collections::BTreeSet<String>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// When the version `plugin_ref` resolves to holds an earlier build's screen,
+/// download this build's in the background and swap once every file has
+/// verified (`registry::apply_screen_update`). The earlier screen keeps
+/// serving meanwhile; a graded activity on it runs as practice.
+async fn update_old_screen(
+    state: &State<'_, AppState>,
+    plugin_ref: &PluginRef,
+) -> Result<(), String> {
+    let wanted = plugin_ref.clone();
+    let old = plugin_db(
+        state,
+        DatabaseWorkload::Learner,
+        "plugin.screen-check",
+        move |db| {
+            Ok(registry::resolve(db, &wanted)?
+                .filter(|p| registry::screen_state(p) == registry::ScreenState::Old))
+        },
+    )
+    .await?;
+    let Some(old) = old else { return Ok(()) };
+    let Some(bundle) = builtins::find_bundle_by_id(&old.plugin_id) else {
+        return Ok(());
+    };
+    if !SCREEN_UPDATES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(old.plugin_id.clone())
+    {
+        return Ok(());
+    }
+    let executor = state.db_executor.clone();
+    let lease = state.profile_lease();
+    let plugins_dir = state.plugins_dir()?;
+    let store = device_store(state)?;
+    let resolver = state.resolver.lock().await.as_ref().cloned();
+    let node = state.content_node.clone();
+    let discovery = state.discovery.clone();
+    let plugin_id = old.plugin_id;
+    tauri::async_runtime::spawn(async move {
+        let outcome = async {
+            let m = manifest::parse_and_validate(bundle.manifest_json)?;
+            let screens = registry::builtin_screen_files(&m);
+            files::fetch_files(&store, &screens, &files::ResolverSources::new(resolver))
+                .await
+                .map_err(download_error)?;
+            crate::plugins::sharing::offer_and_announce(&node, &discovery, &store, &screens).await;
+            let prepared = tokio::task::spawn_blocking(move || prepare_builtin(bundle, store))
+                .await
+                .map_err(|e| format!("grader preparation failed: {e}"))?;
+            executor
+                .execute(
+                    DatabaseWorkload::Background,
+                    lease,
+                    "plugin.screen-update",
+                    move |db| {
+                        registry::apply_screen_update(
+                            db,
+                            &plugins_dir,
+                            &prepared.store,
+                            prepared.bundle,
+                            prepared.grader.as_ref(),
+                        )
+                    },
+                )
+                .await
+        }
+        .await;
+        match outcome {
+            Ok(true) => log::info!("plugin {plugin_id}: screen updated"),
+            Ok(false) => log::info!("plugin {plugin_id}: screen update incomplete"),
+            Err(e) => log::warn!("plugin {plugin_id}: screen update failed: {e}"),
+        }
+        SCREEN_UPDATES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&plugin_id);
+    });
     Ok(())
 }
 
@@ -461,17 +692,39 @@ pub(crate) async fn ensure_installed(
     state: &State<'_, AppState>,
     plugin_ref: &PluginRef,
 ) -> Result<bool, String> {
+    ensure_installed_with_progress(state, plugin_ref, &|_, _| {}).await
+}
+
+/// [`ensure_installed`], reporting `(downloaded, total)` bytes across every
+/// bundle it stores to `progress`.
+async fn ensure_installed_with_progress(
+    state: &State<'_, AppState>,
+    plugin_ref: &PluginRef,
+    progress: Progress<'_>,
+) -> Result<bool, String> {
     let wanted = plugin_ref.clone();
-    let missing = plugin_db(
+    let store = device_store(state)?;
+    let (missing, total) = plugin_db(
         state,
         DatabaseWorkload::Learner,
         "plugin.ensure-plan",
-        move |db| missing_builtins(db, &wanted),
+        move |db| {
+            let missing = missing_builtins(db, &wanted)?;
+            let total = download_size(&missing, &mut HashSet::new(), &store);
+            Ok((missing, total))
+        },
     )
     .await?;
     let plugins_dir = state.plugins_dir()?;
+    // Bytes the bundles before this one downloaded.
+    let done = std::sync::atomic::AtomicU64::new(0);
     for &bundle in &missing {
-        let prepared = prepare_off_lock(state, bundle).await?;
+        let base = done.load(std::sync::atomic::Ordering::Relaxed);
+        let report = |downloaded: u64, _: u64| {
+            done.store(base + downloaded, std::sync::atomic::Ordering::Relaxed);
+            progress((base + downloaded).min(total), total);
+        };
+        let prepared = prepare_off_lock(state, bundle, &report).await?;
         let dir = plugins_dir.clone();
         plugin_db(
             state,
@@ -481,6 +734,7 @@ pub(crate) async fn ensure_installed(
         )
         .await?;
     }
+    update_old_screen(state, plugin_ref).await?;
     Ok(!missing.is_empty())
 }
 
@@ -489,11 +743,12 @@ pub(crate) async fn ensure_installed(
 pub async fn plugin_list_available(
     state: State<'_, AppState>,
 ) -> Result<Vec<AvailablePlugin>, String> {
+    let store = device_store(&state)?;
     plugin_db(
         &state,
         DatabaseWorkload::Learner,
         "plugin.list-available",
-        available_plugins,
+        move |db| available_plugins(db, &store),
     )
     .await
 }
@@ -503,13 +758,68 @@ pub async fn plugin_list_available(
 /// (an author previewing their own course, an instructor opening a review).
 /// Plugins take up space only from this point or from enrolment. Nothing is
 /// stored when an installed version already satisfies the reference.
+///
+/// Emits `plugin-download-progress` while the plugin's files download. A
+/// download that runs out of space or finds no source fails with a marked
+/// error ([`DOWNLOAD_NEED_SPACE`], [`DOWNLOAD_UNAVAILABLE`]).
 #[tauri::command]
 pub async fn plugin_ensure_installed(
+    app: AppHandle,
     state: State<'_, AppState>,
     plugin_id: String,
     min_version: String,
 ) -> Result<bool, String> {
-    ensure_installed(&state, &PluginRef::new(plugin_id, min_version)).await
+    let plugin_ref = PluginRef::new(plugin_id, min_version);
+    let id = plugin_ref.plugin_id.clone();
+    let progress = move |done: u64, total: u64| {
+        let _ = app.emit(
+            "plugin-download-progress",
+            PluginDownloadProgress {
+                plugin_id: id.clone(),
+                done,
+                total,
+            },
+        );
+    };
+    ensure_installed_with_progress(&state, &plugin_ref, &progress).await
+}
+
+/// What opening an activity with this plugin would download, and whether an
+/// update to it is downloading. Read before `plugin_ensure_installed` so the
+/// activity can wait for Wi-Fi or show the size it is getting.
+#[tauri::command]
+pub async fn plugin_download_state(
+    state: State<'_, AppState>,
+    plugin_id: String,
+    min_version: String,
+) -> Result<PluginDownloadState, String> {
+    let store = device_store(&state)?;
+    plugin_db(
+        &state,
+        DatabaseWorkload::Learner,
+        "plugin.download-state",
+        move |db| download_state(db, &PluginRef::new(plugin_id, min_version), &store),
+    )
+    .await
+}
+
+fn download_state(
+    db: &Database,
+    plugin_ref: &PluginRef,
+    store: &DeviceStore,
+) -> Result<PluginDownloadState, String> {
+    let missing = missing_builtins(db, plugin_ref)?;
+    let bytes = download_size(&missing, &mut HashSet::new(), store);
+    let resolved = registry::resolve(db, plugin_ref)?;
+    let updating = resolved
+        .as_ref()
+        .is_some_and(|p| registry::screen_state(p) == registry::ScreenState::Old);
+    let name = required_plugin(db, plugin_ref.clone(), bytes)?.name;
+    Ok(PluginDownloadState {
+        name,
+        bytes,
+        updating,
+    })
 }
 
 /// The installed version that serves a lesson's plugin reference (see
@@ -525,7 +835,7 @@ pub async fn plugin_resolve(
         &state,
         DatabaseWorkload::Learner,
         "plugin.resolve",
-        move |db| registry::resolve(db, &PluginRef::new(plugin_id, min_version)),
+        move |db| resolve_ready(db, &PluginRef::new(plugin_id, min_version)),
     )
     .await
 }
@@ -960,7 +1270,7 @@ pub async fn plugin_submit_and_grade(
     // can re-derive the score. Off by default: publishing makes the submission
     // world-readable, so it is only ever an explicit choice.
     #[allow(non_snake_case)] publish_evidence: Option<bool>,
-) -> Result<ScoreRecord, String> {
+) -> Result<GradeOutcome, String> {
     let publish_evidence = publish_evidence.unwrap_or(false);
     check_rate_limit(&state, "plugin_submit_and_grade")?;
 
@@ -975,34 +1285,21 @@ pub async fn plugin_submit_and_grade(
     // Resolve the lesson's reference to an installed version in a short
     // DB-lock scope so we don't hold the lock across grader execution.
     let plugin_ref = PluginRef::new(plugin_id, min_version);
-    let (plugin_cid, manifest, manifest_json, grader_cid) = plugin_db(
+    let target = plugin_db(
         &state,
         DatabaseWorkload::Learner,
         "plugin.grade-resolve",
-        move |db| {
-            let installed = registry::resolve(db, &plugin_ref)?.ok_or_else(|| {
-                format!(
-                    "plugin not installed: {} {}",
-                    plugin_ref.plugin_id, plugin_ref.min_version
-                )
-            })?;
-            let manifest = manifest::parse_and_validate(installed.manifest_json.as_bytes())?;
-            let grader = manifest
-                .grader
-                .as_ref()
-                .ok_or_else(|| {
-                    "plugin manifest has no grader (Phase 2 graded path requires one)".to_string()
-                })?
-                .clone();
-            Ok((
-                installed.plugin_cid,
-                manifest,
-                installed.manifest_json,
-                grader.cid,
-            ))
-        },
+        move |db| grade_target(db, &plugin_ref),
     )
     .await?;
+    let GradeTarget {
+        plugin_cid,
+        manifest,
+        manifest_json,
+        grader_plugin_cid,
+        grader_cid,
+        practice,
+    } = target;
 
     // Resolve the bundle directory from the *live* plugins dir rather than the
     // `install_path` recorded in the DB at install time. That column is an
@@ -1017,10 +1314,11 @@ pub async fn plugin_submit_and_grade(
     // Built-ins grade from the bytes embedded in the binary; community
     // plugins from their on-disk `grader.wasm`. Either way the bytes are
     // checked against the manifest's grader CID before anything runs.
-    let wasm_bytes = registry::load_grader(&bundle_dir, &plugin_cid, &grader_cid)?;
+    let wasm_bytes = registry::load_grader(&bundle_dir, &grader_plugin_cid, &grader_cid)?;
     let cwasm_path = bundle_dir.join(registry::grader_cwasm_filename());
 
-    let issuance_block = credential_trust(
+    let issuance_block = issuance_block(
+        practice,
         &plugin_cid,
         manifest_json.as_bytes(),
         &grader_cid,
@@ -1192,7 +1490,10 @@ pub async fn plugin_submit_and_grade(
         manifest.name,
     );
 
-    Ok(record)
+    Ok(GradeOutcome {
+        record,
+        practice: practice.then_some(PRACTICE_SCREEN_UPDATING),
+    })
 }
 
 /// Fallback stub for [`plugin_submit_and_grade`] on any target where the
@@ -1213,6 +1514,97 @@ pub async fn plugin_submit_and_grade(
          this device can run tests but not submit for a grade"
             .to_string(),
     )
+}
+
+/// A grade, and why it issued no credential when it ran as practice.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct GradeOutcome {
+    #[serde(flatten)]
+    pub record: ScoreRecord,
+    /// `Some(PRACTICE_SCREEN_UPDATING)` when the activity ran on an earlier
+    /// build's screen: graded, but no credential until the update arrives.
+    pub practice: Option<&'static str>,
+}
+
+/// [`GradeOutcome::practice`] for an activity on an earlier build's screen.
+pub const PRACTICE_SCREEN_UPDATING: &str = "screen_updating";
+
+/// What grades a lesson's submission: the installed version it resolves to,
+/// and the grader this build embeds for it.
+#[derive(Debug)]
+struct GradeTarget {
+    /// The installed version serving the lesson; the credential records it.
+    plugin_cid: String,
+    manifest: crate::domain::plugin::PluginManifest,
+    manifest_json: String,
+    /// Whose grader runs: the installed version, or for a built-in installed
+    /// under an earlier build's manifest, this build's version of it (built-in
+    /// graders live in the binary, so only this build's are present).
+    grader_plugin_cid: String,
+    grader_cid: String,
+    /// The installed screen is an earlier build's: grade as practice.
+    practice: bool,
+}
+
+#[cfg(grader)]
+fn grade_target(db: &Database, plugin_ref: &PluginRef) -> Result<GradeTarget, String> {
+    let installed = registry::resolve(db, plugin_ref)?.ok_or_else(|| {
+        format!(
+            "plugin not installed: {} {}",
+            plugin_ref.plugin_id, plugin_ref.min_version
+        )
+    })?;
+    let manifest = manifest::parse_and_validate(installed.manifest_json.as_bytes())?;
+    let practice = registry::screen_state(&installed) == registry::ScreenState::Old;
+    let current = (installed.source == registry::SOURCE_BUILTIN)
+        .then(|| builtins::find_bundle_by_id(&installed.plugin_id))
+        .flatten()
+        .map(|bundle| -> Result<_, String> {
+            Ok((
+                verifier::compute_plugin_cid(bundle.manifest_json),
+                manifest::parse_and_validate(bundle.manifest_json)?,
+            ))
+        })
+        .transpose()?;
+    let (grader_plugin_cid, grader_manifest) = match current {
+        Some((cid, current)) if cid != installed.plugin_cid => (cid, current),
+        _ => (installed.plugin_cid.clone(), manifest.clone()),
+    };
+    let grader_cid = grader_manifest
+        .grader
+        .as_ref()
+        .ok_or_else(|| {
+            "plugin manifest has no grader (Phase 2 graded path requires one)".to_string()
+        })?
+        .cid
+        .clone();
+    Ok(GradeTarget {
+        plugin_cid: installed.plugin_cid,
+        manifest,
+        manifest_json: installed.manifest_json,
+        grader_plugin_cid,
+        grader_cid,
+        practice,
+    })
+}
+
+/// Why a grade may not issue a credential, if it may not: practice on an
+/// earlier screen, or a grader the app does not bundle ([`credential_trust`]).
+#[cfg(grader)]
+fn issuance_block(
+    practice: bool,
+    plugin_cid: &str,
+    plugin_manifest_bytes: &[u8],
+    grader_cid: &str,
+    grader_bytes: &[u8],
+) -> Result<Option<String>, String> {
+    if practice {
+        return Ok(Some(
+            "the activity ran on an earlier version of the plugin screen; practice only until the update arrives"
+                .to_string(),
+        ));
+    }
+    credential_trust(plugin_cid, plugin_manifest_bytes, grader_cid, grader_bytes)
 }
 
 /// Minimum grade fraction (0.0–1.0) that earns a skill credential from a graded
@@ -1590,6 +1982,7 @@ pub async fn irl_post_review(
     skill_ratings_json: String,
 ) -> Result<(), String> {
     check_rate_limit(&state, "irl_post_review")?;
+    let store = device_store(&state)?;
 
     plugin_db(
         &state,
@@ -1603,7 +1996,10 @@ pub async fn irl_post_review(
                 score,
                 &feedback,
                 &skill_ratings_json,
-            )
+            )?;
+            // A plugin installed only for this review goes again.
+            release_unused_plugins(db, &store);
+            Ok(())
         },
     )
     .await
@@ -1661,7 +2057,8 @@ pub(crate) mod install_on_use_tests {
     ) -> Result<bool, String> {
         let missing = missing_builtins(db, plugin_ref)?;
         for &bundle in &missing {
-            install_prepared(db, dir, &prepare_builtin(bundle))?;
+            let store = crate::plugins::files::test_store().clone();
+            install_prepared(db, dir, &prepare_builtin(bundle, store))?;
         }
         Ok(!missing.is_empty())
     }
@@ -1684,8 +2081,10 @@ pub(crate) mod install_on_use_tests {
     #[test]
     fn a_plugin_takes_up_space_only_once_it_is_used() {
         let (db, dir) = fresh();
-        builtins::install_all(&db, dir.path());
-        let waiting = available_plugins(&db).unwrap();
+        builtins::install_all(&db, dir.path(), crate::plugins::files::test_store());
+        let empty_dir = tempfile::TempDir::new().unwrap();
+        let empty = DeviceStore::open(empty_dir.path()).unwrap();
+        let waiting = available_plugins(&db, &empty).unwrap();
         assert_eq!(waiting.len(), builtins::BUILTIN_PLUGINS.len() - 1);
         assert!(waiting.iter().all(|p| p.size_bytes > 0));
         // A collection costs what it brings with it, not just its own page.
@@ -1697,16 +2096,14 @@ pub(crate) mod install_on_use_tests {
                 .unwrap()
                 .size_bytes
         };
-        let languages: u64 = [
+        for language in [
             "editor-javascript",
             "editor-typescript",
             "editor-cpp",
             "editor-python",
-        ]
-        .into_iter()
-        .map(size)
-        .sum();
-        assert!(size("editors") > languages);
+        ] {
+            assert!(size("editors") > size(language));
+        }
 
         let irl = cid("irl-review");
         let irl_ref = plugin_ref("irl-review");
@@ -1715,7 +2112,7 @@ pub(crate) mod install_on_use_tests {
         assert!(dir.path().join(&irl).join("ui/index.html").exists());
         // Asking again stores nothing new.
         assert!(!install_now(&db, dir.path(), &irl_ref).unwrap());
-        assert!(available_plugins(&db)
+        assert!(available_plugins(&db, &empty)
             .unwrap()
             .iter()
             .all(|p| p.plugin_id != irl_ref.plugin_id));
@@ -1761,19 +2158,67 @@ pub(crate) mod install_on_use_tests {
                 .unwrap();
         }
 
-        let required = required_plugins(&db, "c").unwrap();
+        let empty_dir = tempfile::TempDir::new().unwrap();
+        let empty = DeviceStore::open(empty_dir.path()).unwrap();
+        let required = required_plugins(&db, "c", &empty).unwrap();
         assert_eq!(required.len(), 2);
         let plan = course_install_plan(&db, "c").unwrap();
-        let stored: u64 = plan.iter().map(|b| bundle_size(b)).sum();
+        let stored = download_size(&plan, &mut HashSet::new(), &empty);
         assert_eq!(plan.len(), 5, "four editors and the collection");
         assert!(required.iter().all(|p| p.size_bytes > 0));
         assert_eq!(required.iter().map(|p| p.size_bytes).sum::<u64>(), stored);
+        // Files another profile on this device already downloaded cost nothing.
+        let held = required_plugins(&db, "c", crate::plugins::files::test_store()).unwrap();
+        assert!(held.iter().all(|p| !p.installed && p.size_bytes == 0));
 
         for bundle in plan {
-            install_prepared(&db, dir.path(), &prepare_builtin(bundle)).unwrap();
+            install_prepared(
+                &db,
+                dir.path(),
+                &prepare_builtin(bundle, crate::plugins::files::test_store().clone()),
+            )
+            .unwrap();
         }
-        let required = required_plugins(&db, "c").unwrap();
+        let required = required_plugins(&db, "c", &empty).unwrap();
         assert!(required.iter().all(|p| p.installed && p.size_bytes == 0));
+    }
+
+    #[test]
+    fn a_failed_download_is_marked_for_the_activity() {
+        let space = download_error(files::FilesError::NeedSpace { needed: 3_100_000 });
+        assert!(space.starts_with("plugin-download:need-space:3100000 "));
+        let none = download_error(files::FilesError::Unavailable {
+            path: "ui/app.js".into(),
+            blake3: "ab".into(),
+        });
+        assert!(none.starts_with(DOWNLOAD_UNAVAILABLE));
+        let io = download_error(files::FilesError::Io("denied".into()));
+        assert!(!io.starts_with("plugin-download:"));
+    }
+
+    /// An activity reads what it would download before opening, and
+    /// whether the screen it runs is an earlier build's.
+    #[test]
+    fn an_activity_knows_what_it_would_download() {
+        let (db, dir) = fresh();
+        let empty_dir = tempfile::TempDir::new().unwrap();
+        let empty = DeviceStore::open(empty_dir.path()).unwrap();
+        let irl = plugin_ref("irl-review");
+
+        let before = download_state(&db, &irl, &empty).unwrap();
+        assert!(before.bytes > 0);
+        assert!(!before.updating);
+        assert_ne!(before.name, irl.plugin_id, "the display name, not the id");
+        let held = download_state(&db, &irl, crate::plugins::files::test_store()).unwrap();
+        assert_eq!(
+            held.bytes, 0,
+            "files already on the device download nothing"
+        );
+
+        assert!(install_now(&db, dir.path(), &irl).unwrap());
+        let after = download_state(&db, &irl, &empty).unwrap();
+        assert_eq!(after.bytes, 0);
+        assert!(!after.updating);
     }
 
     #[test]
@@ -2068,6 +2513,78 @@ mod grade_credential_tests {
         assert!(reason.contains("grader bytes do not exactly match"));
     }
 
+    /// A graded built-in on an earlier build's screen grades with this
+    /// build's grader and is held back from issuing a credential.
+    #[test]
+    fn a_grade_on_an_old_screen_is_practice_and_issues_no_credential() {
+        let db = Database::open_in_memory().unwrap();
+        db.run_migrations().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let bundle = crate::plugins::builtins::BUILTIN_PLUGINS
+            .iter()
+            .find(|b| b.slug == "editor-javascript")
+            .unwrap();
+        let installed =
+            registry::install_builtin(&db, dir.path(), crate::plugins::files::test_store(), bundle)
+                .unwrap();
+        let lesson = crate::plugins::builtins::bundle_ref(bundle).unwrap();
+
+        let current = grade_target(&db, &lesson).unwrap();
+        assert!(!current.practice);
+        let grader = registry::load_grader(
+            std::path::Path::new(&installed.install_path),
+            &current.grader_plugin_cid,
+            &current.grader_cid,
+        )
+        .unwrap();
+        let trusted = issuance_block(
+            current.practice,
+            &current.plugin_cid,
+            current.manifest_json.as_bytes(),
+            &current.grader_cid,
+            &grader,
+        )
+        .unwrap();
+        assert_eq!(trusted, None);
+
+        // An earlier build's screen: same plugin, another screen digest.
+        std::fs::write(
+            std::path::Path::new(&installed.install_path).join(registry::SCREEN_MARKER_FILENAME),
+            "earlier",
+        )
+        .unwrap();
+        let old = grade_target(&db, &lesson).unwrap();
+        assert!(old.practice);
+        assert_eq!(old.grader_cid, current.grader_cid);
+        let blocked = issuance_block(
+            old.practice,
+            &old.plugin_cid,
+            old.manifest_json.as_bytes(),
+            &old.grader_cid,
+            &grader,
+        )
+        .unwrap();
+        assert!(blocked.unwrap().contains("practice only"));
+
+        // Installed under an earlier manifest: this build's grader runs.
+        db.conn()
+            .execute(
+                "UPDATE plugin_installed SET plugin_cid = 'earlier' WHERE plugin_cid = ?1",
+                [&installed.plugin_cid],
+            )
+            .unwrap();
+        let earlier = grade_target(&db, &lesson).unwrap();
+        assert!(earlier.practice);
+        assert_eq!(earlier.plugin_cid, "earlier");
+        assert_eq!(earlier.grader_plugin_cid, installed.plugin_cid);
+        assert!(registry::load_grader(
+            std::path::Path::new(&installed.install_path),
+            &earlier.grader_plugin_cid,
+            &earlier.grader_cid,
+        )
+        .is_ok());
+    }
+
     /// The grade command's own path: install a built-in, load its grader the
     /// way the command does, and hand those bytes to the credential gate.
     /// The embedded grader is trusted; an altered one is not.
@@ -2078,7 +2595,9 @@ mod grade_credential_tests {
         let dir = tempfile::tempdir().unwrap();
         let (plugin_cid, _, grader_cid, _) = bundled_mcq_identity();
         let bundle = crate::plugins::builtins::find_bundle_by_cid(&plugin_cid).unwrap();
-        let installed = registry::install_builtin(&db, dir.path(), bundle).unwrap();
+        let installed =
+            registry::install_builtin(&db, dir.path(), crate::plugins::files::test_store(), bundle)
+                .unwrap();
 
         let loaded = registry::load_grader(
             std::path::Path::new(&installed.install_path),

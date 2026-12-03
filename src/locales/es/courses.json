@@ -222,16 +222,32 @@
     "noContent": "Aún no se ha añadido contenido."
   },
   "enrollPlugins": {
-    "title": "Complementos de este curso",
-    "bodyInstall": "Este curso usa {count} complemento(s) que aún no están en tu equipo. Se instalarán antes de inscribirte.",
+    "title": "Antes de inscribirte",
+    "bodyDownload": "Este curso usa {count} actividad que tiene que descargarse. | Este curso usa {count} actividades que tienen que descargarse.",
     "bodyReady": "Los complementos de este curso ya están instalados en tu equipo.",
     "continue": "Continuar",
-    "continueInstall": "Instalar e inscribirse",
+    "enrollAndDownload": "Inscribirme y descargar",
+    "total": "Descarga",
+    "meteredNote": "Estás usando datos móviles. La descarga esperará al wifi.",
+    "downloadNow": "Descargar ahora",
+    "enrollOnWifi": "Inscribirme y descargar con wifi",
     "status": {
-      "ready": "Instalado",
+      "onDevice": "En este dispositivo",
       "installing": "Instalando…",
-      "failed": "Error",
-      "willInstall": "Se instalará"
+      "failed": "Error"
     }
+  },
+  "leave": {
+    "title": "¿Dejar {course}?",
+    "body": "Has terminado este curso. Si lo dejas, sus complementos se eliminarán de este dispositivo. Tus credenciales y tu progreso se conservan, y puedes reiniciar el curso cuando quieras.",
+    "pluginsHeading": "Complementos que usa este curso",
+    "sharedNote": "Un complemento que otro curso aún necesita sigue instalado.",
+    "leave": "Dejar y eliminar complementos",
+    "keep": "Conservar curso",
+    "leaveCourse": "Dejar curso",
+    "restart": "Reiniciar curso",
+    "statusCompleted": "Completado",
+    "statusLeft": "Abandonado",
+    "failed": "No se pudo dejar el curso: {error}"
   }
 }

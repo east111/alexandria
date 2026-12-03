@@ -47,6 +47,7 @@ pub mod interview;
 pub mod learning_records;
 #[cfg(test)]
 mod live_demo;
+pub mod network;
 pub mod notifications;
 pub mod opinions;
 pub mod package_attempts;

@@ -68,6 +68,43 @@ struct RunningNode {
 
 type ShutdownStatus = Arc<std::sync::Mutex<Option<Result<(), String>>>>;
 
+/// Blob-protocol events that ask `gate` about every get request, refusing a
+/// request for any hash it turns down. Nothing else is intercepted.
+fn serve_events(gate: ServeGate) -> iroh_blobs::provider::events::EventSender {
+    use iroh_blobs::provider::events::{
+        AbortReason, EventMask, EventSender, ProviderMessage, RequestMode,
+    };
+    let mask = EventMask {
+        get: RequestMode::Intercept,
+        get_many: RequestMode::Intercept,
+        ..EventMask::DEFAULT
+    };
+    let (events, mut rx) = EventSender::channel(32, mask);
+    tokio::spawn(async move {
+        let decide = |allowed: bool| {
+            if allowed {
+                Ok(())
+            } else {
+                Err(AbortReason::Permission)
+            }
+        };
+        while let Some(message) = rx.recv().await {
+            match message {
+                ProviderMessage::GetRequestReceived(msg) => {
+                    let allowed = gate(&msg.request.hash);
+                    msg.tx.send(decide(allowed)).await.ok();
+                }
+                ProviderMessage::GetManyRequestReceived(msg) => {
+                    let allowed = msg.request.hashes.iter().all(|hash| gate(hash));
+                    msg.tx.send(decide(allowed)).await.ok();
+                }
+                _ => {}
+            }
+        }
+    });
+    events
+}
+
 #[derive(Debug)]
 struct TrackedBlobsProtocol {
     blobs: BlobsProtocol,
@@ -128,7 +165,14 @@ pub struct ContentNode {
     content_key: Arc<Mutex<Option<[u8; 32]>>>,
     /// Paired-phone protocol state; its handler is on the router.
     companion: crate::sentinel::companion::transport::CompanionHub,
+    /// Decides, per requested hash, whether this node serves a blob to a
+    /// peer. Set before [`Self::start`]; read when the blobs protocol is
+    /// built.
+    serve_gate: Arc<std::sync::Mutex<ServeGate>>,
 }
+
+/// Whether to serve the blob with this hash to a peer that asks for it.
+pub type ServeGate = Arc<dyn Fn(&iroh_blobs::Hash) -> bool + Send + Sync>;
 
 impl ContentNode {
     /// Create a new content node that will store data in `data_dir`.
@@ -140,7 +184,16 @@ impl ContentNode {
             data_dir: Arc::new(Mutex::new(data_dir.to_path_buf())),
             content_key: Arc::new(Mutex::new(None)),
             companion: Default::default(),
+            serve_gate: Arc::new(std::sync::Mutex::new(Arc::new(
+                crate::plugins::sharing::may_serve,
+            ))),
         }
+    }
+
+    /// Replace the per-hash serving decision. Takes effect at the next
+    /// [`Self::start`]. The default is [`crate::plugins::sharing::may_serve`].
+    pub fn set_serve_gate(&self, gate: ServeGate) {
+        *self.serve_gate.lock().unwrap_or_else(|e| e.into_inner()) = gate;
     }
 
     /// Both ends of the Sentinel companion protocol (paired phone).
@@ -276,7 +329,15 @@ impl ContentNode {
         // Mobile: audio-only via the live crate without ffmpeg (pure Opus codec)
         let store_shutdown = Arc::new(std::sync::Mutex::new(None));
         let blobs = TrackedBlobsProtocol {
-            blobs: BlobsProtocol::new(&store, None),
+            blobs: BlobsProtocol::new(
+                &store,
+                Some(serve_events(
+                    self.serve_gate
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clone(),
+                )),
+            ),
             shutdown_status: store_shutdown.clone(),
         };
         let gossip = Gossip::builder().spawn(endpoint.clone());

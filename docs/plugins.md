@@ -1,10 +1,11 @@
 # Community Plugin System
 
 Status: live
-Updated: 2026-12-03
+Updated: 2026-12-04
 
 Phase 1–2 implemented (iframe-sandboxed interactive plugins,
-WASM graders, capability consent, management UI). Phase-3 P2P catalog
+WASM graders, capability consent, management UI). Built-in plugin screens
+download when a course needs them and leave when nothing uses them. Phase-3 P2P catalog
 discovery is partial. The earlier Plugin DAO attestation authority is retired;
 its gossip topic remains reserved compatibility traffic only.
 
@@ -36,6 +37,13 @@ own UI flows through the same contract, which keeps it production-grade.
   integrity check; credentials record it (`plugin_manifest:<cid>`).
 - The manifest shape is frozen at `api_version = "1"`. New fields are
   additive and optional so a 2026 manifest still parses in 2046.
+- A community plugin must list all five platforms (macOS, Windows, Linux,
+  iOS, Android) in its manifest. Installing one that leaves any out is
+  refused, and the message names what is missing
+  (`manifest::require_every_platform`). An optional `test_record` field
+  points store review at the tests behind the claim. Built-ins list all
+  five; the [platform test record](#platform-test-record) shows which
+  claims a test backs.
 
 ### Dependencies
 
@@ -89,17 +97,100 @@ A course-scoped plugin installs, with its dependencies, when:
   review (`plugin_ensure_installed`, called by `PluginHost`);
 - a hosted assessment attempt needs it.
 
-Profile setup and the example courses install no plugins. A failed install
-shows the error in the activity frame with **Retry**. Graders are compiled
-off the database lock during install.
+Profile setup and the example courses install no plugins. Graders are
+compiled off the database lock during install. At startup every built-in is
+announced to the catalog.
 
-At startup every built-in is announced to the catalog, and installed
-built-ins' files are rewritten only when the app build changes (the build id
-is the app version plus a fingerprint of `plugins/builtin/`). Built-in
-graders run from the bytes embedded in the binary; only the compiled
-`.cwasm` cache is written to disk. Community plugins grade from the
-`grader.wasm` in their directory. See
-[plugin-downloads-spec.md](plugin-downloads-spec.md) for what comes next.
+Built-in graders run from the bytes embedded in the binary; only the
+compiled `.cwasm` cache is written to disk. Community plugins grade from the
+`grader.wasm` in their directory. The design and its decisions are in
+[plugin-downloads-spec.md](plugin-downloads-spec.md).
+
+### Downloads
+
+The binary holds MCQ whole and, for every other built-in, only its manifest
+and grader. Its screen (the files under `ui/`, plus `icon.svg`, `README.md`
+and `screenshots/`) downloads when the plugin installs. The binary embeds
+the BLAKE3 hash and size of every screen file of the release
+(`plugins::screen_index`), and each file is fetched by hash from, in order:
+
+1. `plugins/builtin/` on disk (debug builds only);
+2. this profile's content store, then peers;
+3. each `plugin_file_origins` entry of the [network profile](network-profiles.md),
+   as `{origin}/{release tag}/{BLAKE3}` (the release job uploads the files
+   there).
+
+A copy whose hash or size does not match is refused and the next source is
+tried. Files are stored once per device under `<app data>/plugin-files/`,
+read-only, and hard-linked into each profile that uses them
+(`plugins::files`). A download that stops resumes file by file.
+
+What the learner sees:
+
+- **Enrolling** shows each activity's download size, "On this device" for
+  plugins already here, and the total. Enrolment never waits on a download:
+  offline or short of space, each activity says so instead.
+- **On mobile data** a download over 20 MB waits for Wi-Fi, at enrolment
+  for the whole course and in an activity for that activity's own size. The
+  learner can choose **Download now**; otherwise it starts by itself once the
+  connection is unmetered. Under 20 MB downloads at once. Desktops are always
+  unmetered.
+- **In the activity** the frame shows the download's progress, waiting for
+  Wi-Fi, **Connect to the internet** (retries once online), or **Not enough
+  space** with the exact extra bytes and **Try again**. Nothing is deleted to
+  make room. Any other failure shows its error with **Retry**.
+
+`plugin_download_state` tells an activity what it would download;
+`plugin_ensure_installed` emits `plugin-download-progress` and marks a
+failure as `plugin-download:need-space:<bytes>` or
+`plugin-download:unavailable:`.
+
+Connection cost comes from `net::is_metered`: Android asks
+`ConnectivityManager.isActiveNetworkMetered()`, iOS watches `NWPathMonitor`
+(an expensive or constrained path is metered), and an unknown answer counts
+as metered. The UI reads it through `network_is_metered`.
+
+### Keeping and removing
+
+A built-in course plugin stays on the device while any of these uses it
+(`plugins::lifecycle`):
+
+- an enrolment that has not been left;
+- a course this profile authored (untouched example courses excepted);
+- an assessment attempt that has not ended, or a hosted attempt;
+- a pending instructor review.
+
+Dependencies of a kept plugin are kept. Every other course built-in loses
+its screen from the profile; its row, settings, consent and compiled grader
+stay, and its next use downloads the screen again. The device store then
+deletes files no profile links any more. Release runs at startup and after
+leaving or deleting a course, editing a lesson, posting a review and closing
+a hosted attempt. On Windows the store does not delete files yet; profiles
+still drop their copies.
+
+When a learner completes a course that uses plugins, the app offers to
+**Leave course** and remove them. Leaving keeps credentials and progress
+history. A completed or left course can be **Restarted**: it re-enrols from
+the start and downloads its plugins again. Earlier passing submissions keep
+counting toward the course's completion claim.
+
+### Sharing with peers
+
+A device announces the plugin files it stores and serves them to peers the
+way it serves course content (`plugins::sharing`), so a classroom can fill
+from one download. Phones serve plugin files only when the connection is
+not metered; desktops always serve. Every fetched copy is still checked
+against the embedded hash.
+
+### Updates
+
+When a new app version ships a new screen for an installed plugin, the
+earlier screen keeps working while the new files download. Once every file
+has verified, the new screen replaces it in one step
+(`registry::apply_screen_update`). While an update downloads the activity
+shows a quiet banner. A graded activity on the earlier screen runs as
+practice: it is graded and stored, issues no credential, and says so
+up front. Updates never wait for Wi-Fi.
 
 ## Architecture
 
@@ -111,7 +202,12 @@ graders run from the bytes embedded in the binary; only the compiled
 | `verifier` | Ed25519 signature verify; compute the BLAKE3 `plugin_cid` |
 | `registry` | On-disk bundle store + SQLite install/list/uninstall, capability grant/revoke, enable/disable, README read, in-bundle asset read |
 | `asset_protocol` | `plugin://<cid>/` URI handler; injects the bootstrap script + per-plugin nonce CSP |
-| `builtins` | First-party bundles embedded via `include_bytes!`. Startup installs only MCQ (the one `global` built-in) and announces every built-in to the catalog; the others install on use (see [Scope and install on use](#scope-and-install-on-use)). Installed built-ins' files are rewritten only when the app build changes. Prunes stale builtin rows when a builtin's manifest/CID changes |
+| `builtins` | First-party bundles: MCQ embedded whole, every other built-in only its manifest and grader. Startup installs only MCQ (the one `global` built-in) and announces every built-in to the catalog; the others install on use (see [Scope and install on use](#scope-and-install-on-use)). Prunes stale builtin rows when a builtin's manifest/CID changes |
+| `screen_index` | The release's built-in screen files by BLAKE3 hash and size, generated by `build.rs` |
+| `files` | The per-device plugin file store and the fetcher (sources, hash checks, free space) |
+| `lifecycle` | Which built-in screens a profile keeps; releases the rest |
+| `sharing` | Announces stored plugin files to peers and decides whether to serve them |
+| `identity` / `publisher` | Name + minimum version resolution; first-party publishers from the network profile |
 | `catalog` | Discovery cache for the `/alexandria/plugins/1.0` gossip topic. Startup deletes built-in rows for CIDs the binary no longer ships |
 | `wasm_runtime` | Wasmtime grader sandbox (every platform — see the `grader` cfg in `build.rs`) |
 | `irl_review` | Local instructor-review inbox (see below) |
@@ -214,6 +310,7 @@ Injected by `bootstrap.js`. The only surface a plugin needs:
 | `submit(submission, metadata)` | Credential / review submission |
 | `persistState(blob)` | Opaque per-element state |
 | `emitEvent(type, payload)` | Telemetry / host-mediated events |
+| `pickFiles(options)` | Open the host's file picker; resolves with the chosen files' names, sizes and bytes (empty if cancelled). Choosing is the consent, so no capability is needed |
 | `onHost(handler)` | Receive `init`, `capability_granted/revoked`, `theme_changed` |
 
 ### Authoring lesson content
@@ -330,11 +427,11 @@ Boa for C/C++) and CodeMirror live in each bundle's `ui/vendor/` and
 them with `plugins/builtin/editor-shared/build.sh` only after bumping a
 runtime version; they are embedded via `include_bytes!`.
 
-Workout Assist bundles Google's **MoveNet SinglePose Lightning v4** graph
+Workout Assist bundles Google's **MoveNet SinglePose Thunder v4** graph
 and weights with TensorFlow.js under Apache 2.0. After the camera and
 `ml_inference` grants, pose estimation runs on the device. The coach's take
 includes timed poses and, when available, a silent video. Learner camera
-frames stay on the learner's device. [Model download](https://www.kaggle.com/models/google/movenet/tfJs/singlepose-lightning/4) · [Recording and practice walkthrough](../demo-world/content/README.md#workout-assist)
+frames stay on the learner's device. [Model download](https://www.kaggle.com/models/google/movenet/tfJs/singlepose-thunder/4) · [Recording and practice walkthrough](../demo-world/content/README.md#workout-assist)
 
 ### Platform test record
 
@@ -360,6 +457,34 @@ macOS host. "Grader only" means the grader ran but the plugin screen did not.
 | `editors` | not tested | not tested | not tested | not tested | not tested |
 
 Add a row's cell only after the test has run, in the same change.
+
+## App Review notes
+
+For Apple's review of the iOS app (guidelines 2.5.2 and 4.7):
+
+- **Downloaded code runs only in WebKit.** A plugin screen is HTML,
+  JavaScript, WebAssembly and media shown in the app's WebKit view, in a
+  sandboxed iframe on its own `plugin://` origin with `connect-src 'none'`.
+  Graders, the only code that runs outside WebKit (wasmtime), are embedded in
+  the binary and never downloaded.
+- **The editors' interpreters run inside WebKit.** JavaScript and
+  TypeScript run on the Boa engine compiled to WebAssembly (TypeScript types
+  are stripped by sucrase first), Python on RustPython compiled to
+  WebAssembly, and C/C++ on JSCPP inside Boa. They are part of each editor's
+  screen and need `'wasm-unsafe-eval'`, nothing more.
+- **The bridge is small.** `window.alex` (protocol v1, above) is the only
+  surface a plugin page has: `ready`, `requestCapability`, `complete`,
+  `submit`, `persistState`, `emitEvent`, `pickFiles` and `onHost`. The
+  capabilities it can ask for are `microphone`, `camera`, `midi`,
+  `fullscreen`, `clipboard`, `storage`, `ml_inference` and
+  `instructor_review`, each behind a consent prompt. There is no network
+  capability.
+- **Built-ins are first-party.** The website lists every plugin, generated
+  from the manifests at each release (4.7.4): the release job attaches
+  `plugin-index.json` (`alexandria-plugin-screens stage … --release <tag>`),
+  and each listing links to `/plugins/browse?plugin=<manifest id>`, which
+  brings that plugin into view. Guideline 4.7.2 is raised with Apple only if
+  review asks.
 
 ## IRL Review flow
 

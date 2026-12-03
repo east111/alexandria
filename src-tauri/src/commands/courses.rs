@@ -305,13 +305,18 @@ fn update_course_db(
 /// Delete a course.
 #[tauri::command]
 pub async fn delete_course(state: State<'_, AppState>, course_id: String) -> Result<(), String> {
+    let store = super::plugins::device_store(&state)?;
     state
         .db_executor
         .execute(
             DatabaseWorkload::Instructor,
             state.profile_lease(),
             "courses.delete",
-            move |db| delete_course_db(db, &course_id),
+            move |db| {
+                delete_course_db(db, &course_id)?;
+                super::plugins::release_unused_plugins(db, &store);
+                Ok(())
+            },
         )
         .await
 }
@@ -1338,7 +1343,13 @@ mod tests {
             let workout = crate::plugins::builtins::bundle_ref(bundle).unwrap();
             {
                 let db = author.db.lock().unwrap();
-                crate::plugins::registry::install_builtin(&db, author.root.path(), bundle).unwrap();
+                crate::plugins::registry::install_builtin(
+                    &db,
+                    author.root.path(),
+                    crate::plugins::files::test_store(),
+                    bundle,
+                )
+                .unwrap();
                 db.conn()
                     .execute("DELETE FROM course_elements", [])
                     .unwrap();
@@ -1430,8 +1441,13 @@ mod tests {
             for bundle in
                 crate::commands::plugins::course_install_plan(&learner, &release.course_id).unwrap()
             {
-                crate::plugins::registry::install_builtin(&learner, plugins_dir.path(), bundle)
-                    .unwrap();
+                crate::plugins::registry::install_builtin(
+                    &learner,
+                    plugins_dir.path(),
+                    crate::plugins::files::test_store(),
+                    bundle,
+                )
+                .unwrap();
             }
             let installed = crate::plugins::registry::resolve(&learner, &editor)
                 .unwrap()

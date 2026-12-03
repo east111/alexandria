@@ -1,5 +1,5 @@
-MoveNet SinglePose Lightning v4, Google
-https://www.kaggle.com/models/google/movenet/tfJs/singlepose-lightning/4
+MoveNet SinglePose Thunder v4, Google
+https://www.kaggle.com/models/google/movenet/tfJs/singlepose-thunder/4
 TensorFlow.js 4.22.0, Google LLC
 https://github.com/tensorflow/tfjs
 long.js, https://github.com/dcodeIO/long.js, Apache License 2.0.

@@ -21,12 +21,16 @@
 pub mod asset_protocol;
 pub mod builtins;
 pub mod catalog;
+pub mod files;
 pub mod identity;
 pub mod irl_review;
+pub mod lifecycle;
 pub mod manifest;
 pub mod publisher;
 pub mod registry;
+pub mod screen_index;
 pub mod settings;
+pub mod sharing;
 pub mod verifier;
 // The grade envelope is platform-independent, so this module is always compiled.
 pub mod grade_contract;

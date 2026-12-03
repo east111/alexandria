@@ -3043,6 +3043,8 @@ export interface PluginManifest {
   submission_schema_cid: string | null
   subject_tags: string[]
   platforms: string[]
+  /** Where store review finds the runs backing the platform claims. */
+  test_record?: string | null
   icon_path: string | null
   entry: string
   /** Optional external URL where users can donate to the plugin author.
@@ -3247,6 +3249,8 @@ export interface PluginCatalogEntry {
   last_seen_at: string
   /** The author is a first-party publisher (network profile trust roots). */
   first_party: boolean
+  /** Manifest id (`did:key:<author>#<slug>`) for a built-in in this build; null otherwise. */
+  plugin_id: string | null
 }
 
 

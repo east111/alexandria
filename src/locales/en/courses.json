@@ -240,16 +240,32 @@
     "noContent": "No content added yet."
   },
   "enrollPlugins": {
-    "title": "Plugins for this course",
-    "bodyInstall": "This course uses {count} plugin(s) that aren't on your machine yet. They'll be installed before you enroll.",
+    "title": "Before you enroll",
+    "bodyDownload": "This course uses {count} activity that needs to download. | This course uses {count} activities that need to download.",
     "bodyReady": "This course's plugins are already installed on your machine.",
     "continue": "Continue",
-    "continueInstall": "Install & enroll",
+    "enrollAndDownload": "Enroll and download",
+    "total": "Download",
+    "meteredNote": "You're on mobile data. The download will wait for Wi-Fi.",
+    "downloadNow": "Download now",
+    "enrollOnWifi": "Enroll, download on Wi-Fi",
     "status": {
-      "ready": "Installed",
+      "onDevice": "On this device",
       "installing": "Installing…",
-      "failed": "Failed",
-      "willInstall": "Will install"
+      "failed": "Failed"
     }
+  },
+  "leave": {
+    "title": "Leave {course}?",
+    "body": "You finished this course. Leave it to remove its plugins from this device. Your credentials and progress stay, and you can restart the course any time.",
+    "pluginsHeading": "Plugins this course uses",
+    "sharedNote": "A plugin another course still needs stays installed.",
+    "leave": "Leave and remove plugins",
+    "keep": "Keep course",
+    "leaveCourse": "Leave course",
+    "restart": "Restart course",
+    "statusCompleted": "Completed",
+    "statusLeft": "Left",
+    "failed": "Could not leave the course: {error}"
   }
 }

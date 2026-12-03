@@ -66,7 +66,7 @@ pub(crate) mod jni {
 
     const ACTIVITY: &str = "org.alexandria.node.MainActivity";
 
-    fn local_ref_from_global<'local>(
+    pub(crate) fn local_ref_from_global<'local>(
         env: &::jni::JNIEnv<'local>,
         global: ::jni::sys::jobject,
     ) -> ::jni::errors::Result<JObject<'local>> {
