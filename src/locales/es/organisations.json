@@ -145,5 +145,10 @@
     "nothingToPublish": "Elige al menos una habilidad y guarda antes de publicar.",
     "keepUpToDate": "Mantener mi perfil actualizado",
     "keepNote": "Vuelve a publicar tu perfil automáticamente cada vez que cambian las habilidades que elegiste."
+  },
+  "panelLink": {
+    "title": "¿Abrir esta entrevista?",
+    "body": "Este enlace abre una entrevista alojada en {host}. Alexandria se pondrá en contacto con ese servidor, y este verá tu dirección de red.",
+    "open": "Abrir entrevista"
   }
 }
