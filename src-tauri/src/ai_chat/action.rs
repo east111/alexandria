@@ -118,8 +118,8 @@ fn enroll(db: &Database, course_id: &str) -> Result<(), String> {
     if taking {
         return Ok(());
     }
-    for cid in crate::plugins::registry::course_plugin_cids(db, course_id)? {
-        if crate::plugins::registry::get_installed(db, &cid)?.is_none() {
+    for plugin_ref in crate::plugins::registry::course_plugin_refs(db, course_id)? {
+        if crate::plugins::registry::resolve(db, &plugin_ref)?.is_none() {
             return Err(refuse(
                 ChatErrorCode::NeedsPlugins,
                 "open the course to install what it needs",

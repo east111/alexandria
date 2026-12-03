@@ -245,25 +245,38 @@ mod tests {
             crate::plugins::verifier::compute_plugin_cid(bundle.manifest_json)
         };
         let workout = cid("workout-assist");
+        let workout_manifest = crate::plugins::manifest::parse_and_validate(
+            crate::plugins::builtins::find_bundle_by_cid(&workout)
+                .unwrap()
+                .manifest_json,
+        )
+        .unwrap();
         element.plugin_cid = Some(workout.clone());
         let mut graded = element.clone();
         graded.id = "graded".into();
         graded.plugin_cid = Some(cid("editor-javascript"));
         doc.chapters[0].elements.push(graded);
         hydrate_catalog_course_db(db.conn(), &row, &doc).unwrap();
-        let saved: (String, String) = db
+        let saved: (String, String, String) = db
             .conn()
             .query_row(
-                "SELECT plugin_cid,content_cid FROM course_elements WHERE id='element-hydrate'",
+                "SELECT plugin_id,plugin_min_version,content_cid FROM course_elements WHERE id='element-hydrate'",
                 [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .unwrap();
-        assert_eq!(saved, (workout, "element-cid".into()));
+        assert_eq!(
+            saved,
+            (
+                workout_manifest.id,
+                workout_manifest.version,
+                "element-cid".into()
+            )
+        );
         let graded: Option<String> = db
             .conn()
             .query_row(
-                "SELECT plugin_cid FROM course_elements WHERE id='graded'",
+                "SELECT plugin_id FROM course_elements WHERE id='graded'",
                 [],
                 |r| r.get(0),
             )
@@ -507,6 +520,36 @@ pub async fn hydrate_catalog_courses(
     Ok(hydrated)
 }
 
+/// The plugin a signed course document's `plugin_cid` names, as a lesson
+/// stores it (manifest id + that manifest's version), when that manifest is
+/// one this device trusts (bundled, or installed) and supports interactive
+/// authoring. Anything else binds nothing.
+fn authoring_plugin_named_by(
+    conn: &rusqlite::Connection,
+    cid: &str,
+) -> Result<Option<crate::plugins::identity::PluginRef>, String> {
+    use rusqlite::OptionalExtension;
+    let manifest_json: Option<Vec<u8>> = match crate::plugins::builtins::find_bundle_by_cid(cid) {
+        Some(bundle) => Some(bundle.manifest_json.to_vec()),
+        None => conn
+            .query_row(
+                "SELECT manifest_json FROM plugin_installed WHERE plugin_cid = ?1",
+                [cid],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .map(String::into_bytes),
+    };
+    let Some(bytes) = manifest_json else {
+        return Ok(None);
+    };
+    let manifest = crate::plugins::manifest::parse_and_validate(&bytes)?;
+    Ok(manifest
+        .authoring
+        .then(|| crate::plugins::identity::PluginRef::new(manifest.id, manifest.version)))
+}
+
 fn hydrate_catalog_course_db(
     conn: &rusqlite::Connection,
     row: &CatalogHydrateRow,
@@ -585,25 +628,15 @@ fn hydrate_catalog_course_db(
                     .plugin_cid
                     .as_deref()
                     .filter(|_| element.element_type == "plugin");
-                let mut binding = None;
-                if let Some(cid) = public_plugin {
-                    let supported = if let Some(bundle) =
-                        crate::plugins::builtins::find_bundle_by_cid(cid)
-                    {
-                        crate::plugins::manifest::parse_and_validate(bundle.manifest_json)?
-                            .authoring
-                    } else {
-                        conn.query_row(
-                            "SELECT EXISTS(SELECT 1 FROM plugin_installed WHERE plugin_cid=?1 AND json_extract(manifest_json, '$.authoring')=1)",
-                            [cid], |row| row.get(0),
-                        ).map_err(|e| e.to_string())?
-                    };
-                    if supported {
-                        binding = Some(cid);
-                    }
-                }
+                // The signed document still names an authoring plugin by the
+                // exact manifest CID the author had; the lesson stores that
+                // manifest's id and version, so it resolves like any other.
+                let binding = match public_plugin {
+                    Some(cid) => authoring_plugin_named_by(conn, cid)?,
+                    None => None,
+                };
                 conn.execute(
-                    "INSERT INTO course_elements (id, chapter_id, title, element_type, content_cid, position, duration_seconds, plugin_cid) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    "INSERT INTO course_elements (id, chapter_id, title, element_type, content_cid, position, duration_seconds, plugin_id, plugin_min_version) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                     params![
                         element.id,
                         chapter.id,
@@ -612,7 +645,8 @@ fn hydrate_catalog_course_db(
                         element.content_hash,
                         element.position,
                         element.duration_seconds,
-                        binding,
+                        binding.as_ref().map(|b| &b.plugin_id),
+                        binding.as_ref().map(|b| &b.min_version),
                     ],
                 )
                 .map_err(|e| format!("insert element failed: {e}"))?;

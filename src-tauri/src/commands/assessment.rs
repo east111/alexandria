@@ -525,7 +525,7 @@ fn item_fingerprint(db: &crate::db::Database, id: &str) -> Result<String, String
     let value = serde_json::json!([
         item.item_kind,
         item.skill_id,
-        item.plugin_cid,
+        item.plugin,
         item.content_public,
         item.grader_private,
         item.points

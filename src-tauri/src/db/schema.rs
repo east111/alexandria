@@ -179,6 +179,9 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
     // on-device endpoint accepted or the launching system wrote, and the
     // xAPI documents cmi5 needs. See `crate::packages::attempts::cmi5`.
     (48, "cmi5_sessions", include_str!("cmi5_sessions.sql")),
+    // Stored plugin references name the plugin (manifest id + minimum
+    // version) instead of its manifest hash. See `crate::plugins::identity`.
+    (49, "plugin_identity", include_str!("plugin_identity.sql")),
 ];
 
 pub(crate) const MIGRATION_018_CALL_KINDS: &str = r#"
