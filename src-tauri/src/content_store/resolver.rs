@@ -795,27 +795,15 @@ mod tests {
     #[tokio::test]
     async fn peer_fetch_over_the_stated_size_is_skipped_and_nothing_kept() {
         use crate::content_store::discovery::ContentDiscovery;
+        use crate::content_store::fetch::test_support::{provider_with_blob, PROVIDER_BLOB_BYTE};
 
-        let provider_tmp = TempDir::new().expect("provider temp");
-        let provider = ContentNode::new(provider_tmp.path());
-        provider.start(None).await.expect("start provider");
-        let data = vec![0x33; 256 * 1024];
-        let add = content::add_bytes_unencrypted(&provider, &data)
-            .await
-            .expect("add");
-        let endpoint = provider.endpoint().await.expect("provider endpoint");
-        let port = endpoint
-            .bound_sockets()
-            .iter()
-            .find(|addr| addr.is_ipv4())
-            .expect("IPv4 socket")
-            .port();
-        let provider_addr = iroh::EndpointAddr::new(endpoint.id())
-            .with_ip_addr((std::net::Ipv4Addr::LOCALHOST, port).into());
+        let len = 256 * 1024;
+        let (provider, _provider_tmp, provider_addr, parsed) = provider_with_blob(len).await;
+        let data = vec![PROVIDER_BLOB_BYTE; len];
+        let hash = content::hash_to_hex(&parsed);
 
         let (resolver_base, _tmp) = make_resolver().await;
         let discovery = Arc::new(ContentDiscovery::new());
-        let parsed = content::parse_hash(&add.hash).expect("hash");
         discovery.seed(parsed, provider_addr).await;
         let resolver = ContentResolver::with_discovery(
             resolver_base.node.clone(),
@@ -826,19 +814,19 @@ mod tests {
 
         assert!(matches!(
             resolver
-                .resolve_with_stated_size(&add.hash, Some(64 * 1024))
+                .resolve_with_stated_size(&hash, Some(64 * 1024))
                 .await,
             Err(ResolveError::NotFound(_))
         ));
         assert!(
-            !content::has(&resolver.node, &add.hash)
+            !content::has(&resolver.node, &hash)
                 .await
                 .expect("has-check"),
             "a stopped peer fetch keeps nothing"
         );
 
         let result = resolver
-            .resolve_with_stated_size(&add.hash, Some(data.len() as u64))
+            .resolve_with_stated_size(&hash, Some(data.len() as u64))
             .await
             .expect("resolve at the stated size");
         assert_eq!(result.bytes, data);

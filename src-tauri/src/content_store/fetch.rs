@@ -315,19 +315,27 @@ async fn tag_retained(store: &FsStore, hash: Hash) -> Result<(), FetchError> {
     Ok(())
 }
 
+/// Shared by the fetch and resolver tests.
 #[cfg(test)]
-mod tests {
+pub(crate) mod test_support {
     use super::super::content::parse_hash;
-    use super::*;
+    use super::super::node::ContentNode;
+    use iroh::EndpointAddr;
+    use iroh_blobs::Hash;
     use tempfile::TempDir;
+
+    /// The byte every [`provider_with_blob`] blob is filled with.
+    pub(crate) const PROVIDER_BLOB_BYTE: u8 = 0x5a;
 
     /// A running provider holding one unencrypted blob of `len` bytes,
     /// reachable on loopback. Tests local transfer bounds, not discovery.
-    async fn provider_with_blob(len: usize) -> (ContentNode, TempDir, EndpointAddr, Hash) {
+    pub(crate) async fn provider_with_blob(
+        len: usize,
+    ) -> (ContentNode, TempDir, EndpointAddr, Hash) {
         let dir = TempDir::new().expect("provider temp dir");
         let node = ContentNode::new(dir.path());
         node.start(None).await.expect("start provider");
-        let bytes = vec![0x5a; len];
+        let bytes = vec![PROVIDER_BLOB_BYTE; len];
         let added = super::super::content::add_bytes_unencrypted(&node, &bytes)
             .await
             .expect("add provider blob");
@@ -343,6 +351,13 @@ mod tests {
             .with_ip_addr((std::net::Ipv4Addr::LOCALHOST, port).into());
         (node, dir, address, hash)
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_support::provider_with_blob;
+    use super::*;
+    use tempfile::TempDir;
 
     async fn empty_receiver() -> (ContentNode, TempDir) {
         let dir = TempDir::new().expect("receiver temp dir");
