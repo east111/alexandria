@@ -18,7 +18,7 @@ Make sure every doc change proposed by tickets 01–07 has landed, and propose w
 - `crates/alexandria-verify/README.md` and `CHANGELOG.md` (ticket 01).
 - Hosted service: `docs/hosted-attempts.md` *Issuance* (ticket 05) and the organisations document's policy editor (ticket 06).
 
-Then close the spec: set `Triage: done` and `Status: implemented` on the spec and each ticket, and add a dated note listing deviations and any open question still unanswered.
+Then close the spec: set `Triage: done` and `Status: implemented` on the spec and each ticket, and add a dated note listing deviations.
 
 ## Acceptance criteria
 

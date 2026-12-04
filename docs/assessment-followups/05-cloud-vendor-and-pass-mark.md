@@ -6,7 +6,7 @@ Repos: alexandria-cloud
 Part of: alexandria/docs/assessment-followups-spec.md
 Blocked by: 01
 
-Spec sections: *A pass mark per role* (Hosted service, Library release), stories 5, 7, 18.
+Spec sections: *A pass mark per role* (Hosted service, Library release), stories 5, 7, 19.
 
 ## What to build
 

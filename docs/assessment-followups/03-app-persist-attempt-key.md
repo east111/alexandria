@@ -6,7 +6,7 @@ Repos: alexandria
 Part of: alexandria/docs/assessment-followups-spec.md
 Blocked by: none
 
-Spec sections: *The attempt key is kept with the profile*, stories 10, 11, 14.
+Spec sections: *The attempt key is kept with the profile*, stories 11, 12, 15.
 
 ## What to build
 

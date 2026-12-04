@@ -6,7 +6,7 @@ Repos: alexandria
 Part of: alexandria/docs/assessment-followups-spec.md
 Blocked by: none
 
-Spec sections: *A pass mark per role*, *`live` needs issuer custody* (the shared check), stories 4–7, 15–17.
+Spec sections: *A pass mark per role*, *`live` needs issuer custody* (the shared check), stories 4–7, 16–18.
 
 ## What to build
 
@@ -18,7 +18,7 @@ In `crates/alexandria-verify`:
   - `evaluate_hosted` reads `HostedAttemptEvidence::score`.
   - `evaluate_assessed` reads a new `AssessedCredentialEvidence::score: Option<f64>` (`score`, omitted while unset). `AssessedCredentialEvidence::new` fills it from the assessed credential's `SkillClaim::score`. A score outside 0 to 1 makes the entry malformed.
   - `evaluate` takes the score as a new argument. Add a helper that reads a credential's skill-claim score for callers.
-- A role-policy check, for the places a role's policy is created or saved (not for judging credentials). For example, `IssuancePolicy::check_role_policy(&self) -> Result<(), RolePolicyDefect>`; the naming is yours. Refuse `min_verification_rung: live` unless `required_answer_custody` is `issuer` (`live_requires_issuer_custody`), and a pass mark outside 0 to 1 or not finite (`pass_mark_out_of_range`; the range is spec Open question 1's working assumption, so keep it in one place). Each defect has a stable code and a message an administrator can act on: the `live` message says a live segment counts only for an attempt the organisation's hosted service runs.
+- A role-policy check, for the places a role's policy is created or saved (not for judging credentials). For example, `IssuancePolicy::check_role_policy(&self) -> Result<(), RolePolicyDefect>`; the naming is yours. Refuse `min_verification_rung: live` unless `required_answer_custody` is `issuer` (`live_requires_issuer_custody`), and a pass mark outside 0 to 1 or not finite (`pass_mark_out_of_range`; 0 to 1 inclusive, owner decision 2026-12-04). Each defect has a stable code and a message an administrator can act on: the `live` message says a live segment counts only for an attempt the organisation's hosted service runs.
 - Vectors: the issuance-policy vector format gains a `score` input (documented in `tests/policy_vectors.rs` and the vectors README). Existing vectors get a passing score so their expectations stand, and hosted vectors state it in their entry. New vectors cover the pass mark met and unmet at the default and at a set value on each entry point, `no_score`, an out-of-range stored pass mark, and the assessed entry's score. Add unit tests for the role-policy check.
 - Release as 0.10.0: `Cargo.toml` version, the `alexandria-verify` dependency in `crates/alexandria-verify-wasm/Cargo.toml` (both entries), README "New in 0.10.0" in place of the 0.9.0 line, and a CHANGELOG `## 0.10.0` section with a *Breaking changes* list. The list covers: the default policy now asks for 70%; the `evaluate` signature; `PolicyRefusal` gains two variants; `AssessedCredentialEvidence` gains `score` and no longer derives `Eq`; the new check. Date the `0.9.0 (unreleased)` heading as released on 2026-12-04.
 - Keep the workspace building and green: pass the skill claim's score to `evaluate` in `judge_shared_rule` (`src-tauri/src/credentials/issue.rs`), and fix any app test whose fixture scores below 0.7 under a policy. The app's user-facing changes are ticket 04.

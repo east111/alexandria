@@ -12,7 +12,7 @@ Spec sections: *`live` needs issuer custody* (Hosted service), *A pass mark per 
 
 - `parse_policy` in `src/http/issued_credentials.rs` runs the library's role-policy check from ticket 01 on the whole policy and refuses with its message as a 400 (`bad_request`). This covers `live` without `issuer` custody, in either order of edits, and an out-of-range pass mark. The existing checks stay. `PUT /api/roles/{id}/issuance-policy` is the only edit path, and role creation's fixed default already passes.
 - Console editor (`IssuancePolicyEditor.vue`):
-  - A pass-mark field, shown and entered as a percentage and saved as a fraction (working assumption, spec Open question 3). Empty means the default and saves no `pass_mark`. The field shows 70% as its placeholder.
+  - A pass-mark field, shown and entered as a percentage and saved as a fraction (owner decision, 2026-12-04). Empty means the default and saves no `pass_mark`. The field shows 70% as its placeholder.
   - The summary line names the pass mark.
   - Next to the rung choice, a line says that `live` needs answers the organisation holds (a hosted item bank).
   - The server's refusal shows in the existing error line.
@@ -22,7 +22,7 @@ Spec sections: *`live` needs issuer custody* (Hosted service), *A pass mark per 
 ## Acceptance criteria
 
 - [ ] HTTP tests: saving `live` with `device` custody or with custody unset is refused. Setting `live` first and then changing custody to `device` is refused. `live` with `issuer` is accepted.
-- [ ] HTTP tests: a pass mark of -0.1 or 1.5 is refused, and 0, 0.85 and 1 are accepted (range per Open question 1).
+- [ ] HTTP tests: a pass mark of -0.1 or 1.5 is refused, and 0, 0.85 and 1 are accepted (range 0 to 1, owner decision 2026-12-04).
 - [ ] Console test: the editor saves 85% as `0.85`, saves an empty field as no `pass_mark`, and shows the refusal text.
 - [ ] fmt, clippy `-D warnings`, console `vue-tsc` and tests pass. Commits signed off (DCO).
 
