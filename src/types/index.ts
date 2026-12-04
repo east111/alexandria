@@ -662,6 +662,8 @@ export interface DestinationRequest {
   last_error: string | null
   voided: number | null
   void_error: string | null
+  /** Withdrawn before the store was added: nothing reached it. */
+  never_added: boolean
 }
 
 /** What adding a store did: added it, or asked a guardian to allow it. */

@@ -72,14 +72,14 @@ pub fn ask(
     payload: GrantAsk,
     now: DateTime<Utc>,
 ) -> Result<WardApproval, ApprovalError> {
-    let pending: bool = conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM org_grant_requests o \
-                        JOIN guardian_approval_requests g ON g.id = o.request_id \
-                        WHERE o.access_request_id = ?1 AND g.status = 'pending')",
+    // Waiting for an answer, or allowed and not sent yet.
+    let open: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM org_grant_requests \
+                        WHERE access_request_id = ?1 AND state IN ('waiting', 'allowed'))",
         [&choices.request.id],
         |row| row.get(0),
     )?;
-    if pending {
+    if open {
         return Err(ApprovalError::Invalid(
             "a guardian has already been asked about this request".into(),
         ));
@@ -114,6 +114,18 @@ pub fn ask_keep_in_sync(
     payload: GrantAsk,
     now: DateTime<Utc>,
 ) -> Result<WardApproval, ApprovalError> {
+    let open: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM org_grant_requests \
+                        WHERE grant_id = ?1 AND change = 'keep_in_sync' \
+                          AND state IN ('waiting', 'allowed'))",
+        [grant_id],
+        |row| row.get(0),
+    )?;
+    if open {
+        return Err(ApprovalError::Invalid(
+            "a guardian has already been asked about keeping this grant up to date".into(),
+        ));
+    }
     crate::db::with_typed_transaction(conn, || {
         let asked = super::ask(
             conn,
@@ -337,6 +349,8 @@ pub fn done(conn: &Connection, due: &Due, grant_id: Option<&str>) -> Result<(), 
                 }
                 "withdrawing"
             }
+            // Withdrawn while syncing was being turned on: it goes off again.
+            (Due::KeepInSync { .. }, Some("closed")) => "withdrawing",
             _ => "done",
         };
         conn.execute(
@@ -427,7 +441,9 @@ pub struct GrantRequestView {
 }
 
 /// Every grant request whose outcome the learner has not dismissed.
-pub fn list(conn: &Connection) -> Result<Vec<GrantRequestView>, ApprovalError> {
+pub fn list(conn: &Connection, now: DateTime<Utc>) -> Result<Vec<GrantRequestView>, ApprovalError> {
+    // A request that lapsed with its access request reads as expired.
+    super::expire_due(conn, now)?;
     let mut out = Vec::new();
     for request in super::requests(conn)? {
         if request.kind != GuardianRequestKind::OrgGrant || request.dismissed {

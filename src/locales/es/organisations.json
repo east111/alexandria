@@ -122,7 +122,8 @@
       "expiredSeveral": "Esta solicitud caducó antes de que tus tutores respondieran. No se envió nada a {org}.",
       "expiredAfterAllow": "{guardian} lo permitió después de que caducara la solicitud, así que no se envió nada. {org} puede enviarte una nueva solicitud.",
       "allowedSending": "Permitido por {guardian}. Compartiendo con {org} ahora.",
-      "allowedFailed": "Aún no se pudo enviar: {error}. Se volverá a intentar."
+      "allowedFailed": "Aún no se pudo enviar: {error}. Se volverá a intentar.",
+      "noGuardian": "Primero vincula a un tutor en Ajustes y luego pídele que lo permita."
     }
   },
   "access": {

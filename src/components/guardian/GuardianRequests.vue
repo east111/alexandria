@@ -185,7 +185,7 @@ onMounted(() => {
                   <p class="mt-1.5 font-medium text-foreground">{{ t('guardian.requests.grant.skills') }}</p>
                   <ul class="mt-1 flex flex-wrap gap-1.5">
                     <li v-for="s in r.payload.skills" :key="s.name" class="rounded-full border border-border bg-muted px-2 py-0.5 text-xs text-foreground">
-                      {{ s.name }}<span class="ms-1 opacity-70">{{ t(`common.bloom.${bloomName(bloomRank(s.bloom_level))}`) }}</span>
+                      {{ s.name }}<span v-if="s.bloom_level" class="ms-1 opacity-70">{{ t(`common.bloom.${bloomName(bloomRank(s.bloom_level))}`) }}</span>
                     </li>
                   </ul>
                   <p class="mt-1">{{ r.payload.keep_in_sync ? t('guardian.requests.grant.sync') : t('guardian.requests.grant.once') }}</p>

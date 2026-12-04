@@ -117,8 +117,10 @@ async function answer(request: { id: string; link_id: string }, reply: GuardianA
 async function startListening() {
   if (unlisten) return
   try {
-    unlisten = await listen<{ row?: { kind?: string } }>('notifications:new', (event) => {
-      if (event.payload.row?.kind?.startsWith('guardian_approval_')) void refresh()
+    // Raised whenever a request changes over the guardian link, whether or
+    // not notifications are on, so an allowed grant is sent at once.
+    unlisten = await listen('guardian-approvals:changed', () => {
+      void refresh()
     })
   } catch {
     // No event bridge (tests, browser preview): pages refresh on their own.

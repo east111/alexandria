@@ -136,6 +136,8 @@ pub struct DestinationRequest {
     /// After a withdrawal: records the store was asked to void, once done.
     pub voided: Option<u32>,
     pub void_error: Option<String>,
+    /// Withdrawn before the store was added: nothing reached it.
+    pub never_added: bool,
 }
 
 /// What adding a store did: added it, or, on a supervised profile, asked a

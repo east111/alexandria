@@ -120,10 +120,14 @@ pub enum GuardianResponse {
         sealed: Vec<u8>,
     },
     /// An approval request, update or answer was taken. Carries the
-    /// notification it raised here, for the app to announce.
+    /// notification it raised here, for the app to announce, and whether it
+    /// changed a request here, so the app acts on it even with
+    /// notifications off.
     Acknowledged {
         #[serde(skip)]
         notification: Option<Box<crate::notifications::Recorded>>,
+        #[serde(skip)]
+        approvals_changed: bool,
     },
     Unauthorized,
     Error(String),
@@ -473,6 +477,7 @@ pub fn handle_guardian_request(
 fn acknowledged(
     conn: &Connection,
     notification: Option<crate::notifications::NewNotification>,
+    approvals_changed: bool,
 ) -> GuardianResponse {
     let notification = notification.and_then(|new| {
         crate::notifications::record_if_enabled(conn, &new)
@@ -481,7 +486,10 @@ fn acknowledged(
             .flatten()
             .map(Box::new)
     });
-    GuardianResponse::Acknowledged { notification }
+    GuardianResponse::Acknowledged {
+        notification,
+        approvals_changed,
+    }
 }
 
 /// Guardian side: store a ward's request. Only a link on which this profile
@@ -498,7 +506,10 @@ fn handle_approval_request(conn: &Connection, link_id: &str, sealed: &[u8]) -> G
     };
     // Repeats are expected: the ward re-sends until the link acknowledges.
     match crate::guardian_approval::receive_request(conn, link_id, &request) {
-        Ok(notification) => acknowledged(conn, notification),
+        Ok(notification) => {
+            let changed = notification.is_some();
+            acknowledged(conn, notification, changed)
+        }
         Err(e) => GuardianResponse::Error(e.to_string()),
     }
 }
@@ -517,7 +528,7 @@ fn handle_approval_update(conn: &Connection, link_id: &str, sealed: &[u8]) -> Gu
     // An update for a request this link never held is acknowledged too:
     // there is nothing to resend it for.
     match crate::guardian_approval::receive_update(conn, link_id, &update) {
-        Ok(_) => acknowledged(conn, None),
+        Ok(held) => acknowledged(conn, None, held),
         Err(e) => GuardianResponse::Error(e.to_string()),
     }
 }
@@ -537,7 +548,10 @@ fn handle_approval_answer(conn: &Connection, link_id: &str, sealed: &[u8]) -> Gu
         Err(e) => return GuardianResponse::Error(format!("open approval answer: {e}")),
     };
     match crate::guardian_approval::apply_answer(conn, link_id, &answer, chrono::Utc::now()) {
-        Ok(notification) => acknowledged(conn, notification),
+        Ok(notification) => {
+            let changed = notification.is_some();
+            acknowledged(conn, notification, changed)
+        }
         Err(e) => GuardianResponse::Error(e.to_string()),
     }
 }
@@ -1742,6 +1756,75 @@ mod tests {
         assert!(approvals::answer(s, "sam", &second.id, GuardianAnswer::Withdraw, now).unwrap());
         guardian_syncs(s, "sam", sam, w);
         assert_eq!(ward_status(w, &second.id), GuardianRequestStatus::Withdrawn);
+    }
+
+    #[test]
+    fn a_guardian_whose_answer_did_not_apply_hears_how_the_request_stands() {
+        let (priya, sam) = ([7u8; 32], [8u8; 32]);
+        let ward = ward_with(&[("priya", priya, "Priya"), ("sam", sam, "Sam")]);
+        let w = ward.conn();
+        let guardian_p = guardian_of("priya", priya);
+        let guardian_s = guardian_of("sam", sam);
+        let (p, s) = (guardian_p.conn(), guardian_s.conn());
+        let now = chrono::Utc::now();
+
+        // Both allow before hearing of the other: Priya hears it was Sam's.
+        let first = approvals::ask(w, "d1", destination_payload(), None, now).unwrap();
+        ward_syncs(w, "priya", priya, p);
+        ward_syncs(w, "sam", sam, s);
+        assert!(approvals::answer(s, "sam", &first.id, GuardianAnswer::Allow, now).unwrap());
+        assert!(approvals::answer(p, "priya", &first.id, GuardianAnswer::Allow, now).unwrap());
+        guardian_syncs(s, "sam", sam, w);
+        guardian_syncs(p, "priya", priya, w);
+        ward_syncs(w, "priya", priya, p);
+        assert_eq!(
+            guardian_status(p, &first.id),
+            (GuardianRequestStatus::Approved, true, Some("Sam".into()))
+        );
+
+        // Priya allows and withdraws before the ward heard either: the ward
+        // still waits, and so does her copy, so she can answer again.
+        let second = approvals::ask(w, "c1", ai_payload(), None, now).unwrap();
+        ward_syncs(w, "priya", priya, p);
+        assert!(approvals::answer(p, "priya", &second.id, GuardianAnswer::Allow, now).unwrap());
+        assert!(approvals::answer(p, "priya", &second.id, GuardianAnswer::Withdraw, now).unwrap());
+        guardian_syncs(p, "priya", priya, w);
+        assert_eq!(ward_status(w, &second.id), GuardianRequestStatus::Pending);
+        ward_syncs(w, "priya", priya, p);
+        assert_eq!(
+            guardian_status(p, &second.id),
+            (GuardianRequestStatus::Pending, false, None)
+        );
+        assert!(approvals::undelivered(p, "priya").unwrap().is_empty());
+        assert!(approvals::answer(p, "priya", &second.id, GuardianAnswer::Allow, now).unwrap());
+        guardian_syncs(p, "priya", priya, w);
+        assert_eq!(ward_status(w, &second.id), GuardianRequestStatus::Approved);
+        ward_syncs(w, "priya", priya, p);
+        assert!(approvals::outgoing(w, "priya").unwrap().is_empty());
+
+        // An Allow whose acknowledgement was lost is sent again; the ward
+        // tells Priya it is hers, and she stops sending it.
+        let third = approvals::ask(w, "c2", ai_payload(), None, now).unwrap();
+        ward_syncs(w, "priya", priya, p);
+        assert!(approvals::answer(p, "priya", &third.id, GuardianAnswer::Allow, now).unwrap());
+        let allow = answer_of(p, &third.id, GuardianAnswer::Allow);
+        let lost = handle_guardian_request(
+            w,
+            "peer",
+            &GuardianRequest::ApprovalAnswer {
+                link_id: "priya".into(),
+                sealed: seal(&priya, &allow).unwrap(),
+            },
+        );
+        assert!(matches!(lost, GuardianResponse::Acknowledged { .. }));
+        guardian_syncs(p, "priya", priya, w);
+        ward_syncs(w, "priya", priya, p);
+        assert_eq!(
+            guardian_status(p, &third.id),
+            (GuardianRequestStatus::Approved, false, None)
+        );
+        assert!(approvals::undelivered(p, "priya").unwrap().is_empty());
+        assert!(approvals::outgoing(w, "priya").unwrap().is_empty());
     }
 
     #[test]

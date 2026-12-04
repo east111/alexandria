@@ -239,6 +239,10 @@ pub enum P2pEvent {
         /// The profile session the link was recorded under.
         session: crate::profile::scope::ProfileSession,
         notification: Option<Box<crate::notifications::Recorded>>,
+        /// A guardian approval request changed here: a request arrived or
+        /// settled, or an answer applied. Set whether or not a
+        /// notification was recorded.
+        approvals_changed: bool,
     },
     /// A paired device's sync request changed these settings here. They are
     /// committed; this is what lets the app follow them as it follows a

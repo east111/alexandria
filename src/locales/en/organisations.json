@@ -167,7 +167,8 @@
       "expiredSeveral": "This request expired before your guardians answered. Nothing was sent to {org}.",
       "expiredAfterAllow": "{guardian} allowed this after the request expired, so nothing was sent. {org} can send you a new request.",
       "allowedSending": "Allowed by {guardian}. Sharing with {org} now.",
-      "allowedFailed": "Couldn't send it yet: {error}. It's tried again."
+      "allowedFailed": "Couldn't send it yet: {error}. It's tried again.",
+      "noGuardian": "Link a guardian in Settings first, then ask them to allow this."
     }
   },
   "access": {
@@ -328,6 +329,8 @@
       "withdrawnNote": "{guardian} withdrew this. Nothing more is sent, and the store was asked to void {count} records.",
       "withdrawing": "{guardian} withdrew this. Nothing more is sent, and the store is asked to void what it received the next time records are sent.",
       "withdrawnVoidFailed": "{guardian} withdrew this. Nothing more is sent. The store was asked to void {count} records, then voiding stopped: {error}",
+      "withdrawnBeforeAdded": "{guardian} withdrew this before the store was added. Nothing was sent, and the key and secret you entered were deleted.",
+      "drop": "Don't add it",
       "dismiss": "Dismiss",
       "noGuardian": "Link a guardian in Settings first, then ask them to allow this store."
     }

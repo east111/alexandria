@@ -658,10 +658,22 @@ pub async fn org_grant(
         )
         .await?;
     if guardian_grants::needs_guardian(supervised, GrantChange::Grant) {
-        let (_, did) = Issuer::from_keystore(&state.keystore)
+        let (key, did) = Issuer::from_keystore(&state.keystore)
             .await
             .map_err(|e| e.to_string())?
             .into_parts();
+        // What the guardian allows must be something that can be sent: the
+        // same checks as an unsupervised grant, before anyone is asked.
+        answer(
+            &request,
+            &key,
+            did.as_str(),
+            &uuid::Uuid::new_v4().to_string(),
+            &skill_ids,
+            sync,
+            records.as_ref(),
+            chrono::Utc::now(),
+        )?;
         let choices = GrantChoices {
             directory_url: cloud.url.clone(),
             request,
@@ -679,10 +691,21 @@ pub async fn org_grant(
                 "organisations.grant.ask",
                 move |db| {
                     let conn = db.conn();
+                    if !choices.skill_ids.is_empty()
+                        && super::talent_index::grant_snapshot_record(
+                            conn,
+                            &subject,
+                            &choices.skill_ids,
+                            &now_rfc3339(),
+                        )?
+                        .is_none()
+                    {
+                        return Err("none of these skills has evidence to share yet".into());
+                    }
                     let payload = grant_ask(conn, &subject, &choices, &org_name, &org_domain)?;
                     let asked = guardian_grants::ask(conn, &choices, payload, chrono::Utc::now())
                         .map_err(|e| e.to_string())?;
-                    guardian_grants::list(conn)
+                    guardian_grants::list(conn, chrono::Utc::now())
                         .map_err(|e| e.to_string())?
                         .into_iter()
                         .find(|r| r.id == asked.id)
@@ -695,12 +718,32 @@ pub async fn org_grant(
         });
     }
     let grant = grant_now(
-        &state, &cloud.url, org_name, org_domain, &request, skill_ids, sync, records,
+        &state, &cloud.url, org_name, org_domain, &request, skill_ids, sync, records, None,
     )
     .await?;
     Ok(GrantOutcome::Granted {
         grant: Box::new(grant),
     })
+}
+
+/// The skills as the guardian sees them: each name, and its Bloom level
+/// where it has evidence (empty where it has none).
+fn skill_asks(
+    conn: &Connection,
+    did: &str,
+    skill_ids: &[String],
+) -> Result<Vec<GrantSkillAsk>, String> {
+    Ok(skill_choices(conn, did, skill_ids)?
+        .into_iter()
+        .map(|s| GrantSkillAsk {
+            name: s.name,
+            bloom_level: s
+                .bloom_level
+                .and_then(|rank| crate::domain::bloom::BloomLevel::ALL.get(usize::from(rank)))
+                .map(|level| level.as_str().to_string())
+                .unwrap_or_default(),
+        })
+        .collect())
 }
 
 /// What the guardian is shown about a grant: who asks and why, the skills
@@ -713,21 +756,7 @@ fn grant_ask(
     org_name: &str,
     org_domain: &str,
 ) -> Result<GrantAsk, String> {
-    const BLOOM: [&str; 6] = [
-        "remember",
-        "understand",
-        "apply",
-        "analyze",
-        "evaluate",
-        "create",
-    ];
-    let skills = skill_choices(conn, did, &choices.skill_ids)?
-        .into_iter()
-        .map(|s| GrantSkillAsk {
-            name: s.name,
-            bloom_level: BLOOM[usize::from(s.bloom_level.unwrap_or(2)).min(5)].to_string(),
-        })
-        .collect();
+    let skills = skill_asks(conn, did, &choices.skill_ids)?;
     let records = match &choices.records {
         Some(decision) => {
             let mut course_titles = Vec::new();
@@ -775,7 +804,9 @@ fn grant_ask(
 }
 
 /// Signs the grant and sends it to the organisation's Cloud, then stores it
-/// and sets up its record share.
+/// and sets up its record share. A grant a guardian allowed (`allowed`) is
+/// recorded as sent in the same transaction, so a withdrawal that landed
+/// meanwhile stops its record share before any sending pass can see it.
 #[allow(clippy::too_many_arguments)]
 async fn grant_now(
     state: &State<'_, AppState>,
@@ -786,6 +817,7 @@ async fn grant_now(
     skill_ids: Vec<String>,
     sync: bool,
     records: Option<RecordShareDecision>,
+    allowed: Option<guardian_grants::Due>,
 ) -> Result<GrantView, String> {
     let (key, did) = Issuer::from_keystore(&state.keystore)
         .await
@@ -796,25 +828,16 @@ async fn grant_now(
     let now = now_rfc3339();
     let grant_id = uuid::Uuid::new_v4().to_string();
 
-    let approval = match &records {
-        Some(decision) => {
-            let secret = zeroize::Zeroizing::new(key.to_bytes());
-            Some(
-                shares::approval(request, decision, &grant_id, &secret, did.as_str(), at)
-                    .map_err(|e| e.to_string())?,
-            )
-        }
-        None => None,
-    };
-    let statement = shares::grant_statement(
+    let (approval, statement) = answer(
         request,
+        &key,
+        did.as_str(),
         &grant_id,
-        skill_ids.clone(),
+        &skill_ids,
         sync,
-        approval.as_ref().map(|a| a.records.clone()),
-        now_unix,
-    );
-    access::check_answers(request, &statement, now_unix).map_err(|e| e.to_string())?;
+        records.as_ref(),
+        at,
+    )?;
     let signed = access::sign(&statement, &key).map_err(|e| e.to_string())?;
 
     // A snapshot only for skills: a record-only share shows no profile.
@@ -879,16 +902,55 @@ async fn grant_now(
                     if let Some(entry) = &share {
                         shares::approve(conn, entry, at).map_err(|e| e.to_string())?;
                     }
+                    if let Some(allowed) = &allowed {
+                        guardian_grants::done(conn, allowed, Some(&row.grant_id))
+                            .map_err(|e| e.to_string())?;
+                    }
                     Ok(())
                 })?;
                 view(conn, &subject, row, None)
             },
         )
         .await?;
-    if view.records.is_some() {
+    if view.records.is_some() && view.withdrawn_by.is_none() {
         record_sending::destinations::wake();
     }
     Ok(view)
+}
+
+/// The grant statement answering `request` with what the learner chose,
+/// and the record share it sets up, checked against the request.
+#[allow(clippy::too_many_arguments)]
+fn answer(
+    request: &AccessRequest,
+    key: &SigningKey,
+    did: &str,
+    grant_id: &str,
+    skill_ids: &[String],
+    sync: bool,
+    records: Option<&RecordShareDecision>,
+    at: chrono::DateTime<chrono::Utc>,
+) -> Result<(Option<shares::ShareApproval>, GrantStatement), String> {
+    let approval = match records {
+        Some(decision) => {
+            let secret = zeroize::Zeroizing::new(key.to_bytes());
+            Some(
+                shares::approval(request, decision, grant_id, &secret, did, at)
+                    .map_err(|e| e.to_string())?,
+            )
+        }
+        None => None,
+    };
+    let statement = shares::grant_statement(
+        request,
+        grant_id,
+        skill_ids.to_vec(),
+        sync,
+        approval.as_ref().map(|a| a.records.clone()),
+        at.timestamp(),
+    );
+    access::check_answers(request, &statement, at.timestamp()).map_err(|e| e.to_string())?;
+    Ok((approval, statement))
 }
 
 fn view(
@@ -1145,22 +1207,7 @@ pub async fn org_grant_set_sync(
                     keep_in_sync: true,
                     records: None,
                 };
-                const BLOOM: [&str; 6] = [
-                    "remember",
-                    "understand",
-                    "apply",
-                    "analyze",
-                    "evaluate",
-                    "create",
-                ];
-                payload.skills = skill_choices(conn, &subject, &row.skill_ids)?
-                    .into_iter()
-                    .map(|s| GrantSkillAsk {
-                        name: s.name,
-                        bloom_level: BLOOM[usize::from(s.bloom_level.unwrap_or(2)).min(5)]
-                            .to_string(),
-                    })
-                    .collect();
+                payload.skills = skill_asks(conn, &subject, &row.skill_ids)?;
                 guardian_grants::ask_keep_in_sync(conn, &id, payload, chrono::Utc::now())
                     .map_err(|e| e.to_string())?;
                 Ok(Some(view(conn, &subject, row, None)?))
@@ -1185,7 +1232,7 @@ pub async fn org_guardian_grants(
             DatabaseWorkload::Learner,
             state.profile_lease(),
             "organisations.guardian-grants.list",
-            |db| guardian_grants::list(db.conn()).map_err(|e| e.to_string()),
+            |db| guardian_grants::list(db.conn(), chrono::Utc::now()).map_err(|e| e.to_string()),
         )
         .await
 }
@@ -1213,28 +1260,34 @@ pub async fn org_guardian_grants_finish(state: State<'_, AppState>) -> Result<us
         .await?;
     let mut sent = 0;
     for item in due {
+        // Whether it still needs recording as sent: a grant records that
+        // itself, in the transaction that stores it.
         let outcome = match &item {
-            guardian_grants::Due::Grant { choices, .. } => finish_grant(&state, choices)
-                .await
-                .map(|g| Some(g.grant_id)),
+            guardian_grants::Due::Grant { choices, .. } => {
+                finish_grant(&state, &item, choices).await.map(|_| false)
+            }
             guardian_grants::Due::KeepInSync { grant_id, .. } => {
                 follow_up(&state, grant_id.clone(), GrantAction::Update, true)
                     .await
-                    .map(|_| None)
+                    .map(|_| true)
             }
             guardian_grants::Due::StopSync { grant_id, .. } => {
                 follow_up(&state, grant_id.clone(), GrantAction::Update, false)
                     .await
-                    .map(|_| None)
+                    .map(|_| true)
             }
             guardian_grants::Due::Revoke { grant_id, .. } => {
                 follow_up(&state, grant_id.clone(), GrantAction::Revoke, false)
                     .await
-                    .map(|_| None)
+                    .map(|_| true)
             }
         };
         let record = item.clone();
         let ok = outcome.is_ok();
+        if outcome == Ok(false) {
+            sent += 1;
+            continue;
+        }
         state
             .db_executor
             .execute(
@@ -1243,9 +1296,7 @@ pub async fn org_guardian_grants_finish(state: State<'_, AppState>) -> Result<us
                 "organisations.guardian-grants.record",
                 move |db| {
                     match &outcome {
-                        Ok(grant_id) => {
-                            guardian_grants::done(db.conn(), &record, grant_id.as_deref())
-                        }
+                        Ok(_) => guardian_grants::done(db.conn(), &record, None),
                         Err(error) => guardian_grants::failed(db.conn(), &record, error),
                     }
                     .map_err(|e| e.to_string())
@@ -1266,6 +1317,7 @@ pub async fn org_guardian_grants_finish(state: State<'_, AppState>) -> Result<us
 /// organisation is again first.
 async fn finish_grant(
     state: &State<'_, AppState>,
+    allowed: &guardian_grants::Due,
     choices: &GrantChoices,
 ) -> Result<GrantView, String> {
     let cloud = directory(state, &choices.directory_url).await?;
@@ -1281,6 +1333,7 @@ async fn finish_grant(
         choices.skill_ids.clone(),
         choices.sync,
         choices.records.clone(),
+        Some(allowed.clone()),
     )
     .await
 }

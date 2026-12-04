@@ -172,6 +172,8 @@ fn view(conn: &Connection, request: &WardApproval) -> Result<DestinationRequest,
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
+    // A store withdrawn before it was added keeps no row: nothing reached it.
+    let never_added = request.status == GuardianRequestStatus::Withdrawn && row.is_none();
     let (last_error, voided, void_error) = row.unwrap_or_default();
     Ok(DestinationRequest {
         id: request.id.clone(),
@@ -187,6 +189,26 @@ fn view(conn: &Connection, request: &WardApproval) -> Result<DestinationRequest,
         last_error,
         voided,
         void_error,
+        never_added,
+    })
+}
+
+/// Drops an allowed store that has not been added yet (adding it keeps
+/// failing, say): the address, key and secret go, and it is not tried
+/// again. Returns whether there was one.
+pub fn drop_allowed(conn: &Connection, request_id: &str) -> Result<bool, SendError> {
+    crate::db::with_typed_transaction(conn, || {
+        let dropped = conn.execute(
+            "DELETE FROM record_destination_requests WHERE request_id = ?1 AND state = 'adding'",
+            [request_id],
+        )? == 1;
+        if dropped {
+            conn.execute(
+                "UPDATE guardian_approval_requests SET dismissed = 1 WHERE id = ?1",
+                [request_id],
+            )?;
+        }
+        Ok(dropped)
     })
 }
 

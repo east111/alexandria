@@ -122,7 +122,8 @@
       "expiredSeveral": "此请求在你的监护人回答前已过期。没有向 {org} 发送任何内容。",
       "expiredAfterAllow": "{guardian} 在请求过期后才允许，所以没有发送任何内容。{org} 可以向你发送新的请求。",
       "allowedSending": "{guardian} 已允许。正在与 {org} 分享。",
-      "allowedFailed": "暂时无法发送：{error}。稍后会重试。"
+      "allowedFailed": "暂时无法发送：{error}。稍后会重试。",
+      "noGuardian": "请先在设置中关联一位监护人，然后请对方允许。"
     }
   },
   "access": {

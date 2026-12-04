@@ -19,7 +19,7 @@
  * the organisations access panel (which shows the same log beside the
  * hosted entries) is not on screen.
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useLocalApi } from '@/composables/useLocalApi'
 import { useGuardianApprovals, useSupervision } from '@/composables/useGuardianApprovals'
@@ -182,8 +182,24 @@ async function dismissRequest(request: DestinationRequest) {
   }
 }
 
+/** Drops an allowed store that has not been added; what was entered is deleted. */
+async function dropRequest(request: DestinationRequest) {
+  requestBusy.value = request.id
+  error.value = ''
+  try {
+    await invoke<boolean>('record_destination_request_drop', { id: request.id })
+    await refresh()
+    void approvals.refreshMine()
+  } catch (e) {
+    error.value = String(e)
+  } finally {
+    requestBusy.value = ''
+  }
+}
+
 function withdrawnNote(r: DestinationRequest): string {
   const guardian = answeredBy(r)
+  if (r.never_added) return t('organisations.records.guardian.withdrawnBeforeAdded', { guardian })
   if (r.voided === null) return t('organisations.records.guardian.withdrawing', { guardian })
   if (r.void_error) return t('organisations.records.guardian.withdrawnVoidFailed', { guardian, count: r.voided, error: r.void_error })
   return t('organisations.records.guardian.withdrawnNote', { guardian, count: r.voided })
@@ -200,6 +216,8 @@ async function sendNow() {
 
 defineExpose({ refresh })
 onMounted(refresh)
+// A guardian's answer changes what this panel shows.
+watch(() => approvals.mine.value, () => { void refresh() })
 </script>
 
 <template>
@@ -252,9 +270,19 @@ onMounted(refresh)
         {{ t('organisations.records.guardian.declinedNote', { guardian: answeredBy(r) }) }}
       </p>
       <p v-else class="text-xs text-foreground">{{ withdrawnNote(r) }}</p>
-      <div v-if="r.status !== 'approved'" class="flex flex-wrap items-center justify-end gap-2">
+      <div class="flex flex-wrap items-center justify-end gap-2">
         <AppButton
-          v-if="r.status === 'pending'"
+          v-if="r.status === 'approved'"
+          size="sm"
+          variant="outline"
+          :loading="requestBusy === r.id"
+          data-testid="record-destination-request-drop"
+          @click="dropRequest(r)"
+        >
+          {{ t('organisations.records.guardian.drop') }}
+        </AppButton>
+        <AppButton
+          v-else-if="r.status === 'pending'"
           size="sm"
           variant="outline"
           :loading="requestBusy === r.id"

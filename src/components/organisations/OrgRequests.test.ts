@@ -295,6 +295,20 @@ describe('OrgRequests', () => {
     expect(wrapper.get('[data-testid=grant-ask-note]').text()).toBe('organisations.requests.access.askNoteSeveral')
   })
 
+  it('tells a supervised learner with no guardian to link one', async () => {
+    supervision.supervised.value = true
+    arm({ access: [accessItem('ar-sk')] })
+    const base = mocks.invoke.getMockImplementation()!
+    mocks.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+      // Tauri rejects with the command's error string.
+      if (command === 'org_grant') return Promise.reject('no_guardian: link a guardian first')
+      return base(command, args)
+    })
+    const wrapper = mount(OrgRequests); await flushPromises()
+    await wrapper.get('[data-testid=grant-share]').trigger('click'); await flushPromises()
+    expect(wrapper.get('[data-testid=request-access] [role=alert]').text()).toBe('organisations.requests.guardian.noGuardian')
+  })
+
   it('shows a waiting request with what was chosen and lets the learner cancel it', async () => {
     supervision.supervised.value = true
     supervision.name.value = 'Priya'

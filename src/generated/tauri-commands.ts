@@ -426,6 +426,7 @@ export const TAURI_COMMANDS = [
   "record_destination_add",
   "record_destination_preview",
   "record_destination_remove",
+  "record_destination_request_drop",
   "record_destination_requests",
   "record_destinations",
   "record_destinations_send_now",

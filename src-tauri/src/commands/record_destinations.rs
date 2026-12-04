@@ -87,6 +87,24 @@ pub async fn record_destination_requests(
         .await
 }
 
+/// Drops an allowed store that has not been added yet; what was entered
+/// for it is deleted and it is not tried again.
+#[tauri::command]
+pub async fn record_destination_request_drop(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<bool, String> {
+    state
+        .db_executor
+        .execute(
+            crate::db::executor::DatabaseWorkload::Learner,
+            state.profile_lease(),
+            "records.destinations.request-drop",
+            move |db| destination_requests::drop_allowed(db.conn(), &id).map_err(|e| e.to_string()),
+        )
+        .await
+}
+
 /// Stops sending to a store and asks it to void what it was sent.
 #[tauri::command]
 pub async fn record_destination_remove(

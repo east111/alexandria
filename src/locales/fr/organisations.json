@@ -122,7 +122,8 @@
       "expiredSeveral": "Cette demande a expiré avant la réponse de vos tuteurs. Rien n'a été envoyé à {org}.",
       "expiredAfterAllow": "{guardian} a autorisé ce partage après l'expiration de la demande : rien n'a été envoyé. {org} peut vous envoyer une nouvelle demande.",
       "allowedSending": "Autorisé par {guardian}. Partage avec {org} en cours.",
-      "allowedFailed": "Envoi impossible pour l'instant : {error}. Il sera retenté."
+      "allowedFailed": "Envoi impossible pour l'instant : {error}. Il sera retenté.",
+      "noGuardian": "Associez d'abord un tuteur dans les Réglages, puis demandez-lui d'autoriser ce partage."
     }
   },
   "access": {

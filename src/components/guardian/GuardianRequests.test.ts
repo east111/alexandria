@@ -107,6 +107,16 @@ describe('GuardianRequests', () => {
     expect(wrapper.findAll('[data-testid=guardian-request-withdraw]')).toHaveLength(2)
   })
 
+  it('shows no level for a skill that has no evidence yet', async () => {
+    requests.value = [{
+      ...grant,
+      payload: { kind: 'org_grant', organisation: 'Northwind Academy', domain: 'northwind.example', purpose: 'Admissions', keep_in_sync: false, records: null, skills: [{ name: 'Linear equations', bloom_level: '' }] },
+    }]
+    const wrapper = mountIt(); await flushPromises()
+    expect(wrapper.text()).toContain('Linear equations')
+    expect(wrapper.text()).not.toContain('common.bloom.')
+  })
+
   it('asks before withdrawing, and says what withdrawing does for that kind', async () => {
     requests.value = [{ ...grant, status: 'approved', delivered: true }]
     const wrapper = mountIt(); await flushPromises()

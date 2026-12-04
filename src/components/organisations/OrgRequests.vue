@@ -274,7 +274,9 @@ function modeLabel(mode: string): string {
 }
 
 function setError(key: string, error: unknown) {
-  cardError.value = { ...cardError.value, [key]: String(error) }
+  // A supervised profile with no guardian linked has nobody to ask.
+  const message = String(error).startsWith('no_guardian') ? t('organisations.requests.guardian.noGuardian') : String(error)
+  cardError.value = { ...cardError.value, [key]: message }
 }
 
 /**

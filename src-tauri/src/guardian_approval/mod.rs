@@ -66,6 +66,31 @@ impl From<serde_json::Error> for ApprovalError {
     }
 }
 
+/// Emitted to the webview when a request changed here over the guardian
+/// link (arrived, settled, or an answer applied), notifications on or off.
+pub const EVENT_CHANGED: &str = "guardian-approvals:changed";
+
+/// Tells the webview a request changed under `session`, unless a lock or
+/// profile switch came in between.
+pub fn announce_changed<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    session: &crate::profile::scope::ProfileSession,
+) {
+    use tauri::{Emitter, Manager};
+    let Some(state) = app.try_state::<crate::AppState>() else {
+        return;
+    };
+    let Some(announcement) = crate::notifications::announcement(&state, session) else {
+        return;
+    };
+    if let Err(error) = app.emit(
+        EVENT_CHANGED,
+        serde_json::json!({ "session": announcement.session }),
+    ) {
+        log::debug!("guardian approval: emit failed: {error}");
+    }
+}
+
 /// Most requests or updates one guardian sync sends on one link.
 pub const SYNC_BATCH: u32 = 20;
 
@@ -346,7 +371,7 @@ fn settle(
         ],
     )?;
     let settled = request_by_id(conn, &request.id)?.ok_or(ApprovalError::NotFound)?;
-    hooks::settled(conn, &settled, now)?;
+    hooks::settled(conn, &settled)?;
     Ok(settled)
 }
 
@@ -433,18 +458,23 @@ impl Outgoing {
     }
 }
 
+/// A delivery status no request has: the link sent an answer that did not
+/// apply, so it is told how the request stands, whatever that is.
+const UNTOLD: &str = "untold";
+
 /// What `link_id` has not heard yet: pending requests it was never sent,
-/// and requests it holds that settled since (or settled otherwise than it
-/// believes). Oldest first, at most [`SYNC_BATCH`].
+/// and requests it holds whose status is not what it believes (settled
+/// since, or still pending after an answer of its own that did not apply).
+/// Oldest first, at most [`SYNC_BATCH`].
 pub fn outgoing(conn: &Connection, link_id: &str) -> Result<Vec<Outgoing>, ApprovalError> {
     expire_due(conn, Utc::now())?;
     let mut statement = conn.prepare(
         "SELECT r.id, r.binding, r.requested_at, r.expires_at, r.payload_json, r.status, \
-                r.decided_by_link, r.decided_by_name \
+                r.decided_by_link, r.decided_by_name, d.status IS NOT NULL \
            FROM guardian_approval_requests r \
            LEFT JOIN guardian_approval_deliveries d ON d.request_id = r.id AND d.link_id = ?1 \
-          WHERE (r.status = 'pending' AND d.status IS NOT 'pending') \
-             OR (r.status != 'pending' AND d.status IS NOT NULL AND d.status != r.status) \
+          WHERE d.status IS NULL AND r.status = 'pending' \
+             OR d.status IS NOT NULL AND d.status != r.status \
           ORDER BY r.requested_at, r.id LIMIT ?2",
     )?;
     let rows = statement.query_map(params![link_id, SYNC_BATCH], |row| {
@@ -459,14 +489,15 @@ pub fn outgoing(conn: &Connection, link_id: &str) -> Result<Vec<Outgoing>, Appro
             status,
             decided_by,
             row.get::<_, Option<String>>(7)?,
+            row.get::<_, bool>(8)?,
         ))
     })?;
     let mut out = Vec::new();
     for row in rows {
-        let (id, binding, requested_at, expires_at, json, status, decided_by, by_name) = row?;
+        let (id, binding, requested_at, expires_at, json, status, decided_by, by_name, held) = row?;
         let status = GuardianRequestStatus::parse(&status)
             .ok_or_else(|| ApprovalError::Database(format!("unknown status {status:?}")))?;
-        out.push(if status == GuardianRequestStatus::Pending {
+        out.push(if !held {
             Outgoing::Request(Box::new(ApprovalRequest {
                 request_id: id,
                 binding,
@@ -521,8 +552,10 @@ fn believed(answer: GuardianAnswer) -> GuardianRequestStatus {
 /// as one of this profile's guardian links). Allow and Don't allow apply
 /// only to a pending, unexpired request with the same binding; Withdraw
 /// only to an allowed one. An answer that does not apply changes nothing
-/// but what that guardian is told on the next sync. Returns the
-/// notification to raise, if the answer applied.
+/// but what that guardian is told on the next sync: how the request stands,
+/// even if that is still pending (its Allow withdrawn before it arrived) or
+/// the same answer given by another guardian. Returns the notification to
+/// raise, if the answer applied.
 pub fn apply_answer(
     conn: &Connection,
     link_id: &str,
@@ -543,9 +576,6 @@ pub fn apply_answer(
         ));
     }
     crate::db::with_typed_transaction(conn, || {
-        // Until the ward applies or refuses it, the guardian believes its
-        // own answer; a mismatch is what makes the next sync tell it.
-        mark_sent(conn, link_id, &request.id, believed(answer.answer))?;
         let settled = match (answer.answer, request.status) {
             (GuardianAnswer::Allow | GuardianAnswer::Decline, GuardianRequestStatus::Pending)
                 if expired(request.expires_at.as_deref(), now) =>
@@ -560,42 +590,53 @@ pub fn apply_answer(
                     note,
                     now,
                 )?;
-                return Ok(None);
+                None
             }
-            (GuardianAnswer::Allow, GuardianRequestStatus::Pending) => settle(
+            (GuardianAnswer::Allow, GuardianRequestStatus::Pending) => Some(settle(
                 conn,
                 &request,
                 GuardianRequestStatus::Approved,
                 Some(link_id),
                 None,
                 now,
-            )?,
-            (GuardianAnswer::Decline, GuardianRequestStatus::Pending) => settle(
+            )?),
+            (GuardianAnswer::Decline, GuardianRequestStatus::Pending) => Some(settle(
                 conn,
                 &request,
                 GuardianRequestStatus::Declined,
                 Some(link_id),
                 None,
                 now,
-            )?,
-            (GuardianAnswer::Withdraw, GuardianRequestStatus::Approved) => settle(
+            )?),
+            (GuardianAnswer::Withdraw, GuardianRequestStatus::Approved) => Some(settle(
                 conn,
                 &request,
                 GuardianRequestStatus::Withdrawn,
                 Some(link_id),
                 None,
                 now,
-            )?,
+            )?),
             // Settled already (another guardian answered first, the ward
             // cancelled, it expired) or a withdrawal of something not
             // allowed: nothing changes here.
-            _ => return Ok(None),
+            _ => None,
         };
-        Ok(Some(crate::notifications::for_guardian_answer(
-            &settled.id,
-            settled.kind,
-            settled.status,
-        )))
+        // The guardian believes its own answer. When it applied, that is
+        // true; otherwise the next sync tells it how the request stands.
+        match &settled {
+            Some(settled) => mark_sent(conn, link_id, &settled.id, settled.status)?,
+            None => {
+                conn.execute(
+                    "INSERT INTO guardian_approval_deliveries (request_id, link_id, status) \
+                     VALUES (?1, ?2, ?3) \
+                     ON CONFLICT(request_id, link_id) DO UPDATE SET status = excluded.status",
+                    params![request.id, link_id, UNTOLD],
+                )?;
+            }
+        }
+        Ok(settled.map(|settled| {
+            crate::notifications::for_guardian_answer(&settled.id, settled.kind, settled.status)
+        }))
     })
 }
 
@@ -650,6 +691,24 @@ pub fn receive_update(
             .is_some_and(|name| name.len() > 200)
     {
         return Err(ApprovalError::Invalid("update out of bounds".into()));
+    }
+    if update.status == GuardianRequestStatus::Pending {
+        // An answer of ours that did not apply: the request still waits, so
+        // this guardian can answer it again. A newer Allow or Don't allow
+        // not yet delivered stands; it will apply.
+        conn.execute(
+            "UPDATE guardian_ward_requests \
+                SET status = 'pending', by_other = 0, by_name = NULL, answer = NULL, \
+                    decided_at = NULL, delivered = 1 \
+              WHERE id = ?1 AND link_id = ?2 \
+                AND NOT (delivered = 0 AND answer IN ('allow', 'decline'))",
+            params![update.request_id, link_id],
+        )?;
+        return Ok(conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM guardian_ward_requests WHERE id = ?1 AND link_id = ?2)",
+            params![update.request_id, link_id],
+            |row| row.get(0),
+        )?);
     }
     // An answer of ours the update overtakes no longer needs delivering.
     let changed = conn.execute(

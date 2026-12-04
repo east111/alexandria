@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ref } from 'vue'
 import RecordDestinations from './RecordDestinations.vue'
 import type { DestinationPreview, DestinationRequest, RecordAccessEntry, RecordDestination } from '@/types'
 
@@ -16,10 +17,11 @@ const supervision = vi.hoisted(() => ({
   supervised: false, several: false, name: 'Priya' as string | null,
   cancel: vi.fn(), dismiss: vi.fn(), refreshMine: vi.fn(),
 }))
+const mine = ref<unknown[]>([])
 vi.mock('@/composables/useGuardianApprovals', async () => {
   const { computed } = await import('vue')
   return {
-    useGuardianApprovals: () => ({ cancel: supervision.cancel, dismiss: supervision.dismiss, refreshMine: supervision.refreshMine }),
+    useGuardianApprovals: () => ({ mine, cancel: supervision.cancel, dismiss: supervision.dismiss, refreshMine: supervision.refreshMine }),
     useSupervision: () => ({
       supervised: computed(() => supervision.supervised),
       severalGuardians: computed(() => supervision.several),
@@ -59,7 +61,7 @@ function request(over: Partial<DestinationRequest> = {}): DestinationRequest {
   return {
     id: 'r-1', endpoint: STORE, location: 'remote', course_titles: ['Warehouse safety'], include_interactions: false,
     actor_name: 'z6MkMadeForThisStore', status: 'pending', decided_by_name: null, requested_at: '2026-12-04T10:12:00.000Z',
-    decided_at: null, last_error: null, voided: null, void_error: null, ...over,
+    decided_at: null, last_error: null, voided: null, void_error: null, never_added: false, ...over,
   }
 }
 
@@ -76,6 +78,7 @@ function arm() {
         if (supervision.supervised) { requests = [request()]; return { outcome: 'asked', request: requests[0] } }
         listed = [destination()]; return { outcome: 'added', destination: listed[0] }
       case 'record_destination_remove': listed = []; return { voided: 4, void_error: null }
+      case 'record_destination_request_drop': requests = []; return true
       case 'record_destinations_send_now': return null
       case 'record_access_log': return [sent]
       default: throw new Error(command)
@@ -105,6 +108,7 @@ beforeEach(() => {
   mocks.invoke.mockReset()
   listed = []
   requests = []
+  mine.value = []
   Object.assign(supervision, { supervised: false, several: false, name: 'Priya' })
   supervision.cancel.mockReset(); supervision.dismiss.mockReset()
   arm()
@@ -200,6 +204,32 @@ describe('RecordDestinations', () => {
     expect(wrapper.text()).not.toContain('Ask again')
     await declined.get('[data-testid=record-destination-request-dismiss]').trigger('click')
     expect(supervision.dismiss).toHaveBeenCalledWith('r-no')
+  })
+
+  it('lets the learner drop an allowed store that cannot be added, and says when nothing reached a withdrawn one', async () => {
+    supervision.supervised = true
+    requests = [
+      request({ id: 'r-adding', status: 'approved', decided_by_name: 'Priya', last_error: 'a different network' }),
+      request({ id: 'r-early', status: 'withdrawn', decided_by_name: 'Sam', never_added: true }),
+    ]
+    const wrapper = mountPanel(); await flushPromises()
+    expect(wrapper.get('[data-testid=record-destination-request-withdrawn]').text())
+      .toContain('organisations.records.guardian.withdrawnBeforeAdded{"guardian":"Sam"}')
+    await wrapper.get('[data-testid=record-destination-request-drop]').trigger('click')
+    await flushPromises()
+    expect(mocks.invoke).toHaveBeenCalledWith('record_destination_request_drop', { id: 'r-adding' })
+    expect(wrapper.find('[data-testid=record-destination-request-approved]').exists()).toBe(false)
+  })
+
+  it('refreshes when a guardian answers', async () => {
+    supervision.supervised = true
+    requests = [request()]
+    const wrapper = mountPanel(); await flushPromises()
+    expect(wrapper.find('[data-testid=record-destination-request-pending]').exists()).toBe(true)
+    requests = [request({ status: 'declined', decided_by_name: 'Priya' })]
+    mine.value = [{ id: 'r-1' }]
+    await flushPromises()
+    expect(wrapper.find('[data-testid=record-destination-request-declined]').exists()).toBe(true)
   })
 
   it('makes a refused send visible with its reason and when it will be retried', async () => {

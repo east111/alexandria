@@ -821,6 +821,52 @@ async fn a_store_the_guardian_did_not_allow_leaves_nothing_behind() {
 }
 
 #[tokio::test]
+async fn an_allowed_store_that_cannot_be_added_can_be_dropped() {
+    let store = XapiStub::start(&["0.9.0"]).await;
+    let ward = Learner::new().await;
+    ward.link_guardian();
+    let asked = ward
+        .ask(ward.request(&store, "learner-key", &[&ward.course]))
+        .await;
+    ward.guardian_answers(&asked.id, GuardianAnswer::Allow);
+    ward.pass(t0()).await;
+    let shown = ward.requests();
+    assert_eq!(shown[0].status, GuardianRequestStatus::Approved);
+    assert!(shown[0].last_error.is_some(), "{shown:?}");
+
+    assert!(
+        ward.with_conn(|conn| super::destination_requests::drop_allowed(conn, &asked.id).unwrap())
+    );
+    assert_eq!(ward.kept(), (0, 0), "the address, key and secret are gone");
+    assert!(ward.requests().is_empty());
+    let contacted = store.requests().len();
+    ward.pass(t0()).await;
+    assert_eq!(store.requests().len(), contacted, "it is not tried again");
+    // Only an allowed store not added yet can be dropped this way.
+    assert!(
+        !ward.with_conn(|conn| super::destination_requests::drop_allowed(conn, &asked.id).unwrap())
+    );
+}
+
+#[tokio::test]
+async fn a_store_withdrawn_before_it_was_added_says_nothing_reached_it() {
+    let store = XapiStub::start(&["2.0.0"]).await;
+    let ward = Learner::new().await;
+    ward.link_guardian();
+    let asked = ward
+        .ask(ward.request(&store, "learner-key", &[&ward.course]))
+        .await;
+    ward.guardian_answers(&asked.id, GuardianAnswer::Allow);
+    ward.guardian_answers(&asked.id, GuardianAnswer::Withdraw);
+    ward.pass(t0()).await;
+    assert!(store.requests().is_empty());
+    let shown = ward.requests();
+    assert_eq!(shown[0].status, GuardianRequestStatus::Withdrawn);
+    assert!(shown[0].never_added);
+    assert_eq!(ward.kept(), (0, 0));
+}
+
+#[tokio::test]
 async fn cancelling_a_request_removes_the_waiting_store_and_its_secret() {
     let store = XapiStub::start(&["2.0.0"]).await;
     let ward = Learner::new().await;
