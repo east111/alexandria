@@ -52,7 +52,10 @@ const ctx = {
     ctx.playing = null
     const setting = ctx.lesson.model
     if (!setting) return null
-    veil('Loading model…')
+    veil(null)
+    // A large model file takes a moment to parse; the host shows its
+    // progress card over the stage meanwhile.
+    void window.alex?.progress?.({ title: 'Loading the 3D model' })
     try {
       const model = await loadModel(setting)
       if (ctx.lesson.model !== setting) return null
@@ -68,6 +71,8 @@ const ctx = {
     } catch (err) {
       veil(err.message || 'This model could not be opened.')
       throw err
+    } finally {
+      void window.alex?.progress?.(null)
     }
   },
 

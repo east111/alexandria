@@ -203,6 +203,14 @@ figcaption {
   flex: 1 1 220px;
   color: var(--dim);
 }
+#status:empty {
+  display: none;
+}
+#status[data-tone='error'] {
+  /* Mixed toward the text colour so it reads on light and dark cards. */
+  color: color-mix(in srgb, var(--theme-error, #d92d20) 72%, var(--fg));
+  font-weight: 600;
+}
 .actions {
   display: flex;
   flex-wrap: wrap;

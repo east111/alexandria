@@ -88,8 +88,15 @@
         script.onerror = () => reject(Error(LANG.name + ' could not be loaded.'))
         document.head.append(script)
       })
-    const init = () =>
-      (ready ??= load()
+    // The engine is several megabytes, so its first load shows the host's
+    // progress card over the editor.
+    const init = () => {
+      if (ready) return ready
+      void host?.progress?.({
+        title: 'Starting ' + LANG.name,
+        detail: 'Loading the ' + LANG.name + ' engine on this device…',
+      })
+      ready = load()
         .then(() => {
           const bytes = Uint8Array.from(atob(self.ALEX_RUNNER_WASM_B64), (c) =>
             c.charCodeAt(0),
@@ -98,7 +105,10 @@
         })
         .then((result) => {
           instance = result.instance
-        }))
+        })
+        .finally(() => void host?.progress?.(null))
+      return ready
+    }
     function call(fn, payload) {
       const ex = instance.exports
       const input = new TextEncoder().encode(JSON.stringify(payload))

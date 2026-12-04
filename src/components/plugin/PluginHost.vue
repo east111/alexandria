@@ -38,6 +38,8 @@ import { useNetwork, waitsForWifi } from '@/composables/useNetwork'
 import { WIFI_RECHECK_MS } from '@/composables/useCourseDownloads'
 import { parseDownloadError } from '@/utils/pluginDownload'
 import PluginDownloadState, { type DownloadView } from './PluginDownloadState.vue'
+import PluginProgressCard from './PluginProgressCard.vue'
+import type { PluginProgress } from '@/utils/pluginProgress'
 import { announceCredentialsChanged } from '@/composables/credentialEvents'
 import PluginIframe from './PluginIframe.vue'
 import PermissionPrompt from './PermissionPrompt.vue'
@@ -110,6 +112,8 @@ const loading = ref(true)
 // Keep a skeleton over the frame until it handshakes (`ready`) so the user
 // never sees a blank rectangle.
 const pluginReady = ref(false)
+/** The plugin's own setup progress (`alex.progress`), shown over the frame. */
+const pluginProgress = ref<PluginProgress | null>(null)
 const loadError = ref<string | null>(null)
 /** Storing the plugin on this device failed (disk full, a write error). Shown
  *  in the activity frame with a retry instead of falling through to the
@@ -779,6 +783,10 @@ function onComplete(progress: number, advisoryScore: number | null) {
   }
 }
 
+function onProgress(progress: PluginProgress | null) {
+  pluginProgress.value = progress
+}
+
 function onIframeError(msg: string) {
   console.error('[alex] plugin iframe error:', msg)
 }
@@ -875,8 +883,18 @@ function onIframeError(msg: string) {
           @submit="onSubmit"
           @complete="onComplete"
           @pick-files="onPickFiles"
+          @progress="onProgress"
           @error="onIframeError"
         />
+        <div
+          v-if="pluginReady && pluginProgress"
+          class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-4"
+          data-testid="plugin-progress-overlay"
+        >
+          <!-- Floats over the activity without blocking it, so the plugin's
+               own controls (Stop, Cancel) stay usable while it works. -->
+          <PluginProgressCard v-bind="pluginProgress" />
+        </div>
       </div>
     </template>
 

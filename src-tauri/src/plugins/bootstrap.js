@@ -179,6 +179,16 @@
       });
     },
 
+    /**
+     * Show the host's progress card over this activity while it sets up
+     * (loading a model, starting a runtime). `info` is
+     * `{ title, detail?, fraction? }` (0–1) or `{ title, detail?, step, steps }`
+     * (0-based step); `null` hides the card.
+     */
+    progress(info) {
+      return postToHost('progress', info || null);
+    },
+
     /** Register a handler for unsolicited host messages (e.g. capability_revoked). */
     onHost(handler) {
       onHostMessageHandler = typeof handler === 'function' ? handler : null;
