@@ -11,18 +11,22 @@ Spec: Record store (hosted service); user stories for integrators. Left open by 
 
 A browser-based xAPI client on another origin (a reporting dashboard, an authoring tool's preview) cannot call an organisation's record store: `/xapi/` answers no CORS headers, so the browser blocks the response and refuses every preflight.
 
-- Every response under `/xapi/` carries CORS headers, and `OPTIONS` preflights under `/xapi/` are answered before authentication, with no body.
+- Each organisation keeps a list of allowed origins for its record store, set by an administrator in the console beside the interface credentials (Operations → Record store). The list starts empty, so nothing changes for an organisation until it adds an origin. An entry is an exact origin: scheme, host and optional port, `https` only except `http://localhost` and loopback addresses; no wildcards, paths or `*`. Adding and removing an origin go on the audit chain, like credentials.
+- A request under an organisation's `/xapi/<organisation id>/` base from an origin on that organisation's list gets CORS headers naming that origin (never `*`) and `Vary: Origin`. A request from any other origin gets no CORS headers, so the browser refuses it; a preflight from an unlisted origin is answered 403 with no CORS headers. Requests with no `Origin` header (server-side clients) are unaffected.
+- `OPTIONS` preflights under `/xapi/` are answered before authentication, with no body, from the list of the organisation the path names.
 - Allowed request headers: `Authorization`, `Content-Type`, `X-Experience-API-Version`, `If-Match`, `If-None-Match`. Allowed methods: `GET`, `HEAD`, `PUT`, `POST`, `DELETE`, `OPTIONS`. Exposed response headers: `X-Experience-API-Version`, `X-Experience-API-Consistent-Through`, `Last-Modified`, `ETag`, `Location`.
 - Interface credentials travel in the `Authorization` header, never in cookies. `Access-Control-Allow-Credentials` is never sent, so a page cannot ride an administrator's console session into `/xapi/`.
-- 401, 403 and error responses carry the same CORS headers, so a client can read why it was refused.
+- For a listed origin, 401, 403 and error responses carry the same CORS headers, so the client can read why it was refused.
 - The 1.0.3 alternate request syntax (a form POST with `method=`), which exists for clients that cannot send custom headers cross-origin, keeps working as today.
 - `/api`, `/auth` and the console get no new CORS headers.
 - The `/xapi/` rate limits and the residency refusal apply to cross-origin requests as to any other. A preflight is not counted against a credential.
 
 ## Acceptance criteria
 
-- [ ] Integration test: a preflight from another origin for a statements `POST` with `Authorization` and `X-Experience-API-Version` gets the allowed origin, methods and headers, and no `Access-Control-Allow-Credentials`.
-- [ ] Integration test: a cross-origin `GET` of statements with a valid credential exposes `X-Experience-API-Consistent-Through`; a wrong credential gets 401 with CORS headers.
+- [ ] Integration test: a preflight from a listed origin for a statements `POST` with `Authorization` and `X-Experience-API-Version` gets that origin, the allowed methods and headers, and no `Access-Control-Allow-Credentials`.
+- [ ] Integration test: a preflight from an unlisted origin, and from an origin listed only by another organisation, is 403 with no CORS headers; a request with no `Origin` behaves as today.
+- [ ] Integration test: an administrator adds and removes an origin through the console API; each change is audited; a malformed or wildcard origin is refused.
+- [ ] Integration test: a cross-origin `GET` of statements from a listed origin with a valid credential exposes `X-Experience-API-Consistent-Through`; a wrong credential gets 401 with CORS headers.
 - [ ] Integration test: `/api` and `/auth` responses carry no CORS headers.
 - [ ] The conformance suite still passes for 1.0.3 and 2.0.
 - [ ] The record store section of `docs/organisations.md` and the app's conformance statement drop the "No CORS" limit (propose the edits; wait for the owner's go-ahead).
@@ -30,11 +34,12 @@ A browser-based xAPI client on another origin (a reporting dashboard, an authori
 
 ## Pointers
 
-- `src/xapi_store/mod.rs` (the `/xapi/` router), `src/ratelimit.rs`.
-- `tower-http` is already a dependency; its `cors` feature is not enabled yet.
+- `src/xapi_store/mod.rs` (the `/xapi/` router), `src/xapi_store/credentials.rs` and its console page (where the origin list sits beside the credentials), `src/ratelimit.rs`.
+- The list is per organisation and tenant-scoped like the rest; a new table needs row-level security like the credentials table.
+- `tower-http` is already a dependency. Its `cors` layer can take a predicate, but the allowed set depends on the organisation in the path, so a small handler of our own may read more simply.
 - Tests beside the existing record store integration tests, against Postgres.
 
 ## Notes
 
 - 2026-12-04: ticket written from the owner's answers to the follow-up questions. The work is in the hosted service repository; the ticket lives here with the rest of the learning standards tickets.
-- Open question: any origin (`Access-Control-Allow-Origin: *`, the usual choice for record stores, safe here because nothing rides on cookies), or a per-organisation allow-list an administrator sets in the console? This ticket assumes any origin unless the owner chooses the list.
+- 2026-12-04: the owner chose a per-organisation allow-list of origins set in the console; other origins are refused, and `*` is never sent.

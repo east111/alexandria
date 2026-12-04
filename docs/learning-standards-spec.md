@@ -27,7 +27,7 @@ Alexandria plays standards packages on the device, keeps a standard record of le
 - **Package results are progress, never credentials.** A package reports its own completion and score from script running on the learner's device. That marks the element complete and nothing more.
 - **Every learner has an activity log.** The app writes xAPI learning records for course and package activity into the learner's own database. The learner can read every record, export them as standard xAPI statements with their own signature over the export, and delete them.
 - **The learner decides where records go, and no hosted service is required.** A learner can send records straight to any xAPI store they name. An organisation that uses the hosted service can instead ask for records through the existing grant mechanism. Either way the learner approves a scope, can narrow or revoke it, and the default scope is completion and score, not every answer.
-- **Each recipient sees a different identifier.** Records sent to one organisation cannot be matched to records sent to another, or to the learner's credentials, unless the learner chooses to use their real identifier.
+- **Each recipient sees a different identifier.** Records sent to one organisation cannot be matched to records sent to another. Records sent to a record destination cannot be matched to the learner's credentials either, unless the learner chooses to use their real identifier. A record share names the learner to the organisation by its nature: the request is addressed to the learner's DID and the grant is signed with it.
 - **The hosted service is a conformant record store.** Alexandria Cloud accepts shared records, forwards them to an organisation's existing store if it has one, and exposes a standard xAPI interface that passes the official conformance suite.
 - **Conformance is stated with its evidence.** Each claim names the standard, the edition, the test evidence and the known gaps.
 
@@ -251,7 +251,7 @@ Consistent with ADR 0003:
 
 Common to both ways of sending:
 
-- **Recipient identifier.** Each recipient gets an actor identifier derived from the learner's key and the recipient, so no two recipients see the same one and none can be linked to the learner's DID. Statement identifiers and registration identifiers are derived per recipient as well, so they cannot be used to join records across recipients either. The learner may instead choose their real DID, or approve an account the recipient proposed.
+- **Recipient identifier.** Each recipient gets an actor identifier derived from the learner's key and the recipient, so no two recipients see the same one. At a record destination it cannot be linked to the learner's DID. A record share is different by nature: the organisation addressed its request to the learner's DID and the learner signs the grant with it, so the organisation knows whose records it receives; the per-recipient identifier there only keeps two recipients from matching records. Statement identifiers and registration identifiers are derived per recipient as well, so they cannot be used to join records across recipients either. The learner may instead choose their real DID, or approve an account the recipient proposed.
 - **Scope.** A scope names courses and record kinds. The default is completion-level only. Interaction-level is a separate choice shown with a plain description of what it contains.
 - **Consent screen.** Shows the scope, the identifier the records will carry, and what revoking can and cannot undo for this recipient.
 - **Records from a private course do not name it by default.** They carry activity identifiers and omit the course's and its activities' names, unless the course's owner has allowed its title to be disclosed. The consent screen says the course is private. The switch is defined in the course access spec.
@@ -393,19 +393,20 @@ Each ticket holds its own `Triage:` line and notes.
 | [28](learning-standards/28-device-and-hosted-runs.md) | Device runs, external stores and the hosted conformance run |
 | [29](learning-standards/29-private-course-interplay.md) | Packages and records in private courses |
 | [30](learning-standards/30-first-lesson-before-full-extraction.md) | Start the first lesson before the whole package is extracted |
-| [31](learning-standards/31-cmi5-unit-statements-to-destinations.md) | Send cmi5 unit-written statements to record destinations |
+| [31](learning-standards/31-cmi5-unit-statements-to-recipients.md) | Send cmi5 unit-written statements to record destinations and record shares |
 | [32](learning-standards/32-cmi5-author-preview.md) | cmi5 author preview |
 | [33](learning-standards/33-cloud-xapi-cors.md) | CORS on the hosted xAPI endpoints (hosted service) |
 | [34](learning-standards/34-scorm2004-selection-jump-and-ci-shards.md) | SCORM 2004 selection, randomisation and jump tests; shard the suite replay |
 | [35](learning-standards/35-known-flaky-tests.md) | Known flaky tests |
+| [36](learning-standards/36-scorm-again-3-6-and-scorm2004-fixes.md) | Runtime library 3.6.0 and the app's own SCORM 2004 fixes |
 
 ## Decisions
 
-Taken on 2026-12-04, answering the questions the build and its review left open. The changes are specced in `docs/learning-standards-followups-spec.md`, not here; tickets 30 to 35 cover the rest.
+Taken on 2026-12-04, answering the questions the build and its review left open. The changes are specced in `docs/learning-standards-followups-spec.md`, not here; tickets 30 to 36 cover the rest.
 
 | Question | Decision |
 |---|---|
-| A record share links the learner's DID to the recipient identifier (ticket 17) | Shares become unlinkable: each share signs its batches with its own key, and batches no longer carry the learner's DID. This replaces the amendment ticket 17 recommended; story 32's promise is to hold for shares as well as record destinations. |
+| A record share links the learner's DID to the recipient identifier (ticket 17) | Amend the spec, as ticket 17 recommended: a share names the learner to the organisation by its nature (the request is addressed to the learner's DID, the grant is signed with it), so the promise that records cannot be linked to the DID covers record destinations only. The Solution bullet and the Recipient identifier decision above now say so. |
 | Forwarding to an organisation's own store | Shown in the learner's access log: one entry per forwarded batch. |
 | Record store documents keyed to a learner's shared-record actor | Revoking the share deletes the activity state and agent profile documents at once, instead of keeping them for the retention period. |
 | Supervised profiles (story 42) | Guardian approval for record destinations and record shares on a supervised profile is built now, replacing today's refusal. |
@@ -416,7 +417,7 @@ Taken on 2026-12-04, answering the questions the build and its review left open.
 | A course made only of package elements | Kept as built: issues no credential. |
 | Account home pages at the record store | Kept as built: any absolute IRI. |
 | Extracted package files | Kept as built: deleted after 14 days without a launch and rebuilt from the archive. |
-| Identifier derivation | Kept as built (BLAKE3 keyed hashes for the identifier given to content and the cmi5 registration; HKDF and HMAC over SHA-256 for recipient identifiers). |
+| Identifier derivation | Kept as built: recipient identifiers from HKDF and HMAC over SHA-256; BLAKE3 keyed hashes for the learner identifier given to package content and for the cmi5 registration. |
 | cmi5 `initialized` before the learner preferences document is read | Kept as built: accepted, a recorded deviation. |
 | Upstream issues for the runtime library's SCORM 2004 gaps (ticket 11) | Drafted for the owner's review before anything is filed. |
 
@@ -426,4 +427,4 @@ Taken on 2026-12-04, answering the questions the build and its review left open.
 - 2026-11-18: Revised after a privacy, performance and decentralisation review. Added: pseudonymous identifier to content, per-recipient identifiers, completion-level default scope, direct record destinations with no hosted service, domain-independent identifiers, signed export, isolation rules stated instead of deferred, range-capable serving, single storage copy, commit coalescing, log limit, no announcement of package holdings, record store query and access-log design, end-of-enrolment rule for named records. Phases resequenced so the first three need no hosted service.
 - 2026-11-19: Added a per-course sharing setting (off by default), focus mode in place of full screen, and an identifier compatibility check as the first ticket of the learning records phase.
 - 2026-11-20: Reassessed against the course access spec. Removed this spec's own distribution rules: the no-announcement rule, the per-course sharing setting and the single-copy rule. A package now follows its course. Added: the archive as the kept copy with extracted files as a cache, the warning when a package joins a public course, private courses as the place for licensed packages, names omitted from a private course's records by default, and activity identifiers anchored to the course's creator so they survive a change of owner, staff or visibility. Stories 13, 22, 23 and 50 were rewritten to match.
-- 2026-12-04: Added the ticket table and the owner's decisions on the open questions (see Decisions). New tickets 30 to 35.
+- 2026-12-04: Added the ticket table and the owner's decisions on the open questions (see Decisions). New tickets 30 to 36. Amended the identifier promise: it covers record destinations; a record share names the learner to the organisation.
