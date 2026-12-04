@@ -1,6 +1,6 @@
 # CORS on the hosted xAPI endpoints
 
-Triage: ready-for-agent
+Triage: needs-info
 Type: task
 Repos: alexandria-cloud
 Part of: docs/learning-standards-spec.md
@@ -43,3 +43,6 @@ A browser-based xAPI client on another origin (a reporting dashboard, an authori
 
 - 2026-12-04: ticket written from the owner's answers to the follow-up questions. The work is in the hosted service repository; the ticket lives here with the rest of the learning standards tickets.
 - 2026-12-04: the owner chose a per-organisation allow-list of origins set in the console; other origins are refused, and `*` is never sent.
+- 2026-12-04: backend built in the hosted service (commit 8e79465). A migration adds the per-organisation origin table with row-level security; the console API lists, adds and removes origins (`/api/xapi/origins`), each change on the audit chain (`xapi.origin_added`, `xapi.origin_removed`). An origin is normalised to scheme, host and port and refused when it is `*`, carries a path, query, fragment or user info, or is plain `http` other than localhost or loopback. One middleware, outermost, answers `/xapi/<organisation id>/` preflights before authentication (204 with the listed origin, or 403 bare) and adds the origin, `Vary: Origin` and the exposed headers to every response for a listed origin, refusals included. `Access-Control-Allow-Credentials` is never sent. Preflights are rate limited by address in the record store class and never charged to a credential.
+- 2026-12-04: tests: five integration tests in `tests/xapi_cors.rs` against Postgres 19 (red: four of five failed with the middleware unwired; green: all pass) plus unit tests for normalisation. The full test suite, the conformance suite (1.0.3: 1365 of 1365; 2.0.0: 1435 of 1435), fmt and clippy pass.
+- 2026-12-04: awaiting mock sign-off. The console section that lists, adds and removes origins (Operations → Record store, beside the interface credentials) is visible UI and is not built; its before/after mock went to the owner with the build report. The edits to `docs/organisations.md` and the conformance statement are proposed, not made. The ticket closes when the console section is built after sign-off.
