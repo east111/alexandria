@@ -1,6 +1,6 @@
 # SCORM 2004 selection, randomisation and jump tests; shard the suite replay
 
-Triage: ready-for-agent
+Triage: needs-info
 Type: task
 Repos: alexandria
 Part of: docs/learning-standards-spec.md
@@ -42,3 +42,21 @@ Spec: Testing Decisions, player seam ("small purpose-built packages for single r
 
 - 2026-12-04: ticket written from the owner's answers to the follow-up questions.
 - `previewNavigationRequest` answers `unknown` when selection or randomisation is configured, so the player's Continue and Previous fall back to the library's validity flags for these packages. The tests should cover what the controls show, not only what is delivered.
+- 2026-12-04: built the tests and the shards. Waiting on two things: the owner's go-ahead for the conformance statement edit, and a first CI run for the after time.
+  - **Packages.** `scorm2004-conformance/selection/` (a cluster drawing 2 of 5 `once`, and one drawing 2 of 5 `onEachNewAttempt`), `randomization/` (4 children `reorderChildren`, one cluster per timing) and `jump/` (three lessons under `choice="false" flow="true" forwardOnly="true"`). Each lesson is the probe page with its id in the query. Each has a `description.json` the `player_fixture_package` test regenerates.
+  - **Passing in Chromium and WebKit:** selection `once` (the select count, from the cluster's own children, the same pair every attempt, Continue on mid-cluster from the runtime's validity flags, and the table of contents offers only the drawn pair); randomisation `once` (every child, the same order every attempt, and the table of contents lists that order); and `jump`.
+  - **Jump.** The jump delivers c from a and a from c, past flow, forward-only and choice. `adl.nav.request_valid.jump` is true for a target in the tree and false for one outside it. A jump to a target outside the tree is accepted by `SetValue` (true, error 0), then refused by the engine when the lesson ends, and nothing is delivered (the player offers a choice). The test pins that as observed.
+  - **Known deviations, pinned with the library fault named.** scorm-again 3.6.0's `Scorm2004API` sequencing redraws an `onEachNewAttempt` selection, and reshuffles an `onEachNewAttempt` order, each time flow processes the cluster's children within one attempt (`applySelectionAndRandomization` runs again for the same attempt). So flow leaves the cluster before the drawn lessons are delivered, or delivers nothing. The vendored library stays unmodified (ticket rule); the fix belongs upstream.
+  - **Randomness.** The engine's draws use `Math.random` with no seed the app can fix without patching the library. The tests check properties over enough attempts instead. Stability: 80 of 80 runs across both engines with `--repeat-each 8`.
+  - **Matrix.** Five new rows in `tests/desktop-ui/scorm2004-conformance.md`, covered by the existing matrix check.
+  - **CI.** `desktop-ui` is now three jobs:
+    - `desktop-ui-shard`: a matrix of 3 shards, `--project=chromium --project=webkit --shard=N/3`, blob reports.
+    - `desktop-ui-performance`: after the shards, `--project=performance --no-deps`.
+    - A final job named `Desktop UI (Chromium and WebKit)`: merges the blobs into one HTML report (`desktop-ui-report`) and fails unless every shard and the performance job succeeded.
+  - `npm run test:desktop-ui` is unchanged and still runs everything locally.
+  - **Before** (measured locally, the whole suite in one run on 2 workers): 976 s wall, with 1,939 s of test time across Chromium and WebKit. The SCORM 2004 file alone is 1,342 s of that. The CI figure the ticket gives is about 14 minutes.
+  - **After** (estimate): `fullyParallel` lets `--shard` split by test, not by file, so each shard gets about a third of the test time: about 330 s on 2 workers, plus setup. The real figure needs the first CI run; record it here.
+  - **Owner question / proposed edit.** In `docs/learning-standards-conformance.md`, the SCORM 2004 "Not covered" line would drop selection, randomisation and `jump`. Two known deviations would be added instead: `onEachNewAttempt` selection and randomisation, which the runtime redraws within an attempt.
+  - **Checks:** `npx vue-tsc -b --noEmit` pass. `cargo test -p alexandria-studio --test player_fixture_package` pass. The matrix check and the new tests pass in Chromium. `actionlint .github/workflows/ci.yml` is clean. `scripts/check-docs.sh` pass.
+  - **Timing run.** Two ADL replays failed in the timing run, because a second local Playwright run cleared `test-results/` under it (`ENOENT` on the trace file). That is not a test fault.
+

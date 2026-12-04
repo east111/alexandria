@@ -1,0 +1,55 @@
+{
+  "standard": "scorm2004",
+  "edition": "4th",
+  "identifier": "dev.alexandria.fixture.scorm2004-jump",
+  "title": "Jump",
+  "tree": {
+    "id": "jump",
+    "title": "Jump",
+    "visible": true,
+    "sequencing": {
+      "control_mode": {
+        "choice": false,
+        "choice_exit": true,
+        "flow": true,
+        "forward_only": true,
+        "use_current_attempt_objective_info": true,
+        "use_current_attempt_progress_info": true
+      }
+    },
+    "children": [
+      {
+        "id": "a",
+        "title": "Lesson A",
+        "visible": true,
+        "launch": {
+          "path": "probe.html",
+          "parameters": "?act=a",
+          "kind": "sco"
+        }
+      },
+      {
+        "id": "b",
+        "title": "Lesson B",
+        "visible": true,
+        "launch": {
+          "path": "probe.html",
+          "parameters": "?act=b",
+          "kind": "sco"
+        }
+      },
+      {
+        "id": "c",
+        "title": "Lesson C",
+        "visible": true,
+        "launch": {
+          "path": "probe.html",
+          "parameters": "?act=c",
+          "kind": "sco"
+        }
+      }
+    ]
+  },
+  "files": 2,
+  "uncompressed_bytes": 3615
+}

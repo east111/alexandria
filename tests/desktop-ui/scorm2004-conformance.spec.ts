@@ -542,6 +542,139 @@ test(`an activity whose manifest gives no control mode does not flow, whatever t
   await expect(page.locator('[data-package-nav="previous"]')).toBeDisabled()
 })
 
+// ---- Selection, randomisation and jump -------------------------------------
+//
+// Purpose-built packages (`scorm2004-conformance/selection/`,
+// `randomization/`, `jump/`): the test suite has no case for them. The draws
+// are random, so the checks are on properties (size, membership, kept or
+// redrawn across attempts), never on one order; enough attempts are made
+// that a redraw that should happen is all but certain to be seen.
+
+type Delivered = Extract<Settled, { kind: 'lesson' }>
+
+/** The lesson delivered next, or the test fails saying what the player shows instead. */
+async function delivered(page: Page, previous: string | null): Promise<Delivered> {
+  const next = await settle(page, previous)
+  if (next.kind !== 'lesson') throw new Error(`no lesson was delivered; the player shows ${next.phase}`)
+  return next
+}
+
+/** Ends the lesson with `request` as its own navigation request, and waits for the next one. */
+async function finish(page: Page, lesson: Delivered, request: string): Promise<Delivered> {
+  await answers(lesson.frame, [['Initialize', ''], set('cmi.completion_status', 'completed'), set('adl.nav.request', request), ['Terminate', '']])
+  return delivered(page, lesson.load)
+}
+
+/**
+ * From `first`, walks the package in flow until `stop` is delivered, then
+ * chooses `cluster` again from it, until `count` walks are done. Returns
+ * the lessons each walk delivered before `stop`, in order, and the table of
+ * contents' lessons as each walk reached `stop`. A walk that delivers
+ * nothing more ends the walks, with `stalled` set.
+ */
+async function walks(page: Page, first: Delivered, cluster: string, stop: string, count: number) {
+  const out = { delivered: [] as string[][], toc: [] as string[][], stalled: null as string | null }
+  let lesson = first
+  try {
+    for (let round = 0; round < count; round++) {
+      const acts: string[] = []
+      out.delivered.push(acts)
+      while (lesson.act !== stop) {
+        acts.push(lesson.act ?? '?')
+        if (acts.length > 20) throw new Error(`no end to the walk: ${acts.join(' ')}`)
+        lesson = await finish(page, lesson, 'continue')
+      }
+      out.toc.push(await page.locator('[data-package-toc] button[data-activity]').evaluateAll(buttons =>
+        buttons.map(button => button.getAttribute('data-activity') ?? '')))
+      if (round < count - 1) lesson = await finish(page, lesson, `{target=${cluster}}choice`)
+    }
+  } catch (error) {
+    out.stalled = (error as Error).message
+  }
+  return out
+}
+
+const of = (acts: string[], prefix: string) => acts.filter(act => new RegExp(`^${prefix}\\d$`).test(act))
+const distinct = (lists: string[][]) => new Set(lists.map(list => list.join(' '))).size
+
+/** Walks to the second cluster's first lesson: through the first, then a choice of the second from the lesson between them. */
+async function toSecondCluster(page: Page): Promise<Delivered> {
+  let lesson = await delivered(page, null)
+  while (lesson.act !== 'hub') lesson = await finish(page, lesson, 'continue')
+  return finish(page, lesson, '{target=each}choice')
+}
+
+test('selection: a cluster drawn once delivers its select count from its own children, the same ones every attempt', async ({ page }) => {
+  test.slow()
+  await openPlayer(page, { fixture: 'scorm2004-conformance/selection' })
+  const first = await delivered(page, null)
+  // Mid-cluster, the player's Continue is on: with selection configured the
+  // engine's preview cannot tell, so it comes from the runtime's validity flags.
+  await expect(page.locator('[data-package-nav="continue"]')).toBeEnabled()
+  const { delivered: seen, toc, stalled } = await walks(page, first, 'once', 'hub', 6)
+  expect(stalled).toBeNull()
+  for (const set of seen) {
+    expect(set).toHaveLength(2)
+    for (const act of set) expect(['o1', 'o2', 'o3', 'o4', 'o5']).toContain(act)
+  }
+  expect(distinct(seen.map(set => [...set].sort())), 'the same two every attempt').toBe(1)
+  // The table of contents offers only what was drawn.
+  for (const [round, entries] of toc.entries()) expect(of(entries, 'o').sort()).toEqual([...seen[round]!].sort())
+})
+
+test('known deviation: a selection drawn on each new attempt is drawn again within the attempt, so flow leaves the cluster early or stops', async ({ page }) => {
+  test.slow()
+  await openPlayer(page, { fixture: 'scorm2004-conformance/selection' })
+  const { delivered: seen, stalled } = await walks(page, await toSecondCluster(page), 'each', 'end', 6)
+  // The standard: two of e1 to e5 every attempt, a new pair at least once in
+  // six. The runtime redraws as flow moves within the attempt.
+  const whole = seen.filter(set => set.length === 2 && new Set(set).size === 2)
+  expect(stalled !== null || whole.length < seen.length, `walks: ${JSON.stringify(seen)}`).toBe(true)
+})
+
+test('randomisation: a cluster shuffled once keeps its order every attempt, and the table of contents lists it', async ({ page }) => {
+  test.slow()
+  await openPlayer(page, { fixture: 'scorm2004-conformance/randomization' })
+  const { delivered: seen, toc, stalled } = await walks(page, await delivered(page, null), 'once', 'hub', 6)
+  expect(stalled).toBeNull()
+  for (const order of seen) expect([...order].sort()).toEqual(['r1', 'r2', 'r3', 'r4'])
+  expect(distinct(seen), 'the same order every attempt').toBe(1)
+  for (const [round, entries] of toc.entries()) expect(of(entries, 'r'), 'in the delivered order').toEqual(seen[round])
+})
+
+test('known deviation: an order shuffled on each new attempt is shuffled again within the attempt, so flow leaves the cluster early', async ({ page }) => {
+  test.slow()
+  await openPlayer(page, { fixture: 'scorm2004-conformance/randomization' })
+  const { delivered: seen, stalled } = await walks(page, await toSecondCluster(page), 'each', 'end', 6)
+  // The standard: all of n1 to n4 every attempt, a new order at least once
+  // in six. The runtime reshuffles as flow moves within the attempt.
+  const whole = seen.filter(order => [...order].sort().join() === 'n1,n2,n3,n4')
+  expect(stalled !== null || whole.length < seen.length, `walks: ${JSON.stringify(seen)}`).toBe(true)
+})
+
+test(`jump: a lesson's jump request delivers its target where flow and choice would not, and only a target in the tree is valid`, async ({ page }) => {
+  await openPlayer(page, { fixture: 'scorm2004-conformance/jump' })
+  const a = await delivered(page, null)
+  expect(a.act).toBe('a')
+  expect(await answers(a.frame, [
+    ['Initialize', ''],
+    get('adl.nav.request_valid.jump.{target=c}'), get('adl.nav.request_valid.jump.{target=nowhere}'),
+    get('adl.nav.request_valid.choice.{target=c}'),
+  ])).toEqual(['true/0', 'true/0', 'false/0', 'false/0'])
+  await answers(a.frame, [set('adl.nav.request', '{target=c}jump'), ['Terminate', '']])
+  const c = await delivered(page, a.load)
+  expect(c.act, 'past b, which flow would deliver next').toBe('c')
+  expect(await answers(c.frame, [['Initialize', ''], get('adl.nav.request_valid.previous')])).toEqual(['true/0', 'false/0'])
+  await answers(c.frame, [set('adl.nav.request', '{target=a}jump'), ['Terminate', '']])
+  const back = await delivered(page, c.load)
+  expect(back.act, 'backwards, which forward-only flow forbids').toBe('a')
+  // A target outside the tree: the run-time takes the request, and the
+  // engine refuses it when the lesson ends, delivering nothing.
+  expect(await answers(back.frame, [['Initialize', ''], set('adl.nav.request', '{target=nowhere}jump'), ['Terminate', '']]))
+    .toEqual(['true/0', 'true/0', 'true/0'])
+  expect(await settle(page, back.load)).toEqual({ kind: 'phase', phase: 'choose' })
+})
+
 test('known limit: a search for the SCORM 1.2 API from a 2004 lesson climbs past the wrapper and is refused by the app window', async ({ page }) => {
   await openPlayer(page, { fixture: 'scorm2004-conformance' })
   const frame = await probeLesson(page, 'probe')

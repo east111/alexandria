@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Selection: a cluster of five lessons drawing two once, a lesson to choose
+     it again from, a cluster of five drawing two on each new attempt and a
+     last lesson to choose that one again from. -->
+<manifest identifier="dev.alexandria.fixture.scorm2004-selection" version="1.0"
+    xmlns="http://www.imsglobal.org/xsd/imscp_v1p1"
+    xmlns:adlcp="http://www.adlnet.org/xsd/adlcp_v1p3"
+    xmlns:adlseq="http://www.adlnet.org/xsd/adlseq_v1p3"
+    xmlns:imsss="http://www.imsglobal.org/xsd/imsss">
+  <metadata>
+    <schema>ADL SCORM</schema>
+    <schemaversion>2004 4th Edition</schemaversion>
+  </metadata>
+  <organizations default="selection">
+    <organization identifier="selection">
+      <title>Selection</title>
+      <item identifier="once">
+        <title>Drawn once</title>
+        <item identifier="o1" identifierref="res-o1">
+          <title>Lesson O1</title>
+        </item>
+        <item identifier="o2" identifierref="res-o2">
+          <title>Lesson O2</title>
+        </item>
+        <item identifier="o3" identifierref="res-o3">
+          <title>Lesson O3</title>
+        </item>
+        <item identifier="o4" identifierref="res-o4">
+          <title>Lesson O4</title>
+        </item>
+        <item identifier="o5" identifierref="res-o5">
+          <title>Lesson O5</title>
+        </item>
+        <imsss:sequencing>
+          <imsss:controlMode choice="true" flow="true"/>
+          <imsss:randomizationControls selectCount="2" selectionTiming="once"/>
+        </imsss:sequencing>
+      </item>
+      <item identifier="hub" identifierref="res-hub">
+        <title>Between the clusters</title>
+      </item>
+      <item identifier="each">
+        <title>Drawn each attempt</title>
+        <item identifier="e1" identifierref="res-e1">
+          <title>Lesson E1</title>
+        </item>
+        <item identifier="e2" identifierref="res-e2">
+          <title>Lesson E2</title>
+        </item>
+        <item identifier="e3" identifierref="res-e3">
+          <title>Lesson E3</title>
+        </item>
+        <item identifier="e4" identifierref="res-e4">
+          <title>Lesson E4</title>
+        </item>
+        <item identifier="e5" identifierref="res-e5">
+          <title>Lesson E5</title>
+        </item>
+        <imsss:sequencing>
+          <imsss:controlMode choice="true" flow="true"/>
+          <imsss:randomizationControls selectCount="2" selectionTiming="onEachNewAttempt"/>
+        </imsss:sequencing>
+      </item>
+      <item identifier="end" identifierref="res-end">
+        <title>Last lesson</title>
+      </item>
+      <imsss:sequencing>
+        <imsss:controlMode choice="true" flow="true"/>
+      </imsss:sequencing>
+    </organization>
+  </organizations>
+  <resources>
+    <resource identifier="res-o1" type="webcontent" adlcp:scormType="sco" href="probe.html?act=o1">
+      <file href="probe.html"/>
+    </resource>
+    <resource identifier="res-o2" type="webcontent" adlcp:scormType="sco" href="probe.html?act=o2">
+      <file href="probe.html"/>
+    </resource>
+    <resource identifier="res-o3" type="webcontent" adlcp:scormType="sco" href="probe.html?act=o3">
+      <file href="probe.html"/>
+    </resource>
+    <resource identifier="res-o4" type="webcontent" adlcp:scormType="sco" href="probe.html?act=o4">
+      <file href="probe.html"/>
+    </resource>
+    <resource identifier="res-o5" type="webcontent" adlcp:scormType="sco" href="probe.html?act=o5">
+      <file href="probe.html"/>
+    </resource>
+    <resource identifier="res-e1" type="webcontent" adlcp:scormType="sco" href="probe.html?act=e1">
+      <file href="probe.html"/>
+    </resource>
+    <resource identifier="res-e2" type="webcontent" adlcp:scormType="sco" href="probe.html?act=e2">
+      <file href="probe.html"/>
+    </resource>
+    <resource identifier="res-e3" type="webcontent" adlcp:scormType="sco" href="probe.html?act=e3">
+      <file href="probe.html"/>
+    </resource>
+    <resource identifier="res-e4" type="webcontent" adlcp:scormType="sco" href="probe.html?act=e4">
+      <file href="probe.html"/>
+    </resource>
+    <resource identifier="res-e5" type="webcontent" adlcp:scormType="sco" href="probe.html?act=e5">
+      <file href="probe.html"/>
+    </resource>
+    <resource identifier="res-hub" type="webcontent" adlcp:scormType="sco" href="probe.html?act=hub">
+      <file href="probe.html"/>
+    </resource>
+    <resource identifier="res-end" type="webcontent" adlcp:scormType="sco" href="probe.html?act=end">
+      <file href="probe.html"/>
+    </resource>
+  </resources>
+</manifest>
