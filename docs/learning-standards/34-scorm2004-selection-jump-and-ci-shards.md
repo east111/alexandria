@@ -59,4 +59,4 @@ Spec: Testing Decisions, player seam ("small purpose-built packages for single r
   - **Owner question / proposed edit.** In `docs/learning-standards-conformance.md`, the SCORM 2004 "Not covered" line would drop selection, randomisation and `jump`. Two known deviations would be added instead: `onEachNewAttempt` selection and randomisation, which the runtime redraws within an attempt.
   - **Checks:** `npx vue-tsc -b --noEmit` pass. `cargo test -p alexandria-studio --test player_fixture_package` pass. The matrix check and the new tests pass in Chromium. `actionlint .github/workflows/ci.yml` is clean. `scripts/check-docs.sh` pass.
   - **Timing run.** Two ADL replays failed in the timing run, because a second local Playwright run cleared `test-results/` under it (`ENOENT` on the trace file). That is not a test fault.
-
+- 2026-12-04: review follow-up. The walks behind the two known-deviation pins now count only the walk itself ending (no lesson delivered while the player shows a sequencing state, or no end to the walk); a timeout, a blank player or any other error fails the test. All five cases pass in Chromium and WebKit.

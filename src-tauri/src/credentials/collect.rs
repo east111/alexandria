@@ -422,15 +422,25 @@ mod tests {
             (issued.clone(), lists.clone(), proofless.clone());
         tokio::spawn(async move {
             loop {
+                // A failed accept (one connection) never stops the server.
                 let Ok((mut socket, _)) = listener.accept().await else {
-                    return;
+                    continue;
                 };
                 let (issued, lists, counter) =
                     (served_issued.clone(), served_lists.clone(), counter.clone());
                 tokio::spawn(async move {
-                    let mut buffer = vec![0; 16 * 1024];
-                    let n = socket.read(&mut buffer).await.unwrap_or(0);
-                    let request = String::from_utf8_lossy(&buffer[..n]).to_lowercase();
+                    // Read the whole request head before answering: closing
+                    // with request bytes unread resets the connection, and
+                    // the reset can reach the client before the response.
+                    let mut buffer = Vec::new();
+                    let mut chunk = [0u8; 4096];
+                    while !buffer.windows(4).any(|end| end == b"\r\n\r\n") {
+                        match socket.read(&mut chunk).await {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => buffer.extend_from_slice(&chunk[..n]),
+                        }
+                    }
+                    let request = String::from_utf8_lossy(&buffer).to_lowercase();
                     let path = request
                         .lines()
                         .next()

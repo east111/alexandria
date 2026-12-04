@@ -570,7 +570,8 @@ async function finish(page: Page, lesson: Delivered, request: string): Promise<D
  * chooses `cluster` again from it, until `count` walks are done. Returns
  * the lessons each walk delivered before `stop`, in order, and the table of
  * contents' lessons as each walk reached `stop`. A walk that delivers
- * nothing more ends the walks, with `stalled` set.
+ * nothing more, or never reaches `stop`, ends the walks with `stalled` set;
+ * any other error is thrown.
  */
 async function walks(page: Page, first: Delivered, cluster: string, stop: string, count: number) {
   const out = { delivered: [] as string[][], toc: [] as string[][], stalled: null as string | null }
@@ -589,7 +590,11 @@ async function walks(page: Page, first: Delivered, cluster: string, stop: string
       if (round < count - 1) lesson = await finish(page, lesson, `{target=${cluster}}choice`)
     }
   } catch (error) {
-    out.stalled = (error as Error).message
+    // Only the walk itself ending counts; anything else (a timeout, a
+    // broken page) fails the test as it is.
+    const message = error instanceof Error ? error.message : String(error)
+    if (!/^(no lesson was delivered; the player shows (?!nothing$)|no end to the walk)/.test(message)) throw error
+    out.stalled = message
   }
   return out
 }

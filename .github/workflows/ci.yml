@@ -226,6 +226,8 @@ jobs:
           path: alexandria/playwright-report/
           retention-days: 14
       - name: Every shard and the budgets passed
+        # Runs even when a report is missing, so the log names the job that failed.
+        if: ${{ !cancelled() }}
         env:
           SHARDS: ${{ needs.desktop-ui-shard.result }}
           PERFORMANCE: ${{ needs.desktop-ui-performance.result }}

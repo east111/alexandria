@@ -287,7 +287,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_drain_waiting_on_a_slow_task_stops_when_the_next_session_opens() {
+    async fn a_drain_finishes_once_the_slow_task_of_its_session_has() {
         let tasks = Arc::new(SessionTasks::default());
         tasks.open().expect("first session");
         let (release, released) = std::sync::mpsc::channel::<()>();
@@ -318,6 +318,54 @@ mod tests {
             .expect("join");
         tasks.open().expect("next session");
         assert!(tasks.is_open());
+    }
+
+    #[tokio::test]
+    async fn a_drain_still_waiting_when_the_next_session_opens_returns_and_leaves_it_open() {
+        let tasks = Arc::new(SessionTasks::default());
+        tasks.open().expect("first session");
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let (started, running) = oneshot::channel();
+        let native = {
+            let tasks = tasks.clone();
+            tokio::spawn(async move {
+                tasks
+                    .run_blocking(move || {
+                        let _ = started.send(());
+                        let _ = released.recv();
+                    })
+                    .await
+            })
+        };
+        running.await.expect("native work started");
+        let closed = tasks.close();
+        // A late cleanup starts waiting first ...
+        let late = {
+            let tasks = tasks.clone();
+            tokio::spawn(async move { tasks.drain(closed).await })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(!late.is_finished());
+        // ... then another cleanup joins the slow task and the next session
+        // opens.
+        let joined = {
+            let tasks = tasks.clone();
+            tokio::spawn(async move { tasks.drain(closed).await })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        release.send(()).expect("finish native work");
+        native.await.expect("join").expect("native work ran");
+        tokio::time::timeout(std::time::Duration::from_secs(5), joined)
+            .await
+            .expect("the second cleanup finishes")
+            .expect("join");
+        tasks.open().expect("next session");
+
+        tokio::time::timeout(std::time::Duration::from_secs(5), late)
+            .await
+            .expect("the late cleanup stops once the next session opens")
+            .expect("join");
+        assert!(tasks.is_open(), "the next session still admits work");
     }
 
     #[tokio::test]
