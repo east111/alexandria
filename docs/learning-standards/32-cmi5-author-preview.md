@@ -53,5 +53,5 @@ An author who previews a cmi5 package element in the course editor sees a load e
     - (a) Accept the host-seam tests as the proof.
     - (b) Make the fake cmi5 host refuse attempt ids it did not open, and add the harness test on top.
   - **Checks:** `cargo fmt --check` pass. `cargo clippy --all-targets --features personhood-lab,dev-seeding -- -D warnings` pass. `cargo test --lib preview`: 16 passed. No new commands, so `npm run check:tauri-commands` is unaffected.
-  - **Proposed doc edit (owner's go-ahead).** The SCORM 2004/cmi5 "Not covered" line in `docs/learning-standards-conformance.md` would drop the cmi5 preview gap.
+  - **Proposed doc edit (owner's go-ahead).** The cmi5 "Not covered" line in `docs/learning-standards-conformance.md` would drop the cmi5 preview gap.
 

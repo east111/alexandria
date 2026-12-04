@@ -1,5 +1,6 @@
 use std::future::{poll_fn, Future};
 use std::sync::Mutex;
+use std::task::{Poll, Waker};
 
 use tokio::task::{AbortHandle, JoinSet};
 
@@ -7,6 +8,11 @@ use tokio::task::{AbortHandle, JoinSet};
 struct State {
     accepting: bool,
     tasks: JoinSet<()>,
+    /// Bumped by every [`SessionTasks::open`]: which session the registry
+    /// belongs to. A drain for an earlier session stops once it changes.
+    epoch: u64,
+    /// Drains waiting on the registry, woken when a new session opens.
+    drains: Vec<Waker>,
 }
 
 #[derive(Default)]
@@ -59,6 +65,10 @@ impl SessionTasks {
             return Err("finish media cleanup before starting another room".into());
         }
         state.accepting = true;
+        state.epoch += 1;
+        for drain in state.drains.drain(..) {
+            drain.wake();
+        }
         Ok(())
     }
 
@@ -108,26 +118,41 @@ impl SessionTasks {
     }
 
     pub(super) async fn shutdown(&self) {
-        self.close();
+        let closed = self.close();
+        self.drain(closed).await;
+    }
+
+    /// Stops admitting work, aborts what can be aborted, and returns the
+    /// session closed, for [`Self::drain`].
+    pub(super) fn close(&self) -> u64 {
+        let mut state = self.0.lock().expect("media task registry poisoned");
+        state.accepting = false;
+        state.tasks.abort_all();
+        state.epoch
+    }
+
+    /// Waits until the tasks of the session `closed` have all finished, or
+    /// until a later session has opened (it opens only once they have). A
+    /// cleanup that runs late therefore never touches the next session: it
+    /// neither closes it nor waits on its tasks.
+    pub(super) async fn drain(&self, closed: u64) {
         // poll_join_next keeps unjoined tasks in the registry if this future
         // is cancelled. Never hold the synchronous mutex across an await.
         while let Some(result) = poll_fn(|cx| {
-            self.0
-                .lock()
-                .expect("media task registry poisoned")
-                .tasks
-                .poll_join_next(cx)
+            let mut state = self.0.lock().expect("media task registry poisoned");
+            if state.epoch != closed {
+                return Poll::Ready(None);
+            }
+            let polled = state.tasks.poll_join_next(cx);
+            if polled.is_pending() && !state.drains.iter().any(|w| w.will_wake(cx.waker())) {
+                state.drains.push(cx.waker().clone());
+            }
+            polled
         })
         .await
         {
             Self::report(result);
         }
-    }
-
-    pub(super) fn close(&self) {
-        let mut state = self.0.lock().expect("media task registry poisoned");
-        state.accepting = false;
-        state.tasks.abort_all();
     }
 
     fn report(result: Result<(), tokio::task::JoinError>) {
@@ -237,6 +262,62 @@ mod tests {
         assert!(late_receiver.await.is_err());
         assert!(!tasks.is_open());
         tasks.open().expect("reopen only after drain");
+    }
+
+    #[tokio::test]
+    async fn a_late_drain_never_closes_or_waits_on_the_session_opened_after_it() {
+        let tasks = SessionTasks::default();
+        tasks.open().expect("first session");
+        let closed = tasks.close();
+        // The next session opens before the first session's cleanup runs.
+        tasks.open().expect("second session");
+        let (owner, released) = oneshot::channel::<()>();
+        tasks.spawn(async move {
+            let _owner = owner;
+            std::future::pending::<()>().await;
+        });
+
+        tokio::time::timeout(std::time::Duration::from_secs(5), tasks.drain(closed))
+            .await
+            .expect("the drain returns without waiting on the second session");
+
+        assert!(tasks.is_open(), "the second session still admits work");
+        tasks.shutdown().await;
+        assert!(released.await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_drain_waiting_on_a_slow_task_stops_when_the_next_session_opens() {
+        let tasks = Arc::new(SessionTasks::default());
+        tasks.open().expect("first session");
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let (started, running) = oneshot::channel();
+        let native = {
+            let tasks = tasks.clone();
+            tokio::spawn(async move {
+                tasks
+                    .run_blocking(move || {
+                        let _ = started.send(());
+                        let _ = released.recv();
+                    })
+                    .await
+            })
+        };
+        running.await.expect("native work started");
+        let closed = tasks.close();
+        let drain = {
+            let tasks = tasks.clone();
+            tokio::spawn(async move { tasks.drain(closed).await })
+        };
+
+        release.send(()).expect("finish native work");
+        native.await.expect("join").expect("native work ran");
+        tokio::time::timeout(std::time::Duration::from_secs(5), drain)
+            .await
+            .expect("the drain finishes once the slow task has")
+            .expect("join");
+        tasks.open().expect("next session");
+        assert!(tasks.is_open());
     }
 
     #[tokio::test]

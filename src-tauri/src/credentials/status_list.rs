@@ -587,9 +587,15 @@ mod tests {
         let key = test_key("issuer");
         let issuer = derive_did_key(&key);
         let other = derive_did_key(&test_key("other"));
-        // Nothing listens here; and the second list is not ours to push.
+        // Nothing listens here: a port the system just handed out and took
+        // back, not a fixed one assumed free. The second list is not ours
+        // to push.
+        let refused = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            format!("http://{}", listener.local_addr().unwrap())
+        };
         let list = |did: &Did| {
-            let list_id = status::list_url("http://127.0.0.1:9", did, 1);
+            let list_id = status::list_url(&refused, did, 1);
             PendingStatusList {
                 document: status::status_list_credential(
                     &list_id,

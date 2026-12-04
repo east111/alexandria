@@ -1,6 +1,6 @@
 # Known flaky tests
 
-Triage: ready-for-agent
+Triage: needs-info
 Type: task
 Repos: alexandria, alexandria-cloud
 Part of: docs/learning-standards-spec.md
@@ -31,7 +31,7 @@ For each test: reproduce it, find the cause, and fix the test or the code under 
 - [ ] The two unnamed app tests are named in the table above.
 - [ ] Each app test in the table passes 50 consecutive full-suite runs locally (`--lib` for Rust; `--repeat-each=20` for the atlas checks in the `performance` project), or is ignored with a dated reason and listed in Notes.
 - [ ] The Cloud test passes twice in a row against the same database.
-- [ ] The tutoring test can no longer hang a CI job: it fails within a bounded time if the race recurs.
+- [x] The tutoring test can no longer hang a CI job: it fails within a bounded time if the race recurs.
 - [ ] fmt, clippy and the full suites pass.
 
 ## Pointers
@@ -43,3 +43,12 @@ For each test: reproduce it, find the cause, and fix the test or the code under 
 
 - 2026-12-04: ticket written from the owner's answers to the follow-up questions. The names of the content fetch and status list tests were not recorded when they failed; the "Likely" locations are guesses from the modules that start local servers.
 - Also seen, not asked for here: `alexandria-cloud` `tests/idempotency.rs` `concurrent_writes_of_a_secret_do_not_collide` failed once under load and passed on rerun. Add it if it shows up again.
+- 2026-12-04: built (app only; the Cloud row is open, see below). Triage `needs-info`: two criteria need a CI run or the Cloud repo.
+  - **Tutoring (`a_slow_leave_never_ends_the_media_of_the_call_that_follows`): a real race, fixed in the call manager.** A leave's cleanup task called `SessionTasks::shutdown()` (close, then wait for every task). Started late on a busy runtime, it ran after the next call had opened, closed that call's task set and so its media session ("media session is closing"). `SessionTasks` now counts sessions: `close()` returns the session it closed, and the cleanup runs `drain(closed)`, which stops waiting as soon as another session opens and never closes it. The hang was in the test: the leave future was created and not polled while the next join ran, and it held its place in the call's lock queue, so the join waited forever. The test now drives the leave until the call has stopped admitting work, and bounds every await on the media session with a 20 s timeout. Red: the two new `SessionTasks` tests fail against the old close-then-wait cleanup. Green: the test passed 100 of 100 runs under parallel load after the fix (it hung about 1 in 50 before).
+  - **Status list (`a_host_that_refuses_leaves_the_list_pending`):** assumed nothing listens on `127.0.0.1:9`; it now binds a port, reads its number and closes it. The full `--lib` failure was not reproduced (100 serial and 120 parallel runs of the module, no failure), so the name in the table stays a guess.
+  - **Content fetch (`content_store::http` tests):** the "nothing listens" addresses on port 1 are replaced the same way, and the one-shot server now reads the whole request head before answering (closing with request bytes unread can reset the connection before the client reads the response). Not reproduced; forcing a partial read did not fail it on macOS, so this is a likely cause, not a confirmed one.
+  - **Username anchor (`timed_out_batch_is_reconciled_without_rebuild_or_resubmission`):** the fake chain's `SHORT_LIMITS` total deadline was 300 ms, close to an ordinary request's time on a loaded machine, so a request the test expects to succeed could time out. Raised to 1,500 ms; the stalled submit still times out. Not reproduced locally.
+  - **Atlas budget:** the budget is unchanged at 50 ms. Tasks that run a script with no source address (the test driver evaluating in the page, about 50 per gesture) no longer count; their longest CPU time is reported as an annotation beside the app's. Locally the app's longest task is 3 to 5 ms and the driver's up to 10 ms; whether the 70 to 77 ms task in CI was the driver's needs a CI run, and the new annotation answers it. 40 of 40 (`--repeat-each=20`) and then 10 of 10 passed.
+  - **Unnamed tests:** the full `cargo test -p alexandria-node --lib` (default threads) ran repeatedly from a binary built before these changes: no failure in the runs completed (each takes 10 to 14 minutes here, so 50 consecutive full runs per test is not feasible locally). The two names stay unrecorded.
+  - **Cloud row (open):** `a_pushed_list_is_served_at_the_url_the_credential_names` signs with a fixed issuer key (`[101; 32]`), so a second run against the same database meets the rows of the first. Fix: a fresh random issuer key per run. Not built: this build had no Cloud worktree for this ticket.
+

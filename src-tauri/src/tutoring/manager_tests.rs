@@ -655,6 +655,14 @@ async fn a_classroom_call_and_its_session_row_are_written_together_or_not_at_all
     manager.shutdown().await.expect("cleanup");
 }
 
+/// Fails the test, instead of hanging it, when a step on the media session
+/// does not finish.
+async fn bounded<T>(what: &str, step: impl std::future::Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(20), step)
+        .await
+        .unwrap_or_else(|_| panic!("{what} did not finish within 20 s"))
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_slow_leave_never_ends_the_media_of_the_call_that_follows() {
     let book = MemoryLookup::new();
@@ -662,14 +670,16 @@ async fn a_slow_leave_never_ends_the_media_of_the_call_that_follows() {
     let records = MemoryRecords::migrated();
     let (manager, _) = manager();
     let manager = Arc::new(manager);
-    manager
-        .create_room(
+    bounded(
+        "the first call",
+        manager.create_room(
             request("First", CallKind::Tutoring, None),
             node.network(),
             &records,
-        )
-        .await
-        .expect("first call");
+        ),
+    )
+    .await
+    .expect("first call");
 
     // Hold the first call's cleanup open with native work that cannot be
     // aborted.
@@ -684,12 +694,24 @@ async fn a_slow_leave_never_ends_the_media_of_the_call_that_follows() {
             })
             .await;
     });
-    running.await.expect("native work started");
+    bounded("native work starting", running)
+        .await
+        .expect("native work started");
 
     // Leaving gets as far as waiting on cleanup, and is not polled again
-    // until the next call has started.
+    // until the next call has started. Under load the cleanup task itself
+    // may first run only after the next call has opened. The first poll can
+    // find the session lock held by one of the call's own tasks; a leave
+    // left queued on the lock and never polled would hold it from the next
+    // call for ever, so it is polled until it has closed the session.
     let mut leave = Box::pin(manager.leave_room(&records));
-    assert!(futures::poll!(&mut leave).is_pending());
+    bounded("leaving reaching cleanup", async {
+        while manager.tasks().is_open() {
+            assert!(futures::poll!(&mut leave).is_pending());
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await;
 
     let next = {
         let manager = manager.clone();
@@ -706,12 +728,17 @@ async fn a_slow_leave_never_ends_the_media_of_the_call_that_follows() {
         })
     };
     release.send(()).expect("finish native work");
-    native.await.expect("native task");
-    next.await.expect("join task").expect("second call starts");
+    bounded("native work", native).await.expect("native task");
+    bounded("the second call", next)
+        .await
+        .expect("join task")
+        .expect("second call starts");
     assert!(manager.media().session_running());
 
     // The first leave now finishes. It must not end the second call's media.
-    leave.await.expect("first leave");
+    bounded("the first leave", leave)
+        .await
+        .expect("first leave");
     assert!(
         manager.is_active().await,
         "the second call is still running"
@@ -721,7 +748,9 @@ async fn a_slow_leave_never_ends_the_media_of_the_call_that_follows() {
         "the late leave ended the next call's media"
     );
 
-    manager.shutdown().await.expect("cleanup");
+    bounded("shutdown", manager.shutdown())
+        .await
+        .expect("cleanup");
     assert!(!manager.media().session_running());
 }
 

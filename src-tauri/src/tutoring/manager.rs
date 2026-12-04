@@ -830,10 +830,12 @@ impl<M: MediaDevices> CallManager<M> {
         }
         // Stop admitting work and abort what can be aborted now, so nothing
         // new starts even if the cleanup below has to finish later.
-        core.tasks.close();
+        let closed = core.tasks.close();
         let tasks = core.tasks.clone();
+        // The cleanup drains only this session's tasks: started late (a busy
+        // runtime), it must not close or wait on a call opened meanwhile.
         let mut cleanup = tokio::spawn(async move {
-            tasks.shutdown().await;
+            tasks.drain(closed).await;
             drop(session);
         });
         if tokio::time::timeout(LEAVE_CLEANUP_GRACE, &mut cleanup)
