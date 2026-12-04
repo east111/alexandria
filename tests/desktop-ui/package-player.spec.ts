@@ -1,6 +1,6 @@
 import { expect, test, type Frame, type Page } from '@playwright/test'
 import {
-  called, commits, failCommits, lessonFrame, navigate, openLaunches, openLesson, openPlayer, runningLesson, seenIn, wrapperFrame,
+  called, commits, failCommits, lessonFrame, navigate, openLaunches, openLesson, openPlayer, runningLesson, seenIn, unpack, wrapperFrame,
 } from './packageHarness'
 
 // The package player at the player seam: the real course player, the real
@@ -189,6 +189,33 @@ test('a failed save shows a player-level error and the next save clears it', asy
   await failCommits(page, false)
   await (await quiz(page)).locator('#fail').click()
   await expect(error).toBeHidden()
+})
+
+test('while the rest of the package unpacks, the open lesson says so under the controls, and the row goes when it lands', async ({ page }) => {
+  await openPlayer(page, { fixture: 'package-player' })
+  await welcome(page)
+  const row = page.locator('[data-package-unpacking]')
+  await expect(row).toBeHidden()
+
+  await unpack(page, { files_done: 122, files_total: 340 })
+  await expect(row).toHaveText('Unpacking 122 of 340 files…')
+  await expect(page.locator('[data-package-frame]')).toBeVisible()
+
+  await unpack(page, { files_done: 340, files_total: 340 })
+  await expect(row).toBeHidden()
+})
+
+test('unpacking that fails after the lesson opened stops the lesson with the player error', async ({ page }) => {
+  await openPlayer(page, { fixture: 'package-player' })
+  await welcome(page)
+  await unpack(page, { files_done: 122, files_total: 340 })
+  await unpack(page, { files_done: 122, files_total: 340, failed: 'No space left on device (os error 28)' })
+
+  const error = page.locator('[data-package-unpack-failed]')
+  await expect(error).toHaveText('The rest of this package could not be unpacked, so the lesson stopped: No space left on device (os error 28)')
+  await expect(error).toHaveAttribute('role', 'alert')
+  await expect(page.locator('[data-package-frame]')).toBeHidden()
+  await expect(page.locator('[data-package-unpacking]')).toBeHidden()
 })
 
 test('a fresh attempt starts the package from the beginning', async ({ page }) => {

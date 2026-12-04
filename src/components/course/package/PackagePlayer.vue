@@ -61,6 +61,16 @@ const frame = ref<HTMLIFrameElement | null>(null)
 const phase = ref<Phase>('loading')
 const loadError = ref<string | null>(null)
 const extracting = ref<PackageExtractProgress | null>(null)
+/** Why unpacking stopped after the lesson had opened. */
+const unpackFailed = ref<string | null>(null)
+/** The rest of the package, still unpacking behind an open lesson. */
+const unpackingRest = computed(() => {
+  const progress = extracting.value
+  return phase.value === 'ready' && progress !== null && !progress.failed
+    && progress.files_total > 0 && progress.files_done < progress.files_total
+    ? progress
+    : null
+})
 const pkg = ref<Package | null>(null)
 const attempt = ref<PackageAttempt | null>(null)
 const results = ref<PackageActivityResult[]>([])
@@ -178,8 +188,17 @@ async function startSession() {
   phase.value = 'preparing'
   frameKey.value += 1
   extracting.value = null
+  unpackFailed.value = null
   const channel = new Channel<PackageExtractProgress>()
-  channel.onmessage = (progress) => { extracting.value = progress }
+  channel.onmessage = (progress) => {
+    extracting.value = progress
+    // Unpacking failed after the lesson opened: its files are gone, so the
+    // lesson cannot go on. (Before that, opening the launch fails instead.)
+    if (progress.failed && phase.value === 'ready') {
+      unpackFailed.value = progress.failed
+      phase.value = 'error'
+    }
+  }
   const launch = await invoke<OpenedPackageLaunch>('package_launch_open', { hash, onProgress: channel })
   await nextTick()
   if (disposed || !frame.value) {
@@ -399,6 +418,7 @@ onBeforeUnmount(() => {
     <div v-if="phase === 'unenrolled' || phase === 'missing' || phase === 'error'" class="m-4 rounded-lg border border-border bg-card p-6 text-center text-sm text-muted-foreground">
       <p v-if="phase === 'unenrolled'">{{ t('learn.package.unenrolled') }}</p>
       <p v-else-if="phase === 'missing'">{{ t('learn.package.missing') }}</p>
+      <p v-else-if="unpackFailed" data-package-unpack-failed role="alert">{{ t('learn.package.unpackFailed', { error: unpackFailed }) }}</p>
       <p v-else role="alert">{{ t('learn.package.loadFailed', { error: loadError ?? '' }) }}</p>
     </div>
 
@@ -554,6 +574,18 @@ onBeforeUnmount(() => {
           <AppButton v-if="!focus" data-package-fresh size="xs" variant="secondary" :disabled="phase !== 'ready' || busy" @click="confirmingFresh = true">
             {{ t('learn.package.fresh') }}
           </AppButton>
+        </div>
+
+        <div
+          v-if="unpackingRest"
+          data-package-unpacking
+          role="status"
+          class="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1 text-xs text-muted-foreground"
+        >
+          <span class="h-1 w-[72px] shrink-0 overflow-hidden rounded-full bg-muted md:w-[120px]" aria-hidden="true">
+            <span class="block h-full bg-primary" :style="{ width: `${Math.round((unpackingRest.files_done / unpackingRest.files_total) * 100)}%` }" />
+          </span>
+          <span class="min-w-0">{{ t('learn.package.unpacking', { done: unpackingRest.files_done, total: unpackingRest.files_total }) }}</span>
         </div>
 
         <div v-if="confirmingFresh && !focus" class="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-muted/30 px-3 py-2 text-xs">

@@ -81,4 +81,8 @@ pub struct PackageExtractProgress {
     pub files_total: u64,
     pub bytes_done: u64,
     pub bytes_total: u64,
+    /// Why the extraction stopped, on its last report when it failed; what it
+    /// wrote is removed.
+    #[serde(default)]
+    pub failed: Option<String>,
 }

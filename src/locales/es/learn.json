@@ -140,5 +140,8 @@
     "deleteTitle": "¿Eliminar esta nota?",
     "deleteBody": "Se elimina de este curso en todos tus dispositivos.",
     "deleteFailed": "No se pudo eliminar la nota. Inténtalo de nuevo."
+  },
+  "package": {
+    "unpackFailed": "No se pudo desempaquetar el resto de este paquete, así que la lección se detuvo: {error}"
   }
 }

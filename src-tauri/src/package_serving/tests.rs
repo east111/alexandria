@@ -1080,6 +1080,36 @@ async fn stopping_during_extraction_leaves_the_package_not_extracted_and_the_nex
 }
 
 #[tokio::test]
+async fn an_extraction_that_fails_after_the_launch_opened_says_why_in_its_last_report() {
+    let profile = staged_profile().await;
+    let launches = Launches::new();
+    let pace = test_hooks::pace(&profile.dirs.cache, &profile.hash);
+    let reports = Reports::default();
+    let prefix = profile.open_launch(&launches, Some(&reports)).await;
+    let extraction = launches
+        .get(&prefix)
+        .and_then(|launch| launch.extraction)
+        .expect("extraction under way");
+
+    // A file where the next entry's folder must go: writing it fails.
+    std::fs::write(profile.file("media"), b"in the way").unwrap();
+    drop(pace);
+    assert!(extraction.wait_done().await.is_err());
+
+    let reports = reports.lock().unwrap().clone();
+    let last = reports.last().expect("progress");
+    assert!(last.failed.is_some(), "{last:?}");
+    assert_eq!(last.files_total, 4);
+    assert!(
+        reports[..reports.len() - 1]
+            .iter()
+            .all(|r| r.failed.is_none()),
+        "only the last report carries the failure"
+    );
+    assert!(!packages::is_extracted(&profile.dirs, &profile.hash));
+}
+
+#[tokio::test]
 async fn an_extraction_that_panics_ends_and_the_next_launch_extracts_again() {
     let profile = staged_profile().await;
     let failed = packages::ensure_extracted(

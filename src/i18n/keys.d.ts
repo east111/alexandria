@@ -2176,6 +2176,7 @@ export type MessageKey =
   | 'learn.package.unitWindow.body'
   | 'learn.package.unitWindow.end'
   | 'learn.package.unitWindow.focus'
+  | 'learn.package.unpackFailed'
   | 'learn.package.unpacking'
   | 'learn.package.unsupported'
   | 'learn.packageFile.failed'

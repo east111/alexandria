@@ -462,6 +462,8 @@ export interface PackageExtractProgress {
   files_total: number
   bytes_done: number
   bytes_total: number
+  /** Why the extraction stopped, on its last report when it failed. */
+  failed: string | null
 }
 
 /**

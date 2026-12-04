@@ -49,6 +49,8 @@ pub(crate) struct Extraction {
     stop: Arc<AtomicBool>,
     state: watch::Sender<State>,
     subscribers: Mutex<Vec<Subscriber>>,
+    /// The latest progress reported, repeated with the reason if it fails.
+    last: Mutex<Option<PackageExtractProgress>>,
     #[cfg(test)]
     pace: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
 }
@@ -124,6 +126,7 @@ pub(super) fn begin(cache: &Path, hash: &str, files_total: u64, bytes_total: u64
         stop: Arc::default(),
         state,
         subscribers: Mutex::default(),
+        last: Mutex::default(),
         #[cfg(test)]
         pace: Mutex::new(test_hooks::take_pace(&root)),
     });
@@ -262,7 +265,9 @@ impl Extraction {
             files_total: self.files_total,
             bytes_done: step.bytes_done,
             bytes_total: self.bytes_total,
+            failed: None,
         };
+        *self.last.lock().expect("extraction progress lock poisoned") = Some(report.clone());
         for subscriber in self
             .subscribers
             .lock()
@@ -281,12 +286,45 @@ impl Extraction {
         {
             under_way.remove(&self.root);
         }
+        drop(under_way);
+        let failed = match &state {
+            State::Failed(Failure::Stopped) | State::Running(_) | State::Done => None,
+            State::Failed(failure) => Some(PackageError::from(failure.clone()).to_string()),
+        };
         self.state.send_replace(state);
         // Poisoned only by a subscriber that panicked, which `run` caught.
-        self.subscribers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clear();
+        let subscribers = std::mem::take(
+            &mut *self
+                .subscribers
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        // A failure is the last report: a launch that opened before it
+        // tells the learner the package stopped unpacking.
+        if let Some(failed) = failed {
+            let last = self
+                .last
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            let report = PackageExtractProgress {
+                failed: Some(failed),
+                ..last.unwrap_or(PackageExtractProgress {
+                    hash: self.hash.clone(),
+                    files_done: 0,
+                    files_total: self.files_total,
+                    bytes_done: 0,
+                    bytes_total: self.bytes_total,
+                    failed: None,
+                })
+            };
+            for mut subscriber in subscribers {
+                let report = report.clone();
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                    subscriber(report)
+                }));
+            }
+        }
     }
 
     /// Asks the extraction to stop between two chunks; what it wrote is
