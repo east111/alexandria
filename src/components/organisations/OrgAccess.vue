@@ -13,14 +13,21 @@
  * and can be narrowed: fewer courses, or responses no longer sent. Widening
  * needs a new request. "Stop sharing" ends record sends too.
  *
+ * On a supervised profile each grant names the guardian who allowed it.
+ * Turning "Keep up to date" on asks a guardian first; the switch stays off
+ * until one allows it. A grant a guardian withdrew leaves the list at once
+ * (sending has stopped, even before the revoke reaches the organisation),
+ * with a notice until dismissed.
+ *
  * Below the grants sit the two older views of the same question — which
  * institutions see the learner by name, and who has looked — because "who
  * can see me" is one question to the person asking it. Beside who has looked
  * (hosted) sits what this device sent of the learner's records (local).
  */
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useLocalApi } from '@/composables/useLocalApi'
+import { useGuardianApprovals, useSupervision } from '@/composables/useGuardianApprovals'
 import { AppButton, AppSwitch, ConfirmDialog } from '@/components/ui'
 import OrgBadge from './OrgBadge.vue'
 import RecordSendLog from '@/components/records/RecordSendLog.vue'
@@ -54,6 +61,9 @@ interface Visibility {
 
 const { invoke } = useLocalApi()
 const { t, locale } = useI18n()
+const approvals = useGuardianApprovals()
+const { severalGuardians, guardianName } = useSupervision()
+const guardianWords = computed(() => guardianName.value ?? t('guardian.requests.yourGuardian'))
 
 const grants = ref<GrantView[]>([])
 const visibility = ref<Visibility[]>([])
@@ -72,8 +82,15 @@ const keptCourses = ref<Record<string, string[]>>({})
 const keptInteractions = ref<Record<string, boolean>>({})
 let generation = 0
 
-const active = computed(() => grants.value.filter((g) => g.revokedAt === null))
-const revoked = computed(() => grants.value.filter((g) => g.revokedAt !== null))
+const active = computed(() => grants.value.filter((g) => g.revokedAt === null && g.withdrawnBy === null))
+const revoked = computed(() => grants.value.filter((g) => g.revokedAt !== null || g.withdrawnBy !== null))
+/** Grants a guardian withdrew whose notice is not dismissed yet. */
+const withdrawals = computed(() =>
+  approvals.grantRequests.value.filter((r) => r.change === 'grant' && r.status === 'withdrawn' && r.grant_id !== null),
+)
+/** A request to keep `grantId` up to date that no guardian has answered. */
+const syncAsk = (grantId: string) =>
+  approvals.grantRequests.value.find((r) => r.change === 'keep_in_sync' && r.grant_id === grantId && r.status === 'pending') ?? null
 
 const orgOf = (g: GrantView): OrgCheck => ({ name: g.orgName, domain: g.orgDomain, verified: true, problem: null })
 
@@ -95,6 +112,12 @@ function accessSentence(a: AccessEntry): string {
     ? t(`organisations.access.views.roles.${a.role}`)
     : t('organisations.access.views.roles.someone')
   return t('organisations.access.views.named', { who, where })
+}
+
+function whenDay(iso: string): string {
+  const parsed = new Date(iso)
+  if (Number.isNaN(parsed.getTime())) return iso
+  return new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium' }).format(parsed)
 }
 
 function whenIso(iso: string): string {
@@ -163,6 +186,8 @@ async function setSync(g: GrantView, sync: boolean) {
   grantError.value = { ...grantError.value, [g.grantId]: '' }
   try {
     replace(await invoke<GrantView>('org_grant_set_sync', { grantId: g.grantId, sync }))
+    // On a supervised profile turning it on asked a guardian instead.
+    await approvals.refreshGrants()
   } catch (e) {
     grantError.value = { ...grantError.value, [g.grantId]: String(e) }
   } finally {
@@ -214,6 +239,28 @@ async function narrowRecords(g: GrantView) {
     grantError.value = { ...grantError.value, [g.grantId]: String(e) }
   } finally {
     changing.value = ''
+  }
+}
+
+async function cancelSyncAsk(g: GrantView, id: string) {
+  if (changing.value) return
+  changing.value = g.grantId
+  try {
+    await approvals.cancel(id)
+    await approvals.dismiss(id)
+  } catch (e) {
+    grantError.value = { ...grantError.value, [g.grantId]: String(e) }
+  } finally {
+    await approvals.refreshGrants()
+    changing.value = ''
+  }
+}
+
+async function dismissWithdrawal(id: string) {
+  try {
+    await approvals.dismiss(id)
+  } finally {
+    await approvals.refreshGrants()
   }
 }
 
@@ -270,7 +317,12 @@ async function toggleVisibility(v: Visibility) {
 
 defineExpose({ refresh })
 
-onMounted(refresh)
+onMounted(() => {
+  void refresh()
+  void approvals.refreshGrants()
+})
+// Something a guardian allowed or withdrew reached the organisation.
+watch(() => approvals.grantsSent.value, () => void refresh())
 onUnmounted(() => { generation++ })
 </script>
 
@@ -293,6 +345,19 @@ onUnmounted(() => { generation++ })
       </span>
     </p>
     <p v-if="error" role="alert" class="text-sm text-destructive">{{ error }}</p>
+
+    <div
+      v-for="w in withdrawals"
+      :key="w.id"
+      class="alert alert-warning"
+      role="status"
+      data-testid="grant-withdrawn"
+    >
+      <span class="flex-1">
+        {{ t('organisations.access.withdrawnNotice', { guardian: w.decided_by_name ?? guardianWords, org: w.payload.organisation }) }}
+      </span>
+      <AppButton size="xs" variant="ghost" @click="dismissWithdrawal(w.id)">{{ t('organisations.access.dismiss') }}</AppButton>
+    </div>
 
     <p v-if="!loading && !active.length" class="text-sm text-muted-foreground">{{ t('organisations.access.empty') }}</p>
 
@@ -363,6 +428,9 @@ onUnmounted(() => { generation++ })
           </div>
         </details>
       </div>
+      <p v-if="g.allowedBy" class="text-xs text-success" data-testid="grant-allowed-by">
+        {{ t('organisations.access.allowedBy', { guardian: g.allowedBy, date: when(g.grantedAt) }) }}
+      </p>
       <p class="text-xs text-muted-foreground">
         {{ t('organisations.access.sharedOn', { date: when(g.grantedAt) }) }}
         <template v-if="g.viewCount !== null">
@@ -377,13 +445,22 @@ onUnmounted(() => { generation++ })
       <div class="flex flex-wrap items-center gap-3 border-t border-border pt-3">
         <AppSwitch
           :model-value="g.sync"
-          :disabled="changing === g.grantId"
+          :disabled="changing === g.grantId || syncAsk(g.grantId) !== null"
           :label="t('organisations.access.keepUpToDate')"
           @update:model-value="(v: boolean) => setSync(g, v)"
         />
         <span class="min-w-0 flex-1">
           <span class="block text-sm text-foreground">{{ t('organisations.access.keepUpToDate') }}</span>
-          <span v-if="g.syncError" class="block text-xs text-destructive">
+          <span v-if="syncAsk(g.grantId)" class="block text-xs text-warning-text" data-testid="grant-sync-waiting">
+            {{ severalGuardians ? t('organisations.access.syncWaitingSeveral') : t('organisations.access.syncWaiting', { guardian: guardianWords }) }}
+            <button
+              type="button"
+              class="ms-1 underline"
+              :disabled="changing === g.grantId"
+              @click="cancelSyncAsk(g, syncAsk(g.grantId)!.id)"
+            >{{ t('organisations.requests.guardian.cancel') }}</button>
+          </span>
+          <span v-else-if="g.syncError" class="block text-xs text-destructive">
             {{ t('organisations.access.syncFailed', { error: g.syncError }) }}
           </span>
           <span v-else-if="g.syncedAt" class="block text-xs text-muted-foreground">
@@ -403,7 +480,11 @@ onUnmounted(() => { generation++ })
       </summary>
       <ul class="mt-2 space-y-1">
         <li v-for="g in revoked" :key="g.grantId" class="text-sm text-muted-foreground">
-          {{ g.orgName }} ({{ g.orgDomain }}) · {{ t('organisations.access.stoppedOn', { date: when(g.revokedAt!) }) }}
+          {{ g.orgName }} ({{ g.orgDomain }}) ·
+          <template v-if="g.withdrawnBy">
+            {{ t('organisations.access.withdrawnOn', { guardian: g.withdrawnBy, date: g.withdrawnAt ? whenDay(g.withdrawnAt) : when(g.revokedAt ?? g.grantedAt) }) }}
+          </template>
+          <template v-else>{{ t('organisations.access.stoppedOn', { date: when(g.revokedAt!) }) }}</template>
         </li>
       </ul>
     </details>

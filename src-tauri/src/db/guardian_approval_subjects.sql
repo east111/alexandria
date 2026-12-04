@@ -30,3 +30,21 @@ CREATE TABLE record_destination_request_secrets (
     request_id TEXT PRIMARY KEY REFERENCES record_destination_requests(request_id) ON DELETE CASCADE,
     secret TEXT NOT NULL
 );
+
+-- An organisation grant, or a later change that shares more (keeping it up
+-- to date), waiting for a guardian. Nothing is signed or sent to the
+-- organisation while it waits. Once allowed, the grant is signed and sent
+-- while the profile is unlocked; a guardian's withdrawal stops sending at
+-- once and revokes the grant when the organisation can be reached.
+CREATE TABLE org_grant_requests (
+    request_id TEXT PRIMARY KEY REFERENCES guardian_approval_requests(id) ON DELETE CASCADE,
+    change TEXT NOT NULL CHECK (change IN ('grant', 'keep_in_sync')),
+    access_request_id TEXT,                                                         -- the organisation's access request it answers, for a grant
+    grant_id TEXT,                                                                  -- the grant once made, or the grant a change applies to
+    choices_json TEXT NOT NULL CHECK (json_valid(choices_json)),                    -- what the learner chose, to sign once allowed
+    state TEXT NOT NULL DEFAULT 'waiting'
+        CHECK (state IN ('waiting', 'closed', 'allowed', 'done', 'lapsed', 'withdrawing', 'withdrawn')), -- closed: declined, cancelled or expired, choices deleted; lapsed: allowed, but the access request expired before it could be sent
+    last_error TEXT,                                                                -- why sending failed last time; tried again
+    created_at TEXT NOT NULL
+);
+CREATE INDEX idx_org_grant_requests_grant ON org_grant_requests(grant_id);

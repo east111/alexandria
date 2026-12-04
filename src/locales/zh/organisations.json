@@ -48,7 +48,14 @@
       "syncNote": "保持同步后，在你停止分享之前，这些技能每次变化都会向对方发送更新后的副本。",
       "notNowNote": "“暂不”会在应用重新启动前隐藏此请求。对方不会收到通知。",
       "shared": "已与 {org} 分享。",
-      "sharedSync": "已与 {org} 分享，并将保持更新。"
+      "sharedSync": "已与 {org} 分享，并将保持更新。",
+      "ask": "请 {guardian} 允许",
+      "askSeveral": "请你的监护人允许",
+      "askSync": "请求分享并保持同步",
+      "askNote": "{guardian} 在自己的设备上回答。{org} 不会得知你提出了请求。",
+      "askNoteSeveral": "你的监护人在各自的设备上回答。{org} 不会得知你提出了请求。",
+      "asked": "已请 {guardian} 允许与 {org} 分享。",
+      "askedSeveral": "已请你的监护人允许与 {org} 分享。"
     },
     "assessment": {
       "skill": "技能：{skill}",
@@ -92,6 +99,30 @@
       "title": "即将进行的面试",
       "join": "加入面试",
       "opensSoon": "开始前 15 分钟开放"
+    },
+    "guardian": {
+      "waiting": "正在等待 {guardian}",
+      "waitingSeveral": "正在等待你的监护人",
+      "waitingNote": "在 {guardian} 允许之前，不会向 {org} 发送任何内容。{org} 不会得知你提出了请求。",
+      "waitingNoteSeveral": "在你的某位监护人允许之前，不会向 {org} 发送任何内容。{org} 不会得知你提出了请求。",
+      "chose": "你的选择",
+      "choseRecords": "学习记录：{courses}",
+      "choseResponses": "包括每道题的作答",
+      "choseSync": "这些技能变化时会保持更新",
+      "identifier": {
+        "pairwise": "记录带有专为 {org} 生成的标识符",
+        "real_did": "记录带有你的 Alexandria 身份",
+        "proposed": "记录带有 {org} 提议的标识符"
+      },
+      "cancel": "取消请求",
+      "declined": "{guardian} 没有允许。没有向 {org} 发送任何内容。你可以重新选择并再次请求。",
+      "dismiss": "关闭",
+      "expiredLabel": "已过期",
+      "expired": "此请求在 {guardian} 回答前已过期。没有向 {org} 发送任何内容。",
+      "expiredSeveral": "此请求在你的监护人回答前已过期。没有向 {org} 发送任何内容。",
+      "expiredAfterAllow": "{guardian} 在请求过期后才允许，所以没有发送任何内容。{org} 可以向你发送新的请求。",
+      "allowedSending": "{guardian} 已允许。正在与 {org} 分享。",
+      "allowedFailed": "暂时无法发送：{error}。稍后会重试。"
     }
   },
   "access": {
@@ -136,7 +167,13 @@
         "administrator": "一位管理员",
         "someone": "有人"
       }
-    }
+    },
+    "allowedBy": "{guardian} 已允许 · {date}",
+    "withdrawnNotice": "{guardian} 撤回了与 {org} 的分享。不会再发送任何内容，{org} 的 Alexandria Cloud 会删除在此分享下收到的内容。",
+    "withdrawnOn": "{guardian} 于 {date} 撤回",
+    "syncWaiting": "正在等待 {guardian} 允许保持更新。",
+    "syncWaitingSeveral": "正在等待你的监护人允许保持更新。",
+    "dismiss": "关闭"
   },
   "problems": {
     "heading": "无法检查",

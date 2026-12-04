@@ -3658,6 +3658,27 @@ export type GuardianApprovalPayload =
   | ({ kind: 'org_grant' } & GuardianGrantAsk)
 /** Mirrors `WardApproval`: a request as the ward sees it. */
 export interface WardApproval { id: string; kind: GuardianRequestKind; subject: string; payload: GuardianApprovalPayload; status: GuardianRequestStatus; requested_at: string; expires_at: string | null; decided_at: string | null; decided_by_name: string | null; note: string | null; dismissed: boolean }
+/**
+ * Mirrors `GrantRequestView`: a supervised learner's grant request. `state`
+ * follows it past the guardian's answer: `closed` (declined, cancelled or
+ * expired; the choices are gone), `allowed` (being sent), `done`, `lapsed`
+ * (allowed after the access request expired), `withdrawing`, `withdrawn`.
+ */
+export interface GuardianGrantRequest {
+  id: string
+  change: 'grant' | 'keep_in_sync'
+  access_request_id: string | null
+  grant_id: string | null
+  payload: GuardianGrantAsk
+  status: GuardianRequestStatus
+  decided_by_name: string | null
+  note: string | null
+  requested_at: string
+  expires_at: string | null
+  decided_at: string | null
+  state: 'waiting' | 'closed' | 'allowed' | 'done' | 'lapsed' | 'withdrawing' | 'withdrawn'
+  last_error: string | null
+}
 /** Mirrors `GuardianWardRequest`: a ward's request as a guardian sees it. */
 export interface GuardianWardRequest { id: string; link_id: string; ward_name: string | null; kind: GuardianRequestKind; payload: GuardianApprovalPayload; status: GuardianRequestStatus; by_other: boolean; by_name: string | null; requested_at: string; expires_at: string | null; received_at: string; decided_at: string | null; delivered: boolean }
 export interface ChatMemoryItem { id: string; kind: 'preference' | 'observation'; content: string; status: 'proposed' | 'approved'; active: boolean; thread_id: string | null; source_message_id: string | null; revision: number; created_at: string; updated_at: string }
@@ -4072,7 +4093,17 @@ export interface GrantView {
   viewCount: number | null
   /** The learning records this grant shares, if any. */
   records: GrantRecords | null
+  /** On a supervised profile: the guardian who allowed it. */
+  allowedBy: string | null
+  /** The guardian who withdrew it, if one did, and when (RFC 3339). */
+  withdrawnBy: string | null
+  withdrawnAt: string | null
 }
+
+/** Mirrors `GrantOutcome`: approving an access request granted it, or asked a guardian. */
+export type GrantOutcome =
+  | { outcome: 'granted'; grant: GrantView }
+  | { outcome: 'asked'; request: GuardianGrantRequest }
 
 export interface GrantsView {
   grants: GrantView[]

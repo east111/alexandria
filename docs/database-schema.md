@@ -10,7 +10,7 @@ Status: live
 
 **Engine**: SQLCipher (rusqlite, `bundled-sqlcipher`) — each profile is its own encrypted database, opened with `PRAGMA key`.
 **Schema**: 54 migrations from a baseline, family `alexandria.profile`, epoch 1.
-**Objects**: 157 tables, 139 indexes, 1 view, 10 triggers.
+**Objects**: 158 tables, 140 indexes, 1 view, 10 triggers.
 
 ---
 
@@ -1309,7 +1309,7 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `responded_at` TEXT NOT NULL
 - `payload_json` TEXT NOT NULL
 
-### Organisation access (3)
+### Organisation access (4)
 
 #### `listing_publications`
 
@@ -1322,6 +1322,17 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `domain` TEXT PK
 - `descriptor_json` TEXT NOT NULL
 - `fetched_at` INTEGER NOT NULL
+
+#### `org_grant_requests`
+
+- `request_id` TEXT PK → `guardian_approval_requests.id`
+- `change` TEXT NOT NULL
+- `access_request_id` TEXT — the organisation's access request it answers, for a grant
+- `grant_id` TEXT — the grant once made, or the grant a change applies to
+- `choices_json` TEXT NOT NULL — what the learner chose, to sign once allowed
+- `state` TEXT NOT NULL default `'waiting'`
+- `last_error` TEXT — why sending failed last time; tried again
+- `created_at` TEXT NOT NULL
 
 #### `org_grants`
 
@@ -2104,6 +2115,7 @@ erDiagram
     chat_threads ||--o{ learning_memory : thread_id
     learning_records ||--o{ learning_record_outbox : record_id
     subject_fields ||--o{ opinions : subject_field_id
+    guardian_approval_requests ||--o{ org_grant_requests : request_id
     package_attempts ||--o{ package_activity_state : attempt_id
     packages ||--o{ package_attempts : package_hash
     course_elements ||--o{ package_attempts : element_id

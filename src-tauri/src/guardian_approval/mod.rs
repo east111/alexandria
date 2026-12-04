@@ -28,6 +28,7 @@
 //! The tables never device-sync; the only transport is the sealed guardian
 //! link (`crate::p2p::guardian`).
 
+pub mod grants;
 mod hooks;
 #[cfg(test)]
 mod tests;

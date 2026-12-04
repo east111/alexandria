@@ -343,6 +343,8 @@ export const TAURI_COMMANDS = [
   "org_grant_revoke",
   "org_grant_set_sync",
   "org_grants",
+  "org_guardian_grants",
+  "org_guardian_grants_finish",
   "org_sync_now",
   "p2p_peers",
   "p2p_start",

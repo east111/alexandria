@@ -223,7 +223,7 @@ impl Learner {
     }
 
     /// Links a guardian, which makes the profile supervised.
-    fn link_guardian(&self) {
+    pub(super) fn link_guardian(&self) {
         self.with_conn(|conn| {
             conn.execute(
                 "INSERT INTO guardian_links (id, side, peer_did, peer_display_name, shared_key, status) \
@@ -235,7 +235,7 @@ impl Learner {
     }
 
     /// The guardian's answer arriving over the guardian link.
-    fn guardian_answers(&self, request_id: &str, answer: GuardianAnswer) {
+    pub(super) fn guardian_answers(&self, request_id: &str, answer: GuardianAnswer) {
         self.with_conn(|conn| {
             let binding: String = conn
                 .query_row(

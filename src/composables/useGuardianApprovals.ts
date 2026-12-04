@@ -2,12 +2,17 @@
 // guardians (ward side) and what its children asked it (guardian side).
 // Requests travel at guardian sync; a notification about one refreshes both
 // lists so an open page follows along.
+//
+// Organisation grants a guardian allowed or withdrew are sent from here:
+// whenever the profile opens or an answer arrives, the backend sends what is
+// due (it runs one pass at a time) and the grant requests are re-read.
 
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { computed, readonly, ref } from 'vue'
 
 import type {
   GuardianAnswer,
+  GuardianGrantRequest,
   GuardianRequestKind,
   GuardianWardRequest,
   WardApproval,
@@ -22,6 +27,9 @@ const { invoke } = useLocalApi()
 
 const mine = ref<WardApproval[]>([])
 const fromChildren = ref<GuardianWardRequest[]>([])
+const grantRequests = ref<GuardianGrantRequest[]>([])
+/** Bumped when a pass sent something, so the access list re-reads. */
+const grantsSent = ref(0)
 let profileGeneration = 0
 let unlisten: UnlistenFn | null = null
 
@@ -50,8 +58,28 @@ async function refreshFromChildren(): Promise<GuardianWardRequest[]> {
   return fromChildren.value
 }
 
+/**
+ * Sends what guardians allowed or withdrew, then re-reads the grant
+ * requests. What cannot reach the organisation is tried again next time.
+ */
+async function refreshGrants(): Promise<GuardianGrantRequest[]> {
+  const generation = profileGeneration
+  try {
+    if ((await invoke<number>('org_guardian_grants_finish')) > 0 && generation === profileGeneration) grantsSent.value += 1
+  } catch {
+    // Locked or offline: the next pass sends it.
+  }
+  try {
+    const rows = await invoke<GuardianGrantRequest[]>('org_guardian_grants')
+    if (generation === profileGeneration) grantRequests.value = rows
+  } catch {
+    if (generation === profileGeneration) grantRequests.value = []
+  }
+  return grantRequests.value
+}
+
 async function refresh(): Promise<void> {
-  await Promise.all([refreshMine(), refreshFromChildren()])
+  await Promise.all([refreshMine(), refreshFromChildren(), refreshGrants()])
 }
 
 /** The newest request this profile made about one subject, if any. */
@@ -105,6 +133,7 @@ onProfileLocked(() => {
   profileGeneration += 1
   mine.value = []
   fromChildren.value = []
+  grantRequests.value = []
   unlisten?.()
   unlisten = null
 })
@@ -113,10 +142,13 @@ export function useGuardianApprovals() {
   return {
     mine: readonly(mine),
     fromChildren: readonly(fromChildren),
+    grantRequests: readonly(grantRequests),
+    grantsSent: readonly(grantsSent),
     waitingCount,
     refresh,
     refreshMine,
     refreshFromChildren,
+    refreshGrants,
     latestFor,
     cancel,
     dismiss,
@@ -131,7 +163,9 @@ export function useGuardianApprovals() {
  */
 export function useSupervision() {
   const { isMinor } = useAccountStatus()
-  const { guardians } = useGuardian()
+  const { guardians, loaded, refreshLinks } = useGuardian()
+  // A page opened before the links were read still learns who to ask.
+  if (!loaded.value) void refreshLinks()
   const active = computed(() => guardians.value.filter(l => l.status === 'active'))
   return {
     supervised: computed(() => isMinor.value || active.value.length > 0),

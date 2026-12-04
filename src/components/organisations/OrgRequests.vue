@@ -24,7 +24,14 @@ const notNow = moduleRef<Set<string>>(new Set())
  * card then carries the record consent screen: the courses and kinds asked
  * for, which the learner may narrow, and the identifier the records carry.
  * Approving it signs the same grant as sharing skills: there is no second
- * consent path, and no step beyond it for a supervised profile either.
+ * consent path.
+ *
+ * On a supervised profile approving asks a guardian instead, whatever the
+ * request shares: the card waits (with what the learner chose, and Cancel)
+ * and nothing is signed or sent until a guardian allows it. A guardian who
+ * does not allow it sends the request back to this inbox, unanswered, with a
+ * notice until dismissed; a request that expires first, or that a guardian
+ * allowed too late, leaves a notice card of its own.
  *
  * There is still no decline for an access request. "Not now" hides it here
  * for this session and tells nobody; a request left alone expires. A refusal
@@ -37,10 +44,11 @@ const notNow = moduleRef<Set<string>>(new Set())
  * credential stays selectable: the policy decides whether the organisation
  * issues its own credential, not whether the candidate may show them a result.
  */
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useLocalApi } from '@/composables/useLocalApi'
+import { useGuardianApprovals, useSupervision } from '@/composables/useGuardianApprovals'
 import { AppButton } from '@/components/ui'
 import OrgBadge from './OrgBadge.vue'
 import RequestPolicy from './RequestPolicy.vue'
@@ -53,7 +61,9 @@ import type {
   AccessRequestItem,
   CloudPull,
   DeviceSupport,
+  GrantOutcome,
   GrantView,
+  GuardianGrantRequest,
   HiringRecord,
   OrgCheck,
   OrgCredentialRequest,
@@ -66,7 +76,7 @@ import type {
   SkillChoice,
 } from '@/types'
 
-const emit = defineEmits<{ shared: [grant: GrantView] }>()
+const emit = defineEmits<{ shared: [grant?: GrantView] }>()
 
 /** An Alexandria-hosted interview can be joined from this long before it starts. */
 const JOIN_EARLY_MS = 15 * 60 * 1000
@@ -82,6 +92,29 @@ type Entry =
 const { invoke } = useLocalApi()
 const { t, locale } = useI18n()
 const router = useRouter()
+const approvals = useGuardianApprovals()
+const { supervised, severalGuardians, guardianName } = useSupervision()
+/** Who a request goes to, in words: the guardian's name, or "your guardian". */
+const guardianWords = computed(() => guardianName.value ?? t('guardian.requests.yourGuardian'))
+/** Who answered: always one guardian, named. */
+const answeredBy = (r: { decided_by_name: string | null }) => r.decided_by_name ?? t('guardian.requests.yourGuardian')
+
+type GrantRequest = (typeof approvals.grantRequests.value)[number]
+/** The newest grant request about one access request whose outcome still shows on its card. */
+function askFor(requestId: string): GrantRequest | null {
+  let found: GrantRequest | null = null
+  for (const r of approvals.grantRequests.value) {
+    if (r.change !== 'grant' || r.access_request_id !== requestId) continue
+    const shows = r.status === 'pending' || r.status === 'declined' || (r.status === 'approved' && r.state === 'allowed')
+    if (shows && (!found || r.requested_at > found.requested_at)) found = r
+  }
+  return found
+}
+/** Requests that ended without an answer in time: a notice card each until dismissed. */
+const lapsed = computed(() =>
+  approvals.grantRequests.value.filter((r) => r.change === 'grant' && (r.status === 'expired' || r.state === 'lapsed')),
+)
+const bloomWord = (name: string) => t(`common.bloom.${name}`)
 
 const access = ref<AccessRequestItem[]>([])
 const assessments = ref<OrgCredentialRequest[]>([])
@@ -252,6 +285,9 @@ function setError(key: string, error: unknown) {
 async function refresh() {
   const generation = ++loadRevision
   loading.value = true
+  // Allowed grants go first, so a request they answer is not offered again.
+  await approvals.refreshGrants()
+  if (generation !== loadRevision) return
   const [a, r, i, o, h] = await Promise.allSettled([
     invoke<CloudPull<AccessRequestItem>>('org_access_requests'),
     invoke<CloudPull<OrgCredentialRequest>>('exchange_requests'),
@@ -319,7 +355,7 @@ async function share(entry: Extract<Entry, { kind: 'access' }>, sync: boolean, r
   setError(entry.key, '')
   notice.value = ''
   try {
-    const grant = await invoke<GrantView>('org_grant', {
+    const answer = await invoke<GrantOutcome>('org_grant', {
       directoryUrl: entry.item.directoryUrl,
       request: entry.item.request,
       orgProof: entry.item.orgProof,
@@ -329,6 +365,14 @@ async function share(entry: Extract<Entry, { kind: 'access' }>, sync: boolean, r
       sync,
       records,
     })
+    if (answer.outcome === 'asked') {
+      notice.value = severalGuardians.value
+        ? t('organisations.requests.access.askedSeveral', { org: answer.request.payload.organisation })
+        : t('organisations.requests.access.asked', { org: answer.request.payload.organisation, guardian: guardianWords.value })
+      await approvals.refreshGrants()
+      return
+    }
+    const grant = answer.grant
     notice.value = records
       ? t('organisations.records.share.shared', { org: grant.orgName })
       : sync
@@ -350,6 +394,37 @@ function shareRecords(entry: Extract<Entry, { kind: 'access' }>, decision: Recor
     include_interactions: decision.include_interactions,
     identifier: decision.identifier,
   })
+}
+
+/** Takes back a request no guardian has answered; what was chosen is deleted. */
+async function cancelAsk(entry: Entry, ask: GuardianGrantRequest | GrantRequest) {
+  if (busy.value) return
+  busy.value = entry.key
+  setError(entry.key, '')
+  try {
+    await approvals.cancel(ask.id)
+    await approvals.dismiss(ask.id)
+    await approvals.refreshGrants()
+  } catch (e) {
+    setError(entry.key, e)
+  } finally {
+    busy.value = ''
+  }
+}
+
+async function dismissAsk(id: string) {
+  try {
+    await approvals.dismiss(id)
+  } finally {
+    await approvals.refreshGrants()
+  }
+}
+
+function choseRecords(ask: GrantRequest): string {
+  const records = ask.payload.records
+  if (!records) return ''
+  const line = t('organisations.requests.guardian.choseRecords', { courses: records.course_titles.join(', ') })
+  return records.include_interactions ? `${line} · ${t('organisations.requests.guardian.choseResponses')}` : line
 }
 
 function hide(entry: Entry) {
@@ -474,6 +549,11 @@ onMounted(() => {
   clock = setInterval(() => { now.value = Date.now() }, 30_000)
   void refresh()
 })
+// A guardian's answer arrived: what it allowed was sent, so re-read the inbox.
+watch(() => approvals.grantsSent.value, () => {
+  emit('shared')
+  void refresh()
+})
 onUnmounted(() => {
   loadRevision++
   pickRevision++
@@ -515,7 +595,7 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <p v-if="!loading && !entries.length" class="text-sm text-muted-foreground">
+    <p v-if="!loading && !entries.length && !lapsed.length" class="text-sm text-muted-foreground">
       {{ t('organisations.requests.empty') }}
     </p>
 
@@ -533,7 +613,78 @@ onUnmounted(() => {
       </div>
 
       <!-- ── Access request ── -->
-      <template v-if="entry.kind === 'access'">
+      <template v-if="entry.kind === 'access' && askFor(entry.item.request.id)?.status === 'pending'">
+        <p class="text-sm text-foreground">{{ t('organisations.requests.access.purpose', { purpose: entry.item.request.purpose }) }}</p>
+        <div class="space-y-1 rounded-lg border border-primary/30 bg-primary/5 p-3" role="status" data-testid="grant-waiting">
+          <p class="text-sm font-medium text-warning-text">
+            {{ severalGuardians ? t('organisations.requests.guardian.waitingSeveral') : t('organisations.requests.guardian.waiting', { guardian: guardianWords }) }}
+          </p>
+          <p class="text-xs text-foreground">
+            {{ severalGuardians
+              ? t('organisations.requests.guardian.waitingNoteSeveral', { org: entry.org.name ?? entry.item.request.organization })
+              : t('organisations.requests.guardian.waitingNote', { org: entry.org.name ?? entry.item.request.organization, guardian: guardianWords }) }}
+          </p>
+        </div>
+        <div class="space-y-1.5">
+          <p class="text-xs font-medium text-muted-foreground">{{ t('organisations.requests.guardian.chose') }}</p>
+          <ul v-if="askFor(entry.item.request.id)!.payload.skills.length" class="flex flex-wrap gap-1.5">
+            <li
+              v-for="skill in askFor(entry.item.request.id)!.payload.skills"
+              :key="skill.name"
+              class="rounded-full border border-border bg-muted px-2 py-0.5 text-xs text-foreground"
+            >
+              {{ skill.name }}<span class="ms-1 opacity-70">{{ bloomWord(skill.bloom_level) }}</span>
+            </li>
+          </ul>
+          <p v-if="askFor(entry.item.request.id)!.payload.keep_in_sync" class="text-xs text-muted-foreground">
+            {{ t('organisations.requests.guardian.choseSync') }}
+          </p>
+          <template v-if="askFor(entry.item.request.id)!.payload.records">
+            <p class="text-xs text-muted-foreground">{{ choseRecords(askFor(entry.item.request.id)!) }}</p>
+            <p class="break-all text-xs text-muted-foreground">
+              {{ t(`organisations.requests.guardian.identifier.${askFor(entry.item.request.id)!.payload.records!.identifier}`, { org: entry.org.name ?? entry.item.request.organization }) }}
+            </p>
+          </template>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-xs text-muted-foreground">{{ t('organisations.requests.expires', { when: when(entry.expires) }) }}</span>
+          <AppButton
+            size="sm"
+            variant="outline"
+            class="ms-auto"
+            data-testid="grant-cancel"
+            :disabled="!!busy"
+            @click="cancelAsk(entry, askFor(entry.item.request.id)!)"
+          >
+            {{ t('organisations.requests.guardian.cancel') }}
+          </AppButton>
+        </div>
+      </template>
+      <template v-else-if="entry.kind === 'access' && askFor(entry.item.request.id)?.status === 'approved'">
+        <p class="text-sm text-foreground">{{ t('organisations.requests.access.purpose', { purpose: entry.item.request.purpose }) }}</p>
+        <div class="space-y-1 rounded-lg border border-border bg-muted/40 p-3" role="status" data-testid="grant-allowed">
+          <p class="text-sm font-medium text-success">
+            {{ t('organisations.requests.guardian.allowedSending', { guardian: answeredBy(askFor(entry.item.request.id)!), org: entry.org.name ?? entry.item.request.organization }) }}
+          </p>
+          <p v-if="askFor(entry.item.request.id)!.last_error" class="break-words text-xs text-destructive">
+            {{ t('organisations.requests.guardian.allowedFailed', { error: askFor(entry.item.request.id)!.last_error }) }}
+          </p>
+        </div>
+      </template>
+      <template v-else-if="entry.kind === 'access'">
+        <div
+          v-if="askFor(entry.item.request.id)?.status === 'declined'"
+          class="flex items-start gap-2 rounded-lg border border-border bg-muted/40 p-3"
+          role="status"
+          data-testid="grant-declined"
+        >
+          <p class="flex-1 text-xs text-foreground">
+            {{ t('organisations.requests.guardian.declined', { guardian: answeredBy(askFor(entry.item.request.id)!), org: entry.org.name ?? entry.item.request.organization }) }}
+          </p>
+          <AppButton size="xs" variant="ghost" @click="dismissAsk(askFor(entry.item.request.id)!.id)">
+            {{ t('organisations.requests.guardian.dismiss') }}
+          </AppButton>
+        </div>
         <p class="text-sm text-foreground">{{ t('organisations.requests.access.purpose', { purpose: entry.item.request.purpose }) }}</p>
         <fieldset v-if="entry.item.skills.length" class="space-y-2">
           <legend class="text-xs font-medium text-muted-foreground">{{ t('organisations.requests.access.skillsHeading') }}</legend>
@@ -566,6 +717,9 @@ onUnmounted(() => {
           :real-did-actor="entry.item.records.real_did_actor"
           :proposed-account="entry.item.records.proposed_account"
           share
+          :supervised="supervised"
+          :guardian="guardianWords"
+          :several-guardians="severalGuardians"
           :busy="busy === entry.key"
           @approve="(d: RecordConsentDecision) => shareRecords(entry, d)"
           @cancel="hide(entry)"
@@ -580,23 +734,33 @@ onUnmounted(() => {
         <div v-if="!entry.item.records" class="flex flex-wrap gap-2">
           <AppButton
             size="sm"
+            data-testid="grant-share"
             :disabled="!entry.org.verified || !!busy || !(picked[entry.key] ?? []).length"
             @click="share(entry, false)"
           >
-            {{ busy === entry.key ? t('organisations.requests.access.sharing') : t('organisations.requests.access.share') }}
+            <template v-if="busy === entry.key">{{ t('organisations.requests.access.sharing') }}</template>
+            <template v-else-if="supervised && severalGuardians">{{ t('organisations.requests.access.askSeveral') }}</template>
+            <template v-else-if="supervised">{{ t('organisations.requests.access.ask', { guardian: guardianWords }) }}</template>
+            <template v-else>{{ t('organisations.requests.access.share') }}</template>
           </AppButton>
           <AppButton
             size="sm"
             variant="outline"
+            data-testid="grant-share-sync"
             :disabled="!entry.org.verified || !!busy || !(picked[entry.key] ?? []).length"
             @click="share(entry, true)"
           >
-            {{ t('organisations.requests.access.shareSync') }}
+            {{ supervised ? t('organisations.requests.access.askSync') : t('organisations.requests.access.shareSync') }}
           </AppButton>
           <AppButton size="sm" variant="ghost" :disabled="!!busy" @click="hide(entry)">
             {{ t('organisations.requests.access.notNow') }}
           </AppButton>
         </div>
+        <p v-if="supervised && !entry.item.records" class="text-xs text-muted-foreground" data-testid="grant-ask-note">
+          {{ severalGuardians
+            ? t('organisations.requests.access.askNoteSeveral', { org: entry.org.name ?? entry.item.request.organization })
+            : t('organisations.requests.access.askNote', { org: entry.org.name ?? entry.item.request.organization, guardian: guardianWords }) }}
+        </p>
         <p class="text-xs text-muted-foreground">{{ t('organisations.requests.access.syncNote') }}</p>
         <p class="text-xs text-muted-foreground">{{ t('organisations.requests.access.notNowNote') }}</p>
       </template>
@@ -763,8 +927,45 @@ onUnmounted(() => {
         <p v-else role="status" class="text-sm text-foreground">{{ t('organisations.requests.answered', { status: receipts[entry.key] }) }}</p>
       </template>
 
-      <p class="text-xs text-muted-foreground">{{ t('organisations.requests.expires', { when: when(entry.expires) }) }}</p>
+      <p
+        v-if="!(entry.kind === 'access' && askFor(entry.item.request.id)?.status === 'pending')"
+        class="text-xs text-muted-foreground"
+      >
+        {{ t('organisations.requests.expires', { when: when(entry.expires) }) }}
+      </p>
       <p v-if="cardError[entry.key]" role="alert" class="text-sm text-destructive">{{ cardError[entry.key] }}</p>
+    </article>
+
+    <!-- Grant requests that ended before they could be sent: a notice each until dismissed. -->
+    <article
+      v-for="ask in lapsed"
+      :key="ask.id"
+      class="space-y-3 rounded-lg border border-border p-4"
+      data-testid="grant-expired"
+    >
+      <div class="flex flex-wrap items-start justify-between gap-2">
+        <OrgBadge :org="{ name: ask.payload.organisation, domain: ask.payload.domain, verified: true, problem: null }" />
+        <span class="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+          {{ t('organisations.requests.kind.access') }}
+        </span>
+      </div>
+      <div class="space-y-1 rounded-lg border border-border bg-muted/40 p-3" role="status">
+        <p class="text-sm font-medium text-foreground">{{ t('organisations.requests.guardian.expiredLabel') }}</p>
+        <p class="text-xs text-foreground">
+          <template v-if="ask.state === 'lapsed'">
+            {{ t('organisations.requests.guardian.expiredAfterAllow', { guardian: answeredBy(ask), org: ask.payload.organisation }) }}
+          </template>
+          <template v-else-if="severalGuardians">
+            {{ t('organisations.requests.guardian.expiredSeveral', { org: ask.payload.organisation }) }}
+          </template>
+          <template v-else>
+            {{ t('organisations.requests.guardian.expired', { guardian: guardianWords, org: ask.payload.organisation }) }}
+          </template>
+        </p>
+      </div>
+      <div class="flex justify-end">
+        <AppButton size="sm" variant="ghost" @click="dismissAsk(ask.id)">{{ t('organisations.requests.guardian.dismiss') }}</AppButton>
+      </div>
     </article>
 
     <details v-if="history.length" data-testid="history">

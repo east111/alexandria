@@ -48,7 +48,14 @@
       "syncNote": "Keeping in sync sends them an updated copy whenever these skills change, until you stop sharing.",
       "notNowNote": "Not now hides this until you restart the app. They are not told.",
       "shared": "Shared with {org}.",
-      "sharedSync": "Shared with {org}. It will be kept up to date."
+      "sharedSync": "Shared with {org}. It will be kept up to date.",
+      "ask": "Ask {guardian} to allow",
+      "askSeveral": "Ask your guardians to allow",
+      "askSync": "Ask to share and keep in sync",
+      "askNote": "{guardian} answers on their own device. {org} isn't told you asked.",
+      "askNoteSeveral": "Your guardians answer on their own devices. {org} isn't told you asked.",
+      "asked": "Asked {guardian} to allow sharing with {org}.",
+      "askedSeveral": "Asked your guardians to allow sharing with {org}."
     },
     "assessment": {
       "skill": "Skill: {skill}",
@@ -137,6 +144,30 @@
       "title": "Upcoming interviews",
       "join": "Join interview",
       "opensSoon": "Opens 15 minutes before"
+    },
+    "guardian": {
+      "waiting": "Waiting for {guardian}",
+      "waitingSeveral": "Waiting for your guardians",
+      "waitingNote": "Nothing is sent to {org} until {guardian} allows it. {org} isn't told you asked.",
+      "waitingNoteSeveral": "Nothing is sent to {org} until one of your guardians allows it. {org} isn't told you asked.",
+      "chose": "You chose",
+      "choseRecords": "Learning records: {courses}",
+      "choseResponses": "including individual responses",
+      "choseSync": "Kept up to date whenever these skills change",
+      "identifier": {
+        "pairwise": "Records carry an identifier made only for {org}",
+        "real_did": "Records carry your Alexandria identity",
+        "proposed": "Records carry the identifier {org} proposed"
+      },
+      "cancel": "Cancel request",
+      "declined": "{guardian} didn't allow this. Nothing was sent to {org}. You can choose again and ask again.",
+      "dismiss": "Dismiss",
+      "expiredLabel": "Expired",
+      "expired": "This request expired before {guardian} answered. Nothing was sent to {org}.",
+      "expiredSeveral": "This request expired before your guardians answered. Nothing was sent to {org}.",
+      "expiredAfterAllow": "{guardian} allowed this after the request expired, so nothing was sent. {org} can send you a new request.",
+      "allowedSending": "Allowed by {guardian}. Sharing with {org} now.",
+      "allowedFailed": "Couldn't send it yet: {error}. It's tried again."
     }
   },
   "access": {
@@ -181,7 +212,13 @@
         "administrator": "An administrator",
         "someone": "Someone"
       }
-    }
+    },
+    "allowedBy": "Allowed by {guardian} · {date}",
+    "withdrawnNotice": "{guardian} withdrew sharing with {org}. Nothing more is sent, and {org}'s Alexandria Cloud deletes what it received under this share.",
+    "withdrawnOn": "Withdrawn by {guardian} {date}",
+    "syncWaiting": "Waiting for {guardian} to allow keeping this up to date.",
+    "syncWaitingSeveral": "Waiting for your guardians to allow keeping this up to date.",
+    "dismiss": "Dismiss"
   },
   "problems": {
     "heading": "Couldn't check",

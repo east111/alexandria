@@ -2227,6 +2227,8 @@ pub fn run() {
             commands::organisations::org_grant,
             commands::organisations::org_grants,
             commands::organisations::org_grant_set_sync,
+            commands::organisations::org_guardian_grants,
+            commands::organisations::org_guardian_grants_finish,
             commands::organisations::org_grant_revoke,
             commands::organisations::org_grant_narrow_records,
             commands::organisations::org_sync_now,

@@ -1,11 +1,35 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { computed, ref } from 'vue'
 import OrgAccess from './OrgAccess.vue'
-import type { GrantView } from '@/types'
+import type { GrantView, GuardianGrantRequest } from '@/types'
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn() }))
 vi.mock('@/composables/useLocalApi', () => ({ useLocalApi: () => ({ invoke: mocks.invoke }) }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key, locale: { value: 'en' } }) }))
+vi.mock('vue-i18n', () => ({
+  useI18n: () => ({
+    t: (key: string, params?: Record<string, unknown>) => (params?.guardian ? `${key}${JSON.stringify(params)}` : key),
+    locale: { value: 'en' },
+  }),
+}))
+
+const guardian = vi.hoisted(() => ({ cancel: vi.fn(), dismiss: vi.fn(), refreshGrants: vi.fn() }))
+const grantRequests = ref<GuardianGrantRequest[]>([])
+vi.mock('@/composables/useGuardianApprovals', () => ({
+  useGuardianApprovals: () => ({
+    grantRequests, grantsSent: ref(0), cancel: guardian.cancel, dismiss: guardian.dismiss, refreshGrants: guardian.refreshGrants,
+  }),
+  useSupervision: () => ({ supervised: computed(() => true), severalGuardians: computed(() => false), guardianName: computed(() => 'Priya') }),
+}))
+
+function ask(over: Partial<GuardianGrantRequest>): GuardianGrantRequest {
+  return {
+    id: 'ask-1', change: 'grant', access_request_id: 'req-1', grant_id: 'g-1',
+    payload: { organisation: 'Acme Hiring', domain: 'acme.example', purpose: 'p', skills: [], keep_in_sync: false, records: null },
+    status: 'approved', decided_by_name: 'Priya', note: null, requested_at: '2026-12-04T10:00:00Z',
+    expires_at: null, decided_at: '2026-12-04T11:00:00Z', state: 'done', last_error: null, ...over,
+  }
+}
 
 const CLOUD = 'http://127.0.0.1:8787'
 
@@ -14,7 +38,7 @@ function grant(over: Partial<GrantView> = {}): GrantView {
     grantId: 'g-1', orgDomain: 'acme.example', orgName: 'Acme Hiring', purpose: 'Backend engineer shortlist',
     skills: [{ skillId: 'skill_big_o', name: 'Big-O Analysis', hasEvidence: true, bloomLevel: 3, level: 4 }],
     sync: false, grantedAt: 1_900_000_000, syncedAt: 1_900_000_000, syncError: null, revokedAt: null,
-    lastViewedAt: '2026-10-10T09:00:00Z', viewCount: 3, records: null, ...over,
+    lastViewedAt: '2026-10-10T09:00:00Z', viewCount: 3, records: null, allowedBy: null, withdrawnBy: null, withdrawnAt: null, ...over,
   }
 }
 
@@ -65,7 +89,13 @@ const mountAccess = () =>
 const button = (wrapper: ReturnType<typeof mount>, text: string) =>
   wrapper.findAll('button').find((b) => b.text() === text)!
 
-beforeEach(() => { mocks.invoke.mockReset() })
+beforeEach(() => {
+  mocks.invoke.mockReset()
+  guardian.cancel.mockReset().mockResolvedValue(undefined)
+  guardian.dismiss.mockReset().mockResolvedValue(undefined)
+  guardian.refreshGrants.mockReset().mockResolvedValue([])
+  grantRequests.value = []
+})
 
 describe('OrgAccess', () => {
   it('shows what each organisation can see, when it looked, and the sync state', async () => {
@@ -164,5 +194,37 @@ describe('OrgAccess', () => {
     const sends = wrapper.findAll('[data-testid=record-send-entry]')
     expect(sends).toHaveLength(1)
     expect(sends[0]!.text()).toContain('organisations.records.log.sent')
+  })
+
+  it('names the guardian who allowed a grant', async () => {
+    arm([grant({ allowedBy: 'Priya' })])
+    const wrapper = mountAccess(); await flushPromises()
+    expect(wrapper.get('[data-testid=grant-allowed-by]').text()).toContain('organisations.access.allowedBy{"guardian":"Priya"')
+  })
+
+  it('moves a grant a guardian withdrew out of the list at once, with a notice until dismissed', async () => {
+    arm([grant({ withdrawnBy: 'Priya', withdrawnAt: '2026-12-04T12:00:00Z' })])
+    grantRequests.value = [ask({ status: 'withdrawn', state: 'withdrawing' })]
+    const wrapper = mountAccess(); await flushPromises()
+    // Not yet revoked at the organisation, but no longer shown as shared.
+    expect(wrapper.findAll('[data-testid=grant]')).toHaveLength(0)
+    expect(wrapper.get('[data-testid=revoked]').text()).toContain('organisations.access.withdrawnOn{"guardian":"Priya"')
+    const notice = wrapper.get('[data-testid=grant-withdrawn]')
+    expect(notice.text()).toContain('organisations.access.withdrawnNotice{"guardian":"Priya","org":"Acme Hiring"}')
+    await notice.get('button').trigger('click'); await flushPromises()
+    expect(guardian.dismiss).toHaveBeenCalledWith('ask-1')
+  })
+
+  it('waits for a guardian before keeping a grant up to date, and can take the request back', async () => {
+    arm([grant()])
+    const wrapper = mountAccess(); await flushPromises()
+    grantRequests.value = [ask({ id: 'ask-sync', change: 'keep_in_sync', status: 'pending', state: 'waiting', decided_by_name: null })]
+    await wrapper.vm.$nextTick()
+    const waiting = wrapper.get('[data-testid=grant-sync-waiting]')
+    expect(waiting.text()).toContain('organisations.access.syncWaiting{"guardian":"Priya"}')
+    expect(wrapper.get('[data-testid=grant] [role=switch]').attributes('disabled')).toBeDefined()
+    await waiting.get('button').trigger('click'); await flushPromises()
+    expect(guardian.cancel).toHaveBeenCalledWith('ask-sync')
+    expect(guardian.dismiss).toHaveBeenCalledWith('ask-sync')
   })
 })

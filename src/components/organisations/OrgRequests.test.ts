@@ -1,9 +1,11 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { computed, ref } from 'vue'
 import OrgRequests from './OrgRequests.vue'
 import type {
   AccessRequestItem,
   DeviceSupport,
+  GuardianGrantRequest,
   HiringRecord,
   OrgCheck,
   OrgCredentialRequest,
@@ -17,6 +19,22 @@ const mocks = vi.hoisted(() => ({ invoke: vi.fn(), push: vi.fn() }))
 vi.mock('@/composables/useLocalApi', () => ({ useLocalApi: () => ({ invoke: mocks.invoke }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key, locale: { value: 'en' } }) }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: mocks.push }) }))
+
+// Supervision and the guardian's grant requests, as the composable reports them.
+const guardian = vi.hoisted(() => ({ cancel: vi.fn(), dismiss: vi.fn(), refreshGrants: vi.fn() }))
+const supervision = { supervised: ref(false), several: ref(false), name: ref<string | null>(null) }
+const grantRequests = ref<GuardianGrantRequest[]>([])
+const grantsSent = ref(0)
+vi.mock('@/composables/useGuardianApprovals', () => ({
+  useGuardianApprovals: () => ({
+    grantRequests, grantsSent, cancel: guardian.cancel, dismiss: guardian.dismiss, refreshGrants: guardian.refreshGrants,
+  }),
+  useSupervision: () => ({
+    supervised: computed(() => supervision.supervised.value),
+    severalGuardians: computed(() => supervision.several.value),
+    guardianName: computed(() => supervision.name.value),
+  }),
+}))
 
 const CLOUD = 'http://127.0.0.1:8787'
 const proof: OrgProof = { domain: 'acme.example', verificationMethod: 'did:key:z6MkOrg', created: '2026-10-12T00:00:00Z', jws: 'h..s' }
@@ -140,7 +158,9 @@ function arm(inbox: Inbox) {
       case 'hiring_offers': return { items: inbox.offers ?? [], problems }
       case 'hiring_history': return inbox.history ?? []
       case 'get_skill': return { skill: { name: 'Big-O Analysis' } }
-      case 'org_grant': return { grantId: 'g-1', orgName: 'Acme Hiring', orgDomain: 'acme.example' }
+      case 'org_grant': return supervision.supervised.value
+        ? { outcome: 'asked', request: grantAsk('ar-asked') }
+        : { outcome: 'granted', grant: { grantId: 'g-1', orgName: 'Acme Hiring', orgDomain: 'acme.example' } }
       case 'exchange_credentials': return inbox.credentials ?? [shareable]
       case 'integrity_device_support':
         if (inbox.device) return inbox.device
@@ -153,12 +173,33 @@ function arm(inbox: Inbox) {
   })
 }
 
+/** A grant request a supervised learner made about access request `accessId`. */
+function grantAsk(accessId: string, over: Partial<GuardianGrantRequest> = {}): GuardianGrantRequest {
+  return {
+    id: `ask-${accessId}`, change: 'grant', access_request_id: accessId, grant_id: null,
+    payload: {
+      organisation: 'Acme Hiring', domain: 'acme.example', purpose: 'Backend engineer shortlist',
+      skills: [{ name: 'Big-O Analysis', bloom_level: 'apply' }], keep_in_sync: true,
+      records: { course_titles: ['Warehouse safety'], include_interactions: true, identifier: 'pairwise', proposed_home_page: null },
+    },
+    status: 'pending', decided_by_name: null, note: null, requested_at: '2026-12-04T10:00:00Z',
+    expires_at: '2026-12-11T09:00:00Z', decided_at: null, state: 'waiting', last_error: null, ...over,
+  }
+}
+
 const button = (wrapper: ReturnType<typeof mount>, text: string) =>
   wrapper.findAll('button').find((b) => b.text() === text)!
 
 beforeEach(() => {
   mocks.invoke.mockReset()
   mocks.push.mockReset()
+  guardian.cancel.mockReset().mockResolvedValue(undefined)
+  guardian.dismiss.mockReset().mockResolvedValue(undefined)
+  guardian.refreshGrants.mockReset().mockImplementation(async () => grantRequests.value)
+  supervision.supervised.value = false
+  supervision.several.value = false
+  supervision.name.value = null
+  grantRequests.value = []
 })
 afterEach(() => { vi.useRealTimers() })
 
@@ -219,11 +260,103 @@ describe('OrgRequests', () => {
         records: { course_ids: ['c-safety'], include_interactions: false, identifier: 'proposed' },
       },
     ]])
-    // The same consent path as any grant: nothing else is asked or called,
-    // including for a supervised profile (no guardian rule exists on grants).
-    const others = mocks.invoke.mock.calls.map((c) => c[0]).filter((c) => !['org_grant', 'org_access_requests'].includes(c))
-    expect(others.every((c) => !String(c).includes('guardian'))).toBe(true)
+    // An unsupervised profile: the same consent path as any grant, no guardian asked.
+    expect(guardian.cancel).not.toHaveBeenCalled()
+    expect(wrapper.text()).not.toContain('organisations.records.consent.askNote')
     expect(wrapper.emitted('shared')).toHaveLength(1)
+  })
+
+  it('on a supervised profile asks the guardian instead of sharing, for skills, records or both', async () => {
+    supervision.supervised.value = true
+    supervision.name.value = 'Priya'
+    arm({ access: [accessItem('ar-sk'), recordsItem('ar-rec')] })
+    const wrapper = mount(OrgRequests); await flushPromises()
+    const [skills, records] = wrapper.findAll('[data-testid=request-access]')
+    // Skills only: two ask buttons, and the note that the organisation is not told.
+    expect(skills!.get('[data-testid=grant-share]').text()).toBe('organisations.requests.access.ask')
+    expect(skills!.get('[data-testid=grant-share-sync]').text()).toBe('organisations.requests.access.askSync')
+    expect(skills!.get('[data-testid=grant-ask-note]').text()).toBe('organisations.requests.access.askNote')
+    // Records: the consent screen's button asks.
+    expect(records!.get('[data-testid=record-consent]').text()).toContain('organisations.records.consent.askNote')
+
+    await skills!.get('[data-testid=grant-share-sync]').trigger('click'); await flushPromises()
+    expect(mocks.invoke).toHaveBeenCalledWith('org_grant', expect.objectContaining({ sync: true, skillIds: ['skill_big_o'] }))
+    expect(wrapper.text()).toContain('organisations.requests.access.asked')
+    expect(wrapper.emitted('shared')).toBeUndefined()
+    expect(guardian.refreshGrants).toHaveBeenCalled()
+  })
+
+  it('words the ask for several guardians', async () => {
+    supervision.supervised.value = true
+    supervision.several.value = true
+    arm({ access: [accessItem('ar-sk')] })
+    const wrapper = mount(OrgRequests); await flushPromises()
+    expect(wrapper.get('[data-testid=grant-share]').text()).toBe('organisations.requests.access.askSeveral')
+    expect(wrapper.get('[data-testid=grant-ask-note]').text()).toBe('organisations.requests.access.askNoteSeveral')
+  })
+
+  it('shows a waiting request with what was chosen and lets the learner cancel it', async () => {
+    supervision.supervised.value = true
+    supervision.name.value = 'Priya'
+    grantRequests.value = [grantAsk('ar-w')]
+    arm({ access: [accessItem('ar-w')] })
+    const wrapper = mount(OrgRequests); await flushPromises()
+    const card = wrapper.get('[data-testid=request-access]')
+    expect(card.get('[data-testid=grant-waiting]').text()).toContain('organisations.requests.guardian.waiting')
+    expect(card.text()).toContain('organisations.requests.guardian.chose')
+    expect(card.text()).toContain('Big-O Analysis')
+    expect(card.text()).toContain('organisations.requests.guardian.choseSync')
+    expect(card.text()).toContain('organisations.requests.guardian.choseRecords')
+    expect(card.text()).toContain('organisations.requests.guardian.identifier.pairwise')
+    expect(card.text()).toContain('organisations.requests.expires')
+    // Nothing to answer while it waits.
+    expect(card.find('[data-testid=grant-share]').exists()).toBe(false)
+    expect(card.find('input[type=checkbox]').exists()).toBe(false)
+
+    await card.get('[data-testid=grant-cancel]').trigger('click'); await flushPromises()
+    expect(guardian.cancel).toHaveBeenCalledWith('ask-ar-w')
+    expect(guardian.dismiss).toHaveBeenCalledWith('ask-ar-w')
+  })
+
+  it('returns a request the guardian did not allow to the inbox, with a notice until dismissed', async () => {
+    supervision.supervised.value = true
+    supervision.name.value = 'Priya'
+    grantRequests.value = [grantAsk('ar-d', { status: 'declined', state: 'closed', decided_by_name: 'Priya' })]
+    arm({ access: [accessItem('ar-d')] })
+    const wrapper = mount(OrgRequests); await flushPromises()
+    const card = wrapper.get('[data-testid=request-access]')
+    const notice = card.get('[data-testid=grant-declined]')
+    expect(notice.text()).toContain('organisations.requests.guardian.declined')
+    // Unanswered: the learner can choose again and ask again.
+    expect(card.get('[data-testid=grant-share]').text()).toBe('organisations.requests.access.ask')
+    await notice.get('button').trigger('click'); await flushPromises()
+    expect(guardian.dismiss).toHaveBeenCalledWith('ask-ar-d')
+  })
+
+  it('says when an allowed grant is on its way, and why it is not there yet', async () => {
+    supervision.supervised.value = true
+    grantRequests.value = [grantAsk('ar-a', { status: 'approved', state: 'allowed', decided_by_name: 'Priya', last_error: 'offline' })]
+    arm({ access: [accessItem('ar-a')] })
+    const wrapper = mount(OrgRequests); await flushPromises()
+    const allowed = wrapper.get('[data-testid=grant-allowed]')
+    expect(allowed.text()).toContain('organisations.requests.guardian.allowedSending')
+    expect(allowed.text()).toContain('organisations.requests.guardian.allowedFailed')
+  })
+
+  it('leaves a notice for a request that expired, before or after the guardian allowed it', async () => {
+    supervision.supervised.value = true
+    grantRequests.value = [
+      grantAsk('ar-e1', { status: 'expired', state: 'closed' }),
+      grantAsk('ar-e2', { status: 'approved', state: 'lapsed', decided_by_name: 'Priya' }),
+    ]
+    arm({})
+    const wrapper = mount(OrgRequests); await flushPromises()
+    const cards = wrapper.findAll('[data-testid=grant-expired]')
+    expect(cards.map((c) => c.text().includes('organisations.requests.guardian.expiredAfterAllow'))).toEqual([false, true])
+    expect(cards[0]!.text()).toContain('organisations.requests.guardian.expired')
+    expect(wrapper.text()).not.toContain('organisations.requests.empty')
+    await cards[1]!.get('button').trigger('click'); await flushPromises()
+    expect(guardian.dismiss).toHaveBeenCalledWith('ask-ar-e2')
   })
 
   it('cannot share once nothing is ticked', async () => {

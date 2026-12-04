@@ -811,6 +811,7 @@ mod tests {
             "guardian_ward_requests",
             "record_destination_requests",
             "record_destination_request_secrets",
+            "org_grant_requests",
         ] {
             assert!(
                 !crate::domain::sync::SYNCABLE_TABLES.contains(&t),

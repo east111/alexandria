@@ -21,6 +21,6 @@ pub(super) fn settled(
             crate::record_sending::destination_requests::settled(conn, request)
                 .map_err(|e| ApprovalError::Database(e.to_string()))
         }
-        GuardianRequestKind::OrgGrant => Ok(()),
+        GuardianRequestKind::OrgGrant => super::grants::settled(conn, request),
     }
 }
