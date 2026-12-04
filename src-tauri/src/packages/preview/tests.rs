@@ -116,9 +116,14 @@ impl Author {
 async fn a_preview_runs_the_package_as_a_learner_would_and_stores_nothing() {
     let author = Author::new().await;
 
-    let attempt = open(&author.db, &author.previews, "element-own")
-        .await
-        .expect("preview opens");
+    let attempt = open(
+        &author.db,
+        &author.previews,
+        &Launches::new(),
+        "element-own",
+    )
+    .await
+    .expect("preview opens");
     assert_eq!(attempt.package_hash, author.hash);
 
     let init = initialise(&author.db, &author.previews, &KEY, &attempt.id, "welcome")
@@ -158,13 +163,17 @@ async fn a_preview_runs_the_package_as_a_learner_would_and_stores_nothing() {
     );
     assert!(finished.package_completed);
     assert_eq!(finished.element_progress.status, "completed");
-    let results = activities(&author.previews, &attempt.id).expect("activities");
+    let results = activities(&author.previews, &attempt.id)
+        .await
+        .expect("activities");
     assert!(results.iter().all(|result| result.complete), "{results:?}");
 
-    let ended = terminate(&author.previews, &attempt.id).expect("terminate");
+    let ended = terminate(&author.previews, &Launches::new(), &attempt.id)
+        .await
+        .expect("terminate");
     assert!(ended.package_completed);
     assert!(
-        activities(&author.previews, &attempt.id).is_err(),
+        activities(&author.previews, &attempt.id).await.is_err(),
         "a terminated preview is gone"
     );
 
@@ -185,9 +194,14 @@ async fn a_preview_runs_the_package_as_a_learner_would_and_stores_nothing() {
 async fn only_the_course_author_can_preview_a_package_element() {
     let author = Author::new().await;
 
-    let error = open(&author.db, &author.previews, "element-foreign")
-        .await
-        .expect_err("refused");
+    let error = open(
+        &author.db,
+        &author.previews,
+        &Launches::new(),
+        "element-foreign",
+    )
+    .await
+    .expect_err("refused");
 
     assert!(error.to_string().starts_with("not_found"), "{error}");
 }
@@ -195,9 +209,14 @@ async fn only_the_course_author_can_preview_a_package_element() {
 #[tokio::test]
 async fn a_fresh_preview_starts_with_no_state() {
     let author = Author::new().await;
-    let first = open(&author.db, &author.previews, "element-own")
-        .await
-        .unwrap();
+    let first = open(
+        &author.db,
+        &author.previews,
+        &Launches::new(),
+        "element-own",
+    )
+    .await
+    .unwrap();
     author.commit(
         &first.id,
         "welcome",
@@ -205,9 +224,14 @@ async fn a_fresh_preview_starts_with_no_state() {
         json!({ "lesson_status": "completed" }),
     );
 
-    let second = fresh(&author.db, &author.previews, "element-own")
-        .await
-        .expect("fresh");
+    let second = fresh(
+        &author.db,
+        &author.previews,
+        &Launches::new(),
+        "element-own",
+    )
+    .await
+    .expect("fresh");
 
     assert_ne!(second.id, first.id);
     assert_eq!(second.attempt_number, 2);
@@ -216,7 +240,7 @@ async fn a_fresh_preview_starts_with_no_state() {
         .unwrap();
     assert_eq!(init.entry, "ab-initio");
     assert!(
-        activities(&author.previews, &first.id).is_err(),
+        activities(&author.previews, &first.id).await.is_err(),
         "the old preview is dropped"
     );
 }

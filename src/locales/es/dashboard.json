@@ -255,5 +255,10 @@
       "emptyTitle": "No hay historial de sincronización",
       "emptyBody": "Tu historial de sincronización aparecerá aquí después de tu primera sincronización."
     }
+  },
+  "activityLog": {
+    "sendFailures": {
+      "notSent": "No se envió a un registro compartido: trata de una actividad que no pertenece al curso."
+    }
   }
 }

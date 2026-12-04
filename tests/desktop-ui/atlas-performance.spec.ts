@@ -3,7 +3,7 @@ import { expect, test, type Browser, type Page } from '@playwright/test'
 /** The longest main-thread task panning may cause. */
 const LONG_TASK_BUDGET_MS = 50
 
-interface TraceEvent { name: string; ph: string; pid: number; tid: number; dur?: number; tdur?: number; args?: { name?: string } }
+interface TraceEvent { name: string; ph: string; pid: number; tid: number; ts: number; dur?: number; tdur?: number; args?: { name?: string; data?: { url?: string } } }
 
 /**
  * Runs `gesture` under a Chromium trace and returns the page's main-thread
@@ -11,21 +11,37 @@ interface TraceEvent { name: string; ph: string; pid: number; tid: number; dur?:
  * The budget holds the CPU time, which the machine's other work (other specs,
  * other builds) does not stretch, so the check means the same on a loaded
  * machine as on an idle one; wall time is reported beside it.
+ *
+ * Only the page's own tasks count. A task that runs a script with no source
+ * address is the test driver's (Playwright evaluating in the page while the
+ * gesture is driven, dozens of times per gesture), and the gesture cannot
+ * make it longer or shorter. Its CPU time is reported apart as `harness`,
+ * so a run shows it, and left out of the budget.
  */
-async function mainThreadTasks(browser: Browser, page: Page, gesture: () => Promise<void>): Promise<{ cpu: number[]; wall: number[] }> {
+async function mainThreadTasks(browser: Browser, page: Page, gesture: () => Promise<void>): Promise<{ cpu: number[]; wall: number[]; harness: number[] }> {
   await browser.startTracing(page, { categories: ['devtools.timeline', 'disabled-by-default-devtools.timeline'] })
   await gesture()
   const trace = JSON.parse((await browser.stopTracing()).toString()) as { traceEvents: TraceEvent[] }
   const main = new Set(trace.traceEvents.filter(event => event.ph === 'M' && event.name === 'thread_name' && event.args?.name === 'CrRendererMain')
     .map(event => `${event.pid}:${event.tid}`))
-  const tasks = trace.traceEvents.filter(event => event.ph === 'X' && event.name === 'RunTask' && main.has(`${event.pid}:${event.tid}`))
-  return { cpu: tasks.map(event => (event.tdur ?? event.dur ?? 0) / 1000), wall: tasks.map(event => (event.dur ?? 0) / 1000) }
+  const onMain = trace.traceEvents.filter(event => event.ph === 'X' && main.has(`${event.pid}:${event.tid}`))
+  const driverScripts = onMain.filter(event => event.name === 'EvaluateScript' && !event.args?.data?.url)
+  const isDriver = (task: TraceEvent) => driverScripts.some(script => script.pid === task.pid && script.tid === task.tid
+    && script.ts >= task.ts && script.ts <= task.ts + (task.dur ?? 0))
+  const runTasks = onMain.filter(event => event.name === 'RunTask')
+  const tasks = runTasks.filter(task => !isDriver(task))
+  const cpu = (event: TraceEvent) => (event.tdur ?? event.dur ?? 0) / 1000
+  return { cpu: tasks.map(cpu), wall: tasks.map(event => (event.dur ?? 0) / 1000), harness: runTasks.filter(isDriver).map(cpu) }
 }
 
-function report(label: string, tasks: { cpu: number[]; wall: number[] }, testInfo: { annotations: { type: string; description?: string }[] }): number {
-  const longest = Math.max(0, ...tasks.cpu), longestWall = Math.max(0, ...tasks.wall)
-  testInfo.annotations.push({ type: `longest ${label} task CPU (ms)`, description: longest.toFixed(1) }, { type: `longest ${label} task wall (ms)`, description: longestWall.toFixed(1) })
-  console.log(`atlas ${label}: ${tasks.cpu.length} main-thread tasks, longest ${longest.toFixed(1)} ms CPU (${longestWall.toFixed(1)} ms wall)`)
+function report(label: string, tasks: { cpu: number[]; wall: number[]; harness: number[] }, testInfo: { annotations: { type: string; description?: string }[] }): number {
+  const longest = Math.max(0, ...tasks.cpu), longestWall = Math.max(0, ...tasks.wall), longestHarness = Math.max(0, ...tasks.harness)
+  testInfo.annotations.push(
+    { type: `longest ${label} task CPU (ms)`, description: longest.toFixed(1) },
+    { type: `longest ${label} task wall (ms)`, description: longestWall.toFixed(1) },
+    { type: `longest test-driver task CPU during ${label} (ms, not budgeted)`, description: longestHarness.toFixed(1) },
+  )
+  console.log(`atlas ${label}: ${tasks.cpu.length} main-thread tasks, longest ${longest.toFixed(1)} ms CPU (${longestWall.toFixed(1)} ms wall); ${tasks.harness.length} test-driver tasks, longest ${longestHarness.toFixed(1)} ms CPU`)
   expect(tasks.cpu.length).toBeGreaterThan(0)
   return longest
 }

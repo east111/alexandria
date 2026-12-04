@@ -140,5 +140,8 @@
     "deleteTitle": "Supprimer cette note ?",
     "deleteBody": "Elle est supprimée de ce cours sur tous vos appareils.",
     "deleteFailed": "Impossible de supprimer cette note. Réessayez."
+  },
+  "package": {
+    "unpackFailed": "Le reste de ce paquet n’a pas pu être décompressé ; la leçon s’est donc arrêtée : {error}"
   }
 }

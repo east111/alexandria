@@ -176,6 +176,7 @@
     "frameTitle": "Package content: {title}",
     "preparing": "Preparing the package…",
     "unpacking": "Unpacking {done} of {total} files…",
+    "unpackFailed": "The rest of this package could not be unpacked, so the lesson stopped: {error}",
     "unenrolled": "Enrol in this course to take this package. Your progress in it is saved under your enrolment.",
     "missing": "This package is not on this device yet.",
     "loadFailed": "The package could not be opened: {error}",

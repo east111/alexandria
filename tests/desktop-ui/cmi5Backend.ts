@@ -53,7 +53,9 @@ export interface EndpointAnswer {
  * session rules themselves are the Rust host's and are tested there; this
  * keeps only enough of them (one-use token, `initialized` first and once,
  * nothing after `terminated`, moveOn satisfaction) for the player's side of
- * a session to be watched end to end.
+ * a session to be watched end to end. Like the host, it launches a unit
+ * only for an attempt it opened: a learner's (`package_attempt_open`) or an
+ * author's preview (`package_preview_open`, an attempt held in memory).
  */
 export function cmi5Backend() {
   const packageDescription = description as unknown as PackageDescription
@@ -75,6 +77,9 @@ export function cmi5Backend() {
   const progress = new Map<string, ElementProgress>()
   const attempt: PackageAttempt = { id: 'attempt-1', enrollment_id: ENROLLMENT, element_id: ELEMENT, package_hash: HASH,
     attempt_number: 1, status: 'in_progress', started_at: '2026-11-01', ended_at: null, updated_at: '2026-11-01' }
+  /** The attempts opened, a learner's or a preview's: the only ones a unit launches for. */
+  const opened = new Set<string>()
+  let previews = 0
   /** Per unit, the cmi5 defined verbs it used in the registration. */
   const used = new Map<string, Set<string>>()
   const sessions = new Map<string, Session>()
@@ -116,12 +121,14 @@ export function cmi5Backend() {
   }
 
   function launch(args: Record<string, unknown>): Cmi5Launch {
+    const attemptId = String(args.attemptId)
+    if (!opened.has(attemptId)) throw new Error(`not_found: package attempt ${attemptId}`)
     const unit = units().find(item => item.id === args.activityId)
     if (!unit?.launch) throw new Error(`not_found: activity ${String(args.activityId)}`)
     for (const open of sessions.values()) if (!open.ended) end(open.id)
     count += 1
     const session: Session = {
-      id: `00000000-0000-4000-8000-${String(count).padStart(12, '0')}`, attemptId: attempt.id, unit,
+      id: `00000000-0000-4000-8000-${String(count).padStart(12, '0')}`, attemptId, unit,
       token: `token-${count}`, fetchCode: `code-${count}`, fetched: false,
       registration: '11111111-2222-4333-8444-555555555555', activityId: `urn:fixture:${unit.id}`, verbs: [], ended: null,
     }
@@ -134,7 +141,7 @@ export function cmi5Backend() {
     const own = unit.launch.parameters ?? ''
     const query = own.startsWith('?') ? `${own}&${cmi5}` : `?${cmi5}`
     const ownWindow = unit.cmi5?.launch_method === 'own_window'
-    return { session_id: session.id, attempt_id: attempt.id, activity_id: unit.id,
+    return { session_id: session.id, attempt_id: attemptId, activity_id: unit.id,
       url: `${PACKAGE_ORIGIN}/${String(args.prefix)}/${unit.launch.path}${query}`, own_window: ownWindow, focus_forced: false }
   }
 
@@ -223,8 +230,19 @@ export function cmi5Backend() {
         return opened
       }
       case 'package_launch_close': return true
-      case 'package_attempt_open': return { ...attempt }
+      case 'package_attempt_open':
+        opened.add(attempt.id)
+        return { ...attempt }
+      // An author's preview: an attempt of its own, held in memory, that
+      // units launch for like a learner's.
+      case 'package_preview_open': {
+        previews += 1
+        const preview = { ...attempt, id: `preview-${previews}`, enrollment_id: 'preview' }
+        opened.add(preview.id)
+        return preview
+      }
       case 'package_attempt_activities':
+      case 'package_preview_activities':
         return units().map((unit): PackageActivityResult => ({
           activity_id: unit.id, started: used.has(unit.id) || [...sessions.values()].some(s => s.unit.id === unit.id),
           complete: used.has(unit.id) && satisfied(unit), score: null,
@@ -234,7 +252,8 @@ export function cmi5Backend() {
         endedByPlayer.add(String(args.sessionId))
         return end(args.sessionId)
       case 'package_cmi5_focus': return true
-      case 'package_attempt_terminate': return rollUp()
+      case 'package_attempt_terminate':
+      case 'package_preview_terminate': return rollUp()
       default:
         if (command.startsWith('list_') || command.endsWith('_list')) return []
         return null

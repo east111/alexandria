@@ -255,5 +255,10 @@
       "emptyTitle": "Aucun historique de synchronisation",
       "emptyBody": "Votre historique de synchronisation apparaîtra ici après votre première synchronisation."
     }
+  },
+  "activityLog": {
+    "sendFailures": {
+      "notSent": "Non envoyé à un partage de dossiers : il porte sur une activité extérieure au cours."
+    }
   }
 }

@@ -1,21 +1,19 @@
 //! The extracted-files cache: one directory per package hash under the
 //! profile's package cache. Blocking; runs inside `spawn_blocking`.
 //!
-//! A directory named by a hash is always whole. Extraction writes into a
-//! scratch sibling and renames it into place, and dropping renames the
-//! directory aside before deleting it, so a crash at any point leaves either
-//! a whole directory or a scratch name that [`clear_scratch`] removes.
+//! A directory named by a hash is served while it is being extracted (see
+//! [`super::extraction`]), but it counts as extracted only once its
+//! completion mark, a sibling file, is written after the last file lands.
+//! Dropping removes the mark before it renames the directory aside and
+//! deletes it, so a crash at any point leaves either a whole, marked
+//! directory or something [`clear_scratch`] removes.
 
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use alexandria_studio::package::{extract_package, ExtractError, ExtractProgress};
-
-use super::{PackageError, LIMITS};
-
-/// Prefix of a directory being extracted.
-const EXTRACTING: &str = ".extract-";
+/// Prefix of the empty file that marks a package directory whole.
+const COMPLETE: &str = ".complete-";
 /// Prefix of a directory being deleted.
 const DROPPING: &str = ".drop-";
 /// Prefix of an archive copied out of the content store for one extraction.
@@ -27,49 +25,30 @@ pub(super) fn extracted_path(cache: &Path, hash: &str) -> PathBuf {
     cache.join(hash)
 }
 
-/// Extracts `archive` into the cache directory for `hash` unless it is
-/// already there, and returns that directory.
-pub(super) fn extract(
-    cache: &Path,
-    hash: &str,
-    archive: &Path,
-    progress: &mut dyn FnMut(&ExtractProgress<'_>),
-) -> Result<PathBuf, PackageError> {
-    let target = extracted_path(cache, hash);
-    if target.is_dir() {
-        return Ok(target);
-    }
-    let scratch = cache.join(format!("{EXTRACTING}{hash}-{}", uuid::Uuid::new_v4()));
-    let extracted = File::open(archive)
-        .map_err(ExtractError::Io)
-        .and_then(|file| extract_package(file, &scratch, &LIMITS, progress));
-    if let Err(error) = extracted {
-        let _ = fs::remove_dir_all(&scratch);
-        return Err(match error {
-            ExtractError::Refused(refusal) => PackageError::Refused(refusal),
-            ExtractError::Io(error) => PackageError::Io(error),
-            ExtractError::TargetNotEmpty => PackageError::Io(io::Error::other(
-                "the scratch directory for extraction is not empty",
-            )),
-        });
-    }
-    match fs::rename(&scratch, &target) {
-        Ok(()) => Ok(target),
-        // Another extraction of the same package finished first.
-        Err(_) if target.is_dir() => {
-            fs::remove_dir_all(&scratch)?;
-            Ok(target)
-        }
-        Err(error) => {
-            let _ = fs::remove_dir_all(&scratch);
-            Err(error.into())
-        }
-    }
+fn mark_path(cache: &Path, hash: &str) -> PathBuf {
+    cache.join(format!("{COMPLETE}{hash}"))
+}
+
+/// Whether the package directory for `hash` is whole: every file landed and
+/// the completion mark written.
+pub(super) fn is_extracted(cache: &Path, hash: &str) -> bool {
+    extracted_path(cache, hash).is_dir() && mark_path(cache, hash).is_file()
+}
+
+/// Marks the package directory for `hash` whole. Call once its last file
+/// has landed.
+pub(super) fn mark_complete(cache: &Path, hash: &str) -> io::Result<()> {
+    File::create(mark_path(cache, hash)).map(drop)
 }
 
 /// Moves the cache directory for `hash` out of the way, so nothing can find
 /// it any more, and returns where it went. `None` when nothing was there.
 pub(super) fn retire(cache: &Path, hash: &str) -> io::Result<Option<PathBuf>> {
+    match fs::remove_file(mark_path(cache, hash)) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
     let target = extracted_path(cache, hash);
     let aside = cache.join(format!("{DROPPING}{hash}-{}", uuid::Uuid::new_v4()));
     match fs::rename(&target, &aside) {
@@ -90,14 +69,22 @@ pub(super) fn empty_trash(cache: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Retires what an interrupted extraction, export or import left behind.
-/// Call only while nothing is extracting or importing: at profile start,
-/// before commands are admitted.
+/// Retires what an interrupted extraction, export or import left behind: a
+/// package directory without its completion mark, a mark without its
+/// directory, and scratch files. Call only while nothing is extracting or
+/// importing: at profile start, before commands are admitted.
 pub(super) fn clear_scratch(cache: &Path, archives: &Path) -> io::Result<()> {
     for entry in fs::read_dir(cache)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with(EXTRACTING) || name.starts_with(EXPORTED) {
+        let half_extracted = super::checked_hash(&name).is_ok_and(|hash| hash == name)
+            && !mark_path(cache, &name).is_file();
+        let lone_mark = name
+            .strip_prefix(COMPLETE)
+            .is_some_and(|hash| !extracted_path(cache, hash).is_dir());
+        if lone_mark {
+            fs::remove_file(entry.path())?;
+        } else if half_extracted || name.starts_with(EXPORTED) {
             let aside = cache.join(format!("{DROPPING}{}", uuid::Uuid::new_v4()));
             fs::rename(entry.path(), aside)?;
         }

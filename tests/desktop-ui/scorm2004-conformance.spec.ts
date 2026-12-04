@@ -127,8 +127,12 @@ async function settle(page: Page, previous: string | null, want: 'lesson' | 'end
   }
 }
 
+/** How a case's instructions name the root of the activity tree, which has its own entry in the table of contents. */
+const ROOT = 'the root of the activity tree'
+const ROOT_PHRASE = 'the activity that corresponds to the root'
+
 function titles(tree: Activity): Map<string, string> {
-  const out = new Map<string, string>()
+  const out = new Map<string, string>([[ROOT, tree.id]])
   const walk = (activity: Activity) => {
     out.set(activity.title.trim(), activity.id)
     for (const child of activity.children ?? []) walk(child)
@@ -143,7 +147,7 @@ function titles(tree: Activity): Map<string, string> {
  * disabled: the suite's own answers treat it so (CM-01 and OB-04 hide
  * Continue and expect "a disabled Continue").
  */
-async function answer(page: Page, question: string): Promise<'Y' | 'N'> {
+async function answer(page: Page, question: string, ids: Map<string, string>): Promise<'Y' | 'N'> {
   const at = question.indexOf('@')
   const key = at < 0 ? question : question.slice(0, at)
   const title = at < 0 ? '' : question.slice(at + 1)
@@ -154,7 +158,8 @@ async function answer(page: Page, question: string): Promise<'Y' | 'N'> {
     return yes(usable === enabled)
   }
   const toc = page.locator('[data-package-toc]')
-  const entry = toc.getByText(title, { exact: true })
+  const root = title.startsWith(ROOT_PHRASE)
+  const entry = root ? toc.locator(`[data-activity="${ids.get(ROOT)}"]`) : toc.getByText(title, { exact: true })
   switch (key) {
     case 'continue.enabled': return control('continue', true)
     case 'continue.disabled': return control('continue', false)
@@ -162,7 +167,9 @@ async function answer(page: Page, question: string): Promise<'Y' | 'N'> {
     case 'previous.disabled': return control('previous', false)
     case 'toc.enabled': return yes((await toc.locator('button[data-activity]:not([disabled])').count()) > 0)
     case 'toc.enabled.selectable': {
-      const button = toc.locator('button[data-activity]').filter({ has: page.getByText(title, { exact: true }) })
+      const button = root
+        ? toc.locator(`button[data-activity="${ids.get(ROOT)}"]`)
+        : toc.locator('button[data-activity]').filter({ has: page.getByText(title, { exact: true }) })
       return yes((await button.count()) > 0 && (await button.first().isEnabled()))
     }
     case 'toc.visible': return yes((await entry.count()) > 0)
@@ -177,9 +184,7 @@ type Action = { kind: 'continue' | 'previous' | 'suspendAll' | 'exitAll' | 'rela
 
 function actions(instruction: string): Action[] {
   const [name = '', argument = ''] = instruction.split('~')
-  const choose = (title: string): Action => title.startsWith('the activity that corresponds to the root')
-    ? { kind: 'unsupported', why: 'the table of contents offers no entry for the root of the activity tree' }
-    : { kind: 'choice', title }
+  const choose = (title: string): Action => ({ kind: 'choice', title: title.startsWith(ROOT_PHRASE) ? ROOT : title })
   switch (name) {
     case '': case 'AutoTest': case 'HasEnded': case 'OKEnd': return []
     case 'Continue': return [{ kind: 'continue' }]
@@ -205,6 +210,9 @@ function actions(instruction: string): Action[] {
       throw new Error(`unknown instruction ${instruction}`)
   }
 }
+
+/** The actions that are a press of one of the player's navigation controls. */
+const NAVIGATION = new Set<Action['kind']>(['continue', 'previous', 'choice', 'suspendAll', 'exitAll'])
 
 async function act(page: Page, action: Action, ids: Map<string, string>): Promise<string | null> {
   const click = async (name: string) => {
@@ -256,6 +264,7 @@ async function replay(page: Page, test: AdlCase): Promise<string[]> {
 
   let previous: string | null = null
   const start = test.instructions.start ?? '.'
+  const manual = test.instructions.TT === 'manualTT'
   for (let index = 0; index < test.visits.length; index++) {
     const visit: AdlVisit = test.visits[index]!
     let settled = await settle(page, previous)
@@ -271,7 +280,7 @@ async function replay(page: Page, test: AdlCase): Promise<string[]> {
 
     if (visit.questions.length) {
       const given: string[] = []
-      for (const question of visit.questions) given.push(await answer(page, question))
+      for (const question of visit.questions) given.push(await answer(page, question, ids))
       visit.questions.forEach((question, at) => {
         if (given[at] !== visit.answers[at]) failures.push(`${visit.key}: ${question}: answered ${given[at]}, expected ${visit.answers[at]}`)
       })
@@ -281,8 +290,27 @@ async function replay(page: Page, test: AdlCase): Promise<string[]> {
       const failed = evaluate(step, results[at]!)
       if (failed) failures.push(`${visit.key}: ${failed}`)
     })
-    // The suite's lesson always terminates when it is done; the wrapper then
-    // takes its frame away (and the engine may deliver the next activity).
+    const steps = actions(visit.instruction)
+    if (manual && steps[0] && NAVIGATION.has(steps[0].kind)) {
+      // A case whose lessons the tester ends (`TT=manualTT`): the tester
+      // presses the control while the lesson is still running, and the
+      // lesson terminates as it goes, so the press replaces any navigation
+      // request the lesson made (test suite CM-09aa, CM-09ba, CM-09ca).
+      const [press, ...rest] = steps
+      const done = previous
+      const refused = await act(page, press!, ids)
+      if (refused) return [...failures, `${visit.key}: ${visit.instruction}: ${refused}`]
+      await expect.poll(async () => (await lessons(page)).every(lesson => lesson.load !== done), { timeout: 15_000 }).toBe(true)
+      for (const action of rest) {
+        const later = await act(page, action, ids)
+        if (later) return [...failures, `${visit.key}: ${visit.instruction}: ${later}`]
+        if (action.kind === 'relaunch') previous = null
+      }
+      continue
+    }
+    // Otherwise the suite's lesson terminates when it is done; the wrapper
+    // then takes its frame away (and the engine may deliver the next
+    // activity).
     const terminated = await settled.frame.evaluate(() => (window as unknown as ProbeWindow).probe.api.Terminate!('')).catch(() => 'gone')
     let moved = false
     if (terminated === 'true') {
@@ -297,7 +325,7 @@ async function replay(page: Page, test: AdlCase): Promise<string[]> {
     }
 
     let relaunched = false
-    for (const action of actions(visit.instruction)) {
+    for (const action of steps) {
       if (action.kind === 'relaunch') relaunched = true
       if (moved && !relaunched) continue
       const refused = await act(page, action, ids)
@@ -492,6 +520,171 @@ test('a primary objective without an identifier still sets the passing score and
   ])).toEqual(['true/0', '0.5/0', '0/0', 'true/0', 'passed/0'])
 })
 
+/** The sequencing engine's state for `activity`, from the last snapshot the host saved. */
+async function engineActivity(page: Page, activity: string): Promise<Record<string, unknown> | undefined> {
+  const saved = (await savedStates(page)).slice(-1)[0]
+  if (!saved) return undefined
+  const snapshot = JSON.parse(saved.snapshot) as { sequencing?: { activityStates?: Record<string, Record<string, unknown>> } }
+  return snapshot.sequencing?.activityStates?.[activity]
+}
+
+test('a primary objective without an identifier reaches the sequencing engine, which judges the lesson by its measure', async ({ page }) => {
+  await openPlayer(page, { fixture: 'scorm2004-conformance' })
+  const frame = await probeLesson(page, 'noid')
+  await answers(frame, [['Initialize', ''], set('cmi.score.scaled', '0.9'), ['Terminate', '']])
+  await expect.poll(async () => ((await engineActivity(page, 'noid'))?.objectives as { primary?: unknown } | undefined)?.primary, { timeout: 5000 })
+    .toMatchObject({ satisfiedByMeasure: true, minNormalizedMeasure: 0.5, measureStatus: true, normalizedMeasure: 0.9, satisfiedStatus: true })
+})
+
+test(`an activity whose manifest gives no control mode does not flow, whatever the runtime's own default`, async ({ page }) => {
+  // Test suite package CM-07b: Activity 18 has no sequencing at all, so its
+  // children are reached by choice only.
+  await openPlayer(page, { adl: 'CM-07b' })
+  const frame = await openLesson(page, 'activity_20', 'resources/SequencingTest.htm?tc=CM-07b&act=20')
+  expect(await answers(frame, [['Initialize', ''], get('adl.nav.request_valid.continue'), get('adl.nav.request_valid.previous')]))
+    .toEqual(['true/0', 'false/0', 'false/0'])
+  await expect(page.locator('[data-package-nav="continue"]')).toBeDisabled()
+  await expect(page.locator('[data-package-nav="previous"]')).toBeDisabled()
+})
+
+// ---- Selection, randomisation and jump -------------------------------------
+//
+// Purpose-built packages (`scorm2004-conformance/selection/`,
+// `randomization/`, `jump/`): the test suite has no case for them. The draws
+// are random, so the checks are on properties (size, membership, kept or
+// redrawn across attempts), never on one order; enough attempts are made
+// that a redraw that should happen is all but certain to be seen.
+
+type Delivered = Extract<Settled, { kind: 'lesson' }>
+
+/** The lesson delivered next, or the test fails saying what the player shows instead. */
+async function delivered(page: Page, previous: string | null): Promise<Delivered> {
+  const next = await settle(page, previous)
+  if (next.kind !== 'lesson') throw new Error(`no lesson was delivered; the player shows ${next.phase}`)
+  return next
+}
+
+/** Ends the lesson with `request` as its own navigation request, and waits for the next one. */
+async function finish(page: Page, lesson: Delivered, request: string): Promise<Delivered> {
+  await answers(lesson.frame, [['Initialize', ''], set('cmi.completion_status', 'completed'), set('adl.nav.request', request), ['Terminate', '']])
+  return delivered(page, lesson.load)
+}
+
+/**
+ * From `first`, walks the package in flow until `stop` is delivered, then
+ * chooses `cluster` again from it, until `count` walks are done. Returns
+ * the lessons each walk delivered before `stop`, in order, and the table of
+ * contents' lessons as each walk reached `stop`. A walk that delivers
+ * nothing more, or never reaches `stop`, ends the walks with `stalled` set;
+ * any other error is thrown.
+ */
+async function walks(page: Page, first: Delivered, cluster: string, stop: string, count: number) {
+  const out = { delivered: [] as string[][], toc: [] as string[][], stalled: null as string | null }
+  let lesson = first
+  try {
+    for (let round = 0; round < count; round++) {
+      const acts: string[] = []
+      out.delivered.push(acts)
+      while (lesson.act !== stop) {
+        acts.push(lesson.act ?? '?')
+        if (acts.length > 20) throw new Error(`no end to the walk: ${acts.join(' ')}`)
+        lesson = await finish(page, lesson, 'continue')
+      }
+      out.toc.push(await page.locator('[data-package-toc] button[data-activity]').evaluateAll(buttons =>
+        buttons.map(button => button.getAttribute('data-activity') ?? '')))
+      if (round < count - 1) lesson = await finish(page, lesson, `{target=${cluster}}choice`)
+    }
+  } catch (error) {
+    // Only the walk itself ending counts; anything else (a timeout, a
+    // broken page) fails the test as it is.
+    const message = error instanceof Error ? error.message : String(error)
+    if (!/^(no lesson was delivered; the player shows (?!nothing$)|no end to the walk)/.test(message)) throw error
+    out.stalled = message
+  }
+  return out
+}
+
+const of = (acts: string[], prefix: string) => acts.filter(act => new RegExp(`^${prefix}\\d$`).test(act))
+const distinct = (lists: string[][]) => new Set(lists.map(list => list.join(' '))).size
+
+/** Walks to the second cluster's first lesson: through the first, then a choice of the second from the lesson between them. */
+async function toSecondCluster(page: Page): Promise<Delivered> {
+  let lesson = await delivered(page, null)
+  while (lesson.act !== 'hub') lesson = await finish(page, lesson, 'continue')
+  return finish(page, lesson, '{target=each}choice')
+}
+
+test('selection: a cluster drawn once delivers its select count from its own children, the same ones every attempt', async ({ page }) => {
+  test.slow()
+  await openPlayer(page, { fixture: 'scorm2004-conformance/selection' })
+  const first = await delivered(page, null)
+  // Mid-cluster, the player's Continue is on: with selection configured the
+  // engine's preview cannot tell, so it comes from the runtime's validity flags.
+  await expect(page.locator('[data-package-nav="continue"]')).toBeEnabled()
+  const { delivered: seen, toc, stalled } = await walks(page, first, 'once', 'hub', 6)
+  expect(stalled).toBeNull()
+  for (const set of seen) {
+    expect(set).toHaveLength(2)
+    for (const act of set) expect(['o1', 'o2', 'o3', 'o4', 'o5']).toContain(act)
+  }
+  expect(distinct(seen.map(set => [...set].sort())), 'the same two every attempt').toBe(1)
+  // The table of contents offers only what was drawn.
+  for (const [round, entries] of toc.entries()) expect(of(entries, 'o').sort()).toEqual([...seen[round]!].sort())
+})
+
+test('known deviation: a selection drawn on each new attempt is drawn again within the attempt, so flow leaves the cluster early or stops', async ({ page }) => {
+  test.slow()
+  await openPlayer(page, { fixture: 'scorm2004-conformance/selection' })
+  const { delivered: seen, stalled } = await walks(page, await toSecondCluster(page), 'each', 'end', 6)
+  // The standard: two of e1 to e5 every attempt, a new pair at least once in
+  // six. The runtime redraws as flow moves within the attempt.
+  const whole = seen.filter(set => set.length === 2 && new Set(set).size === 2)
+  expect(stalled !== null || whole.length < seen.length, `walks: ${JSON.stringify(seen)}`).toBe(true)
+})
+
+test('randomisation: a cluster shuffled once keeps its order every attempt, and the table of contents lists it', async ({ page }) => {
+  test.slow()
+  await openPlayer(page, { fixture: 'scorm2004-conformance/randomization' })
+  const { delivered: seen, toc, stalled } = await walks(page, await delivered(page, null), 'once', 'hub', 6)
+  expect(stalled).toBeNull()
+  for (const order of seen) expect([...order].sort()).toEqual(['r1', 'r2', 'r3', 'r4'])
+  expect(distinct(seen), 'the same order every attempt').toBe(1)
+  for (const [round, entries] of toc.entries()) expect(of(entries, 'r'), 'in the delivered order').toEqual(seen[round])
+})
+
+test('known deviation: an order shuffled on each new attempt is shuffled again within the attempt, so flow leaves the cluster early', async ({ page }) => {
+  test.slow()
+  await openPlayer(page, { fixture: 'scorm2004-conformance/randomization' })
+  const { delivered: seen, stalled } = await walks(page, await toSecondCluster(page), 'each', 'end', 6)
+  // The standard: all of n1 to n4 every attempt, a new order at least once
+  // in six. The runtime reshuffles as flow moves within the attempt.
+  const whole = seen.filter(order => [...order].sort().join() === 'n1,n2,n3,n4')
+  expect(stalled !== null || whole.length < seen.length, `walks: ${JSON.stringify(seen)}`).toBe(true)
+})
+
+test(`jump: a lesson's jump request delivers its target where flow and choice would not, and only a target in the tree is valid`, async ({ page }) => {
+  await openPlayer(page, { fixture: 'scorm2004-conformance/jump' })
+  const a = await delivered(page, null)
+  expect(a.act).toBe('a')
+  expect(await answers(a.frame, [
+    ['Initialize', ''],
+    get('adl.nav.request_valid.jump.{target=c}'), get('adl.nav.request_valid.jump.{target=nowhere}'),
+    get('adl.nav.request_valid.choice.{target=c}'),
+  ])).toEqual(['true/0', 'true/0', 'false/0', 'false/0'])
+  await answers(a.frame, [set('adl.nav.request', '{target=c}jump'), ['Terminate', '']])
+  const c = await delivered(page, a.load)
+  expect(c.act, 'past b, which flow would deliver next').toBe('c')
+  expect(await answers(c.frame, [['Initialize', ''], get('adl.nav.request_valid.previous')])).toEqual(['true/0', 'false/0'])
+  await answers(c.frame, [set('adl.nav.request', '{target=a}jump'), ['Terminate', '']])
+  const back = await delivered(page, c.load)
+  expect(back.act, 'backwards, which forward-only flow forbids').toBe('a')
+  // A target outside the tree: the run-time takes the request, and the
+  // engine refuses it when the lesson ends, delivering nothing.
+  expect(await answers(back.frame, [['Initialize', ''], set('adl.nav.request', '{target=nowhere}jump'), ['Terminate', '']]))
+    .toEqual(['true/0', 'true/0', 'true/0'])
+  expect(await settle(page, back.load)).toEqual({ kind: 'phase', phase: 'choose' })
+})
+
 test('known limit: a search for the SCORM 1.2 API from a 2004 lesson climbs past the wrapper and is refused by the app window', async ({ page }) => {
   await openPlayer(page, { fixture: 'scorm2004-conformance' })
   const frame = await probeLesson(page, 'probe')
@@ -548,7 +741,7 @@ test('preview runs a SCORM 2004 package under its sequencing rules through the p
   await page.locator('[data-outline-element]', { hasText: 'Workshop safety' }).click()
   await page.locator('[data-package-preview]').click()
   const player = page.locator('[data-package-preview-frame] [data-package-player]')
-  await expect(player.locator('[data-package-toc] [data-activity]')).toHaveText([/First lesson/, /Second lesson/])
+  await expect(player.locator('[data-package-toc] [data-activity]')).toHaveText([/SCORM 2004 3rd Edition/, /First lesson/, /Second lesson/])
   await expect(player.locator('[data-package-toc] [data-activity="second"]')).toBeDisabled()
 
   const first = await lessonFrame(page, 'probe.html?first')

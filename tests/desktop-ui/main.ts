@@ -209,6 +209,8 @@ if (screen === 'motion') {
   // `?adl=<id>` one of the SCORM 2004 test suite's LMS test packages.
   // `?flow=off` turns a SCORM 2004 package's flow control off at its root, so
   // starting delivers nothing and the learner chooses a lesson.
+  // `?choice-exit=off` forbids a choice that leaves the package's first
+  // lesson while it runs (its choiceExit control off).
   const { packageBackend, isPackageFixtureName, packageDescriptionOf } = await import('./packageBackend')
   const requested = params.get('package')
   const adl = params.get('adl')
@@ -220,11 +222,27 @@ if (screen === 'motion') {
     : packageDescriptionOf(isPackageFixtureName(requested) ? requested : 'package-player')
   const controlMode = packageDescription.tree.sequencing?.control_mode
   if (params.get('flow') === 'off' && controlMode) controlMode.flow = false
+  const first = packageDescription.tree.children?.[0]
+  if (params.get('choice-exit') === 'off' && controlMode && first?.sequencing) first.sequencing.control_mode = { ...controlMode, choice_exit: false }
   const backend = packageBackend({ description: packageDescription })
+  // The launch's extraction progress channel, so the spec can report what
+  // the host's extraction would after the lesson opened (`unpack`).
+  const callbacks = new Map<number, (message: unknown) => void>()
+  let nextCallback = 1
+  let progress: { id: number, index: number } | null = null
   Object.defineProperty(window, '__TAURI_EVENT_PLUGIN_INTERNALS__', { value: { unregisterListener: () => {} } })
   Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: {
-    invoke: (command: string, args?: Record<string, unknown>) => backend.invoke(command, args),
-    transformCallback: () => 1, unregisterCallback: () => {},
+    invoke: (command: string, args?: Record<string, unknown>) => {
+      const channel = args?.onProgress as { id?: unknown } | undefined
+      if (command === 'package_launch_open' && typeof channel?.id === 'number') progress = { id: channel.id, index: 0 }
+      return backend.invoke(command, args)
+    },
+    transformCallback: (callback?: (message: unknown) => void) => {
+      const id = nextCallback++
+      if (callback) callbacks.set(id, callback)
+      return id
+    },
+    unregisterCallback: (id: number) => callbacks.delete(id),
   } })
   const { useProfiles } = await import('@/composables/useProfiles')
   await useProfiles().initialize()
@@ -242,16 +260,23 @@ if (screen === 'motion') {
     control: backend.control,
     called: (command: string) => backend.called(command).length,
     navigate: (path: string) => router.push(path),
+    unpack: (report: { files_done: number, files_total: number, failed?: string | null }) => {
+      if (!progress) throw new Error('no launch is open')
+      const message = { hash: 'ab'.repeat(32), bytes_done: 0, bytes_total: 0, failed: null, ...report }
+      callbacks.get(progress.id)?.({ index: progress.index++, message })
+    },
   } })
 } else if (screen === 'course-editor') {
   // The real course editor over an instructor's draft holding a package
   // element, with a fake host. The spec serves the package origin for the
   // preview and reads what the host received from `courseEditorFixture`.
-  // `?package=` puts another fixture package in the package element.
+  // `?package=` puts another fixture package in the package element;
+  // `?package=cmi5` the cmi5 fixture, whose session endpoint the spec routes
+  // the loopback address to (`cmi5Fixture.endpoint`).
   const { courseEditorBackend } = await import('./courseEditorBackend')
   const { isPackageFixtureName } = await import('./packageBackend')
   const requested = params.get('package')
-  const backend = courseEditorBackend({ fixture: isPackageFixtureName(requested) ? requested : undefined })
+  const backend = courseEditorBackend({ fixture: isPackageFixtureName(requested) ? requested : undefined, cmi5: requested === 'cmi5' })
   Object.defineProperty(window, '__TAURI_EVENT_PLUGIN_INTERNALS__', { value: { unregisterListener: () => {} } })
   Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: {
     invoke: (command: string, args?: Record<string, unknown>) => backend.invoke(command, args),
@@ -269,6 +294,7 @@ if (screen === 'motion') {
     control: backend.control,
     called: (command: string) => backend.called(command),
   } })
+  if (backend.endpoint) Object.assign(window, { cmi5Fixture: { endpoint: backend.endpoint } })
 } else if (screen === 'cmi5-player') {
   // The real course player over the cmi5 fixture package, with a fake host
   // bridge and a fake session endpoint the spec routes the loopback address to.

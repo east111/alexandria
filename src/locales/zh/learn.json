@@ -140,5 +140,8 @@
     "deleteTitle": "要删除这条笔记吗？",
     "deleteBody": "它会从你所有设备上的这门课程中删除。",
     "deleteFailed": "无法删除这条笔记。请重试。"
+  },
+  "package": {
+    "unpackFailed": "此资源包的其余部分无法解压，因此课程已停止：{error}"
   }
 }

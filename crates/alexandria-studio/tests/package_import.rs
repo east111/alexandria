@@ -834,7 +834,7 @@ fn a_refusal_reads_as_its_code_then_its_reason_and_stores_as_json() {
 
 mod extraction {
     use super::*;
-    use alexandria_studio::package::{extract_package, ExtractError, ExtractProgress};
+    use alexandria_studio::package::{extract_package, ExtractError, ExtractProgress, Extractor};
     use std::fs;
     use std::path::{Path, PathBuf};
 
@@ -1065,5 +1065,121 @@ mod extraction {
         let (files, _) = extract(&[file("notes/readme.txt", "hello")], scratch.path()).unwrap();
         assert_eq!(files, 1);
         assert_eq!(files_under(scratch.path()), ["notes/readme.txt"]);
+    }
+
+    #[test]
+    fn an_extractor_writes_the_named_file_first_then_its_folder_then_the_rest() {
+        let scratch = tempfile::tempdir().unwrap();
+        let entries = [
+            file("media/video.bin", "v"),
+            file("lesson/extra.js", "1"),
+            file("imsmanifest.xml", "<manifest/>"),
+            file("lesson/deep/figure.png", "png"),
+            file("lessons-other/index.html", "<html></html>"),
+            file("lesson/index.html", "<html>lesson</html>"),
+        ];
+        let mut extractor = Extractor::open(
+            Cursor::new(zip(&entries)),
+            scratch.path(),
+            &Limits::default(),
+        )
+        .unwrap();
+
+        extractor.put_first("lesson/index.html");
+        let planned: Vec<String> = extractor.pending().map(str::to_owned).collect();
+        assert_eq!(
+            planned,
+            [
+                "lesson/index.html",
+                "lesson/extra.js",
+                "lesson/deep/figure.png",
+                "media/video.bin",
+                "imsmanifest.xml",
+                "lessons-other/index.html",
+            ]
+        );
+
+        let first = extractor.write_next(&mut |_| {}).unwrap();
+        assert_eq!(first.as_deref(), Some("lesson/index.html"));
+        // Only the first file is there, whole, with no scratch name left.
+        assert_eq!(files_under(scratch.path()), ["lesson/index.html"]);
+        assert_eq!(
+            fs::read_to_string(scratch.path().join("lesson/index.html")).unwrap(),
+            "<html>lesson</html>"
+        );
+
+        let mut written = vec![first.unwrap()];
+        while let Some(path) = extractor.write_next(&mut |_| {}).unwrap() {
+            written.push(path);
+        }
+        assert_eq!(written, planned);
+        assert_eq!(extractor.summary().files, 6);
+        assert_eq!(files_under(scratch.path()).len(), 6);
+    }
+
+    #[test]
+    fn an_archive_holding_a_scratch_name_still_extracts_whole() {
+        let scratch = tempfile::tempdir().unwrap();
+        // The second entry's first scratch name is the first entry's path.
+        let entries = [file(".alexandria-1.part", "kept"), file("index.html", "i")];
+        let (files, _) = extract(&entries, scratch.path()).unwrap();
+        assert_eq!(files, 2);
+        assert_eq!(
+            files_under(scratch.path()),
+            [".alexandria-1.part", "index.html"]
+        );
+        assert_eq!(
+            fs::read_to_string(scratch.path().join(".alexandria-1.part")).unwrap(),
+            "kept"
+        );
+    }
+
+    #[test]
+    fn an_extractor_ignores_a_first_file_the_archive_does_not_hold() {
+        let scratch = tempfile::tempdir().unwrap();
+        let entries = [file("b.html", "b"), file("a.html", "a")];
+        let mut extractor = Extractor::open(
+            Cursor::new(zip(&entries)),
+            scratch.path(),
+            &Limits::default(),
+        )
+        .unwrap();
+        extractor.put_first("missing/index.html");
+        assert_eq!(
+            extractor.pending().collect::<Vec<_>>(),
+            ["b.html", "a.html"]
+        );
+    }
+
+    #[test]
+    fn a_stopped_extractor_leaves_no_partly_written_file_at_its_own_path() {
+        let scratch = tempfile::tempdir().unwrap();
+        let big = vec![0x5au8; 3 << 20];
+        let entries = [
+            file("index.html", "<html></html>"),
+            file("media/video.bin", &big),
+        ];
+        let mut extractor = Extractor::open(
+            Cursor::new(zip(&entries)),
+            scratch.path(),
+            &Limits::default(),
+        )
+        .unwrap();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        extractor.stop_when(stop.clone());
+
+        assert_eq!(
+            extractor.write_next(&mut |_| {}).unwrap().as_deref(),
+            Some("index.html")
+        );
+        // Stop once the large file is under way.
+        let stopped = extractor.write_next(&mut |progress: &ExtractProgress<'_>| {
+            if !progress.file_complete {
+                stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        });
+
+        assert!(matches!(stopped, Err(ExtractError::Stopped)), "{stopped:?}");
+        assert_eq!(files_under(scratch.path()), ["index.html"]);
     }
 }

@@ -462,6 +462,8 @@ export interface PackageExtractProgress {
   files_total: number
   bytes_done: number
   bytes_total: number
+  /** Why the extraction stopped, on its last report when it failed. */
+  failed: string | null
 }
 
 /**
@@ -737,6 +739,8 @@ export interface SendFailure {
   attempts: number
   last_error: string
   next_attempt_at: string | null
+  /** Not refused but not sent to that record share: a statement a unit wrote about an activity under no course. Not tried again. */
+  skipped: boolean
 }
 
 /**

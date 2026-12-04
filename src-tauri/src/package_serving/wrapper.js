@@ -478,9 +478,28 @@
       || (api.processNavigationRequest('suspendAll') && api.processNavigationRequest('resumeAll')));
     if (!resumed) {
       p.over = null;
-      api.processNavigationRequest('start');
+      start(p);
     }
     return p;
+  }
+
+  // Start the package. A package of one lesson whose start delivers nothing
+  // (no control mode on its root, so no flow: the default) still opens its
+  // lesson, as a choice of it: there is nothing else to choose, and the test
+  // suite expects it delivered (CM-11, SX-08a, SX-08b).
+  function start(p) {
+    if (p.api.processNavigationRequest('start') && p.delivered) return;
+    var leaves = [];
+    (function walk(activity) {
+      if (!activity || typeof activity !== 'object') return;
+      var children = Array.isArray(activity.children) ? activity.children : [];
+      if (!children.length) leaves.push(activity);
+      children.forEach(walk);
+    })(p.settings.activityTree);
+    if (leaves.length === 1 && leaves[0] !== p.settings.activityTree) {
+      p.over = null;
+      p.api.processNavigationRequest('choice', String(leaves[0].id));
+    }
   }
 
   function launchDelivered(message) {
@@ -690,7 +709,7 @@
       measureAttemptDurations(api);
     } catch (_) {}
     if (request === 'choice') api.processNavigationRequest('choice', target);
-    else if (!api.processNavigationRequest(request)) api.processNavigationRequest('start');
+    else if (!api.processNavigationRequest(request)) start(p);
     return p;
   }
 

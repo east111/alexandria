@@ -32,7 +32,7 @@ test('a lesson the package locks cannot be reached until the lesson before it is
     'cmi.launch_data': 'route=b',
     'cmi.mode': 'normal',
   })
-  await expect(page.locator('[data-package-toc] [data-activity]')).toHaveText([/Introduction/, /Evacuation drill/, /Check/])
+  await expect(page.locator('[data-package-toc] [data-activity]')).toHaveText([/Fire safety/, /Introduction/, /Evacuation drill/, /Check/])
   await expect(toc(page, 'intro')).toHaveAttribute('aria-current', 'true')
 
   // Locked: neither the table of contents nor continue reaches the drill.
@@ -163,5 +163,30 @@ test('when starting delivers nothing the learner chooses a lesson', async ({ pag
   await toc(page, 'intro').click()
   expect(await seenIn(await delivered(page, 'intro'))).toMatchObject({ 'cmi.entry': 'ab-initio' })
   await expect(page.locator('[data-package-sequencing]')).toHaveCount(0)
+  expect(refused).toEqual([])
+})
+
+test('the root of the activity tree heads the table of contents as an entry while the engine accepts a choice of it', async ({ page }) => {
+  const { refused } = await open(page)
+  await delivered(page, 'intro')
+  const entries = page.locator('[data-package-toc] [data-activity]')
+  await expect(entries).toHaveText([/Fire safety/, /Introduction/, /Evacuation drill/, /Check/])
+  await expect(toc(page, 'fire-safety')).toBeEnabled()
+  expect(refused).toEqual([])
+})
+
+test('a root the engine will not take as a choice is a heading, not an entry', async ({ page }) => {
+  // The introduction may not be left by a choice while it runs, and choosing
+  // the root would leave it.
+  const { refused } = await open(page, 'choice-exit=off')
+  const intro = await delivered(page, 'intro')
+  await expect(page.locator('[data-package-toc] p', { hasText: 'Fire safety' })).toBeVisible()
+  await expect(toc(page, 'fire-safety')).toHaveCount(0)
+
+  // Once the introduction is done the root is an entry again.
+  await intro.locator('#pass').click()
+  await control(page, 'continue').click()
+  await delivered(page, 'drill')
+  await expect(toc(page, 'fire-safety')).toBeEnabled()
   expect(refused).toEqual([])
 })

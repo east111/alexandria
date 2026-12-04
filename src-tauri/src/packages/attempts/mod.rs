@@ -417,6 +417,19 @@ pub async fn terminate(
     Ok(ended)
 }
 
+/// An attempt's status and end time, as stored.
+pub(crate) async fn attempt_status(
+    db: &impl PackageDb,
+    attempt_id: &str,
+) -> Result<(PackageAttemptStatus, Option<String>), AttemptError> {
+    let attempt_id = attempt_id.to_string();
+    in_transaction(db, "packages.attempt-status", move |db| {
+        let attempt = rows::get(db.conn(), &attempt_id)?;
+        Ok((attempt.status, attempt.ended_at))
+    })
+    .await
+}
+
 /// What every lesson of an attempt has reported, in the order a learner
 /// meets the lessons: the player's table of contents. Reads only.
 pub async fn activities(

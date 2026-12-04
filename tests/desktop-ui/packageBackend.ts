@@ -9,6 +9,9 @@ import scorm12Description from './scorm12-conformance/description.json'
 import scorm2004Description from './scorm2004-conformance/description.json'
 import edition2Description from './scorm2004-edition2/description.json'
 import edition3Description from './scorm2004-edition3/description.json'
+import selectionDescription from './scorm2004-conformance/selection/description.json'
+import randomizationDescription from './scorm2004-conformance/randomization/description.json'
+import jumpDescription from './scorm2004-conformance/jump/description.json'
 
 export interface PackageBackendOptions {
   /** One of the fixture packages; `package-player` by default. */
@@ -34,6 +37,9 @@ const DESCRIPTIONS = {
   'scorm2004-conformance': scorm2004Description,
   'scorm2004-edition2': edition2Description,
   'scorm2004-edition3': edition3Description,
+  'scorm2004-conformance/selection': selectionDescription,
+  'scorm2004-conformance/randomization': randomizationDescription,
+  'scorm2004-conformance/jump': jumpDescription,
 } as const
 export type PackageFixtureName = keyof typeof DESCRIPTIONS
 export const isPackageFixtureName = (name: unknown): name is PackageFixtureName =>

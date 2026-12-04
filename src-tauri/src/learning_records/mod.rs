@@ -25,7 +25,7 @@
 pub mod activity_log;
 mod limit;
 mod tombstones;
-mod unit_records;
+pub mod unit_records;
 mod write;
 
 #[cfg(test)]

@@ -317,7 +317,8 @@
     "sendFailures": {
       "label": "Sending problems",
       "summary": "{count} record was refused by a recipient at its last try. Records that fail to send stay here; check the destination or share they were going to. | {count} records were refused by a recipient at their last try. Records that fail to send stay here; check the destination or share they were going to.",
-      "row": "Refused by a recipient after {attempts} try: {error} | Refused by a recipient after {attempts} tries: {error}"
+      "row": "Refused by a recipient after {attempts} try: {error} | Refused by a recipient after {attempts} tries: {error}",
+      "notSent": "Not sent to a record share: it is about an activity outside the course."
     },
     "empty": {
       "title": "No learning records yet",

@@ -16,8 +16,9 @@
 //! - **Extracted files are a cache.** They live under the profile's package
 //!   cache, one directory per hash, are dropped on completion or after
 //!   [`IDLE_DROP_AFTER`] without a launch, and are rebuilt from the archive
-//!   by [`ensure_extracted`]. Extraction runs off the calling thread and
-//!   reports progress.
+//!   by [`ensure_extracted`]. Extraction runs off the calling thread, reports
+//!   progress, and writes the launching lesson's file first, so a launch can
+//!   open before the rest has landed ([`ensure_launchable`]).
 //!
 //! Database work goes through [`PackageDb`] so the same functions run on
 //! the executor in commands and on a plain database in tests; nothing holds
@@ -27,6 +28,7 @@ mod archive;
 pub mod attempts;
 mod cache;
 mod draft;
+pub(crate) mod extraction;
 pub mod preview;
 mod rows;
 
@@ -36,7 +38,9 @@ pub(crate) mod tests;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 
-use alexandria_studio::package::{ExtractProgress, Limits, Refusal};
+use std::sync::Arc;
+
+use alexandria_studio::package::{Limits, Refusal};
 use chrono::{DateTime, TimeDelta, Utc};
 use iroh_blobs::api::blobs::BlobStatus;
 
@@ -323,9 +327,10 @@ pub struct Extracted {
 }
 
 /// Makes sure the package's files are in the extraction cache and returns
-/// where. When they are already there this returns at once and reports no
-/// progress; otherwise it extracts from the kept archive (the draft file, or
-/// a copy exported from the content store) on a blocking thread, calling
+/// where, once every file has landed. When they are already there this
+/// returns at once and reports no progress; otherwise it extracts from the
+/// kept archive (the draft file, or a copy exported from the content store)
+/// on a blocking thread, or joins the extraction already under way, calling
 /// `progress` there after each file and about once per MiB inside a large
 /// one. Either way it records the launch time the idle check reads.
 pub async fn ensure_extracted(
@@ -333,40 +338,147 @@ pub async fn ensure_extracted(
     node: &ContentNode,
     dirs: &PackageDirs,
     hash: &str,
-    mut progress: impl FnMut(PackageExtractProgress) + Send + 'static,
+    progress: impl FnMut(PackageExtractProgress) + Send + 'static,
 ) -> Result<Extracted, PackageError> {
     let hash = checked_hash(hash)?;
     let package = required(db, &hash).await?;
-    let root = cache::extracted_path(&dirs.cache, &hash);
-    if !root.is_dir() {
-        let (archive, exported) = match package.location {
-            PackageArchiveLocation::Draft => (archive::draft_path(&dirs.archives, &hash), false),
-            PackageArchiveLocation::Store => {
-                (export_from_store(node, &dirs.cache, &hash).await?, true)
-            }
-        };
-        let cache_dir = dirs.cache.clone();
-        let for_report = hash.clone();
-        let files_total = package.description.files;
-        let bytes_total = package.description.uncompressed_bytes;
-        blocking(move || {
-            let mut report = |step: &ExtractProgress<'_>| {
-                progress(PackageExtractProgress {
-                    hash: for_report.clone(),
-                    files_done: step.files_done,
-                    files_total,
-                    bytes_done: step.bytes_done,
-                    bytes_total,
-                })
-            };
-            let extracted = cache::extract(&cache_dir, &for_report, &archive, &mut report);
-            if exported {
-                let _ = std::fs::remove_file(&archive);
-            }
-            extracted
-        })
-        .await?;
+    if let Some(extraction) = extraction(node, dirs, &package, None, progress).await? {
+        extraction.wait_done().await?;
     }
+    opened(db, dirs, hash).await
+}
+
+/// A package whose launch file has landed; the rest may still be landing.
+pub(crate) struct Launchable {
+    pub extracted: Extracted,
+    /// The extraction still under way, if any: the scheme handler waits on
+    /// it for a file that has not landed yet.
+    pub(crate) extracting: Option<Arc<extraction::Extraction>>,
+}
+
+/// As [`ensure_extracted`], but returns as soon as the launch file of the
+/// package's first lesson has landed. The extraction carries on, and keeps
+/// calling `progress`, until the whole package is there. A package with no
+/// lesson in its archive waits for the whole extraction.
+pub(crate) async fn ensure_launchable(
+    db: &impl PackageDb,
+    node: &ContentNode,
+    dirs: &PackageDirs,
+    hash: &str,
+    progress: impl FnMut(PackageExtractProgress) + Send + 'static,
+) -> Result<Launchable, PackageError> {
+    let hash = checked_hash(hash)?;
+    let package = required(db, &hash).await?;
+    let first = package
+        .description
+        .launchable_activities()
+        .into_iter()
+        .find_map(|activity| activity.launch.as_ref())
+        .map(|launch| launch.path.clone());
+    let extracting = extraction(node, dirs, &package, first.clone(), progress).await?;
+    if let Some(extraction) = &extracting {
+        let landed = match &first {
+            Some(first) => extraction.wait_for_file(first, None).await,
+            None => false,
+        };
+        if !landed {
+            extraction.wait_done().await?;
+        }
+    }
+    let extracted = opened(db, dirs, hash).await?;
+    Ok(Launchable {
+        extracted,
+        extracting: extracting.filter(|extraction| extraction.is_running()),
+    })
+}
+
+/// Whether the package's files are all in the extraction cache.
+pub fn is_extracted(dirs: &PackageDirs, hash: &str) -> bool {
+    cache::is_extracted(&dirs.cache, hash)
+}
+
+/// Whether an extraction of the package is under way.
+pub fn is_extracting(dirs: &PackageDirs, hash: &str) -> bool {
+    extraction::is_under_way(&dirs.cache, hash)
+}
+
+pub use extraction::stop_all as stop_extractions;
+
+/// Joins or starts the package's extraction; `None` when its files are
+/// already whole. A started extraction runs on a blocking thread and
+/// outlives the caller.
+async fn extraction(
+    node: &ContentNode,
+    dirs: &PackageDirs,
+    package: &Package,
+    first: Option<String>,
+    progress: impl FnMut(PackageExtractProgress) + Send + 'static,
+) -> Result<Option<Arc<extraction::Extraction>>, PackageError> {
+    let hash = package.hash.clone();
+    let begun = extraction::begin(
+        &dirs.cache,
+        &hash,
+        package.description.files,
+        package.description.uncompressed_bytes,
+    );
+    let started = match begun {
+        extraction::Begun::Complete => return Ok(None),
+        extraction::Begun::Joined(extraction) => {
+            extraction.subscribe(progress);
+            return Ok(Some(extraction));
+        }
+        extraction::Begun::Started(extraction) => extraction,
+    };
+    started.subscribe(progress);
+    // Until the blocking thread owns it, a failure here (or this future
+    // being dropped) must not leave the extraction registered for ever.
+    let abandon = Abandon(Some(started.clone()));
+    let (archive, exported) = match package.location {
+        PackageArchiveLocation::Draft => (archive::draft_path(&dirs.archives, &hash), false),
+        PackageArchiveLocation::Store => match export_from_store(node, &dirs.cache, &hash).await {
+            Ok(archive) => (archive, true),
+            Err(error) => {
+                abandon.disarm();
+                started.abandon(&error);
+                return Err(error);
+            }
+        },
+    };
+    abandon.disarm();
+    let cache_dir = dirs.cache.clone();
+    let running = started.clone();
+    tokio::task::spawn_blocking(move || {
+        running.run(&cache_dir, &archive, exported, first.as_deref())
+    });
+    Ok(Some(started))
+}
+
+/// Abandons a registered extraction when dropped, unless disarmed.
+struct Abandon(Option<Arc<extraction::Extraction>>);
+
+impl Abandon {
+    fn disarm(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Abandon {
+    fn drop(&mut self) {
+        if let Some(extraction) = self.0.take() {
+            extraction.abandon(&PackageError::Io(std::io::Error::other(
+                "the package extraction was cancelled before it started",
+            )));
+        }
+    }
+}
+
+/// Records the launch time and returns the package with where its files are.
+async fn opened(
+    db: &impl PackageDb,
+    dirs: &PackageDirs,
+    hash: String,
+) -> Result<Extracted, PackageError> {
+    let root = cache::extracted_path(&dirs.cache, &hash);
     let now = crate::clock::now_rfc3339();
     let package = run_step(db, "packages.opened", move |db| {
         rows::mark_opened(db.conn(), &hash, &now)?;
@@ -591,7 +703,8 @@ pub async fn get_or_receive(
     let existing = get(db, &hash).await?;
     if let Some(package) = &existing {
         let evicted = package.location == PackageArchiveLocation::Store
-            && !dirs.cache.join(&hash).is_dir()
+            && !is_extracted(dirs, &hash)
+            && !is_extracting(dirs, &hash)
             && !in_store(node, &hash).await?;
         if !evicted {
             return Ok(existing);

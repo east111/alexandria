@@ -49,9 +49,13 @@ export interface ActivityLogCall {
 /** An in-memory activity log behind the activity log commands and the send failures it shows. */
 export function activityLogBackend(count: number | null) {
   let records = seed(count)
-  // The mixed seed's newest record was refused by a record destination.
+  // The mixed seed's newest record was refused by a record destination; its
+  // response, about an activity under no course, a record share does not take.
   const failures: SendFailure[] = count === null
-    ? [{ recipient_id: 'destination-1', record_id: 'record-0', attempts: 3, last_error: 'refused: invalid statement', next_attempt_at: null }]
+    ? [
+        { recipient_id: 'destination-1', record_id: 'record-0', attempts: 3, last_error: 'refused: invalid statement', next_attempt_at: null, skipped: false },
+        { recipient_id: 'share-1', record_id: 'record-1', attempts: 0, last_error: '', next_attempt_at: null, skipped: true },
+      ]
     : []
   const calls: ActivityLogCall[] = []
   const usage = (): LearningRecordUsage => ({

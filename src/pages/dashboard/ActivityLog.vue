@@ -17,7 +17,10 @@ const log = useActivityLog()
 const { entries, usage, loading, failures } = log
 
 /** A record's refusals by recipients, from the send failures. */
-const refusalsOf = (id: string) => failures.value.filter(failure => failure.record_id === id)
+const refusalsOf = (id: string) => failures.value.filter(failure => failure.record_id === id && !failure.skipped)
+/** Whether a record share did not take the record (a unit statement about an activity under no course). */
+const skippedBySome = (id: string) => failures.value.some(failure => failure.record_id === id && failure.skipped)
+const refused = computed(() => failures.value.filter(failure => !failure.skipped))
 
 const selected = ref(new Set<string>())
 interface DeleteRequest { kind: 'one' | 'some' | 'all', ids: string[] }
@@ -123,7 +126,7 @@ async function loadMore() {
 
     <ActivityLogUsage v-if="usage" :usage="usage" />
 
-    <ActivityLogSendFailures v-if="failures.length > 0" :failures="failures" />
+    <ActivityLogSendFailures v-if="refused.length > 0" :failures="refused" />
 
     <div class="flex flex-wrap items-center gap-2">
       <AppButton :loading="exporting" :disabled="usage === null" @click="exportLog">
@@ -177,6 +180,9 @@ async function loadMore() {
             data-send-failure
           >
             {{ t('dashboard.activityLog.sendFailures.row', { attempts: refusal.attempts, error: refusal.last_error }, refusal.attempts) }}
+          </p>
+          <p v-if="skippedBySome(entry.id)" class="mt-1 break-words text-xs text-muted-foreground" data-send-skipped>
+            {{ t('dashboard.activityLog.sendFailures.notSent') }}
           </p>
         </template>
       </ActivityLogRow>

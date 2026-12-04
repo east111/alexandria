@@ -97,12 +97,20 @@ jobs:
 
           node scripts/classify-ci-changes.mjs "${changed_files[@]}" >> "${GITHUB_OUTPUT}"
 
-  desktop-ui:
-    name: Desktop UI (Chromium and WebKit)
+  # The desktop UI suite runs in shards (the SCORM 2004 test suite replay
+  # alone took about 14 minutes in one job), then the main-thread budgets
+  # alone after them, then one job merges the reports and carries the check
+  # name pull requests require.
+  desktop-ui-shard:
+    name: Desktop UI shard ${{ matrix.shard }}/3
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - name: Checkout alexandria
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -121,16 +129,111 @@ jobs:
           npx playwright install --with-deps chromium webkit
       - name: Test desktop layouts and keyboard interactions
         working-directory: alexandria
-        run: npm run test:desktop-ui
-      - name: Upload browser reports and failure screenshots
+        env:
+          PLAYWRIGHT_BLOB_OUTPUT_NAME: shard-${{ matrix.shard }}.zip
+        run: npx playwright test --project=chromium --project=webkit --shard=${{ matrix.shard }}/3 --reporter=list,blob
+      - name: Upload the shard's report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: desktop-ui-blob-${{ matrix.shard }}
+          path: alexandria/blob-report/
+          retention-days: 1
+      - name: Upload failure screenshots and traces
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: desktop-ui-results-${{ matrix.shard }}
+          path: alexandria/test-results/
+          retention-days: 14
+
+  desktop-ui-performance:
+    name: Desktop UI main-thread budgets
+    needs: desktop-ui-shard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout alexandria
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          path: alexandria
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.22.1'
+          cache: npm
+          cache-dependency-path: alexandria/package-lock.json
+      - name: Install dependencies and browser runtime
+        working-directory: alexandria
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Test main-thread budgets alone
+        working-directory: alexandria
+        env:
+          PLAYWRIGHT_BLOB_OUTPUT_NAME: performance.zip
+        run: npx playwright test --project=performance --no-deps --reporter=list,blob
+      - name: Upload the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: desktop-ui-blob-performance
+          path: alexandria/blob-report/
+          retention-days: 1
+      - name: Upload failure screenshots and traces
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: desktop-ui-results-performance
+          path: alexandria/test-results/
+          retention-days: 14
+
+  desktop-ui:
+    name: Desktop UI (Chromium and WebKit)
+    needs: [changes, desktop-ui-shard, desktop-ui-performance]
+    if: ${{ always() && needs.changes.outputs.frontend == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout alexandria
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          path: alexandria
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.22.1'
+          cache: npm
+          cache-dependency-path: alexandria/package-lock.json
+      - name: Install dependencies
+        working-directory: alexandria
+        run: npm ci
+      - name: Download the shards' reports
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: desktop-ui-blob-*
+          path: alexandria/all-blob-reports
+          merge-multiple: true
+      - name: Merge them into one report
+        if: ${{ !cancelled() }}
+        working-directory: alexandria
+        run: npx playwright merge-reports --reporter html ./all-blob-reports
+      - name: Upload the merged report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: desktop-ui-report
-          path: |
-            alexandria/playwright-report/
-            alexandria/test-results/
+          path: alexandria/playwright-report/
           retention-days: 14
+      - name: Every shard and the budgets passed
+        # Runs even when a report is missing, so the log names the job that failed.
+        if: ${{ !cancelled() }}
+        env:
+          SHARDS: ${{ needs.desktop-ui-shard.result }}
+          PERFORMANCE: ${{ needs.desktop-ui-performance.result }}
+        run: |
+          echo "shards: ${SHARDS}; main-thread budgets: ${PERFORMANCE}"
+          test "${SHARDS}" = success && test "${PERFORMANCE}" = success
 
   check:
     name: Lint & Test

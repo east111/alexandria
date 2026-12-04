@@ -639,3 +639,38 @@ fn a_record_pruned_by_the_size_limit_is_written_again() {
     launch_again(&learner, &learner.video);
     assert!(learner.ids().contains(&launched), "written again");
 }
+
+#[test]
+fn a_unit_statement_a_share_does_not_take_is_no_longer_kept_by_the_limit() {
+    let learner = Learner::with_video_completed();
+    let waiting = unit_wrote(&learner, "session-1", "terminated");
+    let not_taken = unit_wrote(&learner, "session-2", "terminated");
+    let conn = learner.db.conn();
+    for (recipient, id, state) in [
+        ("destination-1", &waiting, "failed"),
+        ("share-1", &not_taken, "skipped"),
+    ] {
+        conn.execute(
+            "INSERT INTO unit_statement_outbox (recipient_id, statement_id, state, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, '2026-11-20T00:00:00Z', '2026-11-20T00:00:00Z')",
+            rusqlite::params![recipient, id, state],
+        )
+        .unwrap();
+    }
+    let total = usage(conn).expect("usage").bytes;
+
+    enforce_limit(conn, total - 1).expect("limit");
+
+    let left: Vec<String> = conn
+        .prepare("SELECT id FROM cmi5_statements")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(|row| row.unwrap())
+        .collect();
+    assert_eq!(
+        left,
+        vec![waiting],
+        "the one still waiting to be sent stays"
+    );
+}

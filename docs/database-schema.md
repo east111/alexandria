@@ -9,8 +9,8 @@ Status: live
 > it with `--check` to see whether this file is stale.
 
 **Engine**: SQLCipher (rusqlite, `bundled-sqlcipher`) — each profile is its own encrypted database, opened with `PRAGMA key`.
-**Schema**: 54 migrations from a baseline, family `alexandria.profile`, epoch 1.
-**Objects**: 158 tables, 140 indexes, 1 view, 10 triggers.
+**Schema**: 55 migrations from a baseline, family `alexandria.profile`, epoch 1.
+**Objects**: 159 tables, 141 indexes, 1 view, 10 triggers.
 
 ---
 
@@ -77,6 +77,7 @@ and requires a database's history to be an exact prefix of this list:
 52. `learning_record_tombstones`
 53. `guardian_approvals`
 54. `guardian_approval_subjects`
+55. `unit_statement_outbox`
 
 A database is stamped with its schema family before any normal query runs:
 
@@ -1867,7 +1868,7 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `imported_at` TEXT NOT NULL
 - `last_opened_at` TEXT — last extraction for a launch; the idle check drops the extracted files after a period without one
 
-### Learning records (3)
+### Learning records (4)
 
 #### `learning_record_outbox`
 
@@ -1902,6 +1903,18 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `event_json` TEXT NOT NULL — the learning event, built into a statement per recipient
 - `bytes` INTEGER NOT NULL — size counted against the log's limit
 - `recorded_at` TEXT NOT NULL — when the event happened, RFC 3339 UTC
+
+#### `unit_statement_outbox`
+
+- `recipient_id` TEXT PK
+- `statement_id` TEXT PK → `cmi5_statements.id`
+- `state` TEXT NOT NULL default `'queued'` — failed: the last try failed; retried at next_attempt_at. skipped: a record share does not take it (its object is under no course); never tried again
+- `attempts` INTEGER NOT NULL default `0` — tries so far
+- `last_error` TEXT — why the last try failed, shown in the activity log
+- `next_attempt_at` TEXT — when to try again after a failure
+- `sent_at` TEXT
+- `created_at` TEXT NOT NULL
+- `updated_at` TEXT NOT NULL
 
 ### Record sending (6)
 
@@ -2140,5 +2153,6 @@ erDiagram
     courses ||--o{ studio_tutor_threads : course_id
     subject_fields ||--o{ subjects : subject_field_id
     devices ||--o{ sync_state : device_id
+    cmi5_statements ||--o{ unit_statement_outbox : statement_id
     course_elements ||--o{ video_chapters : element_id
 ```

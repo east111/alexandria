@@ -342,6 +342,7 @@ interface PackageFixtureWindow {
     control: { failCommits: boolean }
     called: (command: string) => number
     navigate: (path: string) => Promise<void>
+    unpack: (report: { files_done: number, files_total: number, failed?: string | null }) => void
   }
 }
 
@@ -355,6 +356,9 @@ export const openLaunches = (page: Page) =>
   page.evaluate(() => (window as unknown as PackageFixtureWindow).packageFixture.openLaunches())
 export const called = (page: Page, command: string) =>
   page.evaluate(name => (window as unknown as PackageFixtureWindow).packageFixture.called(name), command)
+/** Reports the launch's extraction progress, as the host does while the rest of the package lands. */
+export const unpack = (page: Page, report: { files_done: number, files_total: number, failed?: string | null }) =>
+  page.evaluate(sent => (window as unknown as PackageFixtureWindow).packageFixture.unpack(sent), report)
 export const navigate = (page: Page, path: string) =>
   page.evaluate(to => (window as unknown as PackageFixtureWindow).packageFixture.navigate(to), path)
 

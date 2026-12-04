@@ -14,7 +14,10 @@ use ed25519_dalek::SigningKey;
 use serde_json::Value;
 
 use super::shares::{self, RecordBatch, ShareApproval};
-use super::tests::{actor_names, did, ids, t0, Learner, LEARNER_SEED};
+use super::tests::{
+    actor_names, did, ids, t0, Learner, LEARNER_SEED, UNIT_OBJECT, UNIT_PSEUDONYM,
+    UNIT_REGISTRATION,
+};
 use super::xapi_stub::XapiStub;
 use super::*;
 use crate::domain::guardian_approval::{
@@ -898,4 +901,112 @@ fn narrowing_revoking_and_unsupervised_grants_need_no_guardian() {
         assert!(!grants::needs_guardian(false, change), "{change:?}");
     }
     assert!(grants::needs_guardian(true, GrantChange::KeepInSync));
+}
+
+#[tokio::test]
+async fn a_share_sends_unit_statements_in_its_signed_batch_only_when_interactions_are_in_scope() {
+    let learner = Learner::new().await;
+    let object = format!("{}/q1", learner.unit_activity());
+    let unit = learner.add_unit_statement("session-1", "terminated", &object);
+    let service = XapiStub::start(&["2.0.0"]).await;
+    let completion_only = XapiStub::start(&["2.0.0"]).await;
+    let request = request(&learner);
+    approve(
+        &learner,
+        &completion_only,
+        &request,
+        &decision(&[&learner.course], false, IdentifierChoice::Pairwise),
+    );
+    let mut second = request.clone();
+    second.id = "7a2e1d63-4b9f-4a8c-8e3b-1d2f6c8b0a21".into();
+    approve(
+        &learner,
+        &service,
+        &second,
+        &decision(&[&learner.course], true, IdentifierChoice::Proposed),
+    );
+
+    pass(&learner, t0()).await;
+
+    let units = |stub: &XapiStub| -> Vec<Value> {
+        stub.accepted()
+            .into_iter()
+            .filter(|s| s["object"]["id"] == object.as_str())
+            .collect()
+    };
+    assert!(
+        units(&completion_only).is_empty(),
+        "the default completion-level scope sends none"
+    );
+    let sent = units(&service);
+    assert_eq!(sent.len(), 1);
+    let statement = &sent[0];
+    assert_eq!(
+        statement["id"],
+        xapi::Recipient::proposed(
+            &learner.secret,
+            xapi::Account {
+                home_page: hr_account().home_page,
+                name: hr_account().name
+            },
+            &shares::label(&second)
+        )
+        .unwrap()
+        .statement_id(&format!("cmi5-unit|{unit}"))
+        .as_str()
+    );
+    assert_eq!(statement["actor"]["account"]["name"], "E-1042");
+    let text = statement.to_string();
+    for unit_only in [UNIT_PSEUDONYM, UNIT_REGISTRATION, unit.as_str()] {
+        assert!(!text.contains(unit_only), "{unit_only} left the device");
+    }
+
+    let batch = service
+        .batches()
+        .into_iter()
+        .find(|b| b.to_string().contains(&object))
+        .expect("in a signed batch");
+    assert!(super::xapi_stub::batch_signature_checks(&batch));
+    let batch: RecordBatch = serde_json::from_value(batch["batch"].clone()).unwrap();
+    assert_eq!(batch.statements.len(), 5, "with the share's other records");
+}
+
+#[tokio::test]
+async fn a_share_does_not_take_a_unit_statement_about_an_activity_under_no_course_and_the_learner_sees_it_was_not_sent(
+) {
+    let learner = Learner::new().await;
+    let inside = format!("{}/q1", learner.unit_activity());
+    let stray = learner.add_unit_statement("session-1", "terminated", UNIT_OBJECT);
+    learner.add_unit_statement("session-2", "terminated", &inside);
+    let service = XapiStub::start(&["2.0.0"]).await;
+    let request = request(&learner);
+    approve(
+        &learner,
+        &service,
+        &request,
+        &decision(&[&learner.course], true, IdentifierChoice::Pairwise),
+    );
+
+    let outcome = pass(&learner, t0()).await;
+
+    let objects = courses_of(&service.accepted());
+    assert!(objects.contains(&inside), "one under the course is sent");
+    assert!(
+        !objects.iter().any(|o| o == UNIT_OBJECT),
+        "one about an activity under no course is not: {objects:?}"
+    );
+    assert_eq!(outcome.failed, 0, "not taking it is not a failure");
+    let shown = learner.with_conn(|conn| outbox::failures(conn).unwrap());
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert_eq!(shown[0].record_id, stray);
+    assert!(shown[0].skipped, "shown as not sent to that share");
+
+    // It is not tried again.
+    let batches = service.batches().len();
+    pass(&learner, t0() + Duration::hours(7)).await;
+    assert_eq!(service.batches().len(), batches);
+    assert_eq!(
+        learner.with_conn(|conn| outbox::next_retry(conn).unwrap()),
+        None
+    );
 }

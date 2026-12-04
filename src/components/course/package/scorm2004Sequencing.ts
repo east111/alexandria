@@ -14,6 +14,22 @@
 //
 // Sequencing collections are already merged into each activity by import and
 // are never passed on: the runtime would merge their rules a second time.
+//
+// Two places where the runtime's own defaults would decide instead of the
+// manifest, so the settings always say:
+//
+// - control modes: the runtime takes `flow` as true when an activity gives no
+//   control mode, where the standard's default is false, so every activity
+//   states every control mode field (the standard's defaults where the
+//   manifest is silent);
+// - a primary objective without an identifier: the runtime's tree builder
+//   drops an objective whose id is empty, and with it satisfaction by
+//   measure, while its run-time side already treats a blank id as no id (it
+//   seeds `cmi.objectives` only from ids that are not blank). Such an
+//   objective is passed with a blank id (`NO_OBJECTIVE_ID`), which the builder
+//   keeps and the lesson never sees. Import trims and collapses white space
+//   in objective ids, so no manifest id is blank, and refuses maps on a
+//   primary objective without an identifier.
 
 import type {
   PackageActivity,
@@ -35,10 +51,22 @@ export function sequencingSettings(tree: PackageActivity): Scorm2004SequencingSe
   return { activityTree: activitySettings(tree) }
 }
 
+/** The control modes an activity has when its manifest gives none (IMS SS `controlMode` defaults). */
+const DEFAULT_CONTROL_MODE: NonNullable<PackageSequencing['control_mode']> = {
+  choice: true,
+  choice_exit: true,
+  flow: false,
+  forward_only: false,
+  use_current_attempt_objective_info: true,
+  use_current_attempt_progress_info: true,
+}
+
+/** The id a primary objective without an identifier goes to the runtime with. */
+export const NO_OBJECTIVE_ID = ' '
+
 function activitySettings(activity: PackageActivity): Settings {
   const out: Settings = { id: activity.id, title: activity.title, isVisible: activity.visible }
-  const sequencing = activity.sequencing
-  if (sequencing) Object.assign(out, sequencingFields(sequencing))
+  Object.assign(out, sequencingFields(activity.sequencing ?? {}))
   const threshold = activity.completion_threshold
   if (threshold) {
     out.completionThreshold = {
@@ -61,17 +89,14 @@ function activitySettings(activity: PackageActivity): Settings {
 
 function sequencingFields(sequencing: PackageSequencing): Settings {
   const out: Settings = {}
-  const controls: Settings = {}
-  const mode = sequencing.control_mode
-  if (mode) {
-    Object.assign(controls, {
-      choice: mode.choice,
-      choiceExit: mode.choice_exit,
-      flow: mode.flow,
-      forwardOnly: mode.forward_only,
-      useCurrentAttemptObjectiveInfo: mode.use_current_attempt_objective_info,
-      useCurrentAttemptProgressInfo: mode.use_current_attempt_progress_info,
-    })
+  const mode = sequencing.control_mode ?? DEFAULT_CONTROL_MODE
+  const controls: Settings = {
+    choice: mode.choice,
+    choiceExit: mode.choice_exit,
+    flow: mode.flow,
+    forwardOnly: mode.forward_only,
+    useCurrentAttemptObjectiveInfo: mode.use_current_attempt_objective_info,
+    useCurrentAttemptProgressInfo: mode.use_current_attempt_progress_info,
   }
   const rollup = sequencing.rollup_rules
   if (rollup) {
@@ -106,7 +131,7 @@ function sequencingFields(sequencing: PackageSequencing): Settings {
     })
     if (randomization.select_count != null) controls.selectCount = randomization.select_count
   }
-  if (Object.keys(controls).length) out.sequencingControls = controls
+  out.sequencingControls = controls
 
   const delivery = sequencing.delivery_controls
   if (delivery) {
@@ -141,8 +166,9 @@ function sequencingFields(sequencing: PackageSequencing): Settings {
   const objectives = sequencing.objectives
   if (objectives) {
     const adl = new Map((sequencing.adl_objectives ?? []).map(objective => [objective.id, objective.map_info]))
-    // A primary objective without an identifier has no slot in the runtime.
-    if (objectives.primary.id) out.primaryObjective = objectiveSettings(objectives.primary, adl)
+    out.primaryObjective = objectives.primary.id
+      ? objectiveSettings(objectives.primary, adl)
+      : { ...objectiveSettings(objectives.primary, adl), objectiveID: NO_OBJECTIVE_ID }
     const others = (objectives.others ?? []).filter(objective => objective.id)
     if (others.length) out.objectives = others.map(objective => objectiveSettings(objective, adl))
   }

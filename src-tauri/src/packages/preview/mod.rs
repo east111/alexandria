@@ -10,13 +10,17 @@
 //!
 //! The reading of run-time data and the rollup are the attempt rules from
 //! [`alexandria_studio::package::progress`], so a preview completes when a
-//! real attempt would.
+//! real attempt would. A cmi5 preview's units run their sessions against a
+//! database of the preview's own, in memory ([`cmi5`]).
 
+mod cmi5;
 #[cfg(test)]
 mod tests;
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+
+pub use cmi5::PreviewUnits;
 
 use alexandria_studio::package::progress::{self, ActivityOutcome, HostValues};
 use rusqlite::OptionalExtension;
@@ -31,6 +35,8 @@ use crate::domain::package_attempt::{
     PackageActivityResult, PackageAttempt, PackageAttemptProgress, PackageAttemptStatus,
     PackageCommit, PackageLaunchInit, PackageSequencingState, RootStatus,
 };
+use crate::package_serving::Launches;
+use alexandria_studio::package::Standard;
 
 /// Every preview attempt id starts with this.
 pub const PREVIEW_ID_PREFIX: &str = "preview-";
@@ -55,6 +61,8 @@ struct Preview {
     /// SCORM 2004: the engine's last snapshot and its rollup of the root.
     sequencing: Option<(String, RootStatus)>,
     opened_order: u64,
+    /// cmi5 only: the units' sessions and the in-memory database they write.
+    units: Option<Arc<PreviewUnits>>,
 }
 
 /// The open previews of the active profile, in memory.
@@ -68,11 +76,50 @@ impl Previews {
         Self::default()
     }
 
-    /// Forgets every preview. Called when the profile locks.
+    /// Forgets every preview, stopping any cmi5 unit's endpoint. Called
+    /// when the profile locks.
     pub fn clear(&self) {
         if let Ok(mut open) = self.open.lock() {
+            for preview in open.1.values() {
+                if let Some(units) = &preview.units {
+                    units.sessions.close_all();
+                }
+            }
             open.1.clear();
         }
+    }
+
+    /// The cmi5 units of a preview: refused (`not_found`) for an attempt
+    /// that is not an open cmi5 preview.
+    pub fn units(&self, attempt_id: &str) -> Result<Arc<PreviewUnits>, AttemptError> {
+        self.with(attempt_id, |preview| {
+            preview
+                .units
+                .clone()
+                .ok_or_else(|| AttemptError::NotFound(format!("cmi5 preview {attempt_id}")))
+        })
+    }
+
+    /// The cmi5 preview a unit session belongs to, if any.
+    pub fn units_with_session(&self, session_id: &str) -> Option<Arc<PreviewUnits>> {
+        let open = self.open.lock().ok()?;
+        open.1
+            .values()
+            .filter_map(|preview| preview.units.clone())
+            .find(|units| units.holds(session_id))
+    }
+
+    /// Every open cmi5 preview's units.
+    pub fn all_units(&self) -> Vec<Arc<PreviewUnits>> {
+        self.open
+            .lock()
+            .map(|open| {
+                open.1
+                    .values()
+                    .filter_map(|preview| preview.units.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     fn with<T>(
@@ -91,7 +138,14 @@ impl Previews {
         operation(preview)
     }
 
-    fn insert(&self, attempt: PackageAttempt, package: Package) -> Result<(), AttemptError> {
+    /// Holds a new preview and returns the previews it replaced, whose cmi5
+    /// sessions the caller ends.
+    fn insert(
+        &self,
+        attempt: PackageAttempt,
+        package: Package,
+        units: Option<Arc<PreviewUnits>>,
+    ) -> Result<Vec<(String, Arc<PreviewUnits>)>, AttemptError> {
         let mut open = self
             .open
             .lock()
@@ -99,15 +153,23 @@ impl Previews {
         open.0 += 1;
         let order = open.0;
         let previews = &mut open.1;
+        let mut replaced = Vec::new();
         // One preview per element: starting over replaces the last one.
-        previews.retain(|_, preview| preview.attempt.element_id != attempt.element_id);
+        let same_element: Vec<String> = previews
+            .iter()
+            .filter(|(_, preview)| preview.attempt.element_id == attempt.element_id)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in same_element {
+            replaced.extend(previews.remove(&id));
+        }
         while previews.len() >= MAX_OPEN_PREVIEWS {
             let oldest = previews
                 .iter()
                 .min_by_key(|(_, preview)| preview.opened_order)
                 .map(|(id, _)| id.clone());
             match oldest {
-                Some(id) => previews.remove(&id),
+                Some(id) => replaced.extend(previews.remove(&id)),
                 None => break,
             };
         }
@@ -119,9 +181,13 @@ impl Previews {
                 activities: BTreeMap::new(),
                 sequencing: None,
                 opened_order: order,
+                units,
             },
         );
-        Ok(())
+        Ok(replaced
+            .into_iter()
+            .filter_map(|preview| preview.units.map(|units| (preview.attempt.id, units)))
+            .collect())
     }
 
     fn remove(&self, attempt_id: &str) -> Result<Option<Preview>, AttemptError> {
@@ -152,31 +218,40 @@ impl Previews {
 pub async fn open(
     db: &impl PackageDb,
     previews: &Previews,
+    launches: &Launches,
     element_id: &str,
 ) -> Result<PackageAttempt, AttemptError> {
-    start(db, previews, element_id, 1).await
+    start(db, previews, launches, element_id, 1).await
 }
 
 /// Drops the element's current preview and opens a new one with no state.
 pub async fn fresh(
     db: &impl PackageDb,
     previews: &Previews,
+    launches: &Launches,
     element_id: &str,
 ) -> Result<PackageAttempt, AttemptError> {
     let number = previews.number_for(element_id) + 1;
-    start(db, previews, element_id, number).await
+    start(db, previews, launches, element_id, number).await
 }
 
 async fn start(
     db: &impl PackageDb,
     previews: &Previews,
+    launches: &Launches,
     element_id: &str,
     attempt_number: i64,
 ) -> Result<PackageAttempt, AttemptError> {
     let element = element_id.to_string();
-    let package = db
+    let (package, seed) = db
         .run("packages.preview-open", move |db| {
-            Ok(authored_package(db.conn(), &element))
+            Ok(authored_package(db.conn(), &element).and_then(|package| {
+                let seed = match package.standard {
+                    Standard::Cmi5 => Some(cmi5::Seed::read(db.conn(), &element)?),
+                    _ => None,
+                };
+                Ok((package, seed))
+            }))
         })
         .await
         .map_err(AttemptError::Database)??;
@@ -192,7 +267,20 @@ async fn start(
         ended_at: None,
         updated_at: now,
     };
-    previews.insert(attempt.clone(), package)?;
+    let units = match seed {
+        // Migrating the preview's database is blocking work.
+        Some(seed) => {
+            let (package, attempt) = (package.clone(), attempt.clone());
+            let built = tokio::task::spawn_blocking(move || seed.build(&package, &attempt))
+                .await
+                .map_err(|e| AttemptError::Database(format!("preview database: {e}")))??;
+            Some(Arc::new(built))
+        }
+        None => None,
+    };
+    for (replaced, units) in previews.insert(attempt.clone(), package, units)? {
+        units.end_all(launches, &replaced).await;
+    }
     Ok(attempt)
 }
 
@@ -385,11 +473,15 @@ pub fn sequencing(previews: &Previews, attempt_id: &str) -> Result<Option<String
     })
 }
 
-/// What every lesson of a preview has reported, in learner order.
-pub fn activities(
+/// What every lesson of a preview has reported, in learner order. For a
+/// cmi5 preview, what its units' sessions recorded.
+pub async fn activities(
     previews: &Previews,
     attempt_id: &str,
 ) -> Result<Vec<PackageActivityResult>, AttemptError> {
+    if let Ok(units) = previews.units(attempt_id) {
+        return attempts::activities(&*units.db, attempt_id).await;
+    }
     previews.with(attempt_id, |preview| {
         Ok(preview
             .package
@@ -409,12 +501,25 @@ pub fn activities(
     })
 }
 
-/// Ends a preview and forgets it.
-pub fn terminate(
+/// Ends a preview and forgets it. A cmi5 unit still running ends first,
+/// `abandoned` unless it terminated, in the preview's own database.
+pub async fn terminate(
     previews: &Previews,
+    launches: &Launches,
     attempt_id: &str,
 ) -> Result<PackageAttemptProgress, AttemptError> {
+    let units_status = match previews.units(attempt_id) {
+        Ok(units) => {
+            units.end_all(launches, attempt_id).await;
+            Some(attempts::attempt_status(&*units.db, attempt_id).await?)
+        }
+        Err(_) => None,
+    };
     let ended = previews.with(attempt_id, |preview| {
+        if let Some((status, ended_at)) = units_status {
+            preview.attempt.status = status;
+            preview.attempt.ended_at = ended_at;
+        }
         for state in preview.activities.values_mut() {
             state.total_seconds += state.session_seconds;
             state.session_seconds = 0.0;
