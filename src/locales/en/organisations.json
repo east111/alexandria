@@ -262,13 +262,13 @@
     "share": {
       "heading": "Learning records",
       "pairwiseNote": "Made only for {recipient}. Shares are signed with your own identifier, so {recipient} can tell these records are yours.",
-      "undoStops": "Nothing more is sent, and {org}'s Alexandria Cloud deletes the records it received under this share.",
+      "undoStops": "Nothing more is sent, and {org}'s Alexandria Cloud deletes the records it received under this share, along with anything its tools stored under this share's identifier.",
       "undoCannot": "Records it already passed on to its own systems stay there; it is asked to void them.",
       "approve": "Approve and share",
       "shared": "Sharing your learning records with {org}.",
       "narrow": "Share fewer courses",
       "narrowApply": "Share only these",
-      "narrowNote": "You can share less at any time. Sharing more needs a new request.",
+      "narrowNote": "You can share less at any time. For courses you stop sharing, {org}'s Alexandria Cloud deletes their records and what its tools stored for them. Sharing more needs a new request.",
       "stopped": "No longer sending records."
     }
   },

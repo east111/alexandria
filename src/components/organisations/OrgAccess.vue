@@ -350,7 +350,7 @@ onUnmounted(() => { generation++ })
               />
               <span>{{ t('organisations.records.consent.interactions') }}</span>
             </label>
-            <p class="text-xs text-muted-foreground">{{ t('organisations.records.share.narrowNote') }}</p>
+            <p class="text-xs text-muted-foreground">{{ t('organisations.records.share.narrowNote', { org: g.orgName }) }}</p>
             <AppButton
               size="sm"
               variant="outline"
