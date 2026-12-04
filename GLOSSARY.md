@@ -1,7 +1,7 @@
 # Alexandria app
 
 Status: live
-Updated: 2026-12-01
+Updated: 2026-12-04
 
 The desktop and mobile app: learning, assessment, credentials and the integrity checks behind them. This glossary holds the app's domain vocabulary; terms enter it as they are settled.
 
@@ -142,7 +142,7 @@ The assurance level a verifier established from the attestation evidence, as opp
 _Avoid_: Real assurance, checked level
 
 **Assessed credential evidence**:
-The entry in a role credential naming the assessment credential it was issued on, with the attestation outcome and verified assurance level the issuer found for it.
+The entry in a role credential naming the assessment credential it was issued on, with the attestation outcome and verified assurance level the issuer found for it, and the score it was judged on.
 _Avoid_: Source credential, parent credential
 
 **Issuance policy**:
@@ -150,8 +150,12 @@ The bounds a role or a credential request sets on an integrity assertion before 
 _Avoid_: Integrity gate, role rules
 
 **Required rung**:
-The lowest verification rung an issuance policy accepts.
+The lowest verification rung an issuance policy accepts. A role requiring `live` must also require `issuer` answer custody: a live segment counts only for a hosted attempt.
 _Avoid_: Minimum proof, rung floor
+
+**Pass mark**:
+The lowest score, a fraction from 0 to 1, that earns a role's credential: the issuance policy's own, or 0.7 when it sets none. Judged right after answer custody on the score the credential's skill claim or the hosted attempt's evidence states; a credential stating no score is refused. Shown and entered as a percentage.
+_Avoid_: Pass threshold, cut score, passing grade
 
 **Answer custody**:
 Who held an assessment's answers during the attempt: `issuer`, only when the answers never left the issuer, or `device`. Stated in every integrity assertion; a self-issued credential stating `issuer` is invalid.
