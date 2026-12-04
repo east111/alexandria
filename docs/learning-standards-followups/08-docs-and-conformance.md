@@ -50,5 +50,5 @@ Proposed, not made (for the owner's go-ahead). This reconciles with item 3 of th
 2. `docs/architecture.md`, Roles, Modes & Guardianship: a guardian allows a supervised profile's remote model connections, record destinations and every organisation grant (skills-only included), and can withdraw any of them. Narrowing, stopping sync and revoking never wait. The queue never device-syncs.
 3. `GLOSSARY.md`: **Guardian approval** (a supervised learner's request that a guardian allows before anything is sent; kinds, binding, withdrawal), to land with the parent spec's proposed "Learning standards" section (ticket 27 Notes, item 1), which is not in yet.
 4. alexandria-cloud `docs/organisations.md`: the learner's access log has three kinds of entry (console view, record store read, copy forwarded to the organisation's own store). A share's state and agent profile documents are deleted on revoke, narrowing and end of enrolment, and writes under a revoked share's identifier are refused with 403.
-5. `docs/database-schema.md` (generated) is current at 53 migrations; nothing to propose.
+5. `docs/database-schema.md` (generated) is current at 54 migrations; nothing to propose.
 

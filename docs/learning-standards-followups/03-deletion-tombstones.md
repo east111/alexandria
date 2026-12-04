@@ -35,7 +35,7 @@ Spec: Decision 5; Implementation Decisions → 4; user story 4.
 
 Built. Deleting activity log records (one or all) writes a tombstone per record and per cmi5 unit statement: a BLAKE3 hash of the local id, the registration, the time, in the same transaction. Every writer and the unit statement path check it and write nothing on a match, so a tombstoned record is never queued, sent or exported. Tombstones whose registration no longer exists are swept at profile open; those with no registration stay. The size limit's pruning writes none.
 
-Deviations: the table is added as a new migration (51), since migrations here are append-only, rather than folded into a baseline.
+Deviations: the table is added as a new migration (52), since migrations here are append-only, rather than folded into a baseline.
 
 Tests: `a_deleted_launch_record_is_not_written_again_or_queued`, `a_deleted_package_session_does_not_come_back_when_it_is_folded_again` and `after_deleting_everything_no_writer_brings_a_record_back` failed before the change and pass after it. `tombstones_go_when_their_registration_does_not_exist_any_more`, `a_record_pruned_by_the_size_limit_is_written_again` and `a_unit_statement_the_learner_deleted_stays_deleted_when_sent_again` were added with it.
 
