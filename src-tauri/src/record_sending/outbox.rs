@@ -94,20 +94,25 @@ pub fn queue(
 }
 
 /// Up to `limit` unit statements waiting for `recipient_id` whose retry
-/// time has come, oldest first.
+/// time has come, oldest first. Only statements [`unit_records::load`] can
+/// build are picked, so one it cannot build never holds a batch place.
 pub fn due_units(
     conn: &Connection,
     recipient_id: &str,
     now: DateTime<Utc>,
     limit: usize,
 ) -> Result<Vec<UnitStatement>, SendError> {
-    let mut statement = conn.prepare(
+    let mut statement = conn.prepare(&format!(
         "SELECT o.statement_id FROM unit_statement_outbox o \
-         JOIN cmi5_statements s ON s.id = o.statement_id \
+         JOIN cmi5_statements ON cmi5_statements.id = o.statement_id \
+         JOIN package_attempts a ON a.id = cmi5_statements.attempt_id \
+         JOIN enrollments en ON en.id = a.enrollment_id \
          WHERE o.recipient_id = ?1 AND o.state <> 'sent' \
            AND (o.next_attempt_at IS NULL OR o.next_attempt_at <= ?2) \
-         ORDER BY s.seq LIMIT ?3",
-    )?;
+           AND {} AND {} \
+         ORDER BY cmi5_statements.seq LIMIT ?3",
+        UNIT_WRITTEN, SESSION_CLOSED,
+    ))?;
     let ids = statement
         .query_map(params![recipient_id, timestamp(now), limit as i64], |row| {
             row.get::<_, String>(0)

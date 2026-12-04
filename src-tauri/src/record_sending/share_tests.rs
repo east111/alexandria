@@ -959,20 +959,21 @@ async fn a_share_sends_unit_statements_in_its_signed_batch_only_when_interaction
     for unit_only in [UNIT_PSEUDONYM, UNIT_REGISTRATION, unit.as_str()] {
         assert!(!text.contains(unit_only), "{unit_only} left the device");
     }
-    let named: Vec<&str> = std::iter::once(statement["object"]["id"].as_str().unwrap())
-        .chain(
-            statement["context"]["contextActivities"]["grouping"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|a| a["id"].as_str().unwrap()),
-        )
+    // The grouping names the course's package activity. The in-process
+    // service does not check where a statement belongs; whether the hosted
+    // ingest accepts a unit statement placed this way is the open question
+    // in the learning-standards ticket 31 Notes.
+    let grouping: Vec<&str> = statement["context"]["contextActivities"]["grouping"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["id"].as_str().unwrap())
         .collect();
     assert!(
-        named
+        grouping
             .iter()
             .any(|id| id.contains(&format!("/courses/{}/", learner.course))),
-        "the statement names an activity under the course: {named:?}"
+        "the grouping names an activity under the course: {grouping:?}"
     );
 
     let batch = service

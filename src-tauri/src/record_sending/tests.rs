@@ -1199,6 +1199,39 @@ async fn a_unit_statement_from_a_session_still_open_is_not_queued() {
 }
 
 #[tokio::test]
+async fn a_queued_unit_statement_that_cannot_be_built_never_holds_up_the_ones_behind_it() {
+    let learner = Learner::new().await;
+    learner.add_unit_statement("session-1", "terminated", UNIT_OBJECT);
+    let behind = learner.add_unit_statement("session-2", "terminated", UNIT_OBJECT);
+    let store = XapiStub::start(&["2.0.0"]).await;
+    let mut request = learner.request(&store, "learner-key", &[&learner.course]);
+    request.include_interactions = true;
+    learner.add(request).await.unwrap();
+    store.refuse(503, "busy");
+    learner.pass(t0()).await;
+    assert_eq!(learner.count("unit_statement_outbox"), 2);
+
+    // The first statement's session reads as open again: it cannot be built.
+    let due = learner.with_conn(|conn| {
+        conn.execute(
+            "UPDATE cmi5_sessions SET status = 'open' WHERE id = 'session-1'",
+            [],
+        )
+        .unwrap();
+        let recipient: String = conn
+            .query_row(
+                "SELECT DISTINCT recipient_id FROM unit_statement_outbox",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        outbox::due_units(conn, &recipient, t0() + Duration::days(30), 1).unwrap()
+    });
+    assert_eq!(due.len(), 1, "the batch place goes to the next statement");
+    assert_eq!(due[0].id, behind);
+}
+
+#[tokio::test]
 async fn a_unit_statement_deleted_before_it_is_sent_is_dropped_and_removal_voids_those_sent() {
     let learner = Learner::new().await;
     let deleted = learner.add_unit_statement("session-1", "terminated", UNIT_OBJECT);
