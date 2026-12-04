@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "network_id": "preprod",
-  "profile_revision": 5,
+  "profile_revision": 6,
   "cardano_network": "preprod",
   "cardano_network_magic": 1,
   "relays": [
@@ -12,6 +12,9 @@
       "fallback_ips": [
         "168.220.86.30"
       ],
+      "transports": [
+        "tcp"
+      ],
       "registry_https_origin": "https://alexandria-relay.fly.dev"
     },
     {
@@ -20,6 +23,9 @@
       "port": 4001,
       "fallback_ips": [
         "66.51.123.68"
+      ],
+      "transports": [
+        "tcp"
       ],
       "registry_https_origin": "https://alexandria-relay-eu.fly.dev"
     }
