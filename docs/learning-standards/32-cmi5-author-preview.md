@@ -1,6 +1,6 @@
 # cmi5 author preview
 
-Triage: ready-for-agent
+Triage: needs-info
 Type: task
 Repos: alexandria
 Part of: docs/learning-standards-spec.md
@@ -36,3 +36,22 @@ An author who previews a cmi5 package element in the course editor sees a load e
 
 - 2026-12-04: ticket written from the owner's answers to the follow-up questions.
 - A scratch stored attempt deleted on close was the other option recorded in ticket 26. It is not chosen: a crash between write and delete would leave a preview behind in the profile database.
+- 2026-12-04: the host side is built. The course-editor interface test is open (question below).
+  - **How it works.** A cmi5 preview launches its units through the same `attempts::cmi5::launch` and `end` as an attempt: the same loopback endpoint, checks, session rules, moveOn, and `launched`, `satisfied` and `abandoned` statements. Its session store is a database of the preview's own, held in memory (`packages/preview/cmi5.rs`).
+  - **The preview's database.** When a cmi5 preview opens, it is migrated and seeded from the profile with the course, the element, the identity, the local DID, the package record, a stand-in enrolment and the preview attempt. Each preview also has its own session registry.
+  - **Deviation from the wording.** The ticket asks for "an in-memory session store behind the same interface". The interface is `PackageDb`, and the store is an in-memory SQLite database rather than a hand-written store. So the store code that runs is the very code a stored attempt uses, not a second copy of the rules.
+  - **Commands.** `package_cmi5_launch` sends a preview attempt id (`preview-…`) to the preview's units. `package_cmi5_end` and `package_cmi5_focus` find a preview's session in its own registry. On desktop, the own-window close handler ends the session against the right store. Revival after resume (mobile) also revives preview sessions against their own databases.
+  - **Lifecycle.** `preview::activities` for a cmi5 preview reads its units' sessions. Fresh, replace and terminate end any unit still running (abandoned in the preview's own statements), then drop it. Locking the profile (`Previews::clear`) stops the endpoints and drops the state.
+  - The frontend needed no change: `previewInvoke` already passes the cmi5 commands through. There is no new screen; a preview plays in the existing player instead of showing the load error.
+  - **Tests (host seam, `packages/attempts/cmi5/tests.rs`).**
+    - `a_preview_plays_a_unit_to_satisfied_and_writes_nothing_to_the_profile`: both units over real HTTP; block and course satisfied in the preview's statements. Row counts of `cmi5_sessions`, `cmi5_statements`, `xapi_documents`, `learning_records`, both outboxes, `record_access_log`, attempts, activity state, element progress, guardian activity rows and `sync_log` are unchanged.
+    - `closing_a_preview_abandons_its_unit_in_memory_and_a_fresh_preview_starts_clean`.
+    - `locking_the_profile_stops_a_preview_unit_and_drops_it`.
+    - The existing preview tests are updated for the launches argument.
+  - **Red evidence.** Before this change, `launch` with a preview attempt id failed with `not_found`, because no stored attempt existed.
+  - **Owner question (interface test).** The course-editor harness's fake host (`cmi5Backend.ts`) ignores attempt ids, so it can't model the host refusal this ticket fixes. A harness test of a cmi5 preview would pass before and after the change. Options:
+    - (a) Accept the host-seam tests as the proof.
+    - (b) Make the fake cmi5 host refuse attempt ids it did not open, and add the harness test on top.
+  - **Checks:** `cargo fmt --check` pass. `cargo clippy --all-targets --features personhood-lab,dev-seeding -- -D warnings` pass. `cargo test --lib preview`: 16 passed. No new commands, so `npm run check:tauri-commands` is unaffected.
+  - **Proposed doc edit (owner's go-ahead).** The SCORM 2004/cmi5 "Not covered" line in `docs/learning-standards-conformance.md` would drop the cmi5 preview gap.
+

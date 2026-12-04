@@ -868,3 +868,250 @@ async fn a_unit_statement_the_learner_deleted_stays_deleted_when_sent_again() {
     assert_eq!(stored, 0, "the deleted statement stays deleted");
     learner.end(&unit.launch.session_id).await;
 }
+
+// ── An author's preview ──────────────────────────────────────────────────
+
+/// Rows in every table a cmi5 session, a learning record or progress could
+/// land in.
+fn profile_rows(db: &Mutex<Database>) -> Vec<(&'static str, i64)> {
+    let db = db.lock().unwrap();
+    [
+        "cmi5_sessions",
+        "cmi5_statements",
+        "xapi_documents",
+        "learning_records",
+        "learning_record_outbox",
+        "unit_statement_outbox",
+        "record_access_log",
+        "package_attempts",
+        "package_activity_state",
+        "element_progress",
+        "guardian_activity_rows",
+        "sync_log",
+    ]
+    .into_iter()
+    .map(|table| {
+        let count = db
+            .conn()
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        (table, count)
+    })
+    .collect()
+}
+
+fn verbs_in(db: &Mutex<Database>) -> Vec<(String, String)> {
+    let db = db.lock().unwrap();
+    let mut select = db
+        .conn()
+        .prepare("SELECT activity_id, COALESCE(verb, '') FROM cmi5_statements ORDER BY seq")
+        .unwrap();
+    let verbs = select
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    verbs
+}
+
+/// The fixture learner made the author of the course, so they may preview it.
+async fn author() -> Learner {
+    let learner = Learner::new().await;
+    learner
+        .db
+        .lock()
+        .unwrap()
+        .conn()
+        .execute(
+            "UPDATE local_identity SET stake_address = 'stake_test1uauthor'",
+            [],
+        )
+        .unwrap();
+    learner
+}
+
+async fn preview_unit(
+    learner: &Learner,
+    previews: &crate::packages::preview::Previews,
+    attempt_id: &str,
+    unit: &str,
+) -> Unit {
+    let units = previews.units(attempt_id).expect("a cmi5 preview");
+    let launched = launch(
+        units.db.clone(),
+        &units.sessions,
+        &learner.launches,
+        &learner.key,
+        LaunchRequest {
+            attempt_id: attempt_id.to_string(),
+            activity_id: unit.to_string(),
+            prefix: learner.prefix.clone(),
+            languages: "en-US".into(),
+        },
+    )
+    .await
+    .expect("preview launch");
+    Unit::from_launch(launched)
+}
+
+#[tokio::test]
+async fn a_preview_plays_a_unit_to_satisfied_and_writes_nothing_to_the_profile() {
+    use crate::packages::preview::{self, Previews};
+    let learner = author().await;
+    let before = profile_rows(&learner.db);
+    let previews = Previews::new();
+
+    let attempt = preview::open(&*learner.db, &previews, &learner.launches, ELEMENT)
+        .await
+        .expect("open preview");
+    for unit_id in [WALKAROUND, CHECK] {
+        let mut unit = preview_unit(&learner, &previews, &attempt.id, unit_id).await;
+        unit.start().await;
+        assert_eq!(unit.send("initialized", json!({})).await, StatusCode::OK);
+        let result = if unit_id == CHECK {
+            (
+                "passed",
+                json!({ "success": true, "duration": "PT1M", "score": { "scaled": 0.9 } }),
+            )
+        } else {
+            (
+                "completed",
+                json!({ "completion": true, "duration": "PT2M" }),
+            )
+        };
+        assert_eq!(unit.send(result.0, result.1).await, StatusCode::OK);
+        assert_eq!(
+            unit.send("terminated", json!({ "duration": "PT2M" })).await,
+            StatusCode::OK
+        );
+        let units = previews.units(&attempt.id).unwrap();
+        let ended = end(
+            &*units.db,
+            &units.sessions,
+            &learner.launches,
+            &unit.launch.session_id,
+        )
+        .await
+        .expect("end session");
+        assert_eq!(ended.package_completed, unit_id == CHECK);
+    }
+
+    // The preview's own statements reached satisfied, as a learner's would.
+    let units = previews.units(&attempt.id).unwrap();
+    let satisfied: Vec<String> = verbs_in(&units.db)
+        .into_iter()
+        .filter(|(_, verb)| verb == "satisfied")
+        .map(|(activity, _)| activity)
+        .collect();
+    assert_eq!(satisfied, [BLOCK, COURSE]);
+    let activities = preview::activities(&previews, &attempt.id)
+        .await
+        .expect("activities");
+    assert!(activities
+        .iter()
+        .filter(|activity| activity.activity_id != HANDBOOK)
+        .all(|activity| activity.complete));
+
+    let ended = preview::terminate(&previews, &learner.launches, &attempt.id)
+        .await
+        .expect("terminate");
+    assert_eq!(ended.attempt.status, PackageAttemptStatus::Completed);
+    assert_eq!(
+        profile_rows(&learner.db),
+        before,
+        "nothing reached the profile"
+    );
+    assert!(previews.units(&attempt.id).is_err(), "the preview is gone");
+}
+
+#[tokio::test]
+async fn closing_a_preview_abandons_its_unit_in_memory_and_a_fresh_preview_starts_clean() {
+    use crate::packages::preview::{self, Previews};
+    let learner = author().await;
+    let before = profile_rows(&learner.db);
+    let previews = Previews::new();
+
+    let first = preview::open(&*learner.db, &previews, &learner.launches, ELEMENT)
+        .await
+        .expect("open preview");
+    let mut unit = preview_unit(&learner, &previews, &first.id, WALKAROUND).await;
+    unit.start().await;
+    unit.send("initialized", json!({})).await;
+    let units = previews.units(&first.id).unwrap();
+    assert!(units.sessions.is_open(&unit.launch.session_id));
+
+    // Starting over replaces the preview: its unit, never terminated, is
+    // abandoned in the old preview's own statements.
+    let fresh = preview::fresh(&*learner.db, &previews, &learner.launches, ELEMENT)
+        .await
+        .expect("fresh preview");
+    assert!(!units.sessions.is_open(&unit.launch.session_id));
+    let abandoned = verbs_in(&units.db)
+        .into_iter()
+        .filter(|(_, verb)| verb == "abandoned")
+        .count();
+    assert_eq!(abandoned, 1);
+    assert!(endpoint_gone(&unit).await, "the endpoint is gone");
+
+    let fresh_units = previews.units(&fresh.id).expect("fresh preview's units");
+    assert!(verbs_in(&fresh_units.db).is_empty(), "starts clean");
+    let activities = preview::activities(&previews, &fresh.id).await.unwrap();
+    assert!(activities.iter().all(|activity| !activity.started));
+
+    // Closing it with a unit running abandons that one too, then forgets it.
+    let mut again = preview_unit(&learner, &previews, &fresh.id, WALKAROUND).await;
+    again.start().await;
+    preview::terminate(&previews, &learner.launches, &fresh.id)
+        .await
+        .expect("terminate");
+    assert!(!fresh_units.sessions.is_open(&again.launch.session_id));
+    assert_eq!(
+        verbs_in(&fresh_units.db)
+            .iter()
+            .filter(|(_, verb)| verb == "abandoned")
+            .count(),
+        1
+    );
+    assert_eq!(
+        profile_rows(&learner.db),
+        before,
+        "nothing reached the profile"
+    );
+}
+
+#[tokio::test]
+async fn locking_the_profile_stops_a_preview_unit_and_drops_it() {
+    use crate::packages::preview::{self, Previews};
+    let learner = author().await;
+    let previews = Previews::new();
+    let attempt = preview::open(&*learner.db, &previews, &learner.launches, ELEMENT)
+        .await
+        .expect("open preview");
+    let mut unit = preview_unit(&learner, &previews, &attempt.id, WALKAROUND).await;
+    unit.start().await;
+    let units = previews.units(&attempt.id).unwrap();
+
+    previews.clear();
+
+    assert!(!units.sessions.is_open(&unit.launch.session_id));
+    assert!(previews.units(&attempt.id).is_err());
+    assert!(endpoint_gone(&unit).await, "the endpoint is gone");
+}
+
+/// Whether the unit's endpoint no longer answers it.
+async fn endpoint_gone(unit: &Unit) -> bool {
+    let answer = unit
+        .client
+        .get(format!("{}statements", unit.endpoint))
+        .header("Origin", package_serving::origin())
+        .header("X-Experience-API-Version", "1.0.3")
+        .header(
+            "Authorization",
+            format!("Basic {}", unit.token.clone().unwrap_or_default()),
+        )
+        .send()
+        .await;
+    answer.map_or(true, |response| response.status() != StatusCode::OK)
+}

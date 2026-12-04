@@ -23,9 +23,14 @@ pub async fn package_preview_open(
     state: State<'_, AppState>,
     element_id: String,
 ) -> Result<PackageAttempt, String> {
-    preview::open(&db(&state), &state.package_previews, &element_id)
-        .await
-        .map_err(|e| e.to_string())
+    preview::open(
+        &db(&state),
+        &state.package_previews,
+        &state.package_launches,
+        &element_id,
+    )
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// Replaces the element's preview with a new one holding no state.
@@ -34,9 +39,14 @@ pub async fn package_preview_fresh(
     state: State<'_, AppState>,
     element_id: String,
 ) -> Result<PackageAttempt, String> {
-    preview::fresh(&db(&state), &state.package_previews, &element_id)
-        .await
-        .map_err(|e| e.to_string())
+    preview::fresh(
+        &db(&state),
+        &state.package_previews,
+        &state.package_launches,
+        &element_id,
+    )
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// The initialisation data for one lesson of a preview. Needs the unlocked
@@ -98,7 +108,9 @@ pub async fn package_preview_activities(
     state: State<'_, AppState>,
     attempt_id: String,
 ) -> Result<Vec<PackageActivityResult>, String> {
-    preview::activities(&state.package_previews, &attempt_id).map_err(|e| e.to_string())
+    preview::activities(&state.package_previews, &attempt_id)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// Ends a preview and forgets its state.
@@ -107,5 +119,11 @@ pub async fn package_preview_terminate(
     state: State<'_, AppState>,
     attempt_id: String,
 ) -> Result<PackageAttemptProgress, String> {
-    preview::terminate(&state.package_previews, &attempt_id).map_err(|e| e.to_string())
+    preview::terminate(
+        &state.package_previews,
+        &state.package_launches,
+        &attempt_id,
+    )
+    .await
+    .map_err(|e| e.to_string())
 }

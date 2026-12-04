@@ -12,8 +12,9 @@ use std::sync::Arc;
 use crate::credentials::Issuer;
 use crate::db::executor::DatabaseWorkload;
 use crate::domain::package_attempt::{Cmi5Launch, PackageAttemptProgress};
-use crate::packages::attempts::cmi5::{self, LaunchRequest};
-use crate::packages::{ExecutorDb, OwnedExecutorDb};
+use crate::packages::attempts::cmi5::{self, Cmi5Sessions, LaunchRequest};
+use crate::packages::preview::PREVIEW_ID_PREFIX;
+use crate::packages::{ExecutorDb, OwnedExecutorDb, PackageDb};
 use crate::profile::scope::ProfileState as State;
 use crate::settings::{registry::keys, SettingsStore};
 use crate::AppState;
@@ -37,6 +38,8 @@ fn window_label(session_id: &str) -> String {
 /// `prefix`. Needs the unlocked vault: the unit's actor and registration are
 /// derived from the learner's key. On desktop a unit that asks for its own
 /// window opens in one here; the player shows that instead of the frame.
+/// A preview's unit (its attempt id is a preview's) runs the same way, its
+/// session held in the preview's own in-memory database.
 #[tauri::command]
 pub async fn package_cmi5_launch(
     app: tauri::AppHandle,
@@ -62,42 +65,81 @@ pub async fn package_cmi5_launch(
         "" | "system" => "en-US".to_string(),
         other => other.to_string(),
     };
+    let request = LaunchRequest {
+        attempt_id: attempt_id.clone(),
+        activity_id,
+        prefix: prefix.clone(),
+        languages,
+    };
+    if attempt_id.starts_with(PREVIEW_ID_PREFIX) {
+        let units = state
+            .package_previews
+            .units(&attempt_id)
+            .map_err(|e| e.to_string())?;
+        let db = units.db.clone();
+        let launched = cmi5::launch(
+            db.clone(),
+            &units.sessions,
+            &state.package_launches,
+            &key.to_bytes(),
+            request,
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        after_launch(&app, &state, &prefix, &launched, db, units.sessions.clone())?;
+        return Ok(launched);
+    }
     let owned = Arc::new(OwnedExecutorDb {
         executor: state.db_executor.clone(),
         lease: state.profile_lease(),
         workload: DatabaseWorkload::Learner,
     });
     let launched = cmi5::launch(
-        owned,
+        owned.clone(),
         &state.cmi5_sessions,
         &state.package_launches,
         &key.to_bytes(),
-        LaunchRequest {
-            attempt_id,
-            activity_id,
-            prefix: prefix.clone(),
-            languages,
-        },
+        request,
     )
     .await
     .map_err(|e| e.to_string())?;
-    #[cfg(desktop)]
-    if launched.own_window {
-        open_unit_window(&app, &state, &prefix, &launched)?;
-    }
-    #[cfg(not(desktop))]
-    let _ = prefix;
-    #[cfg(not(desktop))]
-    let _ = app;
+    after_launch(
+        &app,
+        &state,
+        &prefix,
+        &launched,
+        owned,
+        state.cmi5_sessions.clone(),
+    )?;
     Ok(launched)
 }
 
-#[cfg(desktop)]
-fn open_unit_window(
+/// On desktop, opens the unit's own window when it asked for one.
+fn after_launch<D: PackageDb + Send + Sync + 'static>(
     app: &tauri::AppHandle,
     state: &State<'_, AppState>,
     prefix: &str,
     launched: &Cmi5Launch,
+    db: Arc<D>,
+    sessions: Arc<Cmi5Sessions>,
+) -> Result<(), String> {
+    #[cfg(desktop)]
+    if launched.own_window {
+        open_unit_window(app, state, prefix, launched, db, sessions)?;
+    }
+    #[cfg(not(desktop))]
+    let _ = (app, state, prefix, launched, db, sessions);
+    Ok(())
+}
+
+#[cfg(desktop)]
+fn open_unit_window<D: PackageDb + Send + Sync + 'static>(
+    app: &tauri::AppHandle,
+    state: &State<'_, AppState>,
+    prefix: &str,
+    launched: &Cmi5Launch,
+    owned: Arc<D>,
+    sessions: Arc<Cmi5Sessions>,
 ) -> Result<(), String> {
     use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
@@ -120,14 +162,7 @@ fn open_unit_window(
         .map_err(|e| e.to_string())?;
     let session_id = launched.session_id.clone();
     let handle = app.clone();
-    let sessions = state.cmi5_sessions.clone();
     let launches = state.package_launches.clone();
-    let owned = OwnedExecutorDb {
-        executor: state.db_executor.clone(),
-        lease: state.profile_lease(),
-        workload: DatabaseWorkload::Learner,
-    };
-    let owned = Arc::new(owned);
     window.on_window_event(move |event| {
         if !matches!(event, tauri::WindowEvent::Destroyed) {
             return;
@@ -167,13 +202,26 @@ pub async fn package_cmi5_end(
     state: State<'_, AppState>,
     session_id: String,
 ) -> Result<PackageAttemptProgress, String> {
-    let ended = cmi5::end(
-        &db(&state),
-        &state.cmi5_sessions,
-        &state.package_launches,
-        &session_id,
-    )
-    .await
+    let ended = match state.package_previews.units_with_session(&session_id) {
+        Some(units) => {
+            cmi5::end(
+                &*units.db,
+                &units.sessions,
+                &state.package_launches,
+                &session_id,
+            )
+            .await
+        }
+        None => {
+            cmi5::end(
+                &db(&state),
+                &state.cmi5_sessions,
+                &state.package_launches,
+                &session_id,
+            )
+            .await
+        }
+    }
     .map_err(|e| e.to_string())?;
     #[cfg(desktop)]
     {
@@ -207,7 +255,14 @@ pub fn revive_endpoints(app: tauri::AppHandle) {
             lease,
             workload: DatabaseWorkload::Learner,
         });
-        for session_id in cmi5::revive(owned, &state.cmi5_sessions, &state.package_launches).await {
+        let mut ended = cmi5::revive(owned, &state.cmi5_sessions, &state.package_launches).await;
+        // A preview's units, against the preview's own database.
+        for units in state.package_previews.all_units() {
+            ended.extend(
+                cmi5::revive(units.db.clone(), &units.sessions, &state.package_launches).await,
+            );
+        }
+        for session_id in ended {
             let _ = app.emit(
                 SESSION_ENDED_EVENT,
                 serde_json::json!({ "session_id": session_id }),
@@ -224,7 +279,12 @@ pub async fn package_cmi5_focus(
     state: State<'_, AppState>,
     session_id: String,
 ) -> Result<bool, String> {
-    if !state.cmi5_sessions.is_open(&session_id) {
+    if !state.cmi5_sessions.is_open(&session_id)
+        && state
+            .package_previews
+            .units_with_session(&session_id)
+            .is_none()
+    {
         return Ok(false);
     }
     #[cfg(desktop)]
