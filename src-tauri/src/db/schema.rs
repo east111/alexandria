@@ -188,6 +188,9 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
     // The App Attest key id an attested hosted attempt registered at open,
     // so it survives an app restart. See `crate::assessment::hosted::keys`.
     (51, "hosted_attempt_keys", include_str!("hosted_attempt_keys.sql")),
+    // Deleting an activity log record leaves a tombstone, so a writer that
+    // reports the same event again does not bring it back.
+    (52, "learning_record_tombstones", include_str!("learning_record_tombstones.sql")),
 ];
 
 pub(crate) const MIGRATION_018_CALL_KINDS: &str = r#"

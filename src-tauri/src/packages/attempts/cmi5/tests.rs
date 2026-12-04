@@ -823,3 +823,47 @@ fn a_unit_window_stays_under_its_own_launch() {
         assert!(!unit_window_may_navigate(prefix, &at(target)), "{target}");
     }
 }
+
+#[tokio::test]
+async fn a_unit_statement_the_learner_deleted_stays_deleted_when_sent_again() {
+    let learner = Learner::new().await;
+    let mut unit = learner.unit(WALKAROUND).await;
+    unit.start().await;
+    assert_eq!(unit.send("initialized", json!({})).await, StatusCode::OK);
+    let mut own = unit.statement("answered", json!({ "response": "b" }));
+    own["context"]["contextActivities"]
+        .as_object_mut()
+        .expect("context activities")
+        .remove("category");
+    let id = own["id"].as_str().unwrap().to_string();
+    let (status, _) = unit
+        .xapi(Method::POST, "statements", Some(own.clone()))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(learner
+        .verbs()
+        .contains(&(WALKAROUND.to_string(), String::new())));
+
+    {
+        let db = learner.db.lock().unwrap();
+        let removed = crate::learning_records::activity_log::delete(db.conn(), &[id.clone()])
+            .expect("delete");
+        assert_eq!(removed, 1);
+    }
+    // The unit sends the same statement again: it is accepted and ignored.
+    let (status, _) = unit.xapi(Method::POST, "statements", Some(own)).await;
+    assert_eq!(status, StatusCode::OK);
+    let stored: i64 = learner
+        .db
+        .lock()
+        .unwrap()
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM cmi5_statements WHERE id = ?1",
+            [&id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(stored, 0, "the deleted statement stays deleted");
+    learner.end(&unit.launch.session_id).await;
+}

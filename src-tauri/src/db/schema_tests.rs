@@ -213,6 +213,7 @@ fn the_view_set_is_exact() {
 /// indexes. Plugin identity adds 1 index (installed versions by manifest id).
 /// Hosted attempt keys add 1 table (keyed by origin and attempt, without
 /// rowid, so no index).
+/// Learning record tombstones add 1 table and 1 index (by registration).
 #[test]
 fn the_schema_object_counts_are_pinned() {
     let db = migrated();
@@ -220,8 +221,8 @@ fn the_schema_object_counts_are_pinned() {
         .into_iter()
         .filter(|t| t != "_migrations" && t != "_schema_identity")
         .count();
-    assert_eq!(tables, 158, "table count changed");
-    assert_eq!(names(db.conn(), "index").len(), 138, "index count changed");
+    assert_eq!(tables, 159, "table count changed");
+    assert_eq!(names(db.conn(), "index").len(), 139, "index count changed");
     assert_eq!(
         names(db.conn(), "trigger").len(),
         10,
@@ -702,7 +703,8 @@ fn provisional_notifications_upgrade_preserves_data_and_backfills_call_kinds() {
             (48, "cmi5_sessions".into()),
             (49, "plugin_identity".into()),
             (50, "attempt_item_manifest".into()),
-            (51, "hosted_attempt_keys".into())
+            (51, "hosted_attempt_keys".into()),
+            (52, "learning_record_tombstones".into())
         ]
     );
     let applied_at: String = db

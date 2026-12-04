@@ -368,6 +368,11 @@ pub(super) fn store_batch(
             )
             .optional()?;
         match stored {
+            // A statement of the unit's own the learner deleted from the
+            // activity log stays deleted when the unit sends it again.
+            None if checked.verb.is_none()
+                && learning_records::is_deleted(conn, id)
+                    .map_err(|e| AttemptError::Database(e.to_string()))? => {}
             None => fresh.push((statement, checked)),
             Some(stored) => {
                 let mut stored: Value = serde_json::from_str(&stored)

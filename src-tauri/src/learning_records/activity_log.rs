@@ -9,15 +9,16 @@
 //! - **Delete.** Deleting is local: the record leaves this device's log.
 //!   A deleted record that was waiting in an outbox is no longer sent (its
 //!   outbox rows go with it); a record a recipient already received stays
-//!   with that recipient.
+//!   with that recipient. Each deleted record leaves a tombstone, so a
+//!   writer reporting the same event again writes nothing.
 
 use alexandria_studio::xapi::{Action, BuildOptions, LearningEvent};
 use alexandria_verify::record_export;
 use ed25519_dalek::SigningKey;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use super::write::learner_did;
-use super::{list, local_recipient, statement, unit_records, RecordError};
+use super::{list, local_recipient, statement, tombstones, unit_records, RecordError};
 use crate::domain::learning_record::LearningRecordEntry;
 
 /// The most rows one [`page`] returns.
@@ -139,15 +140,27 @@ pub fn export(conn: &Connection, key: &SigningKey) -> Result<Export, RecordError
 }
 
 /// Deletes the records with these local ids, and with them their outbox
-/// rows. Unknown ids are ignored. Returns how many records were removed.
+/// rows, leaving a tombstone for each so no writer brings it back. Unknown
+/// ids are ignored. Returns how many records were removed.
 pub fn delete(conn: &Connection, ids: &[String]) -> Result<usize, RecordError> {
     let tx = conn.unchecked_transaction()?;
     let mut removed = 0;
     {
+        let mut registration_of = tx.prepare(
+            "SELECT registration FROM learning_records WHERE id = ?1 \
+             UNION ALL SELECT attempt_id FROM cmi5_statements \
+             WHERE id = ?1 AND verb IS NULL",
+        )?;
         let mut statement = tx.prepare("DELETE FROM learning_records WHERE id = ?1")?;
         for id in ids {
-            removed += statement.execute([id])?;
-            removed += unit_records::delete(&tx, id)?;
+            let registration: Option<Option<String>> = registration_of
+                .query_row([id], |row| row.get(0))
+                .optional()?;
+            let deleted = statement.execute([id])? + unit_records::delete(&tx, id)?;
+            if deleted > 0 {
+                tombstones::bury(&tx, id, registration.flatten().as_deref())?;
+            }
+            removed += deleted;
         }
     }
     tx.commit()?;
@@ -155,9 +168,24 @@ pub fn delete(conn: &Connection, ids: &[String]) -> Result<usize, RecordError> {
 }
 
 /// Deletes every record in the log, and with them the whole outbox, and
-/// what cmi5 units wrote on their own, except where a session is still open.
+/// what cmi5 units wrote on their own, except where a session is still open,
+/// leaving a tombstone for each.
 pub fn delete_all(conn: &Connection) -> Result<usize, RecordError> {
     let tx = conn.unchecked_transaction()?;
+    let doomed: Vec<(String, Option<String>)> = {
+        let mut statement = tx.prepare(&format!(
+            "SELECT id, registration FROM learning_records \
+             UNION ALL SELECT id, attempt_id FROM cmi5_statements \
+             WHERE {} AND {}",
+            unit_records::UNIT_WRITTEN,
+            unit_records::SESSION_CLOSED
+        ))?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect::<Result<_, _>>()?
+    };
+    for (id, registration) in &doomed {
+        tombstones::bury(&tx, id, registration.as_deref())?;
+    }
     let removed = tx.execute("DELETE FROM learning_records", [])? + unit_records::delete_all(&tx)?;
     tx.commit()?;
     Ok(removed)

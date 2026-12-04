@@ -9,8 +9,8 @@ Status: live
 > it with `--check` to see whether this file is stale.
 
 **Engine**: SQLCipher (rusqlite, `bundled-sqlcipher`) — each profile is its own encrypted database, opened with `PRAGMA key`.
-**Schema**: 51 migrations from a baseline, family `alexandria.profile`, epoch 1.
-**Objects**: 153 tables, 138 indexes, 1 view, 10 triggers.
+**Schema**: 52 migrations from a baseline, family `alexandria.profile`, epoch 1.
+**Objects**: 154 tables, 139 indexes, 1 view, 10 triggers.
 
 ---
 
@@ -74,6 +74,7 @@ and requires a database's history to be an exact prefix of this list:
 49. `plugin_identity`
 50. `attempt_item_manifest`
 51. `hosted_attempt_keys`
+52. `learning_record_tombstones`
 
 A database is stamped with its schema family before any normal query runs:
 
@@ -1838,7 +1839,7 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `imported_at` TEXT NOT NULL
 - `last_opened_at` TEXT — last extraction for a launch; the idle check drops the extracted files after a period without one
 
-### Learning records (2)
+### Learning records (3)
 
 #### `learning_record_outbox`
 
@@ -1851,6 +1852,12 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `sent_at` TEXT
 - `created_at` TEXT NOT NULL
 - `updated_at` TEXT NOT NULL
+
+#### `learning_record_tombstones`
+
+- `id_hash` TEXT PK — BLAKE3 of the deleted record's local id (or unit statement id), hex
+- `registration` TEXT — the enrolment or package attempt the record belonged to; NULL: kept for the profile's life
+- `deleted_at` TEXT NOT NULL — when the learner deleted it, RFC 3339 UTC
 
 #### `learning_records`
 

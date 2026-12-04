@@ -494,3 +494,148 @@ fn what_units_wrote_goes_first_when_the_log_is_over_its_limit() {
     );
     assert_eq!(learner.ids().len(), records, "every learning record stays");
 }
+
+// ── Deleted records stay deleted ─────────────────────────────────────────
+
+/// Queues everything in the course for one destination, as a sending pass
+/// does first. Returns how many rows were added.
+fn queue_course(learner: &Learner) -> usize {
+    let course_id: String = learner
+        .db
+        .conn()
+        .query_row(
+            "SELECT course_id FROM enrollments WHERE id = ?1",
+            [&learner.enrollment],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let entry = crate::record_sending::RecipientEntry {
+        id: "destination-1".into(),
+        kind: crate::record_sending::RecipientKind::Destination,
+        label: "destination-1".into(),
+        identity: crate::record_sending::Identity::Pairwise,
+        actor_name: "learner".into(),
+        scope: crate::record_sending::Scope {
+            course_ids: vec![course_id],
+            include_interactions: true,
+        },
+        created_at: "2026-12-04T00:00:00Z".into(),
+    };
+    crate::record_sending::outbox::queue(learner.db.conn(), &entry, chrono::Utc::now()).unwrap()
+}
+
+fn launch_again(learner: &Learner, element: &str) {
+    let progress = crate::domain::enrollment::ElementProgress {
+        id: "progress-again".into(),
+        enrollment_id: learner.enrollment.clone(),
+        element_id: element.to_string(),
+        status: "in_progress".into(),
+        score: None,
+        time_spent: 0,
+        completed_at: None,
+        updated_at: "2026-12-04T00:00:00Z".into(),
+    };
+    record_progress(learner.db.conn(), None, &progress).expect("record launch");
+}
+
+#[test]
+fn a_deleted_launch_record_is_not_written_again_or_queued() {
+    let learner = Learner::with_video_completed();
+    let launched = format!("launched|{}|{}", learner.enrollment, learner.video);
+    assert!(learner.ids().contains(&launched));
+
+    delete(learner.db.conn(), std::slice::from_ref(&launched)).expect("delete");
+    launch_again(&learner, &learner.video);
+
+    assert!(
+        !learner.ids().contains(&launched),
+        "the launch stays deleted"
+    );
+    queue_course(&learner);
+    assert!(
+        !outbox(&learner).iter().any(|(_, id)| id == &launched),
+        "nothing is queued for it"
+    );
+    // Another element's launch is a different record and is written.
+    launch_again(&learner, &learner.quiz);
+    assert!(learner
+        .ids()
+        .contains(&format!("launched|{}|{}", learner.enrollment, learner.quiz)));
+}
+
+#[test]
+fn after_deleting_everything_no_writer_brings_a_record_back() {
+    let learner = Learner::with_video_completed();
+    let unit = unit_wrote(&learner, "session-1", "terminated");
+    let before = learner.ids();
+
+    delete_all(learner.db.conn()).expect("delete all");
+    // Every writer reports the same events again.
+    let enrollment = crate::enrollment::list(&learner.db, None)
+        .expect("enrolments")
+        .into_iter()
+        .find(|e| e.id == learner.enrollment)
+        .expect("enrolment");
+    record_enrolment(learner.db.conn(), &enrollment).expect("enrolment record");
+    launch_again(&learner, &learner.video);
+
+    let after = learner.ids();
+    assert!(
+        after.iter().all(|id| !before.contains(id)),
+        "no deleted record comes back: {after:?}"
+    );
+    assert!(after.is_empty(), "the log stays empty: {after:?}");
+    assert_eq!(queue_course(&learner), 0);
+    assert!(
+        super::is_deleted(learner.db.conn(), &unit).unwrap(),
+        "the unit statement is tombstoned"
+    );
+}
+
+fn tombstones(learner: &Learner) -> i64 {
+    count(learner, "learning_record_tombstones")
+}
+
+#[test]
+fn tombstones_go_when_their_registration_does_not_exist_any_more() {
+    let learner = Learner::with_video_completed();
+    delete_all(learner.db.conn()).expect("delete all");
+    let buried = tombstones(&learner);
+    assert!(buried >= 4);
+    learner
+        .db
+        .conn()
+        .execute(
+            "INSERT INTO learning_record_tombstones (id_hash, registration, deleted_at) \
+             VALUES ('ab', NULL, '2026-12-04T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+
+    // Still enrolled: the sweep at profile open keeps them.
+    assert_eq!(sweep_tombstones(learner.db.conn()).unwrap(), 0);
+    assert_eq!(tombstones(&learner), buried + 1);
+
+    learner
+        .db
+        .conn()
+        .execute_batch("PRAGMA foreign_keys = OFF; DELETE FROM element_progress; DELETE FROM enrollments; PRAGMA foreign_keys = ON;")
+        .unwrap();
+    assert_eq!(sweep_tombstones(learner.db.conn()).unwrap() as i64, buried);
+    assert_eq!(tombstones(&learner), 1, "one with no registration stays");
+}
+
+#[test]
+fn a_record_pruned_by_the_size_limit_is_written_again() {
+    let learner = Learner::with_video_completed();
+    let launched = format!("launched|{}|{}", learner.enrollment, learner.video);
+    // Under a limit of zero bytes every interaction record goes, then each
+    // attempt keeps one summary per activity: the launch is not the summary
+    // for the video (its completion is) and is pruned.
+    enforce_limit(learner.db.conn(), 0).expect("limit");
+    assert!(!learner.ids().contains(&launched), "pruned");
+    assert_eq!(tombstones(&learner), 0, "pruning leaves no tombstone");
+
+    launch_again(&learner, &learner.video);
+    assert!(learner.ids().contains(&launched), "written again");
+}

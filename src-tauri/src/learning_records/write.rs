@@ -38,7 +38,8 @@ struct Placement<'a> {
 }
 
 /// Validates and stores one event. A record whose local id is already in
-/// the log is left as it is, so every writer can be repeated.
+/// the log is left as it is, so every writer can be repeated, and one the
+/// learner deleted is not written again.
 fn insert(
     conn: &Connection,
     learner_did: &str,
@@ -46,6 +47,9 @@ fn insert(
     event: &LearningEvent,
 ) -> Result<(), RecordError> {
     validate(event, learner_did)?;
+    if super::is_deleted(conn, &event.local_id)? {
+        return Ok(());
+    }
     let activity_id = event_activity(event)?.iri()?;
     let kind = match event.kind() {
         alexandria_studio::xapi::RecordKind::Completion => "completion",

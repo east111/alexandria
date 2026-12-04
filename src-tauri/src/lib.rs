@@ -618,6 +618,14 @@ impl AppState {
             }
         }
 
+        // A tombstone of a deleted record is needed only while something can
+        // still report an event under its registration.
+        match crate::learning_records::sweep_tombstones(database.conn()) {
+            Ok(n) if n > 0 => log::info!("learning records: swept {n} tombstone(s)"),
+            Ok(_) => {}
+            Err(e) => log::warn!("learning records: tombstone sweep failed: {e}"),
+        }
+
         // A profile must not activate under a bootstrap trust document that
         // fails the network profile's pinned verifier configuration.
         let seeded = crate::p2p::registry::load_embedded_bootstrap(database.conn())
