@@ -1,7 +1,7 @@
 # Alexandria — Architecture
 
 Status: live
-Updated: 2026-12-03
+Updated: 2026-12-04
 
 > Offline-first, trustless, multi-platform.
 
@@ -24,6 +24,7 @@ Credentials are W3C Verifiable Credentials ([ADR 0001](adr/0001-vc-first-credent
 11. [IPC Boundary](#11-ipc-boundary)
 12. [Security Model](#12-security-model)
 13. [Verifiable Credentials Layer](#13-verifiable-credentials-layer)
+14. [Standards Packages and Learning Records](#14-standards-packages-and-learning-records)
 
 ---
 
@@ -425,8 +426,9 @@ When resolving content by CID or hash:
 
 - **Course documents**: Signed JSON with chapters, elements, content hashes
 - **User profiles**: Signed JSON with display name, bio, avatar CID, skills
+- **Standards package archives**: one SCORM or cmi5 archive per package element, addressed by the BLAKE3 hash of its bytes. A published course's archives are fetched by hash like its other content.
 
-Both use Ed25519 signatures for authenticity verification.
+Documents use Ed25519 signatures for authenticity verification; an archive is checked by its hash.
 
 ### Per-profile lifecycle
 
@@ -776,6 +778,7 @@ Note: `tutoring` has platform-specific variants. Desktop and Android share the f
 | Evidence inflation | Exact author-signed completion policy, allowlisted distinct-attestor thresholds, issuer/provenance weighting, anti-gaming aggregation, and behavioral integrity |
 | Replay attacks | ±5 minute freshness window, Blake2b-256 dedup cache |
 | Content tampering | BLAKE3 content addressing (iroh), Ed25519 signed documents |
+| Hostile package script | Own `package` scheme, launch-scoped unguessable prefix, a content policy confining requests to the package origin, a bootstrap at the start of every page that removes the command bridge and network-capable interfaces, storage cleared before and after every launch, no device capabilities, an app-drawn label (§14) |
 
 ### Privacy Guarantees
 
@@ -791,6 +794,11 @@ Note: `tutoring` has platform-specific variants. Desktop and Android share the f
   sync and global gossip. Only participant-enabled final caption text and the
   room display name travel to current live-room peers; see
   [`interview-assistant.md`](interview-assistant.md#pii-and-privacy-boundaries).
+- Package content receives a pseudonymous learner identifier derived from the
+  learner's key and the package hash: stable across attempts at one package,
+  unlinkable across packages. Learning records sent to a record destination or
+  record share carry an identifier derived for that recipient alone, so two
+  recipients cannot match records by identifier (§14).
 
 ---
 
@@ -923,3 +931,18 @@ this on every test run.
 | §21–§22 (interfaces + pseudocode) | PR 4–11 | Implemented |
 | §23 (security requirements) | PR 4–11 | Canonicalization, replay resistance, audit logging |
 | §24 (minimal implementation profile) | PR 12 | Complete |
+
+---
+
+## 14. Standards Packages and Learning Records
+
+SCORM 1.2, SCORM 2004 and cmi5 packages, xAPI learning records and sending them. Spec: [`learning-standards-spec.md`](learning-standards-spec.md); claims and evidence: [`learning-standards-conformance.md`](learning-standards-conformance.md).
+
+- **Parsing in the shared crate.** Import, extraction limits, attempt rules and the xAPI statement builder are in `alexandria_studio::package` and `alexandria_studio::xapi`, free of Tauri ([ADR 0004](adr/0004-tauri-free-runtime-crate-boundary.md)). The app adds storage, serving and commands.
+- **Storage.** A package element's content hash is the archive's BLAKE3 hash. A draft's archive is a file in the profile's `packages/` directory, never in the served store; publishing moves it into the content store with a pin eviction never removes. A learner's device fetches a published archive by hash and pins it evictably. Extracted files live in the profile's `packagecache/`, one directory per hash, dropped on completion or after 14 days without a launch and rebuilt from the archive. The package cache survives a lock; the video cache does not.
+- **Serving.** Content is served under the `package` scheme (`package://localhost/<prefix>/<path>`, or `http://package.localhost/…` on Windows and Android) only under an open launch's unguessable prefix. A reserved segment under every prefix (`_alexandria/`) answers from files built into the app: the bootstrap, the storage-clearing page and the run-time library.
+- **Runtime.** The SCORM run-time API and sequencing engine are `scorm-again`, vendored unmodified in `src-tauri/resources/scorm-again/`; its README holds the update rule (fixes as listed patch files, never edits in place; rerun the conformance matrices). A wrapper page holds the API objects and coalesces commits.
+- **Attempts.** Package attempts are device-local; only element progress syncs. An author's preview holds its state in memory and writes nothing. A package result never reaches grading: database triggers refuse it.
+- **cmi5.** Each cmi5 session gets an HTTP listener on `127.0.0.1`, alive only while the session is open and admitted only in that launch's content policy.
+- **Learning records.** Records are stored as events naming the learner by DID and built into statements for whoever reads them. The account home page that names the identifier scheme is a fixed `urn:uuid` constant in the shared crate (`ACCOUNT_HOME_PAGE`), so identifiers depend on no web domain.
+- **Sending.** `record_sending/` holds recipients, scopes, a per-recipient outbox (batched, oldest first, retried with backoff, refusals kept visible) and the learner's access log. Record destinations are sent to by a background job; record shares go to the hosted service through the same outbox with another transport.

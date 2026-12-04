@@ -158,6 +158,13 @@ New terms, to be added to the glossary when the work starts.
 
 SCORM conformance is self-declared by design of the standard. The claim wording is "conformant, self-tested", never "certified".
 
+As built:
+
+- Matrices: [SCORM 1.2](../tests/desktop-ui/scorm12-conformance.md), [SCORM 2004](../tests/desktop-ui/scorm2004-conformance.md), [cmi5](../src-tauri/src/packages/attempts/cmi5/conformance.md).
+- SCORM 2004 sequencing and navigation is worded "partially conformant, self-tested" until the suite cases pinned as failing pass.
+- cmi5 is "cmi5 packaged assignable units, self-tested with the CATAPULT LMS Test Suite, replayed at the host seam".
+- The xAPI row's hosted run, which issues the certificate, is still to do.
+
 The recorded claims, their evidence and known gaps: [learning-standards-conformance.md](learning-standards-conformance.md).
 
 ### Package storage and import
@@ -171,6 +178,7 @@ The recorded claims, their evidence and known gaps: [learning-standards-conforma
 - In a private course the archive is stored encrypted like every other file of that course. The extracted files are readable and live only in the profile's local cache, never in the store the node serves from.
 - Parsing and validation live in the desktop-free shared crate, per ADR 0004. The app adds only storage and commands.
 - A learner opening a package file directly gets a draft course on their own device with one package element. It is never announced or served. It leaves the device only if the learner publishes that course, which is a deliberate act under the course access rules.
+- As built: opening a package file also enrols the learner locally, on a signed document kept on the device and never announced. A published package is fetched by its hash on other devices and pinned so that eviction may remove it once no active enrolment needs it. A draft archive no element or attempt refers to (a package picked in the editor and then cancelled or replaced) is swept at profile start.
 
 ### Distribution
 
@@ -194,12 +202,14 @@ Package script is untrusted. The content policy alone is not treated as sufficie
 - **Focus mode.** The player can enlarge the package frame to fill the app window, hiding the course's own chrome and keeping the label as a thin strip. The learner switches it on and off from the label. A full-screen request from content is turned into a focus mode request, which is safe to honour because the label stays in view. The frame never gets the browser's real full screen.
 - **Pseudonymous learner identifier.** The learner identifier given to content is derived from the learner's key and the package hash. It is stable across attempts at one package and unlinkable across packages. Content receives the profile's display name, which it needs for things like a completion page.
 - Content that depends on a blocked resource or capability degrades, and the player says which one.
+- As built: pages also carry a Trusted Types requirement, served through the bootstrap's default policy. A `<link>` that would preload with `as=fetch` loses its `as`, since WebKit sends such a preload to any origin. Every launch gets a new frame element. The bootstrap is placed at the very start of the document, before any of the package's own markup. Storage clearing is a handshake checked with a fresh nonce per launch; a launch whose clearing fails or times out does not start.
 
 ### Serving performance
 
 - The scheme handler is asynchronous, honours byte-range requests and reads only the requested range from disk. It never loads a whole file to answer a ranged request. The existing practice of loading a whole media file into memory before playing it is not used for package content.
 - Whole-file responses are capped; a file above the cap is served only by range.
 - Extraction runs off the interface thread with progress shown, and the first lesson can start once its own files are extracted.
+- Known deviation: a launch waits until the whole archive is extracted.
 
 ### Runtime
 
@@ -209,6 +219,7 @@ Package script is untrusted. The content policy alone is not treated as sufficie
 - The host supplies the pseudonymous learner identifier, display name, launch data, mastery score and prior state at initialisation.
 - The player shows the activity tree as a table of contents and provides the navigation controls SCORM 2004 requires. Controls are enabled, disabled or hidden according to the sequencing engine and the package's presentation settings.
 - Auto-advance is suppressed for package elements, as it is for plugins.
+- As built: the commit interval is 2 seconds. A SCORM 1.2 call after `LMSFinish` is refused with 301. A launch resumes at the first lesson started but not complete, else the first not started. SCORM 2004 sequencing state is read and saved through two commands of its own.
 
 ### Attempts and progress
 
@@ -224,13 +235,15 @@ Rollup into existing element progress:
 - A package element is complete when the package reports completion: SCORM 1.2 lesson status of completed or passed; SCORM 2004 root activity completion status of completed; cmi5 when the course's completion criteria are satisfied.
 - The element's score is the package's reported score normalised to the scale element progress already uses. Time spent is the sum of reported session times.
 - Package attempt state is device-local in this spec. Element progress keeps syncing as it does today.
+- SCORM 1.2 has no rollup of its own: a package of several lessons is complete when every launchable activity is complete, a lesson by its status and a shown-only asset by being launched. Its score is the mean of the lessons' scores.
+- A course made only of package elements issues no credential.
 
 ### Credentials
 
 Consistent with ADR 0003:
 
 - A package result is a self-report from untrusted script. It never becomes a graded submission, never contributes credential evidence and never feeds reputation.
-- A course's completion policy cannot name a package element as an assessed element; the course editor and document validation both refuse it.
+- A course's completion policy cannot name a package element as an assessed element; the course editor and document validation both refuse it. As built, the completion policy names no element, so the refusal is enforced by the element commands and database triggers instead.
 - The player and the course page label package results as self-reported.
 
 ### Learning records
@@ -246,6 +259,7 @@ Consistent with ADR 0003:
 - New tables: learning records, a per-recipient outbox with send state and last error, and the xAPI document stores cmi5 needs.
 - The activity log view lists records, exports them and deletes them. An export is a statement file with a detached signature by the learner's key over the whole file. The standard's own per-statement signature format is not used: it requires signature algorithms the learner's key cannot produce.
 - Wire structures are duplicated between app and hosted service on purpose, as elsewhere.
+- As built: the account home page is a fixed `urn:uuid`. Activity identifiers are capped at 2083 characters and account names at 50, the lowest limits seen in the stores tested; longer identifiers fall back to a digest form.
 
 ### Sending records
 
@@ -257,6 +271,7 @@ Common to both ways of sending:
 - **Records from a private course do not name it by default.** They carry activity identifiers and omit the course's and its activities' names, unless the course's owner has allowed its title to be disclosed. The consent screen says the course is private. The switch is defined in the course access spec.
 - **Outbox.** Records are batched, queued while offline, retried with backoff, and failures are visible in the activity log.
 - Sends are written to the learner-readable access log.
+- As built: record destinations are refused for supervised profiles until a guardian approval step exists. Statements a cmi5 unit writes beyond the defined verbs are kept in the activity log but not sent.
 
 **Record destinations (direct, no hosted service).**
 
@@ -268,7 +283,7 @@ Common to both ways of sending:
 
 **Record shares (through the hosted service).**
 
-- A record share is a new scope on the existing access request and grant mechanism, with the same signed statements and the same create, sync, narrow and revoke operations. No second consent path is added.
+- A record share is a new scope on the existing access request and grant mechanism, with the same signed statements and the same create, sync, narrow and revoke operations. No second consent path is added. The grant names the account the records carry, so ingest can tie each statement to the share.
 - The device builds each batch and sends it to the organisation's hosted service with a signed request.
 - Revoking stops further sends and makes the hosted service delete the records received under that share, keeping only their identifiers so they cannot be re-inserted. For records the service already forwarded, it sends voiding statements to the external store on a best-effort basis.
 
@@ -282,6 +297,7 @@ Common to both ways of sending:
 - **Named access follows the existing cohort rules.** Records received under a share stay readable by name only while the share is active and the learner's enrolment with the organisation lasts. After either ends, they are deleted or, where the retention policy keeps aggregates, reduced to counts that obey the existing minimum cell size.
 - Records follow the organisation's retention policy.
 - Statements written by an organisation's own tools are that organisation's data and are not subject to a record share.
+- As built: "the learner's enrolment with the organisation lasts" is read as the organisation enrolled them and an enrolment is still open; a learner the organisation never enrolled is governed by the share alone. At enrolment end the records are reduced to counts per course and verb, then deleted. The administrator chooses the xAPI version spoken to the external store. Voiding covers every record that may have reached the external store, not only confirmed deliveries. Record-store reads are disclosed in the learner's access log. Statement queries are bounded at 500 ms at a million statements, and the conformance job runs on every change; measured results are in the conformance statement.
 
 ### cmi5
 
@@ -291,6 +307,7 @@ Common to both ways of sending:
 - Content talks xAPI to an on-device endpoint that exists only while a cmi5 session is open, accepts only that session's token and implements only the resources cmi5 requires, backed by the local record tables. It is not claimed as a conformant record store.
 - The endpoint's transport is settled by a prototype ticket before the rest of the phase: unmodified content must be able to send requests with bodies on every supported platform, and a session must survive the app being backgrounded and resumed. A loopback listener is the expected answer; a custom scheme is acceptable only where request bodies reach the handler.
 - Units that require their own window open in a separate window on desktop. The mobile behaviour is settled by the same prototype.
+- As built: the transport is a per-session listener on `127.0.0.1`, admitted only in that launch's content policy. On mobile, a unit that asks for its own window plays in the package frame with focus mode forced on (declared deviation). A unit's activity id is the package activity's DID URL, and its registration is derived from the learner's key.
 
 ### Enterprise boundary
 
@@ -351,7 +368,7 @@ Checks that stay manual and are recorded in the conformance statement: a run on 
 - **DID-based activity identifiers.** They are valid under the standard, which asks only for an IRI, but some reporting tools assume web addresses. The compatibility check that opens phase 3 is where that is found out, before any code depends on the scheme. The preferred fallback is a documented mapping for the tools that need one; a domain-rooted scheme is the last resort and would need its own decision record.
 - **Storage cost of serving.** Because every holder serves the archive, a device cannot drop it after extraction as an earlier draft of this spec planned. Treating the extracted files as a rebuildable cache is the answer chosen. Publishing a package as separately addressed files, so that no archive and no second copy exist, would remove the cost entirely; it changes how a package element is addressed and is left for a later decision.
 - **Large packages and mobile limits.** The default mobile sharing limit is far smaller than a large package, so phones on mobile data contribute little to serving one. Packages are served by range, so a transfer that stops at a limit continues from another holder.
-- **Official SCORM test suites.** They were built for browsers and plug-ins that no longer exist. Whether any part can be driven through the player seam is a research ticket at the start of phase 2; the conformance matrix does not depend on the answer.
+- **Official SCORM test suites.** They were built for browsers and plug-ins that no longer exist. Whether any part can be driven through the player seam is a research ticket at the start of phase 2; the conformance matrix does not depend on the answer. As built, the SCORM 2004 suite's data is replayed at the player seam; the SCORM 1.2 suite is not driven.
 - **Runtime library.** The candidate is `scorm-again` (MIT, actively maintained, covers both SCORM versions including sequencing). Phase 1 begins by confirming it against the wrapper design; if it falls short on sequencing, the gap is fixed upstream or in a vendored patch, not by a rewrite.
 - **Legacy content limits.** Packages that depend on browser plug-ins will not run anywhere. Packages built for a fixed desktop size run on a phone but may be hard to use; the player does not reflow them. The browser's real full screen is unavailable to package content; focus mode stands in for it.
 - **Licensing of package content** is the publishing instructor's responsibility, as for any other course content.

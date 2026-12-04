@@ -26,7 +26,7 @@ Start with the [project README](../README.md) for what Alexandria is and the qui
 | Doc | What it covers |
 |---|---|
 | [vision.md](vision.md) | Why Alexandria exists |
-| [../GLOSSARY.md](../GLOSSARY.md) | The app's domain vocabulary (trust profiles, verification rungs, coverage statements, credential trust) |
+| [../GLOSSARY.md](../GLOSSARY.md) | The app's domain vocabulary (trust profiles, verification rungs, coverage statements, credential trust, learning standards) |
 | [architecture.md](architecture.md) | How the pieces fit together |
 | [protocol-specification.md](protocol-specification.md) | Wire protocols, gossip topics, credential formats |
 | [skills-and-reputation.md](skills-and-reputation.md) | Taxonomy, assessments, credentials, reputation |
@@ -35,6 +35,7 @@ Start with the [project README](../README.md) for what Alexandria is and the qui
 | [settings.md](settings.md) | Synced and device-local settings |
 | [database-schema.md](database-schema.md) | Per-profile SQLite tables |
 | [plugins.md](plugins.md) | Community plugins and graders |
+| [learning-standards-conformance.md](learning-standards-conformance.md) | What Alexandria claims about SCORM, cmi5 and xAPI, with evidence and gaps |
 | [sentinel.md](sentinel.md) | Assessment and interview integrity |
 | [interview-assistant.md](interview-assistant.md) | In-app interview support |
 | [enterprise-boundary.md](enterprise-boundary.md) | How the commercial Enterprise Edition sits outside this AGPL app |

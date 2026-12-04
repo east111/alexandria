@@ -16,7 +16,11 @@ A plugin is a content-addressed bundle — a signed `manifest.json` plus a
 deterministic `grader.wasm` for credential-bearing assessments. Plugins
 provide new **learning element types**: an element with
 `element_type = 'plugin'` and a non-null `plugin_id` dispatches to the
-plugin host instead of a built-in renderer.
+plugin host instead of a built-in renderer. A standards package
+(`element_type = 'package'`, SCORM or cmi5) is not a plugin: it dispatches to
+`PackagePlayer`, and a package element can carry no plugin or plugin
+configuration (database triggers refuse it). See
+[learning-standards-spec.md](learning-standards-spec.md).
 
 First-party element types (MCQ, etc.) are themselves plugins — the host's
 own UI flows through the same contract, which keeps it production-grade.
@@ -281,7 +285,7 @@ graders are deferred to remediation package G06.
 - **`pages/PluginDocs.vue`** — full-page README viewer.
 - **`utils/markdown.ts`** — sanitized Markdown renderer for README docs.
 - **`components/course/elementRegistry.ts`** — maps `element_type` →
-  renderer; `'plugin'` → `PluginHost`.
+  renderer; `'plugin'` → `PluginHost`, `'package'` → `PackagePlayer`.
 
 ### Sandbox & security
 
@@ -296,6 +300,11 @@ graders are deferred to remediation package G06.
 - The host builds the iframe's `allow` attribute from **granted** capabilities
   and reloads the frame when that attribute changes. On macOS the host also
   passes the current camera and microphone grants to its WebKit media delegate.
+- Standards package content is never served under `plugin://`. It has its own
+  `package` scheme with a looser script policy (inline script and evaluation,
+  which legacy authoring tools emit), confined by a launch-scoped path prefix
+  and the isolation rules in
+  [learning-standards-spec.md](learning-standards-spec.md#serving-and-isolation).
 
 ## The `window.alex` API (protocol v1)
 
@@ -398,7 +407,8 @@ profile.
 
 The player suppresses auto-advance for `element_type = 'plugin'` — plugins
 are interactive (replay, retry, review results), so the learner clicks
-**Next** themselves. See `shouldAutoAdvance` in `Player.vue`.
+**Next** themselves. Package elements (`element_type = 'package'`) never
+auto-advance either. See `shouldAutoAdvance` in `Player.vue`.
 
 ## Built-in plugins
 

@@ -192,3 +192,61 @@ _Avoid_: Verification status, pass or fail
 **Pending reason**:
 A stable code naming evidence that verification needed and could not read, such as a missing status list or an unavailable issuer-key lookup. Any one makes the decision pending, never a rejection; a surface shows it as what is missing and one next step.
 _Avoid_: Warning, soft failure, unknown status
+
+### Learning standards
+
+**Standards package**:
+A SCORM 1.2, SCORM 2004 or cmi5 content package, stored as one content-addressed archive.
+_Avoid_: SCORM file, course zip
+
+**Package element**:
+A course element of element type `package` whose content is one whole standards package, whatever its internal structure. Its content hash is the hash of the archive.
+
+**Package attempt**:
+One learner's run through a package under an enrolment, with its own run-time state. Attempts stay on the device that ran them; only the element's progress syncs.
+
+**Activity tree**:
+The structure of a package's lessons and their groupings, parsed from its manifest or course structure; the player shows it as the table of contents.
+
+**Package launch**:
+An open serving of one package's files under an unguessable path prefix that is valid only while the launch is open.
+
+**Preview attempt**:
+An author's run of a package in their own course without an enrolment, held in memory only: nothing is stored, recorded or synced.
+
+**Assignable unit**:
+One launchable unit of a cmi5 course structure. Only units packaged in the archive are played.
+
+**cmi5 session**:
+One launch of an assignable unit, with its own loopback endpoint on the device that takes the unit's statements and ends with the session.
+
+**Learning record**:
+An xAPI statement written on the learner's device about the learner's own activity.
+_Avoid_: Activity record, xAPI event
+
+**Record kind**:
+How much a learning record says: completion-level (launch, progress, completion, pass, fail, score) or interaction-level (the individual responses a package reported). Interaction-level records leave the device only under a scope that names them.
+
+**Activity log**:
+The learner's local, readable collection of learning records, with a visible size limit.
+
+**Signed export**:
+The activity log exported as a file of xAPI statements with a detached signature by the learner's key over its exact bytes (format `alexandria-record-export/1`).
+
+**Record destination**:
+An xAPI store the learner has named and authorised to receive records directly from the device.
+
+**Recipient label**:
+The text a recipient's identifiers are derived from: the store address and user name for a record destination, the access request for a record share.
+
+**Record share**:
+A learner-signed grant that lets an organisation receive learning records through the hosted service within a stated scope.
+
+**Recipient identifier**:
+The identifier a learner's records carry at one record destination or record share, derived for that recipient alone so that two recipients cannot match their records.
+
+**Record store**:
+The hosted service's xAPI learning record store, one per organisation.
+
+**Access log (local)**:
+The learner-readable list on the device of every send of records that reached a recipient and every voiding on removal.
