@@ -1118,6 +1118,23 @@ mod extraction {
     }
 
     #[test]
+    fn an_archive_holding_a_scratch_name_still_extracts_whole() {
+        let scratch = tempfile::tempdir().unwrap();
+        // The second entry's first scratch name is the first entry's path.
+        let entries = [file(".alexandria-1.part", "kept"), file("index.html", "i")];
+        let (files, _) = extract(&entries, scratch.path()).unwrap();
+        assert_eq!(files, 2);
+        assert_eq!(
+            files_under(scratch.path()),
+            [".alexandria-1.part", "index.html"]
+        );
+        assert_eq!(
+            fs::read_to_string(scratch.path().join(".alexandria-1.part")).unwrap(),
+            "kept"
+        );
+    }
+
+    #[test]
     fn an_extractor_ignores_a_first_file_the_archive_does_not_hold() {
         let scratch = tempfile::tempdir().unwrap();
         let entries = [file("b.html", "b"), file("a.html", "a")];

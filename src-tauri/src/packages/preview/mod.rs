@@ -106,7 +106,7 @@ impl Previews {
         open.1
             .values()
             .filter_map(|preview| preview.units.clone())
-            .find(|units| units.sessions.is_open(session_id))
+            .find(|units| units.holds(session_id))
     }
 
     /// Every open cmi5 preview's units.
@@ -267,8 +267,15 @@ async fn start(
         ended_at: None,
         updated_at: now,
     };
-    let units = match &seed {
-        Some(seed) => Some(Arc::new(seed.build(&package, &attempt)?)),
+    let units = match seed {
+        // Migrating the preview's database is blocking work.
+        Some(seed) => {
+            let (package, attempt) = (package.clone(), attempt.clone());
+            let built = tokio::task::spawn_blocking(move || seed.build(&package, &attempt))
+                .await
+                .map_err(|e| AttemptError::Database(format!("preview database: {e}")))??;
+            Some(Arc::new(built))
+        }
         None => None,
     };
     for (replaced, units) in previews.insert(attempt.clone(), package, units)? {

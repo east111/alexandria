@@ -1080,6 +1080,30 @@ async fn stopping_during_extraction_leaves_the_package_not_extracted_and_the_nex
 }
 
 #[tokio::test]
+async fn an_extraction_that_panics_ends_and_the_next_launch_extracts_again() {
+    let profile = staged_profile().await;
+    let failed = packages::ensure_extracted(
+        &profile.db,
+        &profile.node,
+        &profile.dirs,
+        &profile.hash,
+        |_| panic!("a progress subscriber fails"),
+    );
+    let failed = tokio::time::timeout(std::time::Duration::from_secs(20), failed)
+        .await
+        .expect("a panicking extraction still ends");
+    assert!(failed.is_err());
+    assert!(!packages::is_extracting(&profile.dirs, &profile.hash));
+    assert!(!packages::is_extracted(&profile.dirs, &profile.hash));
+
+    let launches = Launches::new();
+    let prefix = profile.open_launch(&launches, None).await;
+    profile.extracted().await;
+    let response = send(&launches, get(&url(&prefix, "media/clip.bin"))).await;
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
 async fn two_launches_of_one_package_share_one_extraction() {
     let profile = staged_profile().await;
     let launches = Launches::new();

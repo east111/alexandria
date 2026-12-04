@@ -174,6 +174,27 @@ impl Seed {
 }
 
 impl PreviewUnits {
+    /// Whether the session is one of this preview's, open or already ended
+    /// (ending it again then answers from the preview's own database, as a
+    /// profile session's second end does from the profile's).
+    pub fn holds(&self, session_id: &str) -> bool {
+        self.sessions.is_open(session_id)
+            || self
+                .db
+                .lock()
+                .unwrap()
+                .conn()
+                .query_row(
+                    "SELECT 1 FROM cmi5_sessions WHERE id = ?1",
+                    [session_id],
+                    |_| Ok(()),
+                )
+                .optional()
+                .ok()
+                .flatten()
+                .is_some()
+    }
+
     /// Ends every open session of the preview (`abandoned` where the unit
     /// did not terminate), in the preview's own database.
     pub async fn end_all(&self, launches: &Launches, attempt_id: &str) {

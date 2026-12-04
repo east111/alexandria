@@ -1082,6 +1082,31 @@ async fn closing_a_preview_abandons_its_unit_in_memory_and_a_fresh_preview_start
 }
 
 #[tokio::test]
+async fn a_preview_unit_ended_twice_is_answered_from_the_preview() {
+    use crate::packages::preview::{self, Previews};
+    let learner = author().await;
+    let previews = Previews::new();
+    let attempt = preview::open(&*learner.db, &previews, &learner.launches, ELEMENT)
+        .await
+        .expect("open preview");
+    let mut unit = preview_unit(&learner, &previews, &attempt.id, WALKAROUND).await;
+    unit.start().await;
+    unit.send("initialized", json!({})).await;
+    let session = unit.launch.session_id.clone();
+
+    // Its own window closing and the player both end it: the second end
+    // still finds the preview, never the profile.
+    for _ in 0..2 {
+        let units = previews
+            .units_with_session(&session)
+            .expect("the session is the preview's");
+        end(&*units.db, &units.sessions, &learner.launches, &session)
+            .await
+            .expect("ended");
+    }
+}
+
+#[tokio::test]
 async fn locking_the_profile_stops_a_preview_unit_and_drops_it() {
     use crate::packages::preview::{self, Previews};
     let learner = author().await;

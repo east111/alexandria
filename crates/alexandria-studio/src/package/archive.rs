@@ -265,12 +265,32 @@ impl<R: Read + Seek> Archive<R> {
             .expect("a joined entry path has a parent")
             .to_path_buf();
         fs::create_dir_all(&parent)?;
-        let scratch = parent.join(format!("{SCRATCH_PREFIX}{at}{SCRATCH_SUFFIX}"));
-        // `create_new` never follows a link and never overwrites.
-        let mut out = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&scratch)?;
+        // `create_new` never follows a link and never overwrites. A scratch
+        // name the archive itself holds (already written) is skipped.
+        let (scratch, mut out) = {
+            let mut attempt = 0usize;
+            loop {
+                let name = match attempt {
+                    0 => format!("{SCRATCH_PREFIX}{at}{SCRATCH_SUFFIX}"),
+                    n => format!("{SCRATCH_PREFIX}{at}-{n}{SCRATCH_SUFFIX}"),
+                };
+                let scratch = parent.join(name);
+                match fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&scratch)
+                {
+                    Ok(out) => break (scratch, out),
+                    Err(error)
+                        if error.kind() == io::ErrorKind::AlreadyExists
+                            && attempt < self.entries.len() =>
+                    {
+                        attempt += 1;
+                    }
+                    Err(error) => return Err(error.into()),
+                }
+            }
+        };
         let written = pour(&mut self.zip, entry, &mut out, allowance, stop, &mut tick)
             .and_then(|()| out.flush().map_err(ExtractError::from));
         drop(out);
@@ -294,7 +314,8 @@ impl<R: Read + Seek> Archive<R> {
 }
 
 /// Scratch names a file is written under before it is renamed into place:
-/// `.alexandria-<n>.part` beside it.
+/// `.alexandria-<n>.part` beside it (or `.alexandria-<n>-<k>.part` when the
+/// archive holds a file of that name).
 const SCRATCH_PREFIX: &str = ".alexandria-";
 const SCRATCH_SUFFIX: &str = ".part";
 

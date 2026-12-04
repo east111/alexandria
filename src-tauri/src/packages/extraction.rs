@@ -172,7 +172,17 @@ impl Extraction {
     /// archive afterwards when it is a `scratch` copy. Blocking: run it on a
     /// blocking thread. Leaves the registry when done, either way.
     pub(super) fn run(&self, cache: &Path, archive: &Path, scratch: bool, first: Option<&str>) {
-        let outcome = self.write(cache, archive, first);
+        // A panic while writing (or in a subscriber) still ends the
+        // extraction: left running, it would hold every later launch of the
+        // package and the profile's stop for ever.
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.write(cache, archive, first)
+        }))
+        .unwrap_or_else(|_| {
+            Err(PackageError::Io(std::io::Error::other(
+                "the package extraction failed unexpectedly",
+            )))
+        });
         if scratch {
             let _ = std::fs::remove_file(archive);
         }
@@ -272,9 +282,10 @@ impl Extraction {
             under_way.remove(&self.root);
         }
         self.state.send_replace(state);
+        // Poisoned only by a subscriber that panicked, which `run` caught.
         self.subscribers
             .lock()
-            .expect("extraction subscribers lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear();
     }
 
