@@ -1,7 +1,7 @@
 # Extra relays: dialable addresses
 
 Status: implemented
-Updated: 2026-11-21
+Updated: 2026-12-04
 Triage: done
 Repos: alexandria
 
@@ -65,3 +65,5 @@ added gets a reservation from it (relay rehearsal items 3 and 7).
   public addresses. That closed the relay rehearsal's items 3 and 7. The
   settings screen was not driven; the test applies the setting through the
   same `apply_extra_relays` call and starts the same swarm.
+- 2026-12-04: the owner asked for a real-device check: a relay on the local network added by IP literal and by host name, and dialed. It is item 4 of
+  [review-remediation/17](review-remediation/17-human-device-verification.md).
