@@ -54,6 +54,11 @@ you are asserting you wrote the change, or have the right to submit it under
 the AGPL. It is not a copyright assignment and it does not take anything from
 you.
 
+CI checks every commit in a pull request for the line (the `DCO sign-off`
+job in `.github/workflows/commit-messages.yml`); merge commits are exempt. To
+add it to commits you already made:
+`git rebase --exec 'git commit --amend --no-edit -s' origin/main`.
+
 ### No contributor agreement is required
 
 Inbound equals outbound. Contribute to the AGPL parts and your work is AGPL;

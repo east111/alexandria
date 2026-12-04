@@ -64,6 +64,7 @@ Open work, tracked as described in [agents/issue-tracker.md](agents/issue-tracke
 | [credential-trust-spec.md](credential-trust-spec.md) | Checkable attestation evidence, provenance-based scoring and organisation-issued credentials |
 | [learning-standards-spec.md](learning-standards-spec.md) | Playing SCORM and cmi5 packages, xAPI learning records and the hosted record store, with [tickets](learning-standards/) |
 | [personhood-trust-proposal.md](personhood-trust-proposal.md) | Personhood issuer trust and account binding |
+| [relay-transport-hint-spec.md](relay-transport-hint-spec.md) | Which transports each relay in the network profile serves, so the app, relays and monitoring dial only those, with [tickets](relay-transport-hint/) |
 | [sentinel-federation.md](sentinel-federation.md) | Federated Sentinel threat model and privacy budget |
 | [sentinel-trust-profiles-spec.md](sentinel-trust-profiles-spec.md) | Sentinel trust profiles, verification rungs and measured signals, with [tickets](sentinel-trust-profiles/) |
 | [upstream/](upstream/) | Bug reports drafted for upstream crates, not yet filed |

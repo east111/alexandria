@@ -1,7 +1,7 @@
 # Assessment hardening: answers the issuer holds, an honest companion level and probes that cost something
 
 Status: implemented
-Updated: 2026-11-21
+Updated: 2026-12-04
 Triage: done
 Repos: alexandria, alexandria-cloud
 
@@ -259,6 +259,8 @@ Real platform evidence cannot be produced in CI. Vectors use synthetic roots, an
 - Linking a course's assessment to a hosted bank automatically.
 - Attestation evidence in interview integrity reports.
 - Making self-issued credentials resistant to a modified build.
+- Importing code or other plugin items into a hosted bank from CSV. CSV import is multiple choice only; plugin items are imported as JSON.
+- Partial credit for code items in the console. The console shows each code item as right or wrong, with no partial score.
 
 ## Further Notes
 
@@ -300,6 +302,17 @@ Taken on 2026-11-20:
 | `live` rung | Existing interview flow, plus the policy wait. |
 | Consent and retention | Shown before the first item; kept with the run. |
 
+Taken on 2026-12-04, answering the questions left open at close. The code changes are specced separately in `docs/assessment-followups-spec.md`; this frozen spec only records them.
+
+| Question | Decision |
+|---|---|
+| A role that requires `live` and is issued from a sponsor's device | Refused when the role is created, unless the role is hosted (`issuer` custody). |
+| An attested hosted attempt's App Attest key after an app restart | The key id is kept with the attempt, so the attempt can resume. |
+| The pass mark for a hosted attempt | Set per role in the issuance policy, as `pass_mark`, in `alexandria-verify` 0.10.0. 0.9.0 was published on 2026-12-04 without it; until 0.10.0 the service keeps 0.7 of the drawn items. |
+| Real-device checks | The Windows signing-publisher match and hosted attempts end to end on real devices join the device runtime verification ticket ([sentinel-trust-profiles/16](sentinel-trust-profiles/16-device-runtime-verification.md)). |
+| Graders for hosted plugin items | Stay vendored in the hosted service, checked against the app's bytes. |
+| Commit sign-off | The app's CI checks every pull request commit for `Signed-off-by:`, as the hosted service's CI does. |
+
 ## Notes
 
 2026-11-21: implemented and closed. Tickets 01–12 in [assessment-hardening/](assessment-hardening/) are done; each ticket's notes record what was built. Deviations from the text above, in short:
@@ -317,3 +330,5 @@ Taken on 2026-11-20:
 - The hosted service decides on its own findings: its grade must reach 0.7 of the drawn items (`score_below_pass`), and the entry states that score; the rung is `process` from its own timings, `probed` from its own probes and `live` from an interview the panel conducted after the attempt closed, never the device's word; close evidence is checked at its own clock.
 - A hosted probe states its limit before its clock starts; generated probes take their limit from their own text; the second-device line is on every surface below `live`; the credential view says who computed the score; the desktop notice no longer suggests pairing a phone.
 - Left as is: the 2-second grace on a probe's limit for transit, and closing an attempt keeping the run 180 days from then, as recording a share does.
+
+2026-12-04: the owner's answers to the open questions are recorded under Decisions, and two limits of the hosted banks are listed under Out of Scope.
