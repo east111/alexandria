@@ -6,10 +6,10 @@ SCORM 2004 run-time library, distributed under the MIT licence in `LICENSE`.
 
 | | |
 |---|---|
-| Version | 3.5.0, published to npm on 2026-10-26 |
-| Source | `github.com/jcputney/scorm-again`, tag `3.5.0`, commit `602a247ff4e55a6b6d06402e53b0a0bf816d8e9f` |
-| Tarball | `https://registry.npmjs.org/scorm-again/-/scorm-again-3.5.0.tgz` |
-| Tarball integrity | `sha512-zA+pEpj9CshatiqS6riAEhnEEktBkHrC6sk039uyP8B4n5qWcB7I3sSPrmiAYrWz+JlKuVLHcFlaTNa/3ofR/w==` |
+| Version | 3.6.0, published to npm on 2026-12-02 |
+| Source | `github.com/jcputney/scorm-again`, tag `3.6.0`, commit `5779c4e36e36577533ee0b3225eedd7f2c21c6b1` |
+| Tarball | `https://registry.npmjs.org/scorm-again/-/scorm-again-3.6.0.tgz` |
+| Tarball integrity | `sha512-UyUL7XtdGeq2CR4j44JHqRJ4n29BmStgaqeLF9uap3dAyCZUKRD1igyg6fXtM2Ml8JovvjCLKWh1d6RpJAUk0g==` |
 | Provenance | npm publishes a build attestation for this version naming the tag and commit above |
 
 | File here | File in the tarball | Global it defines |

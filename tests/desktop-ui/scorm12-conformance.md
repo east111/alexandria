@@ -12,7 +12,7 @@ A test titled `x: ${variable}` is named by its fixed part. «every row of the co
 
 Expected values come from the SCORM 1.2 run-time environment and the validators of the standards body's 1.2 test suite (error-code model and bounds as tabulated in the runtime library's `SCORM12_COVERAGE.md` at the pinned tag), not from the library. LMS column: M = the LMS must implement it, O = optional; every optional element is implemented.
 
-Runtime: `scorm-again` 3.5.0 (see `src-tauri/resources/scorm-again/README.md`). Rerun this matrix on every upgrade.
+Runtime: `scorm-again` 3.6.0 (see `src-tauri/resources/scorm-again/README.md`). Rerun this matrix on every upgrade.
 
 ## Run-time API
 

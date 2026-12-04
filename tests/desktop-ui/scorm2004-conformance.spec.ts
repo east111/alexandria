@@ -206,6 +206,9 @@ function actions(instruction: string): Action[] {
   }
 }
 
+/** The actions that are a press of one of the player's navigation controls. */
+const NAVIGATION = new Set<Action['kind']>(['continue', 'previous', 'choice', 'suspendAll', 'exitAll'])
+
 async function act(page: Page, action: Action, ids: Map<string, string>): Promise<string | null> {
   const click = async (name: string) => {
     const button = page.locator(`[data-package-nav="${name}"]`)
@@ -256,6 +259,7 @@ async function replay(page: Page, test: AdlCase): Promise<string[]> {
 
   let previous: string | null = null
   const start = test.instructions.start ?? '.'
+  const manual = test.instructions.TT === 'manualTT'
   for (let index = 0; index < test.visits.length; index++) {
     const visit: AdlVisit = test.visits[index]!
     let settled = await settle(page, previous)
@@ -281,8 +285,27 @@ async function replay(page: Page, test: AdlCase): Promise<string[]> {
       const failed = evaluate(step, results[at]!)
       if (failed) failures.push(`${visit.key}: ${failed}`)
     })
-    // The suite's lesson always terminates when it is done; the wrapper then
-    // takes its frame away (and the engine may deliver the next activity).
+    const steps = actions(visit.instruction)
+    if (manual && steps[0] && NAVIGATION.has(steps[0].kind)) {
+      // A case whose lessons the tester ends (`TT=manualTT`): the tester
+      // presses the control while the lesson is still running, and the
+      // lesson terminates as it goes, so the press replaces any navigation
+      // request the lesson made (test suite CM-09aa, CM-09ba, CM-09ca).
+      const [press, ...rest] = steps
+      const done = previous
+      const refused = await act(page, press!, ids)
+      if (refused) return [...failures, `${visit.key}: ${visit.instruction}: ${refused}`]
+      await expect.poll(async () => (await lessons(page)).every(lesson => lesson.load !== done), { timeout: 15_000 }).toBe(true)
+      for (const action of rest) {
+        const later = await act(page, action, ids)
+        if (later) return [...failures, `${visit.key}: ${visit.instruction}: ${later}`]
+        if (action.kind === 'relaunch') previous = null
+      }
+      continue
+    }
+    // Otherwise the suite's lesson terminates when it is done; the wrapper
+    // then takes its frame away (and the engine may deliver the next
+    // activity).
     const terminated = await settled.frame.evaluate(() => (window as unknown as ProbeWindow).probe.api.Terminate!('')).catch(() => 'gone')
     let moved = false
     if (terminated === 'true') {
@@ -297,7 +320,7 @@ async function replay(page: Page, test: AdlCase): Promise<string[]> {
     }
 
     let relaunched = false
-    for (const action of actions(visit.instruction)) {
+    for (const action of steps) {
       if (action.kind === 'relaunch') relaunched = true
       if (moved && !relaunched) continue
       const refused = await act(page, action, ids)
@@ -490,6 +513,33 @@ test('a primary objective without an identifier still sets the passing score and
     ['Initialize', ''], get('cmi.scaled_passing_score'), get('cmi.objectives._count'),
     set('cmi.score.scaled', '0.9'), get('cmi.success_status'),
   ])).toEqual(['true/0', '0.5/0', '0/0', 'true/0', 'passed/0'])
+})
+
+/** The sequencing engine's state for `activity`, from the last snapshot the host saved. */
+async function engineActivity(page: Page, activity: string): Promise<Record<string, unknown> | undefined> {
+  const saved = (await savedStates(page)).slice(-1)[0]
+  if (!saved) return undefined
+  const snapshot = JSON.parse(saved.snapshot) as { sequencing?: { activityStates?: Record<string, Record<string, unknown>> } }
+  return snapshot.sequencing?.activityStates?.[activity]
+}
+
+test('a primary objective without an identifier reaches the sequencing engine, which judges the lesson by its measure', async ({ page }) => {
+  await openPlayer(page, { fixture: 'scorm2004-conformance' })
+  const frame = await probeLesson(page, 'noid')
+  await answers(frame, [['Initialize', ''], set('cmi.score.scaled', '0.9'), ['Terminate', '']])
+  await expect.poll(async () => ((await engineActivity(page, 'noid'))?.objectives as { primary?: unknown } | undefined)?.primary, { timeout: 5000 })
+    .toMatchObject({ satisfiedByMeasure: true, minNormalizedMeasure: 0.5, measureStatus: true, normalizedMeasure: 0.9, satisfiedStatus: true })
+})
+
+test(`an activity whose manifest gives no control mode does not flow, whatever the runtime's own default`, async ({ page }) => {
+  // Test suite package CM-07b: Activity 18 has no sequencing at all, so its
+  // children are reached by choice only.
+  await openPlayer(page, { adl: 'CM-07b' })
+  const frame = await openLesson(page, 'activity_20', 'resources/SequencingTest.htm?tc=CM-07b&act=20')
+  expect(await answers(frame, [['Initialize', ''], get('adl.nav.request_valid.continue'), get('adl.nav.request_valid.previous')]))
+    .toEqual(['true/0', 'false/0', 'false/0'])
+  await expect(page.locator('[data-package-nav="continue"]')).toBeDisabled()
+  await expect(page.locator('[data-package-nav="previous"]')).toBeDisabled()
 })
 
 test('known limit: a search for the SCORM 1.2 API from a 2004 lesson climbs past the wrapper and is refused by the app window', async ({ page }) => {
