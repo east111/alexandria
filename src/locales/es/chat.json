@@ -244,12 +244,13 @@
     "reviewTitle": "Memoria de aprendizaje"
   },
   "guardian": {
-    "ask": "Pedir a un tutor",
+    "ask": "Pide permiso a tu tutor",
     "status": {
-      "none": "Necesita la aprobación de un tutor",
+      "none": "Necesita que tu tutor lo permita",
       "pending": "Esperando a tu tutor",
-      "approved": "Aprobado por tu tutor",
-      "declined": "No aprobado por tu tutor"
+      "approved": "Permitido por tu tutor",
+      "declined": "No permitido por tu tutor",
+      "withdrawn": "Retirado por tu tutor"
     }
   },
   "artifacts": {

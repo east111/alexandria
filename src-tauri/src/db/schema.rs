@@ -191,6 +191,10 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
     // Deleting an activity log record leaves a tombstone, so a writer that
     // reports the same event again does not bring it back.
     (52, "learning_record_tombstones", include_str!("learning_record_tombstones.sql")),
+    // One guardian approval queue for every kind of request (a model
+    // connection, a record destination, an organisation grant), replacing
+    // the model-connection-only tables. See `crate::guardian_approval`.
+    (53, "guardian_approvals", include_str!("guardian_approvals.sql")),
 ];
 
 pub(crate) const MIGRATION_018_CALL_KINDS: &str = r#"

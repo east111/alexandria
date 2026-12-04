@@ -230,9 +230,12 @@ pub enum P2pEvent {
     RelayReservation { relay_peer: String },
     /// A relayed connection was upgraded to a direct connection via DCUtR.
     DirectConnectionUpgraded { peer_id: String },
-    /// A guardian completed a link to this profile (the ward's side). The
-    /// link is already recorded; this is what lets the app tell the learner.
-    GuardianLinked {
+    /// A guardian-link exchange recorded a notification here: a guardian
+    /// completed a link (the ward's side), a ward asked for approval (the
+    /// guardian's side), or a guardian's answer arrived (the ward's side).
+    /// The change is already recorded; this is what lets the app tell the
+    /// profile's holder.
+    GuardianNotified {
         /// The profile session the link was recorded under.
         session: crate::profile::scope::ProfileSession,
         notification: Option<Box<crate::notifications::Recorded>>,

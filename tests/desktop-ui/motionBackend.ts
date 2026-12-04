@@ -1,6 +1,6 @@
 import type {
   AppNotification, Chapter, ChatMessage, ChatPreparedMessage, ChatThread, Classroom, ClassroomChannel, ClassroomMessage, Course, Element, Enrollment,
-  Goal, GoalTemplate, GuardianAiRequest, GuardianLinkInfo, Identity, SkillInfo, StudioConnection, StudioDocument, TutoringSessionInfo,
+  Goal, GoalTemplate, GuardianLinkInfo, GuardianWardRequest, Identity, SkillInfo, StudioConnection, StudioDocument, TutoringSessionInfo,
   TutoringSessionStatus,
 } from '@/types'
 import type { SettingEntry } from '@/composables/useSettings'
@@ -92,8 +92,10 @@ export function motionBackend() {
   // One linked child, who asked to use a remote model.
   const child: GuardianLinkInfo = { id: 'link-fixture', side: 'guardian', peer_did: 'did:fixture:child-learner-0001', peer_display_name: 'Asha',
     status: 'active', child_birthdate: '2015-03-01', created_at: '2026-11-01', last_sync_at: '2026-11-04T08:00:00Z' }
-  const aiRequests: GuardianAiRequest[] = [{ id: 'ai-request-fixture', link_id: child.id, ward_name: 'Asha', connection_name: 'Study helper',
-    endpoint: 'https://models.example/v1', model: 'helper-small', status: 'pending', received_at: '2026-11-04', decided_at: null, delivered: false }]
+  const aiRequests: GuardianWardRequest[] = [{ id: 'ai-request-fixture', link_id: child.id, ward_name: 'Asha', kind: 'ai_connection',
+    payload: { kind: 'ai_connection', connection_name: 'Study helper', endpoint: 'https://models.example/v1', model: 'helper-small' },
+    status: 'pending', by_other: false, by_name: null, requested_at: '2026-11-04', expires_at: null, received_at: '2026-11-04',
+    decided_at: null, delivered: false }]
 
   // The inbox: an unread offer above a read credential notice.
   const notification = (id: string, kind: AppNotification['kind'], createdAt: string, readAt: string | null): AppNotification => ({
@@ -182,11 +184,12 @@ export function motionBackend() {
         classroomMessages.push(sent)
         return structuredClone(sent)
       }
-      case 'guardian_list_ai_requests': return structuredClone(aiRequests)
-      case 'guardian_decide_ai_request': {
+      case 'guardian_list_requests': return structuredClone(aiRequests)
+      case 'guardian_answer_request': {
         const found = aiRequests.find(item => item.id === args?.requestId)
-        if (found) Object.assign(found, { status: args?.approve ? 'approved' : 'declined', decided_at: '2026-11-04' })
-        return null
+        const status = args?.answer === 'allow' ? 'approved' : args?.answer === 'decline' ? 'declined' : 'withdrawn'
+        if (found) Object.assign(found, { status, decided_at: '2026-11-04' })
+        return true
       }
       case 'notifications_list': return structuredClone(notifications)
       case 'notifications_unread_count': return notifications.filter(item => !item.read_at).length

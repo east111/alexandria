@@ -172,7 +172,7 @@ pub async fn p2p_start(app: AppHandle, state: State<'_, AppState>) -> Result<Str
                             crate::p2p::types::P2pEvent::StatusChanged(status) => {
                                 log::debug!("P2P: {} peers", status.connected_peers);
                             }
-                            crate::p2p::types::P2pEvent::GuardianLinked {
+                            crate::p2p::types::P2pEvent::GuardianNotified {
                                 session,
                                 notification: Some(recorded),
                             } => {

@@ -214,6 +214,8 @@ fn the_view_set_is_exact() {
 /// Hosted attempt keys add 1 table (keyed by origin and attempt, without
 /// rowid, so no index).
 /// Learning record tombstones add 1 table and 1 index (by registration).
+/// The guardian approval queue replaces the 2 model-connection approval
+/// tables and their index with 3 tables and 1 index (requests by subject).
 #[test]
 fn the_schema_object_counts_are_pinned() {
     let db = migrated();
@@ -567,7 +569,7 @@ fn with_provisional_notifications(db: Database) -> Database {
 #[test]
 fn provisional_notifications_upgrade_preserves_data_and_backfills_call_kinds() {
     let db = provisional_notification_database();
-    assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 33);
+    assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 34);
     assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 0);
     let saved: (
         String,
@@ -704,7 +706,8 @@ fn provisional_notifications_upgrade_preserves_data_and_backfills_call_kinds() {
             (49, "plugin_identity".into()),
             (50, "attempt_item_manifest".into()),
             (51, "hosted_attempt_keys".into()),
-            (52, "learning_record_tombstones".into())
+            (52, "learning_record_tombstones".into()),
+            (53, "guardian_approvals".into())
         ]
     );
     let applied_at: String = db
@@ -752,7 +755,7 @@ fn notifications_migrate_fresh_and_current_main_without_changing_existing_calls(
         }
         assert_eq!(
             super::run_migrations_on_connection(db.conn()).unwrap(),
-            51 - prior_version
+            52 - prior_version
         );
         assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 0);
         db.conn().execute_batch(
@@ -838,7 +841,7 @@ fn provisional_notifications_failed_upgrade_reopens_and_retries_atomically() {
     db.conn()
         .execute_batch("DROP TRIGGER fail_upgrade")
         .unwrap();
-    assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 33);
+    assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 34);
     assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 0);
 }
 

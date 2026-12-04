@@ -244,12 +244,13 @@
     "reviewTitle": "Mémoire d'apprentissage"
   },
   "guardian": {
-    "ask": "Demander à un responsable",
+    "ask": "Demander à ton responsable d'autoriser",
     "status": {
-      "none": "Accord d'un responsable nécessaire",
+      "none": "Ton responsable doit l'autoriser",
       "pending": "En attente de ton responsable",
-      "approved": "Accepté par ton responsable",
-      "declined": "Refusé par ton responsable"
+      "approved": "Autorisé par ton responsable",
+      "declined": "Non autorisé par ton responsable",
+      "withdrawn": "Retiré par ton responsable"
     }
   },
   "artifacts": {

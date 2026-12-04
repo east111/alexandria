@@ -5,7 +5,7 @@ import { AppButton } from '@/components/ui'
 import { useLocalApi } from '@/composables/useLocalApi'
 import { useGuardian } from '@/composables/useGuardian'
 import { useSettleIn } from '@/composables/useMotion'
-import type { GuardianAiRequest } from '@/types'
+import type { GuardianWardRequest } from '@/types'
 
 /**
  * A ward's requests to use remote AI models. Approving lets the ward send
@@ -16,11 +16,11 @@ const props = defineProps<{ linkId: string }>()
 const { t } = useI18n()
 const { invoke } = useLocalApi()
 const { syncNow } = useGuardian()
-const requests = ref<GuardianAiRequest[]>([])
+const requests = ref<GuardianWardRequest[]>([])
 const busy = ref<string | null>(null)
 const error = ref('')
 
-const mine = computed(() => requests.value.filter((r) => r.link_id === props.linkId))
+const mine = computed(() => requests.value.filter((r) => r.link_id === props.linkId && r.payload.kind === 'ai_connection'))
 const rows = new Map<string, Element>()
 function rowRef(id: string, el: unknown) {
   if (el instanceof Element) rows.set(id, el)
@@ -36,17 +36,18 @@ async function confirmDecision(id: string) {
 
 async function load() {
   try {
-    requests.value = await invoke<GuardianAiRequest[]>('guardian_list_ai_requests')
+    requests.value = await invoke<GuardianWardRequest[]>('guardian_list_requests')
   } catch (e) {
     error.value = String(e)
   }
 }
 
-async function decide(request: GuardianAiRequest, approve: boolean) {
+async function decide(request: GuardianWardRequest, approve: boolean) {
   busy.value = request.id
   error.value = ''
+  const answer = request.status === 'approved' ? 'withdraw' : approve ? 'allow' : 'decline'
   try {
-    await invoke('guardian_decide_ai_request', { requestId: request.id, linkId: request.link_id, approve })
+    await invoke('guardian_answer_request', { requestId: request.id, linkId: request.link_id, answer })
     await load()
     void confirmDecision(request.id)
     // Deliver now if the child is reachable; otherwise the next sync will.
@@ -56,6 +57,10 @@ async function decide(request: GuardianAiRequest, approve: boolean) {
   } finally {
     busy.value = null
   }
+}
+
+function connection(r: GuardianWardRequest) {
+  return r.payload.kind === 'ai_connection' ? r.payload : { connection_name: '', endpoint: '', model: '' }
 }
 
 function host(endpoint: string) {
@@ -78,10 +83,10 @@ onMounted(load)
     <ul v-else class="mt-3 space-y-2">
       <li v-for="r in mine" :key="r.id" :ref="(el) => rowRef(r.id, el)" data-ai-request class="flex flex-wrap items-center gap-3 rounded-lg border border-border p-3 text-sm">
         <div class="min-w-0 flex-1">
-          <p class="font-medium text-foreground">{{ r.connection_name }}</p>
-          <p class="text-xs text-muted-foreground">{{ host(r.endpoint) }} · {{ r.model }}</p>
-          <p class="mt-0.5 text-xs" :class="r.status === 'approved' ? 'text-success' : r.status === 'declined' ? 'text-muted-foreground' : 'text-warning-text'">
-            {{ t(`guardian.aiRequests.status.${r.status}`) }}<template v-if="r.status !== 'pending' && !r.delivered"> · {{ t('guardian.aiRequests.notDelivered') }}</template>
+          <p class="font-medium text-foreground">{{ connection(r).connection_name }}</p>
+          <p class="text-xs text-muted-foreground">{{ host(connection(r).endpoint) }} · {{ connection(r).model }}</p>
+          <p class="mt-0.5 text-xs" :class="r.status === 'approved' ? 'text-success' : r.status === 'pending' ? 'text-warning-text' : 'text-muted-foreground'">
+            {{ t(`guardian.aiRequests.status.${r.status === 'approved' || r.status === 'pending' ? r.status : 'declined'}`) }}<template v-if="r.status !== 'pending' && !r.delivered"> · {{ t('guardian.aiRequests.notDelivered') }}</template>
           </p>
         </div>
         <template v-if="r.status === 'pending'">
@@ -89,7 +94,6 @@ onMounted(load)
           <AppButton size="sm" variant="outline" :disabled="busy === r.id" @click="decide(r, false)">{{ t('guardian.aiRequests.decline') }}</AppButton>
         </template>
         <AppButton v-else-if="r.status === 'approved'" size="sm" variant="outline" :loading="busy === r.id" @click="decide(r, false)">{{ t('guardian.aiRequests.withdraw') }}</AppButton>
-        <AppButton v-else size="sm" variant="ghost" :loading="busy === r.id" @click="decide(r, true)">{{ t('guardian.aiRequests.approve') }}</AppButton>
       </li>
     </ul>
   </div>

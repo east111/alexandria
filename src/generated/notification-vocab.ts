@@ -13,6 +13,10 @@ export const NOTIFICATION_KINDS = [
   "classroom_join_requested",
   "credential_issued",
   "guardian_request",
+  "guardian_approval_requested",
+  "guardian_approval_allowed",
+  "guardian_approval_declined",
+  "guardian_approval_withdrawn",
   "generic",
 ] as const
 

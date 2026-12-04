@@ -7,7 +7,7 @@
     "clear": "清空",
     "clearConfirm": "删除所有通知？此操作无法撤销。",
     "empty": "暂无通知",
-    "emptyHint": "面试邀请、录用邀约、课堂通话和新凭证将显示在这里。",
+    "emptyHint": "面试邀请、录用邀约、课堂通话、新凭证以及来自监护人或孩子的请求将显示在这里。",
     "unreadLabel": "未读",
     "viaPush": "推送",
     "open": "打开"
@@ -48,6 +48,22 @@
     "guardian_request": {
       "title": "监护人已关联您的账户",
       "body": "一位监护人现在可以监督此账户。"
+    },
+    "guardian_approval_requested": {
+      "title": "许可请求",
+      "body": "您监护的孩子请求您允许某件事。打开其页面进行答复。"
+    },
+    "guardian_approval_allowed": {
+      "title": "请求已获允许",
+      "body": "您的监护人允许了您提出的请求。"
+    },
+    "guardian_approval_declined": {
+      "title": "请求未获允许",
+      "body": "您的监护人没有允许您提出的请求。没有发送任何内容。"
+    },
+    "guardian_approval_withdrawn": {
+      "title": "许可已撤回",
+      "body": "您的监护人撤回了此前给予的许可。相关操作已停止。"
     },
     "generic": {
       "title": "新动态",

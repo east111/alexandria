@@ -3608,12 +3608,34 @@ export interface ChatMessage { id: string; thread_id: string; position: number; 
 export interface ChatBinding { id: string; thread_id: string; kind: 'lesson' | 'goal'; course_id: string; element_id: string; label: string; created_at: string }
 export interface ChatPracticeAttempt { answer: string; correct: boolean; assisted: boolean; created_at: string }
 export interface ChatPracticeView { id: string; message_id: string; skill: string; kind: 'numeric' | 'multiple_choice' | 'short_text'; prompt: string; options: string[]; hints: string[]; hints_total: number; revealed: boolean; solved: boolean; solved_independently: boolean; answer: string | null; explanation: string | null; attempts: ChatPracticeAttempt[] }
-/** Mirrors `GuardianApproval` in `src-tauri/src/domain/guardian_ai.rs`. */
-export interface ChatGuardianApproval { id: string; connection_id: string; connection_name: string; endpoint: string; model: string; status: GuardianAiRequestStatus; requested_at: string; decided_at: string | null }
-/** Mirrors `GuardianAiRequestStatus` in `src-tauri/src/domain/guardian_ai.rs`. */
-export type GuardianAiRequestStatus = 'pending' | 'approved' | 'declined'
-/** Mirrors `GuardianAiRequest` in `src-tauri/src/domain/guardian_ai.rs`. */
-export interface GuardianAiRequest { id: string; link_id: string; ward_name: string | null; connection_name: string; endpoint: string; model: string; status: GuardianAiRequestStatus; received_at: string; decided_at: string | null; delivered: boolean }
+/** Mirrors `GuardianApproval` in `src-tauri/src/domain/guardian_approval.rs`: a model connection's request as chat reads it. */
+export interface ChatGuardianApproval { id: string; connection_id: string; connection_name: string; endpoint: string; model: string; status: GuardianRequestStatus; requested_at: string; decided_at: string | null }
+/** Mirrors `GuardianRequestKind` in `src-tauri/src/domain/guardian_approval.rs`. */
+export type GuardianRequestKind = 'ai_connection' | 'record_destination' | 'org_grant'
+/** Mirrors `GuardianRequestStatus` in `src-tauri/src/domain/guardian_approval.rs`. */
+export type GuardianRequestStatus = 'pending' | 'approved' | 'declined' | 'cancelled' | 'withdrawn' | 'expired'
+/** Mirrors `GuardianAnswer` in `src-tauri/src/domain/guardian_approval.rs`. */
+export type GuardianAnswer = 'allow' | 'decline' | 'withdraw'
+/** Mirrors `DestinationAsk`: a record destination as its guardian sees it (never the store's key or secret). */
+export interface GuardianDestinationAsk { endpoint: string; location: 'device' | 'private_network' | 'remote'; course_titles: string[]; include_interactions: boolean; identifier: 'pairwise' | 'real_did'; actor_name: string }
+/** Mirrors `GrantAsk` and its parts: an organisation grant as the guardian sees it. */
+export interface GuardianGrantAsk {
+  organisation: string
+  domain: string
+  purpose: string
+  skills: { name: string; bloom_level: string }[]
+  keep_in_sync: boolean
+  records: { course_titles: string[]; include_interactions: boolean; identifier: 'pairwise' | 'real_did' | 'proposed'; proposed_home_page: string | null } | null
+}
+/** Mirrors `ApprovalPayload`, tagged by kind. */
+export type GuardianApprovalPayload =
+  | { kind: 'ai_connection'; connection_name: string; endpoint: string; model: string }
+  | ({ kind: 'record_destination' } & GuardianDestinationAsk)
+  | ({ kind: 'org_grant' } & GuardianGrantAsk)
+/** Mirrors `WardApproval`: a request as the ward sees it. */
+export interface WardApproval { id: string; kind: GuardianRequestKind; subject: string; payload: GuardianApprovalPayload; status: GuardianRequestStatus; requested_at: string; expires_at: string | null; decided_at: string | null; decided_by_name: string | null; note: string | null; dismissed: boolean }
+/** Mirrors `GuardianWardRequest`: a ward's request as a guardian sees it. */
+export interface GuardianWardRequest { id: string; link_id: string; ward_name: string | null; kind: GuardianRequestKind; payload: GuardianApprovalPayload; status: GuardianRequestStatus; by_other: boolean; by_name: string | null; requested_at: string; expires_at: string | null; received_at: string; decided_at: string | null; delivered: boolean }
 export interface ChatMemoryItem { id: string; kind: 'preference' | 'observation'; content: string; status: 'proposed' | 'approved'; active: boolean; thread_id: string | null; source_message_id: string | null; revision: number; created_at: string; updated_at: string }
 export interface ChatThreadDetail { thread: ChatThread; messages: ChatMessage[]; bindings: ChatBinding[]; practice: ChatPracticeView[]; memory_proposals: ChatMemoryItem[]; artifacts: ChatArtifact[]; active_run_id: string | null }
 /** The shape of each proposal body by kind. The kinds come from the backend; a kind without a shape here is a type error. */

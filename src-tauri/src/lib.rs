@@ -22,6 +22,7 @@ pub mod evidence;
 pub mod example_courses;
 pub(crate) mod exchange_requests;
 pub mod goals;
+pub mod guardian_approval;
 pub mod interview_panel;
 #[cfg(test)]
 mod json_limit_boundaries;
@@ -1887,8 +1888,11 @@ pub fn run() {
             commands::ai_chat::chat_list_artifacts,
             commands::ai_chat::chat_request_guardian_approval,
             commands::ai_chat::chat_list_guardian_approvals,
-            commands::guardian::guardian_list_ai_requests,
-            commands::guardian::guardian_decide_ai_request,
+            commands::guardian::guardian_list_requests,
+            commands::guardian::guardian_answer_request,
+            commands::guardian::guardian_my_requests,
+            commands::guardian::guardian_cancel_request,
+            commands::guardian::guardian_dismiss_request,
             commands::studio::studio_get_course,
             commands::studio::studio_save_course,
             commands::studio::studio_get_tutor_policy,
