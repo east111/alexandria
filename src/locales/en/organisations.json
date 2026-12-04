@@ -213,7 +213,6 @@
     "cancel": "Cancel",
     "remove": "Remove",
     "removeTitle": "Remove {store}?",
-    "guardianRequired": "On a supervised profile a guardian decides where your records are sent. Nothing was added or sent; ask your guardian to approve this destination.",
     "removeMessage": "Nothing more will be sent. The store will be asked to void the records it was sent, but they stay with whoever runs it: Alexandria cannot recall them.",
     "removed": "Removed. The store was asked to void {count} records.",
     "removedVoidFailed": "Removed, and nothing more will be sent. The store could not be asked to void what it holds: {error}",
@@ -257,7 +256,13 @@
       "undoCannot": "Records already sent stay with whoever runs the store. Alexandria cannot recall them.",
       "privateAddress": "This store is on this device or your private network.",
       "confirmPrivate": "I want to send records to this address",
-      "approve": "Approve and send"
+      "approve": "Approve and send",
+      "nothingYetSupervised": "Nothing is sent until {guardian} allows it.",
+      "nothingYetSeveral": "Nothing is sent until one of your guardians allows it.",
+      "ask": "Ask {guardian} to allow",
+      "askSeveral": "Ask your guardians to allow",
+      "askNote": "{guardian} answers on their own device. Your request reaches them the next time your devices sync.",
+      "askNoteSeveral": "Your guardians answer on their own devices. Your request reaches them the next time your devices sync."
     },
     "share": {
       "heading": "Learning records",
@@ -270,6 +275,24 @@
       "narrowApply": "Share only these",
       "narrowNote": "You can share less at any time. For courses you stop sharing, {org}'s Alexandria Cloud deletes their records and what its tools stored for them. Sharing more needs a new request.",
       "stopped": "No longer sending records."
+    },
+    "guardian": {
+      "waiting": "Waiting for {guardian}",
+      "waitingSeveral": "Waiting for your guardians",
+      "waitingNote": "Asked {date}. Nothing is sent and the store isn't contacted until {guardian} allows it.",
+      "waitingNoteSeveral": "Asked {date}. Nothing is sent and the store isn't contacted until one of your guardians allows it.",
+      "cancel": "Cancel request",
+      "allowed": "Allowed by {guardian}",
+      "adding": "Added the next time records are sent.",
+      "addFailed": "Couldn't add it yet: {error}. It is tried again.",
+      "declined": "Not allowed",
+      "declinedNote": "{guardian} didn't allow sending records to this store. Nothing was added or sent, and the key and secret you entered were deleted.",
+      "withdrawn": "Withdrawn by {guardian}",
+      "withdrawnNote": "{guardian} withdrew this. Nothing more is sent, and the store was asked to void {count} records.",
+      "withdrawing": "{guardian} withdrew this. Nothing more is sent, and the store is asked to void what it received the next time records are sent.",
+      "withdrawnVoidFailed": "{guardian} withdrew this. Nothing more is sent. The store was asked to void {count} records, then voiding stopped: {error}",
+      "dismiss": "Dismiss",
+      "noGuardian": "Link a guardian in Settings first, then ask them to allow this store."
     }
   },
   "panelLink": {

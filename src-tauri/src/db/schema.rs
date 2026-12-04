@@ -195,6 +195,10 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
     // connection, a record destination, an organisation grant), replacing
     // the model-connection-only tables. See `crate::guardian_approval`.
     (53, "guardian_approvals", include_str!("guardian_approvals.sql")),
+    // What a supervised profile's waiting requests need on this device: a
+    // record destination's address and credentials, an organisation grant's
+    // choices.
+    (54, "guardian_approval_subjects", include_str!("guardian_approval_subjects.sql")),
 ];
 
 pub(crate) const MIGRATION_018_CALL_KINDS: &str = r#"

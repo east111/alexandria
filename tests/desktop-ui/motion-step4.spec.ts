@@ -127,8 +127,8 @@ for (const mode of MODES) {
     await expect(page.locator('output')).toHaveText('/guardian/child/link-fixture')
 
     const panel = page.locator('[data-guardian-panel]')
-    const request = page.locator('[data-ai-request]').filter({ hasText: 'Study helper' })
-    await expect(request).toContainText('Waiting for you')
+    const request = page.locator('[data-guardian-request]').filter({ hasText: 'Study helper' })
+    await expect(page.getByTestId('guardian-requests')).toContainText('Waiting for you (1)')
     const tabs = page.getByRole('tablist')
     const courses = tabs.getByRole('tab', { name: 'Courses', exact: true })
     const overview = tabs.getByRole('tab', { name: 'Overview', exact: true })
@@ -146,9 +146,9 @@ for (const mode of MODES) {
     await courses.press('ArrowLeft')
     await expect(overview).toBeFocused()
 
-    const decided = await motionOnArrival(page, () => request.getByRole('button', { name: 'Approve' }).click(), '[data-ai-request]', 'Approved')
+    const decided = await motionOnArrival(page, () => request.getByRole('button', { name: 'Allow', exact: true }).click(), '[data-guardian-request]', 'Allowed')
     expectMotion(decided, mode)
-    await expect(request.getByRole('button', { name: 'Withdraw approval' })).toBeVisible()
+    await expect(request.getByRole('button', { name: 'Withdraw' })).toBeVisible()
     await expect(request).toHaveCSS('opacity', '1')
   })
 }

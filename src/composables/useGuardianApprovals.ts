@@ -13,6 +13,8 @@ import type {
   WardApproval,
 } from '@/types'
 
+import { useAccountStatus } from './useAccountStatus'
+import { useGuardian } from './useGuardian'
 import { useLocalApi } from './useLocalApi'
 import { onProfileLocked, onProfileReady } from './useProfiles'
 
@@ -53,8 +55,8 @@ async function refresh(): Promise<void> {
 }
 
 /** The newest request this profile made about one subject, if any. */
-function latestFor(kind: GuardianRequestKind, subject: string): WardApproval | null {
-  let found: WardApproval | null = null
+function latestFor(kind: GuardianRequestKind, subject: string) {
+  let found: (typeof mine.value)[number] | null = null
   for (const r of mine.value) {
     if (r.kind !== kind || r.subject !== subject) continue
     if (!found || r.requested_at > found.requested_at) found = r
@@ -75,7 +77,7 @@ async function dismiss(requestId: string): Promise<void> {
 }
 
 /** Guardian side: allow, don't allow, or withdraw a child's request. */
-async function answer(request: GuardianWardRequest, reply: GuardianAnswer): Promise<void> {
+async function answer(request: { id: string; link_id: string }, reply: GuardianAnswer): Promise<void> {
   await invoke('guardian_answer_request', {
     requestId: request.id,
     linkId: request.link_id,
@@ -119,5 +121,22 @@ export function useGuardianApprovals() {
     cancel,
     dismiss,
     answer,
+  }
+}
+
+/**
+ * Whether this profile is supervised (a minor, or linked to a guardian) and
+ * who its requests go to: the one guardian's name, or "several". The backend
+ * applies the same rule; this only chooses the words.
+ */
+export function useSupervision() {
+  const { isMinor } = useAccountStatus()
+  const { guardians } = useGuardian()
+  const active = computed(() => guardians.value.filter(l => l.status === 'active'))
+  return {
+    supervised: computed(() => isMinor.value || active.value.length > 0),
+    severalGuardians: computed(() => active.value.length > 1),
+    /** The one guardian's name, or null when there is none or several. */
+    guardianName: computed(() => (active.value.length === 1 ? active.value[0]!.peer_display_name ?? null : null)),
   }
 }

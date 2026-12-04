@@ -13,11 +13,14 @@ pub(super) fn settled(
     request: &WardApproval,
     now: DateTime<Utc>,
 ) -> Result<(), ApprovalError> {
-    let _ = (conn, now);
+    let _ = now;
     match request.kind {
         // The rules in `crate::ai_access` read the queue at every send.
         GuardianRequestKind::AiConnection => Ok(()),
-        GuardianRequestKind::RecordDestination => Ok(()),
+        GuardianRequestKind::RecordDestination => {
+            crate::record_sending::destination_requests::settled(conn, request)
+                .map_err(|e| ApprovalError::Database(e.to_string()))
+        }
         GuardianRequestKind::OrgGrant => Ok(()),
     }
 }

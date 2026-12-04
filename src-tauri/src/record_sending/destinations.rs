@@ -6,7 +6,9 @@
 //!   would carry. It sends nothing.
 //! - [`add`] is the learner's approval: a private or on-device address
 //!   needs `confirm_private`, the version is negotiated with the store, and
-//!   records in scope are queued.
+//!   records in scope are queued. On a supervised profile it asks the
+//!   guardians instead and the store waits for their answer
+//!   ([`super::destination_requests`]).
 //! - [`send_pending`] drains every destination's outbox; [`run`] calls it in
 //!   the background while the profile is open, and [`wake`] asks for a pass
 //!   now.
@@ -29,13 +31,14 @@ use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use tokio::sync::Notify;
 
+use super::destination_requests::{self, Waiting};
 use super::{
     access_log, outbox, recipients, run_step, send_due, timestamp, void_sent, BatchOutcome,
     Identity, RecipientEntry, RecipientKind, RecordDb, Scope, SendError, Transport,
 };
 use crate::domain::record_sending::{
-    CourseChoice, DestinationPreview, IdentifierChoice, NewDestinationRequest, RecordDestination,
-    RemovalReport,
+    CourseChoice, DestinationAdded, DestinationPreview, IdentifierChoice, NewDestinationRequest,
+    RecordDestination, RemovalReport,
 };
 use crate::p2p::inbound::InboundDatabase;
 
@@ -133,26 +136,18 @@ pub async fn preview<D: RecordDb>(
 
 /// The learner approved a store: checks the address and the confirmation a
 /// private or on-device one needs, negotiates the version, stores the
-/// destination and its credentials, and queues the records in scope.
+/// destination and its credentials, and queues the records in scope. On a
+/// supervised profile the store is not contacted: what adding it needs is
+/// kept and the guardians are asked to allow it.
 pub async fn add<D: RecordDb>(
     db: &D,
     request: NewDestinationRequest,
     learner_secret: &[u8; 32],
     learner_did: &str,
     now: DateTime<Utc>,
-) -> Result<RecordDestination, SendError> {
+) -> Result<DestinationAdded, SendError> {
     let username = request.username.trim().to_string();
     check_credentials(&username, Some(&request.secret))?;
-    if run_step(db, "records.destinations.supervised", |db| {
-        supervised(db.conn())
-    })
-    .await?
-    {
-        return Err(SendError::GuardianApprovalRequired(
-            "a supervised profile's records go only where its guardian can see the consent; a store you add yourself is not one of those"
-                .into(),
-        ));
-    }
     let identity = match request.identifier {
         IdentifierChoice::Pairwise => Identity::Pairwise,
         IdentifierChoice::RealDid => Identity::RealDid,
@@ -175,8 +170,6 @@ pub async fn add<D: RecordDb>(
                 .into(),
         ));
     }
-    let version = lrs::negotiate(&store).await?;
-
     let endpoint = store.base().to_string();
     let label = label(&endpoint, &username);
     let entry = RecipientEntry {
@@ -188,6 +181,27 @@ pub async fn add<D: RecordDb>(
         scope,
         created_at: timestamp(now),
     };
+
+    let supervised = run_step(db, "records.destinations.supervised", |db| {
+        Ok(crate::guardian_approval::supervised(db.conn())?)
+    })
+    .await?;
+    if supervised {
+        let waiting = Waiting {
+            recipient: entry,
+            endpoint,
+            location: store.location(),
+            username,
+            secret: request.secret,
+        };
+        let request = run_step(db, "records.destinations.ask", move |db| {
+            destination_requests::ask(db.conn(), &waiting, now)
+        })
+        .await?;
+        return Ok(DestinationAdded::Asked { request });
+    }
+
+    let version = lrs::negotiate(&store).await?;
     let destination = Destination {
         recipient: entry,
         endpoint,
@@ -206,28 +220,12 @@ pub async fn add<D: RecordDb>(
     })
     .await?;
     wake();
-    Ok(view)
+    Ok(DestinationAdded::Added { destination: view })
 }
 
-/// Whether the profile is supervised: its holder is a minor, or a guardian
-/// link to it is active. Such a profile adds no record destination: there
-/// is no guardian approval for one yet (story 42), so it is refused rather
-/// than left as a side door.
-fn supervised(conn: &Connection) -> Result<bool, SendError> {
-    let (birthdate, ward): (Option<String>, bool) = conn.query_row(
-        "SELECT (SELECT birthdate FROM local_identity WHERE id = 1), \
-                EXISTS (SELECT 1 FROM guardian_links WHERE side = 'ward' AND status = 'active')",
-        [],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
-    let minor = birthdate.as_deref().is_some_and(|birthdate| {
-        crate::domain::identity::is_minor(birthdate, Utc::now().date_naive())
-    });
-    Ok(minor || ward)
-}
-
-fn insert(conn: &Connection, destination: &Destination, secret: &str) -> Result<(), SendError> {
-    for course_id in &destination.recipient.scope.course_ids {
+/// Refuses a scope naming a course this device does not have.
+pub(super) fn check_courses(conn: &Connection, course_ids: &[String]) -> Result<(), SendError> {
+    for course_id in course_ids {
         let known: bool = conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM courses WHERE id = ?1)",
             params![course_id],
@@ -239,6 +237,15 @@ fn insert(conn: &Connection, destination: &Destination, secret: &str) -> Result<
             )));
         }
     }
+    Ok(())
+}
+
+pub(super) fn insert(
+    conn: &Connection,
+    destination: &Destination,
+    secret: &str,
+) -> Result<(), SendError> {
+    check_courses(conn, &destination.recipient.scope.course_ids)?;
     recipients::insert(conn, &destination.recipient)?;
     conn.execute(
         "INSERT INTO record_destinations (recipient_id, endpoint, location, username, xapi_version) \
@@ -270,6 +277,7 @@ fn view(conn: &Connection, destination: &Destination) -> Result<RecordDestinatio
         xapi_version: destination.xapi_version.clone(),
         created_at: destination.recipient.created_at.clone(),
         status: outbox::status(conn, &destination.recipient.id)?,
+        allowed_by: destination_requests::allowed_by(conn, &destination.recipient.id)?,
     })
 }
 
@@ -312,9 +320,14 @@ fn load(
     )))
 }
 
+/// Every destination still in use. One a guardian withdrew is neither sent
+/// to nor listed while it waits to be removed.
 fn load_all(conn: &Connection) -> Result<Vec<(Destination, String)>, SendError> {
     let mut destinations = Vec::new();
     for recipient in recipients::list(conn, RecipientKind::Destination)? {
+        if destination_requests::withdrawn(conn, &recipient.id)? {
+            continue;
+        }
         if let Some(found) = load(conn, recipient)? {
             destinations.push(found);
         }
@@ -369,13 +382,17 @@ async fn connect(destination: &Destination, secret: String) -> StoreTransport {
     }))
 }
 
-/// Sends what is due to every destination.
+/// Sends what is due to every destination, after adding the stores a
+/// guardian allowed and removing the ones a guardian withdrew.
 pub async fn send_pending<D: RecordDb>(
     db: &D,
     learner_secret: &[u8; 32],
     learner_did: &str,
     now: DateTime<Utc>,
 ) -> Result<BatchOutcome, SendError> {
+    if let Err(error) = destination_requests::finish(db, learner_secret, learner_did, now).await {
+        log::warn!("guardian-allowed record destinations not settled: {error}");
+    }
     let destinations = run_step(db, "records.destinations.load", |db| load_all(db.conn())).await?;
     let mut total = BatchOutcome::default();
     for (destination, secret) in destinations {

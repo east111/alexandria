@@ -109,6 +109,42 @@ pub struct RecordDestination {
     pub xapi_version: String,
     pub created_at: String,
     pub status: OutboxStatus,
+    /// The guardian who allowed it, on a supervised profile.
+    pub allowed_by: Option<String>,
+}
+
+/// A store a supervised learner asked a guardian to allow, as the
+/// destinations panel shows it until it becomes a destination or its notice
+/// is dismissed. Never carries the store's key or secret.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DestinationRequest {
+    /// The guardian approval request's id.
+    pub id: String,
+    pub endpoint: String,
+    /// `device`, `private_network` or `remote`.
+    pub location: String,
+    pub course_titles: Vec<String>,
+    pub include_interactions: bool,
+    pub actor_name: String,
+    pub status: crate::domain::guardian_approval::GuardianRequestStatus,
+    /// The guardian who answered.
+    pub decided_by_name: Option<String>,
+    pub requested_at: String,
+    pub decided_at: Option<String>,
+    /// Why adding an allowed store failed last time; it is tried again.
+    pub last_error: Option<String>,
+    /// After a withdrawal: records the store was asked to void, once done.
+    pub voided: Option<u32>,
+    pub void_error: Option<String>,
+}
+
+/// What adding a store did: added it, or, on a supervised profile, asked a
+/// guardian to allow it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum DestinationAdded {
+    Added { destination: RecordDestination },
+    Asked { request: DestinationRequest },
 }
 
 /// What removing a destination did. Sending has stopped either way; voiding

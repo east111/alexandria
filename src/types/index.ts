@@ -643,7 +643,31 @@ export interface RecordDestination {
   xapi_version: string
   created_at: string
   status: OutboxStatus
+  /** The guardian who allowed it, on a supervised profile. */
+  allowed_by: string | null
 }
+
+/** A store a supervised learner asked a guardian to allow; never carries its key or secret. */
+export interface DestinationRequest {
+  id: string
+  endpoint: string
+  location: 'device' | 'private_network' | 'remote'
+  course_titles: string[]
+  include_interactions: boolean
+  actor_name: string
+  status: GuardianRequestStatus
+  decided_by_name: string | null
+  requested_at: string
+  decided_at: string | null
+  last_error: string | null
+  voided: number | null
+  void_error: string | null
+}
+
+/** What adding a store did: added it, or asked a guardian to allow it. */
+export type DestinationAdded =
+  | { outcome: 'added'; destination: RecordDestination }
+  | { outcome: 'asked'; request: DestinationRequest }
 
 export interface RemovalReport {
   voided: number

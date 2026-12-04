@@ -27,6 +27,7 @@
 //! nothing holds the database across a request.
 
 pub mod access_log;
+pub mod destination_requests;
 pub mod destinations;
 pub mod outbox;
 pub mod recipients;
@@ -65,10 +66,9 @@ pub enum SendError {
     InvalidScope(String),
     #[error("invalid_credentials: {0}")]
     InvalidCredentials(String),
-    /// The profile is supervised: its records are not sent by a route its
-    /// guardian has no say in.
-    #[error("guardian_approval_required: {0}")]
-    GuardianApprovalRequired(String),
+    /// A supervised profile's request to its guardians could not be made.
+    #[error("{0}")]
+    Guardian(#[from] crate::guardian_approval::ApprovalError),
     #[error("{0}")]
     Store(#[from] LrsError),
     #[error("invalid_record: {0}")]

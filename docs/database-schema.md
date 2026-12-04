@@ -9,8 +9,8 @@ Status: live
 > it with `--check` to see whether this file is stale.
 
 **Engine**: SQLCipher (rusqlite, `bundled-sqlcipher`) — each profile is its own encrypted database, opened with `PRAGMA key`.
-**Schema**: 52 migrations from a baseline, family `alexandria.profile`, epoch 1.
-**Objects**: 154 tables, 139 indexes, 1 view, 10 triggers.
+**Schema**: 54 migrations from a baseline, family `alexandria.profile`, epoch 1.
+**Objects**: 157 tables, 139 indexes, 1 view, 10 triggers.
 
 ---
 
@@ -75,6 +75,8 @@ and requires a database's history to be an exact prefix of this list:
 50. `attempt_item_manifest`
 51. `hosted_attempt_keys`
 52. `learning_record_tombstones`
+53. `guardian_approvals`
+54. `guardian_approval_subjects`
 
 A database is stamped with its schema family before any normal query runs:
 
@@ -172,7 +174,7 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `activation_state` TEXT NOT NULL default `'active'`
 - `account_roles` TEXT NOT NULL default `'["learner"]'`
 
-### Guardianship (4)
+### Guardianship (6)
 
 #### `guardian_activity_rows`
 
@@ -182,17 +184,27 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `payload_json` TEXT NOT NULL
 - `updated_at` TEXT NOT NULL
 
-#### `guardian_ai_requests`
+#### `guardian_approval_deliveries`
 
-- `id` TEXT PK
+- `request_id` TEXT PK → `guardian_approval_requests.id`
 - `link_id` TEXT PK → `guardian_links.id`
-- `connection_name` TEXT NOT NULL
-- `endpoint` TEXT NOT NULL
-- `model` TEXT NOT NULL
 - `status` TEXT NOT NULL
-- `received_at` TEXT NOT NULL
+
+#### `guardian_approval_requests`
+
+- `id` TEXT PK — the request id both sides use
+- `kind` TEXT NOT NULL
+- `subject` TEXT NOT NULL — what it is about here: the connection, the pending destination or the access request
+- `payload_json` TEXT NOT NULL — what the guardian sees, as sent
+- `binding` TEXT NOT NULL — an answer applies only with this binding: a connection's endpoint, else a digest of the payload
+- `status` TEXT NOT NULL
+- `expires_at` TEXT — when it lapses (a grant's access request), RFC 3339
+- `decided_by_link` TEXT — the guardian link whose answer or withdrawal settled it
+- `decided_by_name` TEXT — that guardian's name as the link knew it
+- `note` TEXT — how its kind ended it, such as allowed_after_expiry
+- `requested_at` TEXT NOT NULL
 - `decided_at` TEXT
-- `delivered` INTEGER NOT NULL default `0`
+- `dismissed` INTEGER NOT NULL default `0` — the ward dismissed the notice of its outcome
 
 #### `guardian_links`
 
@@ -217,6 +229,23 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `shared_key` BLOB NOT NULL
 - `expires_at` TEXT NOT NULL
 - `created_at` TEXT NOT NULL default `datetime('now')`
+
+#### `guardian_ward_requests`
+
+- `id` TEXT PK
+- `link_id` TEXT PK → `guardian_links.id`
+- `kind` TEXT NOT NULL
+- `payload_json` TEXT NOT NULL
+- `binding` TEXT NOT NULL
+- `requested_at` TEXT NOT NULL
+- `expires_at` TEXT
+- `status` TEXT NOT NULL
+- `by_other` INTEGER NOT NULL default `0` — another guardian answered or withdrew it
+- `by_name` TEXT — that guardian, as the ward knows them
+- `answer` TEXT — this guardian's latest answer
+- `delivered` INTEGER NOT NULL default `0` — that answer reached the ward
+- `received_at` TEXT NOT NULL
+- `decided_at` TEXT
 
 ### Taxonomy (6)
 
@@ -1606,19 +1635,7 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `messages` TEXT NOT NULL
 - `updated_at` TEXT NOT NULL default `datetime('now')`
 
-### AI chat (14)
-
-#### `ai_connection_approvals`
-
-- `id` TEXT PK
-- `connection_id` TEXT NOT NULL
-- `connection_name` TEXT NOT NULL
-- `endpoint` TEXT NOT NULL
-- `model` TEXT NOT NULL
-- `status` TEXT NOT NULL
-- `decided_by_link` TEXT
-- `requested_at` TEXT NOT NULL
-- `decided_at` TEXT
+### AI chat (13)
 
 #### `chat_artifacts`
 
@@ -1875,7 +1892,7 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `bytes` INTEGER NOT NULL — size counted against the log's limit
 - `recorded_at` TEXT NOT NULL — when the event happened, RFC 3339 UTC
 
-### Record sending (4)
+### Record sending (6)
 
 #### `record_access_log`
 
@@ -1892,6 +1909,28 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `identifier` TEXT NOT NULL — the account name the records carried
 - `outcome` TEXT NOT NULL
 - `detail` TEXT — why it failed
+
+#### `record_destination_request_secrets`
+
+- `request_id` TEXT PK → `record_destination_requests.request_id`
+- `secret` TEXT NOT NULL
+
+#### `record_destination_requests`
+
+- `request_id` TEXT PK → `guardian_approval_requests.id`
+- `recipient_id` TEXT NOT NULL — the destination's id once added
+- `endpoint` TEXT NOT NULL
+- `location` TEXT NOT NULL
+- `username` TEXT NOT NULL — the key the store issued to this learner
+- `identifier` TEXT NOT NULL
+- `actor_name` TEXT NOT NULL
+- `course_ids` TEXT NOT NULL
+- `include_interactions` INTEGER NOT NULL
+- `created_at` TEXT NOT NULL
+- `state` TEXT NOT NULL default `'waiting'`
+- `last_error` TEXT — why adding failed last time; tried again on the next pass
+- `voided` INTEGER — once removed after a withdrawal: records the store was asked to void
+- `void_error` TEXT
 
 #### `record_destination_secrets`
 
@@ -2040,7 +2079,9 @@ erDiagram
     course_elements ||--o{ element_submissions : element_id
     courses ||--o{ enrollments : course_id
     guardian_links ||--o{ guardian_activity_rows : link_id
-    guardian_links ||--o{ guardian_ai_requests : link_id
+    guardian_links ||--o{ guardian_approval_deliveries : link_id
+    guardian_approval_requests ||--o{ guardian_approval_deliveries : request_id
+    guardian_links ||--o{ guardian_ward_requests : link_id
     integrity_snapshots ||--o{ integrity_evidence : snapshot_id
     integrity_sessions ||--o{ integrity_evidence : session_id
     integrity_sessions ||--o{ integrity_evidence_consent : session_id
@@ -2069,6 +2110,8 @@ erDiagram
     enrollments ||--o{ package_attempts : enrollment_id
     package_attempts ||--o{ package_sequencing_state : attempt_id
     plugin_installed ||--o{ plugin_dependencies : plugin_cid
+    record_destination_requests ||--o{ record_destination_request_secrets : request_id
+    guardian_approval_requests ||--o{ record_destination_requests : request_id
     record_destinations ||--o{ record_destination_secrets : recipient_id
     record_recipients ||--o{ record_destinations : recipient_id
     skills ||--o{ reputation_assertions : skill_id

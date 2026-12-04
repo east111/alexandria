@@ -5,11 +5,12 @@
 
 use crate::credentials::Issuer;
 use crate::domain::record_sending::{
-    DestinationPreview, NewDestinationRequest, RecordAccessEntry, RecordDestination, RemovalReport,
+    DestinationAdded, DestinationPreview, DestinationRequest, NewDestinationRequest,
+    RecordAccessEntry, RecordDestination, RemovalReport,
 };
 use crate::profile::scope::ProfileState as State;
 use crate::record_sending::outbox::{self, SendFailure};
-use crate::record_sending::{access_log, destinations};
+use crate::record_sending::{access_log, destination_requests, destinations};
 use crate::AppState;
 
 /// The learner's key seed and DID, which every identifier a recipient sees
@@ -46,7 +47,7 @@ pub async fn record_destination_preview(
 pub async fn record_destination_add(
     state: State<'_, AppState>,
     request: NewDestinationRequest,
-) -> Result<RecordDestination, String> {
+) -> Result<DestinationAdded, String> {
     let (secret, did) = learner_key(&state).await?;
     let secret = zeroize::Zeroizing::new(secret);
     destinations::add(&leased(&state), request, &secret, &did, chrono::Utc::now())
@@ -65,6 +66,23 @@ pub async fn record_destinations(
             state.profile_lease(),
             "records.destinations.list",
             |db| destinations::list(db.conn()).map_err(|e| e.to_string()),
+        )
+        .await
+}
+
+/// Stores a supervised learner asked a guardian to allow: waiting, allowed
+/// and not added yet, or answered with a notice not yet dismissed.
+#[tauri::command]
+pub async fn record_destination_requests(
+    state: State<'_, AppState>,
+) -> Result<Vec<DestinationRequest>, String> {
+    state
+        .db_executor
+        .execute(
+            crate::db::executor::DatabaseWorkload::Learner,
+            state.profile_lease(),
+            "records.destinations.requests",
+            |db| destination_requests::list(db.conn()).map_err(|e| e.to_string()),
         )
         .await
 }

@@ -1796,6 +1796,7 @@ pub fn run() {
             commands::record_destinations::record_destination_preview,
             commands::record_destinations::record_destination_add,
             commands::record_destinations::record_destinations,
+            commands::record_destinations::record_destination_requests,
             commands::record_destinations::record_destination_remove,
             commands::record_destinations::record_destinations_send_now,
             commands::record_destinations::record_access_log,

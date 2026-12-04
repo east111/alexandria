@@ -53,18 +53,75 @@
     "noClassroomsDescription": "Les salles de classe que votre enfant rejoint apparaissent ici.",
     "roleJoined": "{role} · a rejoint le {date}"
   },
-  "aiRequests": {
-    "title": "Demandes de modèles d'IA",
-    "intro": "Demandes d'envoi de messages de chat à un fournisseur d'IA sur Internet. En accepter une permet à cet apprenant d'utiliser ce fournisseur à cette adresse ; tu peux retirer ton accord à tout moment. Les modèles sur l'appareil ou le réseau de l'apprenant n'ont jamais besoin d'accord.",
+  "requests": {
+    "title": "Demandes",
+    "intro": "Quand {ward} demande à utiliser un modèle d'IA distant, à envoyer des enregistrements vers un entrepôt ou à partager avec une organisation, la demande t'attend ici. Rien ne se passe tant que tu ne l'autorises pas, et tu peux retirer tout ce que tu as autorisé. Les modèles sur l'appareil ou le réseau de {ward} n'ont jamais besoin d'autorisation.",
+    "waiting": "En attente de toi ({count})",
+    "answered": "Répondues",
     "none": "Aucune demande.",
-    "approve": "Accepter",
-    "decline": "Refuser",
-    "withdraw": "Retirer l'accord",
-    "notDelivered": "parviendra à l'apprenant à la prochaine synchronisation",
+    "asking": "{ward} demande à",
+    "yourGuardian": "ton responsable",
+    "ask": {
+      "ai_connection": "Utiliser un modèle d'IA distant",
+      "record_destination": "Envoyer des enregistrements d'apprentissage vers un entrepôt",
+      "org_grant": "Partager avec {org}"
+    },
+    "item": {
+      "ai_connection": "Utiliser un modèle d'IA distant : {name}",
+      "record_destination": "Envoyer des enregistrements d'apprentissage vers {store}",
+      "org_grant": "Partager avec {org}"
+    },
+    "ai": {
+      "where": "Les messages du chat vont à ce fournisseur, à cette adresse."
+    },
+    "dest": {
+      "internet": "Sur internet",
+      "private": "Sur l'appareil ou le réseau privé de {ward}",
+      "cannotRecall": "Les enregistrements déjà envoyés ne peuvent pas être rappelés, même si tu retires ceci plus tard."
+    },
+    "courses": "Enregistrements de {courses}",
+    "responses": "Réponses individuelles incluses",
+    "resultsOnly": "Résultats seulement, sans réponses individuelles",
+    "identifier": {
+      "pairwise": "Identifié par un identifiant créé uniquement pour cet entrepôt",
+      "pairwiseOrg": "Identifié par un identifiant créé uniquement pour {org}",
+      "realDid": "Identifié par le propre identifiant de {ward}, qui relie ces enregistrements à ses attestations",
+      "proposed": "Identifié par l'identifiant proposé par {org} (il correspond au compte tenu sur {homePage})"
+    },
+    "grant": {
+      "skills": "Compétences",
+      "sync": "Mis à jour chaque fois que ces compétences changent",
+      "once": "Une copie, non mise à jour",
+      "records": "Enregistrements d'apprentissage",
+      "knows": "{org} sait que ces enregistrements sont ceux de {ward}.",
+      "revoke": "Si tu le retires plus tard, l'Alexandria Cloud de {org} supprime ce qu'il a reçu dans ce partage. Les enregistrements déjà transmis à ses propres systèmes y restent ; il lui est demandé de les annuler.",
+      "expires": "La demande expire {when} · demandée {date}"
+    },
+    "asked": "Demandée {date}",
+    "promise": "Rien n'est partagé sans ton autorisation.",
+    "promiseAi": "Rien n'est envoyé à ce fournisseur sans ton autorisation.",
     "status": {
-      "pending": "En attente de ta réponse",
-      "approved": "Accepté",
-      "declined": "Refusé"
-    }
+      "allowed": "Autorisé · {title}",
+      "declined": "Non autorisé · {title}",
+      "cancelled": "{ward} a annulé ceci · {title}",
+      "withdrawnByYou": "Retiré par toi · {title}",
+      "withdrawnBy": "Retiré par {guardian} · {title}",
+      "allowedBy": "Autorisé par {guardian} · {title}",
+      "declinedBy": "Non autorisé par {guardian} · {title}",
+      "expired": "Expirée sans réponse · {title}"
+    },
+    "notDelivered": "parvient à {ward} à la prochaine synchronisation",
+    "withdraw": "Retirer",
+    "withdrawTitle": {
+      "org_grant": "Retirer le partage avec {org} ?",
+      "record_destination": "Retirer l'envoi d'enregistrements vers {store} ?",
+      "ai_connection": "Retirer {connection} ?"
+    },
+    "withdrawMessage": {
+      "org_grant": "L'appareil de {ward} cesse d'envoyer à {org} et révoque le partage. L'Alexandria Cloud de {org} supprime ce qu'il a reçu dans ce partage. Les enregistrements déjà transmis à ses propres systèmes y restent ; il lui est demandé de les annuler. Cela parvient à {ward} à la prochaine synchronisation.",
+      "record_destination": "L'appareil de {ward} cesse d'envoyer et demande à l'entrepôt d'annuler ce qu'il a reçu. Les enregistrements déjà envoyés restent chez celui qui gère l'entrepôt. Cela parvient à {ward} à la prochaine synchronisation.",
+      "ai_connection": "{ward} ne pourra plus envoyer de messages de chat à ce fournisseur. Cela parvient à {ward} à la prochaine synchronisation."
+    },
+    "withdrawConfirm": "Retirer"
   }
 }

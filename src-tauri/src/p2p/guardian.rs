@@ -809,6 +809,8 @@ mod tests {
             "guardian_approval_requests",
             "guardian_approval_deliveries",
             "guardian_ward_requests",
+            "record_destination_requests",
+            "record_destination_request_secrets",
         ] {
             assert!(
                 !crate::domain::sync::SYNCABLE_TABLES.contains(&t),

@@ -8,20 +8,34 @@
  * store would see. The consent screen then shows scope, identifier and what
  * removal can and cannot undo, and nothing is sent until it is approved.
  *
+ * On a supervised profile the consent screen asks a guardian instead: the
+ * store waits, listed here with its request's state, until a guardian
+ * allows it (the next sending pass adds it) or does not (what was entered
+ * is deleted, and the panel says so until dismissed). A guardian can also
+ * withdraw an allowed store, which removes it as the learner would.
+ *
  * Works whether or not the organisations switch is on: no hosted service is
  * involved. With `showLog` it also lists what this device has sent, for when
  * the organisations access panel (which shows the same log beside the
  * hosted entries) is not on screen.
  */
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useLocalApi } from '@/composables/useLocalApi'
-import { AppButton, AppInput, ConfirmDialog } from '@/components/ui'
+import { useGuardianApprovals, useSupervision } from '@/composables/useGuardianApprovals'
+import { AppBadge, AppButton, AppInput, ConfirmDialog } from '@/components/ui'
 import RecordConsent from './RecordConsent.vue'
 import RecordSendLog from './RecordSendLog.vue'
 import { useRecordSendLog } from '@/composables/useRecordSendLog'
 import { formatDateTime } from '@/utils/formatDateTime'
-import type { DestinationPreview, RecordConsentDecision, RecordDestination, RemovalReport } from '@/types'
+import type {
+  DestinationAdded,
+  DestinationPreview,
+  DestinationRequest,
+  RecordConsentDecision,
+  RecordDestination,
+  RemovalReport,
+} from '@/types'
 
 withDefaults(defineProps<{ showLog?: boolean }>(), { showLog: false })
 
@@ -29,6 +43,14 @@ const { invoke } = useLocalApi()
 const { t, locale } = useI18n()
 
 const destinations = ref<RecordDestination[]>([])
+const requests = ref<DestinationRequest[]>([])
+const approvals = useGuardianApprovals()
+const { supervised, severalGuardians, guardianName } = useSupervision()
+/** Who a request goes to, in words: the guardian's name, or "your guardian". */
+const guardianWords = computed(() => guardianName.value ?? t('guardian.requests.yourGuardian'))
+/** Who answered a request. */
+const answeredBy = (r: { decided_by_name: string | null }) => r.decided_by_name ?? t('guardian.requests.yourGuardian')
+const requestBusy = ref('')
 const error = ref('')
 const notice = ref('')
 const adding = ref(false)
@@ -48,6 +70,7 @@ async function refresh() {
   error.value = ''
   try {
     destinations.value = (await invoke<RecordDestination[] | null>('record_destinations')) ?? []
+    requests.value = (await invoke<DestinationRequest[] | null>('record_destination_requests')) ?? []
   } catch (e) {
     error.value = String(e)
   }
@@ -57,13 +80,12 @@ async function refresh() {
 
 /**
  * What to tell the learner when the host refused to look up or add a
- * destination. A supervised profile cannot add one on its own: the host
- * answers `guardian_approval_required`, and the learner is told a guardian
- * decides, not shown the refusal.
+ * destination. A supervised profile with no guardian linked has nobody to
+ * ask: the host answers `no_guardian`, and the learner is told to link one.
  */
 function refusal(cause: unknown): string {
   const message = String(cause)
-  if (message.startsWith('guardian_approval_required')) return t('organisations.records.guardianRequired')
+  if (message.startsWith('no_guardian')) return t('organisations.records.guardian.noGuardian')
   return message
 }
 
@@ -96,7 +118,7 @@ async function approve(decision: RecordConsentDecision) {
   busy.value = true
   formError.value = ''
   try {
-    await invoke<RecordDestination>('record_destination_add', {
+    await invoke<DestinationAdded>('record_destination_add', {
       request: {
         address: address.value.trim(),
         username: username.value.trim(),
@@ -106,6 +128,7 @@ async function approve(decision: RecordConsentDecision) {
     })
     resetForm()
     await refresh()
+    void approvals.refreshMine()
   } catch (e) {
     formError.value = refusal(e)
   } finally {
@@ -130,6 +153,40 @@ async function confirmRemove() {
     removingBusy.value = false
     removing.value = null
   }
+}
+
+/** Takes back a request no guardian has answered; what was entered is deleted. */
+async function cancelRequest(request: DestinationRequest) {
+  requestBusy.value = request.id
+  error.value = ''
+  try {
+    await approvals.cancel(request.id)
+    await refresh()
+  } catch (e) {
+    error.value = String(e)
+  } finally {
+    requestBusy.value = ''
+  }
+}
+
+async function dismissRequest(request: DestinationRequest) {
+  requestBusy.value = request.id
+  error.value = ''
+  try {
+    await approvals.dismiss(request.id)
+    await refresh()
+  } catch (e) {
+    error.value = String(e)
+  } finally {
+    requestBusy.value = ''
+  }
+}
+
+function withdrawnNote(r: DestinationRequest): string {
+  const guardian = answeredBy(r)
+  if (r.voided === null) return t('organisations.records.guardian.withdrawing', { guardian })
+  if (r.void_error) return t('organisations.records.guardian.withdrawnVoidFailed', { guardian, count: r.voided, error: r.void_error })
+  return t('organisations.records.guardian.withdrawnNote', { guardian, count: r.voided })
 }
 
 async function sendNow() {
@@ -159,7 +216,65 @@ onMounted(refresh)
 
     <p v-if="error" role="alert" class="text-sm text-destructive">{{ error }}</p>
     <p v-if="notice" role="status" class="text-sm text-muted-foreground">{{ notice }}</p>
-    <p v-if="!destinations.length && !adding" class="text-sm text-muted-foreground">{{ t('organisations.records.empty') }}</p>
+    <p v-if="!destinations.length && !requests.length && !adding" class="text-sm text-muted-foreground">{{ t('organisations.records.empty') }}</p>
+
+    <article
+      v-for="r in requests"
+      :key="r.id"
+      class="space-y-2 rounded-lg border border-border p-4"
+      :class="{ 'opacity-90': r.status === 'declined' || r.status === 'withdrawn' }"
+      :data-testid="`record-destination-request-${r.status}`"
+    >
+      <div class="flex flex-wrap items-start justify-between gap-2">
+        <p class="min-w-0 break-all text-sm font-medium text-foreground">{{ r.endpoint }}</p>
+        <AppBadge v-if="r.status === 'pending'" variant="warning">
+          {{ severalGuardians ? t('organisations.records.guardian.waitingSeveral') : t('organisations.records.guardian.waiting', { guardian: guardianWords }) }}
+        </AppBadge>
+        <AppBadge v-else-if="r.status === 'approved'" variant="success">{{ t('organisations.records.guardian.allowed', { guardian: answeredBy(r) }) }}</AppBadge>
+        <AppBadge v-else-if="r.status === 'declined'" variant="secondary">{{ t('organisations.records.guardian.declined') }}</AppBadge>
+        <AppBadge v-else variant="secondary">{{ t('organisations.records.guardian.withdrawn', { guardian: answeredBy(r) }) }}</AppBadge>
+      </div>
+      <p class="text-xs text-muted-foreground">
+        {{ t('organisations.records.courses', { count: r.course_titles.length }, r.course_titles.length) }}
+        <template v-if="r.include_interactions"> · {{ t('organisations.records.withResponses') }}</template>
+      </p>
+      <p class="break-all text-xs text-muted-foreground">{{ t('organisations.records.carries', { identifier: r.actor_name }) }}</p>
+      <p v-if="r.status === 'pending'" class="text-xs text-muted-foreground">
+        {{ severalGuardians
+          ? t('organisations.records.guardian.waitingNoteSeveral', { date: when(r.requested_at) })
+          : t('organisations.records.guardian.waitingNote', { date: when(r.requested_at), guardian: guardianWords }) }}
+      </p>
+      <p v-else-if="r.status === 'approved'" class="text-xs">
+        <span class="block text-muted-foreground">{{ t('organisations.records.guardian.adding') }}</span>
+        <span v-if="r.last_error" class="block break-words text-destructive">{{ t('organisations.records.guardian.addFailed', { error: r.last_error }) }}</span>
+      </p>
+      <p v-else-if="r.status === 'declined'" class="text-xs text-foreground">
+        {{ t('organisations.records.guardian.declinedNote', { guardian: answeredBy(r) }) }}
+      </p>
+      <p v-else class="text-xs text-foreground">{{ withdrawnNote(r) }}</p>
+      <div v-if="r.status !== 'approved'" class="flex flex-wrap items-center justify-end gap-2">
+        <AppButton
+          v-if="r.status === 'pending'"
+          size="sm"
+          variant="outline"
+          :loading="requestBusy === r.id"
+          data-testid="record-destination-request-cancel"
+          @click="cancelRequest(r)"
+        >
+          {{ t('organisations.records.guardian.cancel') }}
+        </AppButton>
+        <AppButton
+          v-else
+          size="sm"
+          variant="ghost"
+          :loading="requestBusy === r.id"
+          data-testid="record-destination-request-dismiss"
+          @click="dismissRequest(r)"
+        >
+          {{ t('organisations.records.guardian.dismiss') }}
+        </AppButton>
+      </div>
+    </article>
 
     <article
       v-for="d in destinations"
@@ -167,7 +282,12 @@ onMounted(refresh)
       class="space-y-2 rounded-lg border border-border p-4"
       data-testid="record-destination"
     >
-      <p class="break-all text-sm font-medium text-foreground">{{ d.endpoint }}</p>
+      <div class="flex flex-wrap items-start justify-between gap-2">
+        <p class="min-w-0 break-all text-sm font-medium text-foreground">{{ d.endpoint }}</p>
+        <AppBadge v-if="d.allowed_by" variant="success" data-testid="record-destination-allowed-by">
+          {{ t('organisations.records.guardian.allowed', { guardian: d.allowed_by }) }}
+        </AppBadge>
+      </div>
       <p class="text-xs text-muted-foreground">
         {{ t('organisations.records.courses', { count: d.scope.course_ids.length }, d.scope.course_ids.length) }}
         <template v-if="d.scope.include_interactions"> · {{ t('organisations.records.withResponses') }}</template>
@@ -222,6 +342,9 @@ onMounted(refresh)
       :pairwise-actor="preview.pairwise_actor"
       :real-did-actor="preview.real_did_actor"
       :private-address="preview.needs_confirmation"
+      :supervised="supervised"
+      :guardian="guardianWords"
+      :several-guardians="severalGuardians"
       :busy="busy"
       :error="formError"
       @approve="approve"

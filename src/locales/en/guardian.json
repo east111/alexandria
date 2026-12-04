@@ -53,18 +53,75 @@
     "noClassroomsDescription": "Classrooms your child joins appear here.",
     "roleJoined": "{role} · joined {date}"
   },
-  "aiRequests": {
-    "title": "AI model requests",
-    "intro": "Requests to send chat messages to an AI provider on the internet. Approving one lets this learner use that provider at that address; you can withdraw it at any time. Models on the learner's own device or network never need approval.",
+  "requests": {
+    "title": "Requests",
+    "intro": "When {ward} asks to use a remote AI model, send records to a store, or share with an organisation, it waits here for you. Nothing happens until you allow it, and you can withdraw anything you allowed. Models on {ward}'s own device or network never need asking.",
+    "waiting": "Waiting for you ({count})",
+    "answered": "Answered",
     "none": "No requests.",
-    "approve": "Approve",
-    "decline": "Decline",
-    "withdraw": "Withdraw approval",
-    "notDelivered": "reaches the learner at the next sync",
+    "asking": "{ward} is asking to",
+    "yourGuardian": "your guardian",
+    "ask": {
+      "ai_connection": "Use a remote AI model",
+      "record_destination": "Send learning records to a store",
+      "org_grant": "Share with {org}"
+    },
+    "item": {
+      "ai_connection": "Use a remote AI model: {name}",
+      "record_destination": "Send learning records to {store}",
+      "org_grant": "Share with {org}"
+    },
+    "ai": {
+      "where": "Chat messages go to this provider at this address."
+    },
+    "dest": {
+      "internet": "On the internet",
+      "private": "On {ward}'s device or private network",
+      "cannotRecall": "Records already sent can't be recalled, even if you withdraw this later."
+    },
+    "courses": "Records from {courses}",
+    "responses": "Individual responses included",
+    "resultsOnly": "Results only, no individual responses",
+    "identifier": {
+      "pairwise": "Identified by an identifier made only for this store",
+      "pairwiseOrg": "Identified by an identifier made only for {org}",
+      "realDid": "Identified by {ward}'s own identifier, which links these records to their credentials",
+      "proposed": "Identified by the identifier {org} proposed (it matches the account it keeps at {homePage})"
+    },
+    "grant": {
+      "skills": "Skills",
+      "sync": "Kept up to date whenever these skills change",
+      "once": "One copy, not kept up to date",
+      "records": "Learning records",
+      "knows": "{org} knows these records are {ward}'s.",
+      "revoke": "If you withdraw it later, {org}'s Alexandria Cloud deletes what it received under this share. Records it already passed on to its own systems stay there; it is asked to void them.",
+      "expires": "Request expires {when} · asked {date}"
+    },
+    "asked": "Asked {date}",
+    "promise": "Nothing is shared unless you allow it.",
+    "promiseAi": "Nothing is sent to this provider unless you allow it.",
     "status": {
-      "pending": "Waiting for you",
-      "approved": "Approved",
-      "declined": "Not approved"
-    }
+      "allowed": "Allowed · {title}",
+      "declined": "Not allowed · {title}",
+      "cancelled": "{ward} cancelled this · {title}",
+      "withdrawnByYou": "Withdrawn by you · {title}",
+      "withdrawnBy": "Withdrawn by {guardian} · {title}",
+      "allowedBy": "Allowed by {guardian} · {title}",
+      "declinedBy": "Not allowed by {guardian} · {title}",
+      "expired": "Expired before anyone answered · {title}"
+    },
+    "notDelivered": "reaches {ward} at the next sync",
+    "withdraw": "Withdraw",
+    "withdrawTitle": {
+      "org_grant": "Withdraw sharing with {org}?",
+      "record_destination": "Withdraw sending records to {store}?",
+      "ai_connection": "Withdraw {connection}?"
+    },
+    "withdrawMessage": {
+      "org_grant": "{ward}'s device stops sending to {org} and revokes the share. {org}'s Alexandria Cloud deletes what it received under it. Records it already passed on to its own systems stay there; it is asked to void them. This reaches {ward} at the next sync.",
+      "record_destination": "{ward}'s device stops sending and asks the store to void what it received. Records already sent stay with whoever runs the store. This reaches {ward} at the next sync.",
+      "ai_connection": "{ward} can no longer send chat messages to this provider. This reaches {ward} at the next sync."
+    },
+    "withdrawConfirm": "Withdraw"
   }
 }
