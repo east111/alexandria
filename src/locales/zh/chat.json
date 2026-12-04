@@ -244,12 +244,13 @@
     "reviewTitle": "学习记忆"
   },
   "guardian": {
-    "ask": "询问监护人",
+    "ask": "请监护人允许",
     "status": {
-      "none": "需要监护人批准",
+      "none": "需要你的监护人允许",
       "pending": "正在等待你的监护人",
-      "approved": "你的监护人已批准",
-      "declined": "你的监护人未批准"
+      "approved": "你的监护人已允许",
+      "declined": "你的监护人未允许",
+      "withdrawn": "你的监护人已撤回"
     }
   },
   "artifacts": {

@@ -7,7 +7,7 @@
     "clear": "Borrar",
     "clearConfirm": "¿Eliminar todas las notificaciones? Esta acción no se puede deshacer.",
     "empty": "Nada que mostrar",
-    "emptyHint": "Aquí aparecerán las invitaciones a entrevistas, las ofertas, las llamadas de clase y las nuevas credenciales.",
+    "emptyHint": "Aquí aparecerán las invitaciones a entrevistas, las ofertas, las llamadas de clase, las nuevas credenciales y las solicitudes de tu tutor o de tus hijos.",
     "unreadLabel": "Sin leer",
     "viaPush": "Notificación push",
     "open": "Abrir"
@@ -48,6 +48,22 @@
     "guardian_request": {
       "title": "Un tutor se ha vinculado a tu cuenta",
       "body": "Un tutor supervisa ahora esta cuenta."
+    },
+    "guardian_approval_requested": {
+      "title": "Solicitud de permiso",
+      "body": "Un menor a tu cargo te pidió que permitas algo. Abre su página para responder."
+    },
+    "guardian_approval_allowed": {
+      "title": "Solicitud permitida",
+      "body": "Tu tutor permitió algo que pediste."
+    },
+    "guardian_approval_declined": {
+      "title": "Solicitud no permitida",
+      "body": "Tu tutor no permitió algo que pediste. No se envió nada."
+    },
+    "guardian_approval_withdrawn": {
+      "title": "Permiso retirado",
+      "body": "Tu tutor retiró algo que había permitido. Se ha detenido."
     },
     "generic": {
       "title": "Nueva actividad",

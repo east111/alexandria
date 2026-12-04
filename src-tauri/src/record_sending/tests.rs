@@ -19,7 +19,11 @@ use super::*;
 use crate::crypto::hash::entity_id;
 use crate::db::Database;
 use crate::domain::enrollment::UpdateProgressRequest;
-use crate::domain::record_sending::{IdentifierChoice, NewDestinationRequest, RecordDestination};
+use crate::domain::guardian_approval::{ApprovalAnswer, GuardianAnswer, GuardianRequestStatus};
+use crate::domain::record_sending::{
+    DestinationAdded, DestinationRequest, IdentifierChoice, NewDestinationRequest,
+    RecordDestination,
+};
 use crate::settings::{registry::keys, SettingsStore};
 
 pub(super) const LEARNER_SEED: u8 = 1;
@@ -198,9 +202,82 @@ impl Learner {
     }
 
     async fn add(&self, request: NewDestinationRequest) -> Result<RecordDestination, String> {
+        match self.add_or_ask(request).await? {
+            DestinationAdded::Added { destination } => Ok(destination),
+            DestinationAdded::Asked { request } => panic!("asked a guardian: {request:?}"),
+        }
+    }
+
+    async fn add_or_ask(&self, request: NewDestinationRequest) -> Result<DestinationAdded, String> {
         destinations::add(&self.db, request, &self.secret, &self.did, t0())
             .await
             .map_err(|e| e.to_string())
+    }
+
+    /// On a supervised profile: asks the guardians to allow a store.
+    async fn ask(&self, request: NewDestinationRequest) -> DestinationRequest {
+        match self.add_or_ask(request).await.unwrap() {
+            DestinationAdded::Asked { request } => request,
+            DestinationAdded::Added { destination } => panic!("added: {destination:?}"),
+        }
+    }
+
+    /// Links a guardian, which makes the profile supervised.
+    pub(super) fn link_guardian(&self) {
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO guardian_links (id, side, peer_did, peer_display_name, shared_key, status) \
+                 VALUES ('link-1', 'ward', 'did:key:z6Mkguardian', 'Priya', zeroblob(32), 'active')",
+                [],
+            )
+            .unwrap();
+        });
+    }
+
+    /// The guardian's answer arriving over the guardian link.
+    pub(super) fn guardian_answers(&self, request_id: &str, answer: GuardianAnswer) {
+        self.with_conn(|conn| {
+            let binding: String = conn
+                .query_row(
+                    "SELECT binding FROM guardian_approval_requests WHERE id = ?1",
+                    [request_id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            let answer = ApprovalAnswer {
+                request_id: request_id.into(),
+                binding,
+                answer,
+            };
+            crate::guardian_approval::apply_answer(conn, "link-1", &answer, t0()).unwrap();
+        });
+    }
+
+    fn requests(&self) -> Vec<DestinationRequest> {
+        self.with_conn(|conn| super::destination_requests::list(conn).unwrap())
+    }
+
+    /// Rows kept for stores waiting on a guardian, and their secrets.
+    fn kept(&self) -> (i64, i64) {
+        self.with_conn(|conn| {
+            conn.query_row(
+                "SELECT (SELECT COUNT(*) FROM record_destination_requests \
+                         WHERE state IN ('waiting', 'adding')), \
+                        (SELECT COUNT(*) FROM record_destination_request_secrets)",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap()
+        })
+    }
+
+    fn queued(&self) -> i64 {
+        self.with_conn(|conn| {
+            conn.query_row("SELECT COUNT(*) FROM learning_record_outbox", [], |row| {
+                row.get(0)
+            })
+            .unwrap()
+        })
     }
 
     async fn pass(&self, at: DateTime<Utc>) -> BatchOutcome {
@@ -658,7 +735,200 @@ async fn a_removal_whose_voiding_stops_partway_reports_what_was_voided() {
 }
 
 #[tokio::test]
-async fn a_supervised_profile_cannot_add_a_destination() {
+async fn a_supervised_profile_asks_its_guardian_and_nothing_reaches_the_store_before_allow() {
+    let store = XapiStub::start(&["2.0.0"]).await;
+    let ward = Learner::new().await;
+    ward.link_guardian();
+
+    let asked = ward
+        .ask(ward.request(&store, "learner-key", &[&ward.course]))
+        .await;
+    assert_eq!(asked.status, GuardianRequestStatus::Pending);
+    assert_eq!(asked.course_titles, vec!["Warehouse safety"]);
+    ward.pass(t0()).await;
+    assert!(
+        store.requests().is_empty(),
+        "asking and a pass before Allow contacted the store"
+    );
+    assert_eq!(ward.queued(), 0, "nothing is queued before Allow");
+    assert!(ward.destinations().is_empty());
+    assert_eq!(ward.requests(), vec![asked.clone()]);
+
+    // What the guardian is sent names the store and the choices, never the
+    // key or the secret.
+    let payload = ward.with_conn(|conn| {
+        crate::guardian_approval::outgoing(conn, "link-1")
+            .unwrap()
+            .into_iter()
+            .map(|message| match message {
+                crate::guardian_approval::Outgoing::Request(request) => {
+                    serde_json::to_string(&request).unwrap()
+                }
+                other => panic!("{other:?}"),
+            })
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(payload.len(), 1);
+    assert!(payload[0].contains(&store.address()));
+    assert!(!payload[0].contains("learner-key"), "{}", payload[0]);
+    assert!(
+        !payload[0].contains("store-issued-secret"),
+        "{}",
+        payload[0]
+    );
+
+    ward.guardian_answers(&asked.id, GuardianAnswer::Allow);
+    ward.pass(t0()).await;
+    let added = ward.destinations();
+    assert_eq!(added.len(), 1);
+    assert_eq!(added[0].allowed_by.as_deref(), Some("Priya"));
+    assert_eq!(added[0].actor_name, asked.actor_name);
+    assert_eq!(added[0].xapi_version, "2.0.0");
+    assert_eq!(
+        ids(&store.accepted()).len(),
+        4,
+        "records in scope were sent"
+    );
+    let log = ward.access_log();
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0].action, AccessAction::Send);
+    assert_eq!(ward.kept(), (0, 0), "the secret moved to the destination");
+    assert!(ward.requests().is_empty());
+}
+
+#[tokio::test]
+async fn a_store_the_guardian_did_not_allow_leaves_nothing_behind() {
+    let store = XapiStub::start(&["2.0.0"]).await;
+    let ward = Learner::new().await;
+    ward.link_guardian();
+    let asked = ward
+        .ask(ward.request(&store, "learner-key", &[&ward.course]))
+        .await;
+    assert_eq!(ward.kept(), (1, 1));
+
+    ward.guardian_answers(&asked.id, GuardianAnswer::Decline);
+    ward.pass(t0()).await;
+    assert_eq!(ward.kept(), (0, 0), "the address, key and secret are gone");
+    assert!(store.requests().is_empty());
+    assert!(ward.destinations().is_empty());
+    let shown = ward.requests();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].status, GuardianRequestStatus::Declined);
+    assert_eq!(shown[0].decided_by_name.as_deref(), Some("Priya"));
+
+    ward.with_conn(|conn| crate::guardian_approval::dismiss(conn, &asked.id).unwrap());
+    assert!(ward.requests().is_empty());
+}
+
+#[tokio::test]
+async fn an_allowed_store_that_cannot_be_added_can_be_dropped() {
+    let store = XapiStub::start(&["0.9.0"]).await;
+    let ward = Learner::new().await;
+    ward.link_guardian();
+    let asked = ward
+        .ask(ward.request(&store, "learner-key", &[&ward.course]))
+        .await;
+    ward.guardian_answers(&asked.id, GuardianAnswer::Allow);
+    ward.pass(t0()).await;
+    let shown = ward.requests();
+    assert_eq!(shown[0].status, GuardianRequestStatus::Approved);
+    assert!(shown[0].last_error.is_some(), "{shown:?}");
+
+    assert!(
+        ward.with_conn(|conn| super::destination_requests::drop_allowed(conn, &asked.id).unwrap())
+    );
+    assert_eq!(ward.kept(), (0, 0), "the address, key and secret are gone");
+    assert!(ward.requests().is_empty());
+    let contacted = store.requests().len();
+    ward.pass(t0()).await;
+    assert_eq!(store.requests().len(), contacted, "it is not tried again");
+    // Only an allowed store not added yet can be dropped this way.
+    assert!(
+        !ward.with_conn(|conn| super::destination_requests::drop_allowed(conn, &asked.id).unwrap())
+    );
+}
+
+#[tokio::test]
+async fn a_store_withdrawn_before_it_was_added_says_nothing_reached_it() {
+    let store = XapiStub::start(&["2.0.0"]).await;
+    let ward = Learner::new().await;
+    ward.link_guardian();
+    let asked = ward
+        .ask(ward.request(&store, "learner-key", &[&ward.course]))
+        .await;
+    ward.guardian_answers(&asked.id, GuardianAnswer::Allow);
+    ward.guardian_answers(&asked.id, GuardianAnswer::Withdraw);
+    ward.pass(t0()).await;
+    assert!(store.requests().is_empty());
+    let shown = ward.requests();
+    assert_eq!(shown[0].status, GuardianRequestStatus::Withdrawn);
+    assert!(shown[0].never_added);
+    assert_eq!(ward.kept(), (0, 0));
+}
+
+#[tokio::test]
+async fn cancelling_a_request_removes_the_waiting_store_and_its_secret() {
+    let store = XapiStub::start(&["2.0.0"]).await;
+    let ward = Learner::new().await;
+    ward.link_guardian();
+    let asked = ward
+        .ask(ward.request(&store, "learner-key", &[&ward.course]))
+        .await;
+
+    ward.with_conn(|conn| crate::guardian_approval::cancel(conn, &asked.id, t0()).unwrap());
+    assert_eq!(ward.kept(), (0, 0));
+    assert!(ward.requests().is_empty());
+    // A late Allow finds nothing to add.
+    ward.guardian_answers(&asked.id, GuardianAnswer::Allow);
+    ward.pass(t0()).await;
+    assert!(ward.destinations().is_empty());
+    assert!(store.requests().is_empty());
+}
+
+#[tokio::test]
+async fn a_guardian_withdrawal_removes_the_store_and_voids_what_it_received() {
+    let store = XapiStub::start(&["2.0.0"]).await;
+    let ward = Learner::new().await;
+    ward.link_guardian();
+    let asked = ward
+        .ask(ward.request(&store, "learner-key", &[&ward.course]))
+        .await;
+    ward.guardian_answers(&asked.id, GuardianAnswer::Allow);
+    ward.pass(t0()).await;
+    let sent = ids(&store.accepted());
+    assert_eq!(sent.len(), 4);
+
+    ward.guardian_answers(&asked.id, GuardianAnswer::Withdraw);
+    assert!(
+        ward.destinations().is_empty(),
+        "sending stops as soon as the withdrawal arrives"
+    );
+    ward.add_interaction_record();
+    ward.pass(t0()).await;
+
+    let voided: Vec<String> = store.accepted()[4..]
+        .iter()
+        .map(|s| {
+            assert_eq!(s["verb"]["id"], "http://adlnet.gov/expapi/verbs/voided");
+            s["object"]["id"].as_str().unwrap().to_string()
+        })
+        .collect();
+    assert_eq!(
+        voided, sent,
+        "only voids reached the store after the withdrawal"
+    );
+    let log = ward.access_log();
+    assert_eq!(log[0].action, AccessAction::Void);
+    assert_eq!(log[0].record_count, 4);
+    let shown = ward.requests();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].status, GuardianRequestStatus::Withdrawn);
+    assert_eq!(shown[0].voided, Some(4));
+    assert_eq!(shown[0].void_error, None);
+}
+
+#[tokio::test]
+async fn a_supervised_profile_with_no_guardian_is_told_to_link_one() {
     let store = XapiStub::start(&["2.0.0"]).await;
     let minor = Learner::new().await;
     minor.with_conn(|conn| {
@@ -669,28 +939,33 @@ async fn a_supervised_profile_cannot_add_a_destination() {
         )
         .unwrap();
     });
-    let ward = Learner::new().await;
-    ward.with_conn(|conn| {
-        conn.execute(
-            "INSERT INTO guardian_links (id, side, peer_did, shared_key, status) \
-             VALUES ('link-1', 'ward', 'did:key:z6Mkguardian', x'00', 'active')",
-            [],
-        )
-        .unwrap();
-    });
+    let refused = minor
+        .add_or_ask(minor.request(&store, "learner-key", &[&minor.course]))
+        .await
+        .unwrap_err();
+    assert!(refused.starts_with("no_guardian:"), "{refused}");
+    assert_eq!(minor.kept(), (0, 0));
+    assert!(store.requests().is_empty());
+}
 
-    for learner in [&minor, &ward] {
-        let refused = learner
-            .add(learner.request(&store, "learner-key", &[&learner.course]))
-            .await
-            .unwrap_err();
-        assert!(
-            refused.starts_with("guardian_approval_required:"),
-            "{refused}"
-        );
-        assert!(learner.destinations().is_empty());
-    }
-    assert!(store.statement_posts().is_empty());
+#[tokio::test]
+async fn an_unsupervised_profile_adds_a_store_without_asking_anyone() {
+    let store = XapiStub::start(&["2.0.0"]).await;
+    let learner = Learner::new().await;
+    let added = learner
+        .add(learner.request(&store, "learner-key", &[&learner.course]))
+        .await
+        .unwrap();
+    assert_eq!(added.allowed_by, None);
+    let asked: i64 = learner.with_conn(|conn| {
+        conn.query_row(
+            "SELECT COUNT(*) FROM guardian_approval_requests",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
+    });
+    assert_eq!(asked, 0);
 }
 
 #[tokio::test]

@@ -2647,8 +2647,13 @@ async fn swarm_event_loop(
                                                     |error| (GuardianResponse::Error(inbound::refusal_text(&error)), None),
                                                     |(response, session)| (response, Some(session)),
                                                 );
-                                            if let (GuardianResponse::Linked { notification, .. }, Some(session)) = (&response, session) {
-                                                let _ = events.send(P2pEvent::GuardianLinked { session, notification: notification.clone() }).await;
+                                            let (notification, approvals_changed) = match &response {
+                                                GuardianResponse::Linked { notification, .. } => (notification.clone(), false),
+                                                GuardianResponse::Acknowledged { notification, approvals_changed } => (notification.clone(), *approvals_changed),
+                                                _ => (None, false),
+                                            };
+                                            if let Some(session) = session.filter(|_| notification.is_some() || approvals_changed) {
+                                                let _ = events.send(P2pEvent::GuardianNotified { session, notification, approvals_changed }).await;
                                             }
                                             InboundCompletion::Guardian(channel, response)
                                         });

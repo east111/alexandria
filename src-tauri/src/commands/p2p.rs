@@ -172,15 +172,24 @@ pub async fn p2p_start(app: AppHandle, state: State<'_, AppState>) -> Result<Str
                             crate::p2p::types::P2pEvent::StatusChanged(status) => {
                                 log::debug!("P2P: {} peers", status.connected_peers);
                             }
-                            crate::p2p::types::P2pEvent::GuardianLinked {
+                            crate::p2p::types::P2pEvent::GuardianNotified {
                                 session,
-                                notification: Some(recorded),
+                                notification,
+                                approvals_changed,
                             } => {
-                                crate::notifications::announce(
-                                    &app_for_guardian,
-                                    &session,
-                                    &recorded,
-                                );
+                                if let Some(recorded) = notification {
+                                    crate::notifications::announce(
+                                        &app_for_guardian,
+                                        &session,
+                                        &recorded,
+                                    );
+                                }
+                                if approvals_changed {
+                                    crate::guardian_approval::announce_changed(
+                                        &app_for_guardian,
+                                        &session,
+                                    );
+                                }
                             }
                             crate::p2p::types::P2pEvent::SettingsSynced { session, keys } => {
                                 // A paired device changed these settings here.

@@ -700,3 +700,32 @@ fn each_profile_keeps_its_own_records() {
     assert_eq!(records.len(), 2);
     assert!(records.iter().all(|r| r.learner_did == did(1)));
 }
+
+#[tokio::test]
+async fn a_deleted_package_session_does_not_come_back_when_it_is_folded_again() {
+    let learner = package::Learner::new().await;
+    let attempt = learner.open().await;
+    learner.launch(&attempt, "lifting").await;
+    learner
+        .commit(&attempt, "lifting", package::passed_with_answer(), true)
+        .await;
+    let session: Vec<String> = learner
+        .records()
+        .into_iter()
+        .filter(|r| r.id.starts_with(&format!("package|{attempt}|")))
+        .map(|r| r.id)
+        .collect();
+    assert_eq!(session.len(), 2, "the pass and the response");
+
+    let removed =
+        activity_log::delete(learner.db.lock().unwrap().conn(), &session).expect("delete");
+    assert_eq!(removed, 2);
+    // Terminating folds the session's stored run-time data again.
+    learner.terminate(&attempt).await;
+
+    let ids: Vec<String> = learner.records().into_iter().map(|r| r.id).collect();
+    assert!(
+        session.iter().all(|id| !ids.contains(id)),
+        "nothing comes back: {ids:?}"
+    );
+}

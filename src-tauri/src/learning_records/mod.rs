@@ -18,10 +18,13 @@
 //! - **A visible size limit** ([`LIMIT_BYTES`], reported by [`usage`]). Past
 //!   it the oldest interaction-level records go first, then completion-level
 //!   records are kept as one summary per attempt at each activity.
+//! - **Deleted means deleted.** A record the learner deletes leaves a
+//!   tombstone ([`tombstones`]) and no writer brings it back.
 //! - **Per profile.** The tables live in the profile's own database.
 
 pub mod activity_log;
 mod limit;
+mod tombstones;
 mod unit_records;
 mod write;
 
@@ -38,6 +41,7 @@ use serde::Serialize;
 
 pub use alexandria_studio::xapi::RecordKind;
 pub use limit::{enforce_limit, usage, LIMIT_BYTES};
+pub use tombstones::{is_deleted, sweep as sweep_tombstones};
 pub use write::{
     package_activity_ref, record_cmi5, record_enrolment, record_package_launch,
     record_package_session, record_progress, Cmi5Record, PriorProgress,

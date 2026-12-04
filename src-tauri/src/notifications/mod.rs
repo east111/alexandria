@@ -202,6 +202,10 @@ pub fn cloud_copy(
         | K::ClassroomJoinRequested
         | K::CredentialIssued
         | K::GuardianRequest
+        | K::GuardianApprovalRequested
+        | K::GuardianApprovalAllowed
+        | K::GuardianApprovalDeclined
+        | K::GuardianApprovalWithdrawn
         | K::Generic => return None,
     };
     let (title, body) = copy::localized("en", kind);
@@ -328,6 +332,55 @@ pub fn for_guardian_linked(link_id: &str, guardian_display_name: Option<&str>) -
     .route("/settings/guardian")
     .dedupe(format!("guardian_link:{link_id}"))
     .payload(serde_json::json!({ "link_id": link_id }))
+}
+
+/// A ward asked this (guardian) profile to allow something. Names nobody:
+/// the text is fixed per kind, and the page it opens says who and what.
+pub fn for_guardian_request(request_id: &str, link_id: &str) -> NewNotification {
+    NewNotification::new(
+        NotificationKind::GuardianApprovalRequested,
+        "Request to allow",
+        "A child you look after asked you to allow something. Open their page to answer.",
+    )
+    .route(format!("/guardian/child/{link_id}"))
+    .dedupe(format!("guardian_approval:{request_id}:requested"))
+    .payload(serde_json::json!({ "request_id": request_id, "link_id": link_id }))
+}
+
+/// A guardian's answer or withdrawal reached this (ward) profile.
+pub fn for_guardian_answer(
+    request_id: &str,
+    kind: crate::domain::guardian_approval::GuardianRequestKind,
+    status: crate::domain::guardian_approval::GuardianRequestStatus,
+) -> NewNotification {
+    use crate::domain::guardian_approval::{GuardianRequestKind, GuardianRequestStatus};
+    let (notification_kind, title, body) = match status {
+        GuardianRequestStatus::Approved => (
+            NotificationKind::GuardianApprovalAllowed,
+            "Request allowed",
+            "Your guardian allowed something you asked for.",
+        ),
+        GuardianRequestStatus::Withdrawn => (
+            NotificationKind::GuardianApprovalWithdrawn,
+            "Permission withdrawn",
+            "Your guardian withdrew something they had allowed. It has stopped.",
+        ),
+        _ => (
+            NotificationKind::GuardianApprovalDeclined,
+            "Request not allowed",
+            "Your guardian didn't allow something you asked for. Nothing was sent.",
+        ),
+    };
+    let route = match kind {
+        GuardianRequestKind::AiConnection => "/settings/assistants",
+        GuardianRequestKind::RecordDestination | GuardianRequestKind::OrgGrant => {
+            "/settings/organisations"
+        }
+    };
+    NewNotification::new(notification_kind, title, body)
+        .route(route)
+        .dedupe(format!("guardian_approval:{request_id}:{status}"))
+        .payload(serde_json::json!({ "request_id": request_id }))
 }
 
 /// A recorded notification and the unread count after it.

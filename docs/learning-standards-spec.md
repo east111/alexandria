@@ -66,7 +66,7 @@ Alexandria plays standards packages on the device, keeps a standard record of le
 29. As a learner, I want an organisation's request for my learning records to say which courses and which kinds of record it covers, so that I know what I am agreeing to.
 30. As a learner, I want sharing to cover completion and score by default, with per-answer detail a separate choice I must make, so that I do not hand over every response by accident.
 31. As a learner, I want to approve a narrower scope than was asked for, so that I share only what I choose.
-32. As a learner, I want each recipient to see an identifier made only for them, so that two organisations cannot compare notes about me.
+32. As a learner, I want each recipient to see an identifier made only for them, so that two recipients cannot match my records by their identifiers, and so that a store I send to directly cannot link them to my DID unless I choose.
 33. As a learner, I want to choose to use my real identifier with a recipient, so that I can link records to my credentials when that helps me.
 34. As a learner, I want to see which identifier my records will carry at a recipient before I approve, so that I know how they will recognise me.
 35. As a learner, I want nothing sent before I approve, so that a request alone reveals nothing.
@@ -76,7 +76,7 @@ Alexandria plays standards packages on the device, keeps a standard record of le
 39. As a learner, I want records queued while offline to send when I am back online, so that sharing does not depend on being connected at the moment I learn.
 40. As a learner, I want a failed send to be visible and retried, so that I am not silently out of sync.
 41. As a learner with several profiles on one device, I want each profile's packages, attempts and records kept apart, so that another person's activity never appears as mine.
-42. As a guardian, I want any sending of a supervised profile's records to go through the same consent rules as any other grant for that profile, so that a minor's activity is not shared by a side door.
+42. As a guardian, I want any sending of a supervised profile's records to go through the same consent rules as any other grant for that profile: I allow each record destination and every organisation grant before anything is sent, and can withdraw it later, so that a minor's activity is not shared by a side door.
 
 ### Instructor
 
@@ -251,7 +251,7 @@ Consistent with ADR 0003:
 
 Common to both ways of sending:
 
-- **Recipient identifier.** Each recipient gets an actor identifier derived from the learner's key and the recipient, so no two recipients see the same one. At a record destination it cannot be linked to the learner's DID. A record share is different by nature: the organisation addressed its request to the learner's DID and the learner signs the grant with it, so the organisation knows whose records it receives; the per-recipient identifier there only keeps two recipients from matching records. Statement identifiers and registration identifiers are derived per recipient as well, so they cannot be used to join records across recipients either. The learner may instead choose their real DID, or approve an account the recipient proposed.
+- **Recipient identifier.** Each recipient gets an actor identifier derived from the learner's key and the recipient, so no two recipients see the same one. At a record destination it cannot be linked to the learner's DID. A record share is different by nature: the organisation addressed its request to the learner's DID and the learner signs the grant with it, so the organisation knows whose records it receives, and its administrators see who holds an active share; the per-recipient identifier there only keeps two recipients from matching records by identifier. Statement identifiers and registration identifiers are derived per recipient as well, so they cannot be used to join records across recipients either. The learner may instead choose their real DID, or approve an account the recipient proposed.
 - **Scope.** A scope names courses and record kinds. The default is completion-level only. Interaction-level is a separate choice shown with a plain description of what it contains.
 - **Consent screen.** Shows the scope, the identifier the records will carry, and what revoking can and cannot undo for this recipient.
 - **Records from a private course do not name it by default.** They carry activity identifiers and omit the course's and its activities' names, unless the course's owner has allowed its title to be disclosed. The consent screen says the course is private. The switch is defined in the course access spec.
@@ -428,3 +428,4 @@ Taken on 2026-12-04, answering the questions the build and its review left open.
 - 2026-11-19: Added a per-course sharing setting (off by default), focus mode in place of full screen, and an identifier compatibility check as the first ticket of the learning records phase.
 - 2026-11-20: Reassessed against the course access spec. Removed this spec's own distribution rules: the no-announcement rule, the per-course sharing setting and the single-copy rule. A package now follows its course. Added: the archive as the kept copy with extracted files as a cache, the warning when a package joins a public course, private courses as the place for licensed packages, names omitted from a private course's records by default, and activity identifiers anchored to the course's creator so they survive a change of owner, staff or visibility. Stories 13, 22, 23 and 50 were rewritten to match.
 - 2026-12-04: Added the ticket table and the owner's decisions on the open questions (see Decisions). New tickets 30 to 36. Amended the identifier promise: it covers record destinations; a record share names the learner to the organisation.
+- 2026-12-04: Stories 32 and 42 reworded for the follow-ups spec ([learning-standards-followups-spec.md](learning-standards-followups-spec.md)): identifiers stop matching by identifier, not by timing; a guardian allows every record destination and organisation grant on a supervised profile and can withdraw it.

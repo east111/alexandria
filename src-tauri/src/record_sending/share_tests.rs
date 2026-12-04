@@ -2,7 +2,8 @@
 //! learner with learning records, the learner approves some of it through
 //! the grant path, the background pass sends signed batches to the
 //! organisation's hosted service (a small in-process stand-in), and
-//! narrowing or revoking the grant changes what is sent.
+//! narrowing or revoking the grant changes what is sent. On a supervised
+//! profile a guardian allows the grant before any of that happens.
 
 use alexandria_studio::xapi;
 use alexandria_verify::access::{
@@ -16,7 +17,11 @@ use super::shares::{self, RecordBatch, ShareApproval};
 use super::tests::{actor_names, did, ids, t0, Learner, LEARNER_SEED};
 use super::xapi_stub::XapiStub;
 use super::*;
+use crate::domain::guardian_approval::{
+    GrantAsk, GrantRecordsAsk, GrantSkillAsk, GuardianAnswer, GuardianRequestStatus,
+};
 use crate::domain::record_sending::{IdentifierChoice, RecordShareDecision};
+use crate::guardian_approval::grants::{self, Due, GrantChange, GrantChoices};
 use crate::settings::{registry::keys, SettingsStore};
 
 const ORG_DOMAIN: &str = "hr.example.org";
@@ -460,4 +465,437 @@ fn a_signed_batch_matches_the_shared_vector() {
     let mut tampered = on_disk.clone();
     tampered["batch"]["grant_id"] = Value::from("another-grant");
     assert!(!super::xapi_stub::batch_signature_checks(&tampered));
+}
+
+// A supervised learner's grants (learning standards follow-ups, ticket 07):
+// the guardian allows them before anything is signed or sent.
+
+const SKILLS: [&str; 2] = ["skill-fractions", "skill-ratios"];
+
+/// The request, asking for skills, records or both.
+fn mixed_request(learner: &Learner, skills: bool, records: bool) -> AccessRequest {
+    let mut request = request(learner);
+    if skills {
+        request.skill_ids = SKILLS.iter().map(|s| s.to_string()).collect();
+    }
+    if !records {
+        request.records = None;
+    }
+    request
+}
+
+fn choices(request: &AccessRequest, records: Option<RecordShareDecision>) -> GrantChoices {
+    GrantChoices {
+        directory_url: "https://cloud.example.org".into(),
+        request: request.clone(),
+        org_proof: None,
+        skill_ids: request.skill_ids.clone(),
+        sync: false,
+        records,
+    }
+}
+
+fn grant_ask(choices: &GrantChoices) -> GrantAsk {
+    GrantAsk {
+        organisation: "Example Org".into(),
+        domain: ORG_DOMAIN.into(),
+        purpose: choices.request.purpose.clone(),
+        skills: choices
+            .skill_ids
+            .iter()
+            .map(|name| GrantSkillAsk {
+                name: name.clone(),
+                bloom_level: "apply".into(),
+            })
+            .collect(),
+        keep_in_sync: choices.sync,
+        records: choices.records.as_ref().map(|r| GrantRecordsAsk {
+            course_titles: r.course_ids.clone(),
+            include_interactions: r.include_interactions,
+            identifier: "pairwise".into(),
+            proposed_home_page: None,
+        }),
+    }
+}
+
+/// What `org_guardian_grants_finish` does with an allowed grant, minus the
+/// request to the hosted service: signs the chosen answer, then stores it,
+/// sets up its share and records it sent in one transaction.
+fn send_allowed(
+    learner: &Learner,
+    service: &XapiStub,
+    allowed: &Due,
+    choices: &GrantChoices,
+) -> GrantStatement {
+    let grant_id = uuid::Uuid::new_v4().to_string();
+    let approval = choices.records.as_ref().map(|choice| {
+        shares::approval(
+            &choices.request,
+            choice,
+            &grant_id,
+            &learner.secret,
+            &learner.did,
+            t0(),
+        )
+        .expect("approval")
+    });
+    let statement = shares::grant_statement(
+        &choices.request,
+        &grant_id,
+        choices.skill_ids.clone(),
+        choices.sync,
+        approval.as_ref().map(|a| a.records.clone()),
+        t0().timestamp(),
+    );
+    access::check_answers(&choices.request, &statement, t0().timestamp())
+        .expect("answers the request");
+    access::sign(&statement, &key()).expect("sign");
+    learner.with_conn(|conn| {
+        let tx = conn.unchecked_transaction().unwrap();
+        conn.execute(
+            "INSERT INTO org_grants (grant_id, cloud_url, org_domain, org_name, purpose, \
+             skill_ids_json, sync, statement_json, granted_at) \
+             VALUES (?1, ?2, ?3, 'Example Org', ?4, ?5, 0, ?6, ?7)",
+            rusqlite::params![
+                grant_id,
+                service.base(),
+                ORG_DOMAIN,
+                choices.request.purpose,
+                serde_json::to_string(&choices.skill_ids).unwrap(),
+                serde_json::to_string(&statement).unwrap(),
+                t0().timestamp()
+            ],
+        )
+        .unwrap();
+        if let Some(approval) = &approval {
+            shares::approve(conn, &approval.entry, t0()).expect("set up the share");
+        }
+        grants::done(conn, allowed, Some(&grant_id)).unwrap();
+        tx.commit().unwrap();
+    });
+    statement
+}
+
+fn grants_stored(learner: &Learner) -> i64 {
+    learner.with_conn(|conn| {
+        conn.query_row("SELECT COUNT(*) FROM org_grants", [], |row| row.get(0))
+            .unwrap()
+    })
+}
+
+fn guardian_request(learner: &Learner, id: &str) -> grants::GrantRequestView {
+    learner.with_conn(|conn| {
+        grants::list(conn, t0())
+            .unwrap()
+            .into_iter()
+            .find(|r| r.id == id)
+            .expect("listed")
+    })
+}
+
+fn due(learner: &Learner, at: chrono::DateTime<chrono::Utc>) -> Vec<Due> {
+    learner.with_conn(|conn| grants::due(conn, at).unwrap())
+}
+
+#[tokio::test]
+async fn a_supervised_grant_waits_for_its_guardian_then_sends_what_was_chosen() {
+    for (skills, records) in [(true, false), (false, true), (true, true)] {
+        let learner = Learner::new().await;
+        learner.link_guardian();
+        let service = XapiStub::start(&["2.0.0"]).await;
+        let request = mixed_request(&learner, skills, records);
+        let choice =
+            records.then(|| decision(&[&learner.course], false, IdentifierChoice::Pairwise));
+        let chosen = choices(&request, choice);
+        let asked = learner.with_conn(|conn| {
+            assert!(crate::guardian_approval::supervised(conn).unwrap());
+            assert!(grants::needs_guardian(true, GrantChange::Grant));
+            grants::ask(conn, &chosen, grant_ask(&chosen), t0()).unwrap()
+        });
+
+        // Waiting: nothing signed, stored or sent, and nothing is due.
+        pass(&learner, t0() + Duration::minutes(1)).await;
+        assert_eq!(
+            grants_stored(&learner),
+            0,
+            "skills {skills}, records {records}"
+        );
+        assert!(service.accepted().is_empty());
+        assert!(due(&learner, t0()).is_empty());
+        let waiting = guardian_request(&learner, &asked.id);
+        assert_eq!(
+            (waiting.state.as_str(), waiting.status),
+            ("waiting", GuardianRequestStatus::Pending)
+        );
+        assert_eq!(waiting.payload.skills.len(), if skills { 2 } else { 0 });
+        assert_eq!(waiting.payload.records.is_some(), records);
+        // The same request cannot be asked about twice.
+        learner.with_conn(|conn| {
+            assert!(grants::ask(conn, &chosen, grant_ask(&chosen), t0()).is_err())
+        });
+
+        // Allowed: the grant carries what was chosen, and records follow.
+        learner.guardian_answers(&asked.id, GuardianAnswer::Allow);
+        let due_now = due(&learner, t0() + Duration::minutes(2));
+        let [Due::Grant {
+            choices: allowed, ..
+        }] = due_now.as_slice()
+        else {
+            panic!("{due_now:?}");
+        };
+        assert_eq!(**allowed, chosen);
+        let statement = send_allowed(&learner, &service, &due_now[0], allowed);
+        assert_eq!(statement.skill_ids.len(), if skills { 2 } else { 0 });
+        assert_eq!(statement.records.is_some(), records);
+        assert!(due(&learner, t0() + Duration::minutes(3)).is_empty());
+        pass(&learner, t0() + Duration::minutes(4)).await;
+        assert_eq!(!service.accepted().is_empty(), records);
+        let done = guardian_request(&learner, &asked.id);
+        assert_eq!(done.state, "done");
+        assert_eq!(done.decided_by_name.as_deref(), Some("Priya"));
+        learner.with_conn(|conn| {
+            assert_eq!(
+                grants::guardians_of(conn, &statement.grant_id)
+                    .unwrap()
+                    .allowed_by
+                    .as_deref(),
+                Some("Priya")
+            )
+        });
+    }
+}
+
+#[tokio::test]
+async fn a_grant_its_guardian_does_not_allow_keeps_nothing_and_stays_unanswered() {
+    let learner = Learner::new().await;
+    learner.link_guardian();
+    let request = mixed_request(&learner, true, true);
+    let chosen = choices(
+        &request,
+        Some(decision(
+            &[&learner.course],
+            true,
+            IdentifierChoice::Proposed,
+        )),
+    );
+    let asked =
+        learner.with_conn(|conn| grants::ask(conn, &chosen, grant_ask(&chosen), t0()).unwrap());
+    learner.guardian_answers(&asked.id, GuardianAnswer::Decline);
+
+    assert!(due(&learner, t0()).is_empty());
+    assert_eq!(grants_stored(&learner), 0);
+    let declined = guardian_request(&learner, &asked.id);
+    assert_eq!(
+        (declined.state.as_str(), declined.status),
+        ("closed", GuardianRequestStatus::Declined)
+    );
+    let kept: String = learner.with_conn(|conn| {
+        conn.query_row(
+            "SELECT choices_json FROM org_grant_requests WHERE request_id = ?1",
+            [&asked.id],
+            |row| row.get(0),
+        )
+        .unwrap()
+    });
+    assert_eq!(kept, "{}", "the learner's choices are deleted");
+    // The access request itself was never answered, so it can be asked
+    // about again.
+    learner.with_conn(|conn| grants::ask(conn, &chosen, grant_ask(&chosen), t0()).unwrap());
+}
+
+#[tokio::test]
+async fn an_allow_after_the_request_expired_sends_nothing_and_says_so() {
+    let learner = Learner::new().await;
+    learner.link_guardian();
+    let request = mixed_request(&learner, true, false);
+    let chosen = choices(&request, None);
+    let asked =
+        learner.with_conn(|conn| grants::ask(conn, &chosen, grant_ask(&chosen), t0()).unwrap());
+    learner.guardian_answers(&asked.id, GuardianAnswer::Allow);
+    learner.with_conn(|conn| crate::guardian_approval::dismiss(conn, &asked.id).unwrap());
+
+    // The learner's device next unlocks after the access request expired.
+    let late = chrono::DateTime::from_timestamp(request.expires_at + 60, 0).unwrap();
+    assert!(due(&learner, late).is_empty(), "nothing is sent");
+    assert_eq!(grants_stored(&learner), 0);
+    let lapsed = guardian_request(&learner, &asked.id);
+    assert_eq!(lapsed.state, "lapsed", "it is listed again, as a notice");
+}
+
+#[tokio::test]
+async fn a_request_nobody_answered_before_the_access_request_expired_reads_as_expired() {
+    let learner = Learner::new().await;
+    learner.link_guardian();
+    let request = mixed_request(&learner, true, false);
+    let chosen = choices(&request, None);
+    let asked =
+        learner.with_conn(|conn| grants::ask(conn, &chosen, grant_ask(&chosen), t0()).unwrap());
+    let late = chrono::DateTime::from_timestamp(request.expires_at + 60, 0).unwrap();
+    let listed = learner.with_conn(|conn| {
+        grants::list(conn, late)
+            .unwrap()
+            .into_iter()
+            .find(|r| r.id == asked.id)
+            .unwrap()
+    });
+    assert_eq!(
+        (listed.state.as_str(), listed.status),
+        ("closed", GuardianRequestStatus::Expired)
+    );
+}
+
+#[tokio::test]
+async fn a_guardian_withdrawal_stops_sends_at_once_and_revokes_when_reachable() {
+    let learner = Learner::new().await;
+    learner.link_guardian();
+    let service = XapiStub::start(&["2.0.0"]).await;
+    let request = mixed_request(&learner, false, true);
+    let chosen = choices(
+        &request,
+        Some(decision(
+            &[&learner.course],
+            true,
+            IdentifierChoice::Pairwise,
+        )),
+    );
+    let asked =
+        learner.with_conn(|conn| grants::ask(conn, &chosen, grant_ask(&chosen), t0()).unwrap());
+    learner.guardian_answers(&asked.id, GuardianAnswer::Allow);
+    let due_now = due(&learner, t0());
+    let statement = send_allowed(&learner, &service, &due_now[0], &chosen);
+    pass(&learner, t0() + Duration::minutes(1)).await;
+    let sent = service.accepted().len();
+    assert!(sent > 0);
+
+    // Offline: the withdrawal alone stops sending.
+    learner.guardian_answers(&asked.id, GuardianAnswer::Withdraw);
+    learner.add_interaction_record();
+    pass(&learner, t0() + Duration::minutes(5)).await;
+    assert_eq!(
+        service.accepted().len(),
+        sent,
+        "nothing is sent after a withdrawal"
+    );
+    learner.with_conn(|conn| {
+        assert!(grants::withdrawn(conn, &statement.grant_id).unwrap());
+        let guardians = grants::guardians_of(conn, &statement.grant_id).unwrap();
+        assert_eq!(
+            (guardians.allowed_by, guardians.withdrawn_by.as_deref()),
+            (None, Some("Priya"))
+        );
+        assert!(guardians.withdrawn_at.is_some());
+    });
+
+    // The revoke stays due until it reaches the organisation.
+    let revoke = due(&learner, t0() + Duration::minutes(6));
+    let [Due::Revoke { grant_id, .. }] = revoke.as_slice() else {
+        panic!("{revoke:?}");
+    };
+    assert_eq!(grant_id, &statement.grant_id);
+    learner.with_conn(|conn| grants::failed(conn, &revoke[0], "unreachable").unwrap());
+    assert_eq!(due(&learner, t0() + Duration::minutes(7)).len(), 1);
+    assert_eq!(
+        guardian_request(&learner, &asked.id).last_error.as_deref(),
+        Some("unreachable")
+    );
+    learner.with_conn(|conn| grants::done(conn, &revoke[0], None).unwrap());
+    assert!(due(&learner, t0() + Duration::minutes(8)).is_empty());
+    assert_eq!(guardian_request(&learner, &asked.id).state, "withdrawn");
+}
+
+#[tokio::test]
+async fn a_withdrawal_while_the_grant_is_being_sent_still_revokes_it() {
+    let learner = Learner::new().await;
+    learner.link_guardian();
+    let service = XapiStub::start(&["2.0.0"]).await;
+    let request = mixed_request(&learner, false, true);
+    let chosen = choices(
+        &request,
+        Some(decision(
+            &[&learner.course],
+            false,
+            IdentifierChoice::Pairwise,
+        )),
+    );
+    let asked =
+        learner.with_conn(|conn| grants::ask(conn, &chosen, grant_ask(&chosen), t0()).unwrap());
+    learner.guardian_answers(&asked.id, GuardianAnswer::Allow);
+    let due_now = due(&learner, t0());
+    // The withdrawal lands while the grant is on its way.
+    learner.guardian_answers(&asked.id, GuardianAnswer::Withdraw);
+    send_allowed(&learner, &service, &due_now[0], &chosen);
+
+    pass(&learner, t0() + Duration::minutes(1)).await;
+    assert!(service.accepted().is_empty(), "the share was stopped");
+    assert!(matches!(
+        due(&learner, t0() + Duration::minutes(2)).as_slice(),
+        [Due::Revoke { .. }]
+    ));
+}
+
+#[tokio::test]
+async fn a_keep_up_to_date_withdrawn_while_it_is_being_sent_is_turned_off_again() {
+    let learner = Learner::new().await;
+    learner.link_guardian();
+    let request = mixed_request(&learner, true, false);
+    let chosen = choices(&request, None);
+    let payload = grant_ask(&chosen);
+    let asked = learner.with_conn(|conn| {
+        let asked = grants::ask_keep_in_sync(conn, "grant-1", payload.clone(), t0()).unwrap();
+        // One question at a time about the same thing.
+        assert!(grants::ask_keep_in_sync(conn, "grant-1", payload.clone(), t0()).is_err());
+        asked
+    });
+    learner.guardian_answers(&asked.id, GuardianAnswer::Allow);
+    learner.with_conn(|conn| {
+        assert!(
+            grants::ask_keep_in_sync(conn, "grant-1", payload.clone(), t0()).is_err(),
+            "allowed and not sent yet"
+        )
+    });
+    let due_now = due(&learner, t0());
+    assert!(matches!(due_now.as_slice(), [Due::KeepInSync { .. }]));
+    // The withdrawal lands while the update is on its way.
+    learner.guardian_answers(&asked.id, GuardianAnswer::Withdraw);
+    learner.with_conn(|conn| grants::done(conn, &due_now[0], None).unwrap());
+    assert!(matches!(
+        due(&learner, t0()).as_slice(),
+        [Due::StopSync { .. }]
+    ));
+    assert!(learner.with_conn(|conn| grants::withdrawn(conn, "grant-1").unwrap()));
+}
+
+#[tokio::test]
+async fn an_allowed_grant_not_sent_yet_is_not_asked_about_again() {
+    let learner = Learner::new().await;
+    learner.link_guardian();
+    let request = mixed_request(&learner, true, false);
+    let chosen = choices(&request, None);
+    let asked =
+        learner.with_conn(|conn| grants::ask(conn, &chosen, grant_ask(&chosen), t0()).unwrap());
+    learner.guardian_answers(&asked.id, GuardianAnswer::Allow);
+    learner.with_conn(|conn| {
+        assert!(grants::ask(conn, &chosen, grant_ask(&chosen), t0()).is_err());
+    });
+}
+
+#[test]
+fn narrowing_revoking_and_unsupervised_grants_need_no_guardian() {
+    for change in [
+        GrantChange::Narrow,
+        GrantChange::Revoke,
+        GrantChange::StopSync,
+    ] {
+        assert!(!grants::needs_guardian(true, change), "{change:?}");
+    }
+    for change in [
+        GrantChange::Grant,
+        GrantChange::KeepInSync,
+        GrantChange::Narrow,
+        GrantChange::Revoke,
+        GrantChange::StopSync,
+    ] {
+        assert!(!grants::needs_guardian(false, change), "{change:?}");
+    }
+    assert!(grants::needs_guardian(true, GrantChange::KeepInSync));
 }

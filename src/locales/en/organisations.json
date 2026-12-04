@@ -48,7 +48,14 @@
       "syncNote": "Keeping in sync sends them an updated copy whenever these skills change, until you stop sharing.",
       "notNowNote": "Not now hides this until you restart the app. They are not told.",
       "shared": "Shared with {org}.",
-      "sharedSync": "Shared with {org}. It will be kept up to date."
+      "sharedSync": "Shared with {org}. It will be kept up to date.",
+      "ask": "Ask {guardian} to allow",
+      "askSeveral": "Ask your guardians to allow",
+      "askSync": "Ask to share and keep in sync",
+      "askNote": "{guardian} answers on their own device. {org} isn't told you asked.",
+      "askNoteSeveral": "Your guardians answer on their own devices. {org} isn't told you asked.",
+      "asked": "Asked {guardian} to allow sharing with {org}.",
+      "askedSeveral": "Asked your guardians to allow sharing with {org}."
     },
     "assessment": {
       "skill": "Skill: {skill}",
@@ -137,6 +144,31 @@
       "title": "Upcoming interviews",
       "join": "Join interview",
       "opensSoon": "Opens 15 minutes before"
+    },
+    "guardian": {
+      "waiting": "Waiting for {guardian}",
+      "waitingSeveral": "Waiting for your guardians",
+      "waitingNote": "Nothing is sent to {org} until {guardian} allows it. {org} isn't told you asked.",
+      "waitingNoteSeveral": "Nothing is sent to {org} until one of your guardians allows it. {org} isn't told you asked.",
+      "chose": "You chose",
+      "choseRecords": "Learning records: {courses}",
+      "choseResponses": "including individual responses",
+      "choseSync": "Kept up to date whenever these skills change",
+      "identifier": {
+        "pairwise": "Records carry an identifier made only for {org}",
+        "real_did": "Records carry your Alexandria identity",
+        "proposed": "Records carry the identifier {org} proposed"
+      },
+      "cancel": "Cancel request",
+      "declined": "{guardian} didn't allow this. Nothing was sent to {org}. You can choose again and ask again.",
+      "dismiss": "Dismiss",
+      "expiredLabel": "Expired",
+      "expired": "This request expired before {guardian} answered. Nothing was sent to {org}.",
+      "expiredSeveral": "This request expired before your guardians answered. Nothing was sent to {org}.",
+      "expiredAfterAllow": "{guardian} allowed this after the request expired, so nothing was sent. {org} can send you a new request.",
+      "allowedSending": "Allowed by {guardian}. Sharing with {org} now.",
+      "allowedFailed": "Couldn't send it yet: {error}. It's tried again.",
+      "noGuardian": "Link a guardian in Settings first, then ask them to allow this."
     }
   },
   "access": {
@@ -169,12 +201,25 @@
       "withdraw": "Withdraw"
     },
     "views": {
-      "heading": "Recent views",
+      "heading": "Recent access",
       "empty": "Nobody has looked yet.",
       "named": "{who} at {where} opened your record",
       "aggregate": "{where} counted you in a report that named nobody",
-      "module": "on {module}"
-    }
+      "module": "on {module}",
+      "forwarded": "Copied to {organisation}'s own record store",
+      "recordStore": "Read through {organisation}'s record store",
+      "roles": {
+        "instructor": "An instructor",
+        "administrator": "An administrator",
+        "someone": "Someone"
+      }
+    },
+    "allowedBy": "Allowed by {guardian} · {date}",
+    "withdrawnNotice": "{guardian} withdrew sharing with {org}. Nothing more is sent, and {org}'s Alexandria Cloud deletes what it received under this share.",
+    "withdrawnOn": "Withdrawn by {guardian} {date}",
+    "syncWaiting": "Waiting for {guardian} to allow keeping this up to date.",
+    "syncWaitingSeveral": "Waiting for your guardians to allow keeping this up to date.",
+    "dismiss": "Dismiss"
   },
   "problems": {
     "heading": "Couldn't check",
@@ -206,7 +251,6 @@
     "cancel": "Cancel",
     "remove": "Remove",
     "removeTitle": "Remove {store}?",
-    "guardianRequired": "On a supervised profile a guardian decides where your records are sent. Nothing was added or sent; ask your guardian to approve this destination.",
     "removeMessage": "Nothing more will be sent. The store will be asked to void the records it was sent, but they stay with whoever runs it: Alexandria cannot recall them.",
     "removed": "Removed. The store was asked to void {count} records.",
     "removedVoidFailed": "Removed, and nothing more will be sent. The store could not be asked to void what it holds: {error}",
@@ -250,19 +294,45 @@
       "undoCannot": "Records already sent stay with whoever runs the store. Alexandria cannot recall them.",
       "privateAddress": "This store is on this device or your private network.",
       "confirmPrivate": "I want to send records to this address",
-      "approve": "Approve and send"
+      "approve": "Approve and send",
+      "nothingYetSupervised": "Nothing is sent until {guardian} allows it.",
+      "nothingYetSeveral": "Nothing is sent until one of your guardians allows it.",
+      "ask": "Ask {guardian} to allow",
+      "askSeveral": "Ask your guardians to allow",
+      "askNote": "{guardian} answers on their own device. Your request reaches them the next time your devices sync.",
+      "askNoteSeveral": "Your guardians answer on their own devices. Your request reaches them the next time your devices sync."
     },
     "share": {
       "heading": "Learning records",
       "pairwiseNote": "Made only for {recipient}. Shares are signed with your own identifier, so {recipient} can tell these records are yours.",
-      "undoStops": "Nothing more is sent, and {org}'s Alexandria Cloud deletes the records it received under this share.",
+      "undoStops": "Nothing more is sent, and {org}'s Alexandria Cloud deletes the records it received under this share, along with anything its tools stored under this share's identifier.",
       "undoCannot": "Records it already passed on to its own systems stay there; it is asked to void them.",
       "approve": "Approve and share",
       "shared": "Sharing your learning records with {org}.",
       "narrow": "Share fewer courses",
       "narrowApply": "Share only these",
-      "narrowNote": "You can share less at any time. Sharing more needs a new request.",
+      "narrowNote": "You can share less at any time. For courses you stop sharing, {org}'s Alexandria Cloud deletes their records and what its tools stored for them. Sharing more needs a new request.",
       "stopped": "No longer sending records."
+    },
+    "guardian": {
+      "waiting": "Waiting for {guardian}",
+      "waitingSeveral": "Waiting for your guardians",
+      "waitingNote": "Asked {date}. Nothing is sent and the store isn't contacted until {guardian} allows it.",
+      "waitingNoteSeveral": "Asked {date}. Nothing is sent and the store isn't contacted until one of your guardians allows it.",
+      "cancel": "Cancel request",
+      "allowed": "Allowed by {guardian}",
+      "adding": "Added the next time records are sent.",
+      "addFailed": "Couldn't add it yet: {error}. It is tried again.",
+      "declined": "Not allowed",
+      "declinedNote": "{guardian} didn't allow sending records to this store. Nothing was added or sent, and the key and secret you entered were deleted.",
+      "withdrawn": "Withdrawn by {guardian}",
+      "withdrawnNote": "{guardian} withdrew this. Nothing more is sent, and the store was asked to void {count} records.",
+      "withdrawing": "{guardian} withdrew this. Nothing more is sent, and the store is asked to void what it received the next time records are sent.",
+      "withdrawnVoidFailed": "{guardian} withdrew this. Nothing more is sent. The store was asked to void {count} records, then voiding stopped: {error}",
+      "withdrawnBeforeAdded": "{guardian} withdrew this before the store was added. Nothing was sent, and the key and secret you entered were deleted.",
+      "drop": "Don't add it",
+      "dismiss": "Dismiss",
+      "noGuardian": "Link a guardian in Settings first, then ask them to allow this store."
     }
   },
   "panelLink": {

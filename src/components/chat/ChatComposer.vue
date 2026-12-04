@@ -6,7 +6,7 @@ import { useAccountStatus } from '@/composables/useAccountStatus'
 import { useProviderSignIn } from '@/composables/useProviderSignIn'
 import { chatOffers } from '@/composables/useChatOffers'
 import { CHAT_LOCATION_OF_CONNECTION, type ChatLocation, type ConnectionLocation } from '@/generated/chat-vocab'
-import type { StudioConnection, StudioDocument } from '@/types'
+import type { GuardianRequestStatus, StudioConnection, StudioDocument } from '@/types'
 
 /**
  * The message box and its one row of tools: attachments ("+"), the mode,
@@ -30,6 +30,10 @@ const signIn = useProviderSignIn()
 const removing = ref<string | null>(null)
 /** What to tell the user after a removal, if anything. */
 const removedNote = ref<'' | 'chatgpt' | 'openrouter'>('')
+/** A cancelled or expired request reads as no request at all: the learner can ask again. */
+function guardianStatus(status: GuardianRequestStatus | undefined) {
+  return status === 'pending' || status === 'approved' || status === 'declined' || status === 'withdrawn' ? status : 'none'
+}
 const usingPlan = computed(() => chat.selectedConnection.value?.value.auth === 'chatgpt_plan')
 
 const modes = computed(() => [
@@ -265,7 +269,7 @@ defineExpose({ focus: () => input.value?.focus() })
                   <small
                     v-if="isMinor && c.value.location === 'cloud'"
                     :class="chat.approvalFor(c.id, c.value.endpoint)?.status === 'approved' ? 'text-success' : 'text-warning-text'"
-                  >{{ t(`chat.guardian.status.${chat.approvalFor(c.id, c.value.endpoint)?.status ?? 'none'}`) }}</small>
+                  >{{ t(`chat.guardian.status.${guardianStatus(chat.approvalFor(c.id, c.value.endpoint)?.status)}`) }}</small>
                 </span>
               </button>
               <div v-if="chat.selectedConnectionId.value === c.id" class="composer-sub">

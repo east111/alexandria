@@ -22,6 +22,7 @@ pub mod evidence;
 pub mod example_courses;
 pub(crate) mod exchange_requests;
 pub mod goals;
+pub mod guardian_approval;
 pub mod interview_panel;
 #[cfg(test)]
 mod json_limit_boundaries;
@@ -616,6 +617,14 @@ impl AppState {
                 Ok(_) => {}
                 Err(e) => log::warn!("sentinel evidence: purge failed: {e}"),
             }
+        }
+
+        // A tombstone of a deleted record is needed only while something can
+        // still report an event under its registration.
+        match crate::learning_records::sweep_tombstones(database.conn()) {
+            Ok(n) if n > 0 => log::info!("learning records: swept {n} tombstone(s)"),
+            Ok(_) => {}
+            Err(e) => log::warn!("learning records: tombstone sweep failed: {e}"),
         }
 
         // A profile must not activate under a bootstrap trust document that
@@ -1787,6 +1796,8 @@ pub fn run() {
             commands::record_destinations::record_destination_preview,
             commands::record_destinations::record_destination_add,
             commands::record_destinations::record_destinations,
+            commands::record_destinations::record_destination_requests,
+            commands::record_destinations::record_destination_request_drop,
             commands::record_destinations::record_destination_remove,
             commands::record_destinations::record_destinations_send_now,
             commands::record_destinations::record_access_log,
@@ -1879,8 +1890,11 @@ pub fn run() {
             commands::ai_chat::chat_list_artifacts,
             commands::ai_chat::chat_request_guardian_approval,
             commands::ai_chat::chat_list_guardian_approvals,
-            commands::guardian::guardian_list_ai_requests,
-            commands::guardian::guardian_decide_ai_request,
+            commands::guardian::guardian_list_requests,
+            commands::guardian::guardian_answer_request,
+            commands::guardian::guardian_my_requests,
+            commands::guardian::guardian_cancel_request,
+            commands::guardian::guardian_dismiss_request,
             commands::studio::studio_get_course,
             commands::studio::studio_save_course,
             commands::studio::studio_get_tutor_policy,
@@ -2214,6 +2228,8 @@ pub fn run() {
             commands::organisations::org_grant,
             commands::organisations::org_grants,
             commands::organisations::org_grant_set_sync,
+            commands::organisations::org_guardian_grants,
+            commands::organisations::org_guardian_grants_finish,
             commands::organisations::org_grant_revoke,
             commands::organisations::org_grant_narrow_records,
             commands::organisations::org_sync_now,

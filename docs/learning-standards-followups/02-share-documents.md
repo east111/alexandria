@@ -1,6 +1,6 @@
 # 02 Documents go with the share
 
-Triage: ready-for-agent
+Triage: done
 Type: task
 Repos: alexandria-cloud, alexandria
 Part of: alexandria/docs/learning-standards-followups-spec.md
@@ -24,14 +24,26 @@ App:
 
 ## Acceptance criteria
 
-- [ ] Integration test: a revoke deletes the share account's state and agent profile documents; activity profiles and other agents' documents remain; dropping the record scope by an update does the same.
-- [ ] Integration test: a narrowing deletes state documents under the removed course only, and keeps agent profiles and state under kept courses.
-- [ ] Integration test: ending the last enrolment deletes the documents of each of that learner's shares, by the endpoint and by the sweep.
-- [ ] Integration test: with a second active share naming the same account (own DID), documents stay through the first share's revoke.
-- [ ] Integration test: after a revoke, a state or agent profile write under the account is 403 and stores nothing; a new share naming the same own-DID account lifts it.
-- [ ] The xAPI conformance job still passes.
-- [ ] fmt, clippy, `vue-tsc` pass; hosted service commits signed off.
+- [x] Integration test: a revoke deletes the share account's state and agent profile documents; activity profiles and other agents' documents remain; dropping the record scope by an update does the same.
+- [x] Integration test: a narrowing deletes state documents under the removed course only, and keeps agent profiles and state under kept courses.
+- [x] Integration test: ending the last enrolment deletes the documents of each of that learner's shares, by the endpoint and by the sweep.
+- [x] Integration test: with a second active share naming the same account (own DID), documents stay through the first share's revoke.
+- [x] Integration test: after a revoke, a state or agent profile write under the account is 403 and stores nothing; a new share naming the same own-DID account lifts it.
+- [x] The xAPI conformance job still passes.
+- [x] fmt, clippy, `vue-tsc` pass; hosted service commits signed off.
 
 ## Pointers
 
 `src/shared_records.rs` (`forget_share`, `forget_outside`, `end_of_enrolment`, `sweep`, `course_of`), `src/http/access.rs` (revoke and update), `src/xapi_store/documents.rs`, `src/http/xapi_documents.rs`, `src/xapi_store/query.rs` (`agent_key`), migration `0065_xapi_documents.sql`. Parent spec ticket 21's Notes raised this.
+
+## Notes
+
+### 2026-12-04: done
+
+Built. Hosted service: the state and agent profile documents under the account a share names follow the share (migration 0069). A revoke, or an update that drops the record scope, deletes them and records the account, and a `PUT` or `POST` of either kind under it answers 403 with an xAPI error body until a new share names the account. A narrowing deletes the state documents under courses no longer covered, by the statements' course rule. The end of enrolment deletes them for every share the learner holds with the organisation, from the endpoint and from the sweep. Another active share naming the same account keeps them. Activity profile documents are never touched. App: the revoke and narrow texts say the documents go too.
+
+Deviations: the sweep also finds learners who have documents but no records, so their documents go at the end of enrolment too. A revoke and a write under the same account are serialised by an advisory lock. The app strings are English only: `organisations.records.*` is on the pending-translation list in `scripts/i18n/check-parity.mjs`.
+
+Tests: hosted service `tests/share_documents.rs` covers every acceptance criterion and was written with the change; the xAPI conformance job passes.
+
+Commits: alexandria-cloud `fec3029`; alexandria `6574db7e`.

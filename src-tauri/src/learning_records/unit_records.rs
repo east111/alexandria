@@ -12,7 +12,8 @@
 //!   as the actor, statement and registration identifiers keyed for the
 //!   activity log like every other record.
 //! - **Deleted** with the log: deleting everything removes them, and the
-//!   documents of every package with no session open.
+//!   documents of every package with no session open. A deleted one leaves
+//!   a tombstone like a record, and the unit sending it again is ignored.
 //!
 //! They are not sent to record destinations or shares (a known gap).
 
@@ -27,7 +28,7 @@ use crate::domain::learning_record::LearningRecordEntry;
 pub(super) const UNIT_WRITTEN: &str = "verb IS NULL";
 
 /// Not from a session still open: the endpoint may still read it.
-const SESSION_CLOSED: &str = "NOT EXISTS (SELECT 1 FROM cmi5_sessions x \
+pub(super) const SESSION_CLOSED: &str = "NOT EXISTS (SELECT 1 FROM cmi5_sessions x \
                               WHERE x.id = cmi5_statements.session_id AND x.status = 'open')";
 
 /// The log's combined listing: learning records and unit statements, newest

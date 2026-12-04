@@ -188,6 +188,17 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
     // The App Attest key id an attested hosted attempt registered at open,
     // so it survives an app restart. See `crate::assessment::hosted::keys`.
     (51, "hosted_attempt_keys", include_str!("hosted_attempt_keys.sql")),
+    // Deleting an activity log record leaves a tombstone, so a writer that
+    // reports the same event again does not bring it back.
+    (52, "learning_record_tombstones", include_str!("learning_record_tombstones.sql")),
+    // One guardian approval queue for every kind of request (a model
+    // connection, a record destination, an organisation grant), replacing
+    // the model-connection-only tables. See `crate::guardian_approval`.
+    (53, "guardian_approvals", include_str!("guardian_approvals.sql")),
+    // What a supervised profile's waiting requests need on this device: a
+    // record destination's address and credentials, an organisation grant's
+    // choices.
+    (54, "guardian_approval_subjects", include_str!("guardian_approval_subjects.sql")),
 ];
 
 pub(crate) const MIGRATION_018_CALL_KINDS: &str = r#"

@@ -48,7 +48,14 @@
       "syncNote": "Mantener actualizado les envía una copia nueva cada vez que cambian estas habilidades, hasta que dejes de compartir.",
       "notNowNote": "«Ahora no» lo oculta hasta que reinicies la aplicación. No se les avisa.",
       "shared": "Compartido con {org}.",
-      "sharedSync": "Compartido con {org}. Se mantendrá actualizado."
+      "sharedSync": "Compartido con {org}. Se mantendrá actualizado.",
+      "ask": "Pedir a {guardian} que lo permita",
+      "askSeveral": "Pedir a tus tutores que lo permitan",
+      "askSync": "Pedir compartir y mantener actualizado",
+      "askNote": "{guardian} responde en su propio dispositivo. A {org} no se le dice que preguntaste.",
+      "askNoteSeveral": "Tus tutores responden en sus propios dispositivos. A {org} no se le dice que preguntaste.",
+      "asked": "Se pidió a {guardian} que permita compartir con {org}.",
+      "askedSeveral": "Se pidió a tus tutores que permitan compartir con {org}."
     },
     "assessment": {
       "skill": "Habilidad: {skill}",
@@ -92,6 +99,31 @@
       "title": "Próximas entrevistas",
       "join": "Unirse a la entrevista",
       "opensSoon": "Se abre 15 minutos antes"
+    },
+    "guardian": {
+      "waiting": "Esperando a {guardian}",
+      "waitingSeveral": "Esperando a tus tutores",
+      "waitingNote": "No se envía nada a {org} hasta que {guardian} lo permita. A {org} no se le dice que preguntaste.",
+      "waitingNoteSeveral": "No se envía nada a {org} hasta que uno de tus tutores lo permita. A {org} no se le dice que preguntaste.",
+      "chose": "Elegiste",
+      "choseRecords": "Registros de aprendizaje: {courses}",
+      "choseResponses": "incluidas las respuestas individuales",
+      "choseSync": "Se mantiene actualizado cada vez que cambian estas habilidades",
+      "identifier": {
+        "pairwise": "Los registros llevan un identificador creado solo para {org}",
+        "real_did": "Los registros llevan tu identidad de Alexandria",
+        "proposed": "Los registros llevan el identificador que propuso {org}"
+      },
+      "cancel": "Cancelar solicitud",
+      "declined": "{guardian} no lo permitió. No se envió nada a {org}. Puedes volver a elegir y preguntar de nuevo.",
+      "dismiss": "Descartar",
+      "expiredLabel": "Caducada",
+      "expired": "Esta solicitud caducó antes de que {guardian} respondiera. No se envió nada a {org}.",
+      "expiredSeveral": "Esta solicitud caducó antes de que tus tutores respondieran. No se envió nada a {org}.",
+      "expiredAfterAllow": "{guardian} lo permitió después de que caducara la solicitud, así que no se envió nada. {org} puede enviarte una nueva solicitud.",
+      "allowedSending": "Permitido por {guardian}. Compartiendo con {org} ahora.",
+      "allowedFailed": "Aún no se pudo enviar: {error}. Se volverá a intentar.",
+      "noGuardian": "Primero vincula a un tutor en Ajustes y luego pídele que lo permita."
     }
   },
   "access": {
@@ -124,12 +156,25 @@
       "withdraw": "Retirar"
     },
     "views": {
-      "heading": "Consultas recientes",
+      "heading": "Accesos recientes",
       "empty": "Nadie ha mirado todavía.",
       "named": "{who} de {where} abrió tu expediente",
       "aggregate": "{where} te contó en un informe que no nombraba a nadie",
-      "module": "en {module}"
-    }
+      "module": "en {module}",
+      "forwarded": "Copiado al almacén de registros propio de {organisation}",
+      "recordStore": "Leído a través del almacén de registros de {organisation}",
+      "roles": {
+        "instructor": "Un instructor",
+        "administrator": "Un administrador",
+        "someone": "Alguien"
+      }
+    },
+    "allowedBy": "Permitido por {guardian} · {date}",
+    "withdrawnNotice": "{guardian} retiró el permiso para compartir con {org}. No se envía nada más, y el Alexandria Cloud de {org} elimina lo que recibió con este permiso.",
+    "withdrawnOn": "Retirado por {guardian} el {date}",
+    "syncWaiting": "Esperando a que {guardian} permita mantenerlo actualizado.",
+    "syncWaitingSeveral": "Esperando a que tus tutores permitan mantenerlo actualizado.",
+    "dismiss": "Descartar"
   },
   "problems": {
     "heading": "No se pudo comprobar",

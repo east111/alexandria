@@ -244,12 +244,13 @@
     "reviewTitle": "Learning memory"
   },
   "guardian": {
-    "ask": "Ask a guardian",
+    "ask": "Ask your guardian to allow",
     "status": {
-      "none": "Needs a guardian's approval",
+      "none": "Needs your guardian to allow it",
       "pending": "Waiting for your guardian",
-      "approved": "Approved by your guardian",
-      "declined": "Not approved by your guardian"
+      "approved": "Allowed by your guardian",
+      "declined": "Not allowed by your guardian",
+      "withdrawn": "Withdrawn by your guardian"
     }
   },
   "artifacts": {

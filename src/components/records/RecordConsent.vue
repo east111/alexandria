@@ -12,6 +12,10 @@
  * Shared by every way of sending: record destinations use it as is; a record
  * share fills the `undo` slot with what revoking a share does, and may offer
  * the account the organisation proposed as a third identifier.
+ *
+ * On a supervised profile the learner does not approve: the button asks
+ * their guardian to allow it, and the screen says nothing is sent until the
+ * guardian does.
  */
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -43,6 +47,12 @@ const props = withDefaults(
     share?: boolean
     /** The recipient is on this device or a private network. */
     privateAddress?: boolean
+    /** A supervised profile: approving asks a guardian to allow it. */
+    supervised?: boolean
+    /** Who is asked: the guardian's name, or words for them. */
+    guardian?: string
+    /** The profile has more than one guardian; any of them may answer. */
+    severalGuardians?: boolean
     busy?: boolean
     error?: string
   }>(),
@@ -51,6 +61,9 @@ const props = withDefaults(
     interactionsOffered: true,
     proposedAccount: null,
     privateAddress: false,
+    supervised: false,
+    guardian: '',
+    severalGuardians: false,
     share: false,
     busy: false,
     error: '',
@@ -75,6 +88,19 @@ const canApprove = computed(
   () => selected.value.length > 0 && (!props.privateAddress || confirmPrivate.value) && !props.busy,
 )
 
+const nothingYet = computed(() => {
+  if (!props.supervised) return t('organisations.records.consent.nothingYet')
+  return props.severalGuardians
+    ? t('organisations.records.consent.nothingYetSeveral')
+    : t('organisations.records.consent.nothingYetSupervised', { guardian: props.guardian })
+})
+const approveLabel = computed(() => {
+  if (!props.supervised) return props.share ? t('organisations.records.share.approve') : t('organisations.records.consent.approve')
+  return props.severalGuardians
+    ? t('organisations.records.consent.askSeveral')
+    : t('organisations.records.consent.ask', { guardian: props.guardian })
+})
+
 function toggleCourse(id: string, on: boolean) {
   selected.value = on ? [...new Set([...selected.value, id])] : selected.value.filter((c) => c !== id)
 }
@@ -97,7 +123,7 @@ function approve() {
         {{ t('organisations.records.consent.title', { recipient }) }}
       </h3>
       <p class="mt-1 break-all text-xs text-muted-foreground">{{ recipient }}</p>
-      <p class="mt-1 text-sm text-muted-foreground">{{ t('organisations.records.consent.nothingYet') }}</p>
+      <p class="mt-1 text-sm text-muted-foreground" data-testid="consent-nothing-yet">{{ nothingYet }}</p>
     </header>
 
     <fieldset class="space-y-2">
@@ -176,8 +202,11 @@ function approve() {
         {{ t('organisations.records.cancel') }}
       </AppButton>
       <AppButton size="sm" :disabled="!canApprove" :loading="busy" data-testid="consent-approve" @click="approve">
-        {{ t('organisations.records.consent.approve') }}
+        {{ approveLabel }}
       </AppButton>
     </div>
+    <p v-if="supervised" class="text-end text-xs text-muted-foreground" data-testid="consent-ask-note">
+      {{ severalGuardians ? t('organisations.records.consent.askNoteSeveral') : t('organisations.records.consent.askNote', { guardian }) }}
+    </p>
   </section>
 </template>

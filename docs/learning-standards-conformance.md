@@ -1,7 +1,7 @@
 # Learning standards conformance statement
 
 Status: active
-Updated: 2026-12-02
+Updated: 2026-12-04
 
 What Alexandria claims about SCORM, cmi5 and xAPI, with the evidence for each claim and what it does not meet. Built by [learning-standards-spec.md](learning-standards-spec.md); this page is the conformance statement its "What conformance means here" section asks for. Hand it to a procurement reviewer as it stands: every number below comes from a test that runs in continuous integration, or is marked as not yet run.
 
@@ -130,7 +130,7 @@ The 45 sequencing failures are in the vendored library. They are to be fixed ups
 - Activity identifiers are capped at 2083 characters and account names at 50, the lowest limits seen in the stores tested; longer package or interaction identifiers fall back to a digest form.
 - A SCORM value that does not parse (an out-of-range score, a malformed time) is left out of the record rather than refusing it.
 
-**Records leaving the device.** A record destination is spoken to directly: the version is negotiated from the store's `about` resource (2.0.0 preferred, else 1.0.3) and only HTTP Basic credentials are supported. Known gaps: statements a cmi5 unit writes beyond the defined verbs are in the activity log, its export, its size limit and delete-all, but are not sent to record destinations or record shares. A record share carries the learner's DID beside the per-recipient identifier and is signed with the learner's key, so the organisation can link the two; the per-recipient identifier only stops two recipients matching records (owner decision pending). Record destinations are refused for supervised profiles until a guardian approval step exists. Records from private courses always carry names until private courses exist.
+**Records leaving the device.** A record destination is spoken to directly: the version is negotiated from the store's `about` resource (2.0.0 preferred, else 1.0.3) and only HTTP Basic credentials are supported. Known gaps: statements a cmi5 unit writes beyond the defined verbs are in the activity log, its export, its size limit and delete-all, but are not sent to record destinations or record shares. A record share is a grant to an organisation that asked for the learner's records by their DID: it knows the records are the learner's, and its administrators see who holds an active share. Recipient identifiers still differ per recipient, so two recipients cannot match records by identifier; matching on timestamps and course remains possible. A record destination the learner adds never learns their DID unless they choose to use it. On a supervised profile a guardian allows each record destination and every organisation grant, skills-only grants included, before anything is sent, and can withdraw it later; a withdrawal stops sending at once. Records from private courses always carry names until private courses exist.
 
 ## Hosted record store
 
@@ -151,8 +151,9 @@ The 45 sequencing failures are in the vendored library. They are to be fixed ups
 - A DELETE of all states with `If-Match` or `If-None-Match` is refused with 400, since a precondition names one document.
 - A signed statement with no `x5c` header is accepted on structure; certificate chains are not checked against any trust root.
 - No CORS on `/xapi/`, so a browser-based client on another origin cannot call the store. `/xapi/` is rate limited per credential (or per address when none is presented), and failed sign-ins per address; a deployment outside the organisation's residency region refuses the store with 403.
-- Statements an organisation's own tools write are not forwarded to its external store; only shared records are.
-- Narrowing a record share deletes the records already received from courses or record kinds narrowed away, keeps only their identifiers so they are never stored again, and voids any copies forwarded to the external store; dropping records from a share entirely works like a revoke. Revoking deletes them all. The owner may still choose to keep narrowed-away records instead.
+- Statements an organisation's own tools write are not forwarded to its external store; only shared records are. Each forwarded batch appears in the learner's access log as a copy to the organisation's own record store, one entry per learner whose records the store accepted.
+- The activity state and agent profile documents an organisation's tools keep under a share's identifier go with the share: all of them on a revoke, the state documents of courses narrowed away on a narrowing, and all of them at the end of the learner's enrolment. After a revoke, writes of either kind under that identifier are refused with 403 until a new share names it. Activity profile documents name no learner and are kept.
+- Narrowing a record share deletes the records already received from courses or record kinds narrowed away, keeps only their identifiers so they are never stored again, and voids any copies forwarded to the external store; dropping records from a share entirely works like a revoke. Revoking deletes them all.
 - Limits: request bodies 16 MiB, documents 4 MiB, 500 statements per page. Retention is the service's fixed 180 days; there is no per-organisation policy yet.
 - Load test limits: shared records (which add a share and enrolment check per row) are not in the load mix; the document resources are not load-tested.
 

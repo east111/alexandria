@@ -9,7 +9,7 @@ import { useGuardian, childAge } from '@/composables/useGuardian'
 import { useSettleIn } from '@/composables/useMotion'
 import { AppBadge, AppButton, AppTabs, EmptyState } from '@/components/ui'
 import type { GuardianLinkInfo } from '@/types'
-import GuardianAiRequests from '@/components/guardian/GuardianAiRequests.vue'
+import GuardianRequests from '@/components/guardian/GuardianRequests.vue'
 
 const route = useRoute()
 const { t } = useI18n()
@@ -221,8 +221,8 @@ function pct(v: number | null): string {
         </div>
       </div>
 
-      <!-- Remote AI model requests -->
-      <GuardianAiRequests :link-id="linkId" />
+      <!-- What the child asked to be allowed: AI models, record stores, organisation grants -->
+      <GuardianRequests :link-id="linkId" :ward-name="link?.peer_display_name ?? $t('guardian.detail.unnamedChild')" />
 
       <!-- Recent activity -->
       <div class="rounded-xl border border-border bg-card p-5">
