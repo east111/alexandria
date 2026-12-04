@@ -22,8 +22,31 @@ const start = el('start'),
   record = el('record'),
   stop = el('stop'),
   finish = el('finish')
-const status = (message) => {
+/** The line under the screens; `tone` 'error' makes a failure stand out. */
+const status = (message, tone = '') => {
   el('status').textContent = message
+  el('status').dataset.tone = tone
+}
+/** What starting the camera waits on, in order. The model is about 18 MB,
+ *  so loading and preparing it are the long steps on a phone. */
+const PREP_STEPS = [
+  'Checking permissions',
+  'Loading the pose model',
+  'Preparing the model on this device',
+  'Starting your camera',
+]
+/** Show start-up progress at `step` (an index into PREP_STEPS) on the
+ *  host's progress card, or hide it. */
+function preparing(step = -1) {
+  if (step < 0) return void window.alex.progress(null)
+  // The disabled start button would only repeat what the card says.
+  start.hidden = true
+  void window.alex.progress({
+    title: 'Getting pose tracking ready',
+    detail: `Step ${step + 1} of ${PREP_STEPS.length}: ${PREP_STEPS[step]}…`,
+    step,
+    steps: PREP_STEPS.length,
+  })
 }
 const views = el('views')
 /** The cue over the learner's picture; `tone` is 'good', 'quiet' or none. */
@@ -170,6 +193,7 @@ clip.onerror = () => {
 function resetCamera() {
   session++
   busy = false
+  preparing()
   cancelCount()
   setLive(false)
   el('meter').hidden = true
@@ -259,7 +283,7 @@ async function sample(id) {
   } catch (err) {
     if (id === session) {
       resetCamera()
-      status('Tracking stopped. ' + err.message)
+      status('Tracking stopped. ' + err.message, 'error')
     }
   }
 }
@@ -268,6 +292,8 @@ start.onclick = async () => {
   const id = ++session
   start.disabled = true
   stop.hidden = false
+  status('')
+  preparing(0)
   try {
     const inference = await window.alex.requestCapability(
       'ml_inference',
@@ -285,15 +311,17 @@ start.onclick = async () => {
     if (id !== session) return
     if (!permission.granted)
       throw Error('Camera permission is required to track movement.')
-    status('Getting pose tracking ready…')
+    preparing(1)
     const { openDetector } = await import('./vendor/movenet.js')
     if (id !== session) return
+    preparing(2)
     const opened = await openDetector()
     if (id !== session) {
       opened.close()
       return
     }
     detector = opened
+    preparing(3)
     const media = await navigator.mediaDevices.getUserMedia({
       video: {
         facingMode: 'user',
@@ -310,12 +338,13 @@ start.onclick = async () => {
     media.getVideoTracks()[0].onended = () => {
       if (id === session) {
         resetCamera()
-        status('Camera disconnected.')
+        status('Camera disconnected.', 'error')
       }
     }
     camera.srcObject = media
     await camera.play()
     if (id !== session) return
+    preparing()
     setLive(true)
     record.hidden = !author
     record.disabled = true
@@ -331,7 +360,7 @@ start.onclick = async () => {
   } catch (err) {
     if (id === session) {
       resetCamera()
-      status(err.message || 'Camera unavailable.')
+      status(err.message || 'Camera unavailable.', 'error')
     }
   }
 }

@@ -41,6 +41,7 @@
 
 import { ref, shallowRef, onMounted, onBeforeUnmount, watch, computed } from 'vue'
 import type { PluginCapability } from '@/types'
+import { parsePluginProgress, type PluginProgress } from '@/utils/pluginProgress'
 import { isAndroid, currentPlatform } from '@/composables/usePlatform'
 
 const props = defineProps<{
@@ -107,6 +108,8 @@ const emit = defineEmits<{
   /** Plugin requested the host's native file picker. Host resolves via
    *  [`resolvePickFiles`] with the selected files. */
   (e: 'pick-files', requestId: number, options: unknown): void
+  /** Plugin started, updated or (with `null`) ended its setup progress. */
+  (e: 'progress', progress: PluginProgress | null): void
   /** Host-internal error (sandbox escape attempt, malformed message, etc.). */
   (e: 'error', message: string): void
 }>()
@@ -358,6 +361,11 @@ function onPluginMessage(ev: MessageEvent) {
           ? (payload.optional_advisory_score as number)
           : null
       emit('complete', progress, advisory)
+      sendResponse(msg.request_id, null)
+      return
+    }
+    case 'progress': {
+      emit('progress', parsePluginProgress(msg.payload))
       sendResponse(msg.request_id, null)
       return
     }

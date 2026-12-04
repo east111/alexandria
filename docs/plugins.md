@@ -310,6 +310,7 @@ Injected by `bootstrap.js`. The only surface a plugin needs:
 | `persistState(blob)` | Opaque per-element state |
 | `emitEvent(type, payload)` | Telemetry / host-mediated events |
 | `pickFiles(options)` | Open the host's file picker; resolves with the chosen files' names, sizes and bytes (empty if cancelled). Choosing is the consent, so no capability is needed |
+| `progress(info)` | Show the host's progress card over the activity while the plugin sets up, such as loading a model or starting a runtime. `info` is `{ title, detail?, fraction? }` (0–1) or `{ title, detail?, step, steps }` (0-based step); `null` hides it. The card does not block the activity, so the plugin's own Stop or Cancel stays usable. Downloads of a plugin's files show the same card |
 | `onHost(handler)` | Receive `init`, `capability_granted/revoked`, `theme_changed` |
 
 ### Authoring lesson content
@@ -473,7 +474,7 @@ For Apple's review of the iOS app (guidelines 2.5.2 and 4.7):
   screen and need `'wasm-unsafe-eval'`, nothing more.
 - **The bridge is small.** `window.alex` (protocol v1, above) is the only
   surface a plugin page has: `ready`, `requestCapability`, `complete`,
-  `submit`, `persistState`, `emitEvent`, `pickFiles` and `onHost`. The
+  `submit`, `persistState`, `emitEvent`, `pickFiles`, `progress` and `onHost`. The
   capabilities it can ask for are `microphone`, `camera`, `midi`,
   `fullscreen`, `clipboard`, `storage`, `ml_inference` and
   `instructor_review`, each behind a consent prompt. There is no network

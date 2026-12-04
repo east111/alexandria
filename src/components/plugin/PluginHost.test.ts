@@ -23,7 +23,7 @@ const { PluginIframe, resolveSubmit, resolveCapabilityRequest } = vi.hoisted(() 
   // A stand-in frame: the host drives it through the exposed port methods.
   const PluginIframe = {
     name: 'PluginIframe',
-    emits: ['ready', 'request-capability', 'persist-state', 'emit-event', 'submit', 'complete', 'pick-files', 'error'],
+    emits: ['ready', 'request-capability', 'persist-state', 'emit-event', 'submit', 'complete', 'pick-files', 'progress', 'error'],
     setup(_: unknown, { expose }: { expose: (api: Record<string, unknown>) => void }) {
       expose({ resolveSubmit, sendSubmitAck: vi.fn(), resolveCapabilityRequest, resolveEvent: vi.fn(), resolvePickFiles: vi.fn(), sendCapabilityGranted: vi.fn(), sendCapabilityRevoked: vi.fn() })
       return () => null
@@ -336,5 +336,23 @@ it.each([
   await flushPromises()
   expect(wrapper.find(`[data-testid="${banner}"]`).exists()).toBe(true)
   expect(wrapper.findComponent(PluginIframe).exists()).toBe(true)
+  wrapper.unmount()
+})
+
+it("floats the plugin's setup progress over the activity until it clears it", async () => {
+  backend(async () => null)
+  const wrapper = mount(PluginHost, { props: { element }, global: { mocks: { $t: (key: string) => key } } })
+  await flushPromises()
+  const frame = wrapper.getComponent(PluginIframe)
+  frame.vm.$emit('ready', [])
+  frame.vm.$emit('progress', { title: 'Starting Python', detail: 'Loading the engine', fraction: null, step: null, steps: null })
+  await flushPromises()
+  const overlay = wrapper.get('[data-testid="plugin-progress-overlay"]')
+  expect(overlay.classes()).toContain('pointer-events-none')
+  expect(overlay.text()).toContain('Starting Python')
+  expect(overlay.text()).toContain('Loading the engine')
+  frame.vm.$emit('progress', null)
+  await flushPromises()
+  expect(wrapper.find('[data-testid="plugin-progress-overlay"]').exists()).toBe(false)
   wrapper.unmount()
 })
