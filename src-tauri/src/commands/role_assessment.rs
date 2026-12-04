@@ -182,6 +182,13 @@ pub fn create_role_assessment_impl(
                 Some(alexandria_verify::integrity::AnswerCustody::Device)
         }
     }
+    // The shared role-policy check, on the policy as stored: with `device`
+    // custody it refuses a `live` rung (a live segment counts only for an
+    // attempt the organisation's hosted service runs), and it refuses a pass
+    // mark outside 0 to 1.
+    policy
+        .check_role_policy()
+        .map_err(|defect| defect.to_string())?;
     let id = entity_id(&[&req.org_id, &req.role_title, now]);
     let skill_ids_json = serde_json::to_string(&req.skill_ids).map_err(|e| e.to_string())?;
     let policy_json = Some(serde_json::to_string(&policy).map_err(|e| e.to_string())?);
@@ -1265,72 +1272,67 @@ mod tests {
         assert!(error.contains("issuer"), "{error}");
     }
 
+    /// A role made on a device keeps the answers on candidates' devices, and
+    /// a live segment counts only for an attempt the organisation's hosted
+    /// service runs: a role requiring `live` is refused, whatever custody the
+    /// request names. The live-segment counting itself belongs to interviews.
     #[test]
-    fn a_role_that_requires_live_issues_only_once_the_panel_marked_a_live_segment() {
-        use crate::credentials::fixtures::{assessed, scored_with_history, verified};
+    fn a_role_that_requires_live_is_refused_on_a_device() {
         use crate::sentinel::scoring::VerificationRung;
-        let (db, key, owner, subject) = setup();
+        use alexandria_verify::integrity::AnswerCustody;
+        use alexandria_verify::policy::RolePolicyDefect;
+        let (db, ..) = setup();
         let conn = db.conn();
-        let role = role_with_policy(
-            conn,
-            "Live",
-            Some(IssuancePolicy {
-                min_verification_rung: Some(VerificationRung::Live),
-                ..Default::default()
-            }),
-        )
-        .unwrap();
-        conn.execute(
-            "UPDATE organizations SET did = ?1 WHERE id = ?2",
-            params![owner.0, role.org_id],
-        )
-        .unwrap();
-        // The subject's passed attempt for the role, whose response process
-        // was observed in full.
-        assessed(conn, "climb", false, 2, 2);
-        conn.execute(
-            "UPDATE assessment_attempts
-                SET subject_did = ?2, role_assessment_id = ?3, passed = 1, graded_at = ?4
-              WHERE integrity_session_id = ?1",
-            params!["climb", subject.0, role.id, NOW],
-        )
-        .unwrap();
-        graded(
-            conn,
-            &SigningKey::from_bytes(&[2u8; 32]),
-            "att-climb",
-            "climb",
-            0.9,
-        );
-        let refused_at = |rung: &str| {
-            format!("issuance policy: verification rung '{rung}' does not meet the 'live' minimum")
+        let live = |custody: Option<AnswerCustody>| IssuancePolicy {
+            min_verification_rung: Some(VerificationRung::Live),
+            required_answer_custody: custody,
+            ..Default::default()
         };
-
-        let err = issue_on(conn, &key, &role.id, &subject, "climb").unwrap_err();
-        assert_eq!(err, refused_at("process"));
-        verified(conn, "climb", "probe", "authored", "satisfied");
-        let err = issue_on(conn, &key, &role.id, &subject, "climb").unwrap_err();
-        assert_eq!(err, refused_at("probed"));
-        scored_with_history(conn, "climb", 0.9, 6, 1.0);
-        let err = issue_on(conn, &key, &role.id, &subject, "climb").unwrap_err();
-        assert_eq!(err, refused_at("consistent"));
-
-        // The panel marks a live segment done: the recorded verification the
-        // interview flow writes (step `interview`, policy `panel`).
-        verified(
-            conn,
-            "climb",
-            crate::sentinel::verification::STEP_INTERVIEW,
-            crate::commands::hiring::LIVE_SEGMENT_POLICY,
-            "satisfied",
+        for custody in [None, Some(AnswerCustody::Device)] {
+            let error = role_with_policy(conn, "Live", Some(live(custody))).unwrap_err();
+            assert_eq!(
+                error,
+                RolePolicyDefect::LiveRequiresIssuerCustody.to_string(),
+                "{custody:?}"
+            );
+            assert!(error.contains("hosted service"), "{error}");
+        }
+        // Issuer custody is still refused first, with its own reason.
+        let error =
+            role_with_policy(conn, "Live", Some(live(Some(AnswerCustody::Issuer)))).unwrap_err();
+        assert!(
+            error.contains("cannot require issuer answer custody"),
+            "{error}"
         );
-        let vc = issue_on(conn, &key, &role.id, &subject, "climb").unwrap();
-        let integrity = vc.integrity.expect("integrity embedded");
-        assert_eq!(integrity.verification_rung.as_deref(), Some("live"));
-        assert_eq!(
-            integrity.answer_custody,
-            Some(alexandria_verify::integrity::AnswerCustody::Device)
-        );
+        assert_eq!(list_role_assessments_impl(conn, None).unwrap().len(), 0);
+    }
+
+    /// Every rung below `live` is still accepted.
+    #[test]
+    fn every_other_rung_is_accepted_on_a_device() {
+        use crate::sentinel::scoring::VerificationRung;
+        let (db, ..) = setup();
+        let conn = db.conn();
+        for rung in [
+            VerificationRung::None,
+            VerificationRung::Process,
+            VerificationRung::Probed,
+            VerificationRung::Consistent,
+        ] {
+            let role = role_with_policy(
+                conn,
+                rung.as_str(),
+                Some(IssuancePolicy {
+                    min_verification_rung: Some(rung),
+                    ..Default::default()
+                }),
+            )
+            .unwrap();
+            assert_eq!(
+                role.issuance_policy.and_then(|p| p.min_verification_rung),
+                Some(rung)
+            );
+        }
     }
 
     #[test]

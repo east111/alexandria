@@ -56,6 +56,15 @@ describe('RoleIntegrityPolicy', () => {
     expect(wrapper.get('[data-testid="policy-custody"]').text()).toContain('dashboard.sponsor.roleModal.custodyDevice')
   })
 
+  it('offers every rung but live, and says why live is not offered', async () => {
+    const wrapper = render(empty)
+    await flushPromises()
+    const offered = wrapper.findAll('[data-testid="policy-min-rung"] option').map(o => o.attributes('value'))
+    expect(offered).toEqual(['', 'process', 'probed', 'consistent'])
+    expect(offered).not.toContain('live')
+    expect(wrapper.get('[data-testid="policy-live-not-offered"]').text()).toBe('dashboard.sponsor.roleModal.liveNotOffered')
+  })
+
   it('emits each choice as it changes', async () => {
     const wrapper = render(empty)
     await flushPromises()
