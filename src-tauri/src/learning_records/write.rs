@@ -371,16 +371,26 @@ pub fn package_activity_ref(
     attempt: &PackageAttempt,
     activity_id: &str,
 ) -> Result<ActivityRef, RecordError> {
-    let learner_did = learner_did(conn)?;
-    let element = element(
+    package_activity_at(
         conn,
         &attempt.enrollment_id,
         &attempt.element_id,
-        &learner_did,
-    )?;
-    let activity = element
-        .activity
-        .package_activity(&attempt.package_hash, activity_id);
+        &attempt.package_hash,
+        activity_id,
+    )
+}
+
+/// [`package_activity_ref`] from an attempt's columns.
+pub(super) fn package_activity_at(
+    conn: &Connection,
+    enrollment_id: &str,
+    element_id: &str,
+    package_hash: &str,
+    activity_id: &str,
+) -> Result<ActivityRef, RecordError> {
+    let learner_did = learner_did(conn)?;
+    let element = element(conn, enrollment_id, element_id, &learner_did)?;
+    let activity = element.activity.package_activity(package_hash, activity_id);
     activity.iri()?;
     Ok(activity)
 }

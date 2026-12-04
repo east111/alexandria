@@ -130,16 +130,27 @@ pub fn update_scope(conn: &Connection, id: &str, scope: &Scope) -> Result<bool, 
               OR (kind = 'interaction' AND ?3 = 0))",
         params![id, courses, scope.include_interactions],
     )?;
+    conn.execute(
+        "DELETE FROM unit_statement_outbox \
+         WHERE recipient_id = ?1 AND state <> 'sent' AND (?3 = 0 OR statement_id IN ( \
+           SELECT s.id FROM cmi5_statements s \
+           JOIN package_attempts a ON a.id = s.attempt_id \
+           JOIN enrollments en ON en.id = a.enrollment_id \
+           WHERE en.course_id NOT IN (SELECT value FROM json_each(?2))))",
+        params![id, courses, scope.include_interactions],
+    )?;
     Ok(updated > 0)
 }
 
 /// Removes a recipient and everything queued for it, so nothing more is
 /// sent. Its access log rows stay. Returns whether it existed.
 pub fn delete(conn: &Connection, id: &str) -> Result<bool, SendError> {
-    conn.execute(
-        "DELETE FROM learning_record_outbox WHERE recipient_id = ?1",
-        params![id],
-    )?;
+    for table in ["learning_record_outbox", "unit_statement_outbox"] {
+        conn.execute(
+            &format!("DELETE FROM {table} WHERE recipient_id = ?1"),
+            params![id],
+        )?;
+    }
     Ok(conn.execute("DELETE FROM record_recipients WHERE id = ?1", params![id])? > 0)
 }
 

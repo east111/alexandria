@@ -14,6 +14,10 @@
 //! - **Scope.** Course ids and record kinds; completion-level only unless the
 //!   learner also chose interaction-level ([`Scope::admits`]). Checked when
 //!   records are queued and again when they are sent.
+//! - **Unit statements.** What a cmi5 unit writes beyond the cmi5 defined
+//!   verbs is not a learning record; it is sent beside them as
+//!   interaction-level, built for the recipient by
+//!   [`crate::learning_records::unit_records::UnitStatement::build`].
 //! - **Outbox.** Records in scope are queued per recipient ([`outbox`]),
 //!   sent in batches oldest first, kept while the recipient cannot be reached
 //!   and retried with backoff; a refusal is kept as a visible failure.
@@ -140,6 +144,13 @@ impl Scope {
     pub fn admits(&self, record: &LearningRecord) -> bool {
         self.course_ids.contains(&record.course_id)
             && (record.kind == RecordKind::Completion || self.include_interactions)
+    }
+
+    /// Whether a statement a cmi5 unit wrote on its own, in `course_id`,
+    /// may go to a recipient with this scope: such statements are
+    /// interaction-level.
+    pub fn admits_unit(&self, course_id: &str) -> bool {
+        self.include_interactions && self.course_ids.iter().any(|c| c == course_id)
     }
 
     /// Refuses an empty scope or one naming a course twice.

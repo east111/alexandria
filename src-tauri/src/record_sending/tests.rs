@@ -28,6 +28,11 @@ use crate::settings::{registry::keys, SettingsStore};
 
 pub(super) const LEARNER_SEED: u8 = 1;
 const CREATOR_SEED: u8 = 9;
+/// The identifiers a cmi5 unit is given in place of the learner's.
+pub(super) const UNIT_PSEUDONYM: &str = "unit-pseudonym-7f3a";
+pub(super) const UNIT_REGISTRATION: &str = "11111111-1111-4111-8111-111111111111";
+const UNIT_PACKAGE: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+pub(super) const UNIT_OBJECT: &str = "https://example.org/forklift/q1";
 
 pub(super) fn did(seed: u8) -> String {
     crate::crypto::did::derive_did_key(&SigningKey::from_bytes(&[seed; 32]))
@@ -50,6 +55,7 @@ pub(super) struct Learner {
     pub(super) course: String,
     pub(super) other_course: String,
     pub(super) video: String,
+    pub(super) enrollment: String,
 }
 
 impl Learner {
@@ -121,6 +127,7 @@ impl Learner {
             course,
             other_course,
             video,
+            enrollment,
         }
     }
 
@@ -187,6 +194,85 @@ impl Learner {
             .unwrap();
         });
         event.local_id
+    }
+
+    /// A statement a cmi5 unit at the learner's video element wrote on its
+    /// own (no cmi5 defined verb), about `object`, in a session with
+    /// `status`. It names the learner by the unit's pseudonym and the
+    /// unit's registration, as the on-device endpoint stores it. Returns
+    /// its id.
+    pub(super) fn add_unit_statement(&self, session: &str, status: &str, object: &str) -> String {
+        let id = uuid::Uuid::new_v4().to_string();
+        let statement = serde_json::json!({
+            "id": id,
+            "actor": { "objectType": "Agent", "account": { "homePage": "https://example.org", "name": UNIT_PSEUDONYM } },
+            "verb": { "id": "http://adlnet.gov/expapi/verbs/answered", "display": { "en-US": "answered" } },
+            "object": { "id": object, "definition": { "name": { "en-US": "Lift check" }, "extensions": { "https://example.org/x": 1 } } },
+            "result": { "response": "bend the knees", "duration": "PT2.125S" },
+            "context": {
+                "registration": UNIT_REGISTRATION,
+                "contextActivities": { "category": { "id": "https://example.org/category" } },
+                "extensions": { "https://w3id.org/xapi/cmi5/context/extensions/sessionid": session }
+            },
+            "timestamp": "2026-11-20T10:00:00.000+01:00",
+            "stored": "2026-11-20T09:00:01.000Z",
+            "authority": { "objectType": "Agent", "account": { "homePage": "https://example.org", "name": "endpoint" } },
+            "version": "1.0.3"
+        });
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT OR IGNORE INTO packages (hash, standard, title, description_json, archive_bytes, \
+                 location, imported_at) VALUES (?1, 'cmi5', 'Forklift', '{}', 1, 'store', '2026-11-20T00:00:00Z')",
+                [UNIT_PACKAGE],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT OR IGNORE INTO package_attempts (id, enrollment_id, element_id, package_hash, \
+                 attempt_number, status, started_at, updated_at) \
+                 VALUES ('attempt-1', ?1, ?2, ?3, 1, 'in_progress', '2026-11-20T00:00:00Z', '2026-11-20T00:00:00Z')",
+                rusqlite::params![self.enrollment, self.video, UNIT_PACKAGE],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT OR IGNORE INTO cmi5_sessions (id, attempt_id, activity_id, status, launched_at) \
+                 VALUES (?1, 'attempt-1', 'au-1', ?2, '2026-11-20T00:00:00Z')",
+                [session, status],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO cmi5_statements (id, attempt_id, session_id, activity_id, verb, statement_json, stored_at) \
+                 VALUES (?1, 'attempt-1', ?2, 'au-1', NULL, ?3, '2026-11-20T09:00:01.000Z')",
+                rusqlite::params![id, session, statement.to_string()],
+            )
+            .unwrap();
+        });
+        id
+    }
+
+    /// The activity a unit at the learner's video element is given at
+    /// launch: the package activity under the course.
+    pub(super) fn unit_activity(&self) -> String {
+        ActivityRef::course(did(CREATOR_SEED), &self.course)
+            .element(&self.video)
+            .package_activity(UNIT_PACKAGE, "au-1")
+            .iri()
+            .unwrap()
+    }
+
+    pub(super) fn end_sessions(&self) {
+        self.with_conn(|conn| {
+            conn.execute("UPDATE cmi5_sessions SET status = 'terminated'", [])
+                .unwrap()
+        });
+    }
+
+    pub(super) fn count(&self, table: &str) -> i64 {
+        self.with_conn(|conn| {
+            conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .unwrap()
+        })
     }
 
     fn request(&self, stub: &XapiStub, username: &str, courses: &[&str]) -> NewDestinationRequest {
@@ -981,4 +1067,187 @@ async fn the_same_store_and_key_cannot_be_added_twice() {
         .await
         .unwrap_err();
     assert!(again.starts_with("already_added:"), "{again}");
+}
+
+// --- statements cmi5 units write on their own -------------------------------
+
+/// The recipient a destination's identifiers are built for.
+fn built_for(learner: &Learner, endpoint: &str, username: &str) -> xapi::Recipient {
+    let label = destinations::label(endpoint, username);
+    let approval = learner
+        .destinations()
+        .into_iter()
+        .find(|d| d.endpoint == endpoint && d.username == username)
+        .expect("the destination is approved")
+        .id;
+    xapi::Recipient::pairwise(
+        &learner.secret,
+        &recipients::instance_label(&label, &approval),
+    )
+    .unwrap()
+}
+
+fn about(statements: &[Value], object: &str) -> Vec<Value> {
+    statements
+        .iter()
+        .filter(|s| s["object"]["id"] == object)
+        .cloned()
+        .collect()
+}
+
+#[tokio::test]
+async fn a_unit_statement_from_a_closed_session_reaches_a_destination_as_the_recipients_own() {
+    let learner = Learner::new().await;
+    let unit = learner.add_unit_statement("session-1", "terminated", UNIT_OBJECT);
+    let completion_only = XapiStub::start(&["2.0.0"]).await;
+    let store = XapiStub::start(&["2.0.0"]).await;
+    learner
+        .add(learner.request(&completion_only, "learner-key", &[&learner.course]))
+        .await
+        .unwrap();
+    let mut request = learner.request(&store, "learner-key", &[&learner.course]);
+    request.include_interactions = true;
+    learner.add(request).await.unwrap();
+
+    learner.pass(t0()).await;
+
+    assert!(
+        about(&completion_only.accepted(), UNIT_OBJECT).is_empty(),
+        "a completion-level scope sends no unit statement"
+    );
+    let sent = about(&store.accepted(), UNIT_OBJECT);
+    assert_eq!(sent.len(), 1);
+    let statement = &sent[0];
+    let recipient = built_for(&learner, &store.address(), "learner-key");
+    assert_eq!(
+        statement["id"],
+        recipient
+            .statement_id(&format!("cmi5-unit|{unit}"))
+            .as_str()
+    );
+    assert_eq!(
+        statement["actor"]["account"]["name"],
+        actor_names(&store.accepted())[0].as_str(),
+        "the actor the destination sees on every record"
+    );
+    assert_eq!(
+        statement["context"]["registration"],
+        recipient.registration("attempt-1").as_str()
+    );
+    let text = statement.to_string();
+    for unit_only in [
+        UNIT_PSEUDONYM,
+        UNIT_REGISTRATION,
+        unit.as_str(),
+        "session-1",
+    ] {
+        assert!(!text.contains(unit_only), "{unit_only} left the device");
+    }
+    assert_eq!(statement["timestamp"], "2026-11-20T09:00:00.000Z");
+    assert_eq!(statement["result"]["response"], "bend the knees");
+    assert_eq!(
+        statement["context"]["contextActivities"]["grouping"][0]["id"],
+        learner.unit_activity().as_str(),
+        "named under the course through the unit's package activity"
+    );
+    let log = learner.access_log();
+    let to_store = log
+        .iter()
+        .find(|e| e.scope.include_interactions)
+        .expect("logged");
+    assert_eq!(
+        to_store.record_count, 5,
+        "four records and the unit's statement"
+    );
+}
+
+#[tokio::test]
+async fn a_unit_statement_that_names_the_unit_activity_gets_no_grouping() {
+    let learner = Learner::new().await;
+    let activity = learner.unit_activity();
+    learner.add_unit_statement("session-1", "terminated", &activity);
+    let store = XapiStub::start(&["2.0.0"]).await;
+    let mut request = learner.request(&store, "learner-key", &[&learner.course]);
+    request.include_interactions = true;
+    learner.add(request).await.unwrap();
+
+    learner.pass(t0()).await;
+
+    let sent = about(&store.accepted(), &activity);
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0]["context"]["contextActivities"]
+        .get("grouping")
+        .is_none());
+}
+
+#[tokio::test]
+async fn a_unit_statement_from_a_session_still_open_is_not_queued() {
+    let learner = Learner::new().await;
+    learner.add_unit_statement("session-1", "open", UNIT_OBJECT);
+    let store = XapiStub::start(&["2.0.0"]).await;
+    let mut request = learner.request(&store, "learner-key", &[&learner.course]);
+    request.include_interactions = true;
+    learner.add(request).await.unwrap();
+
+    learner.pass(t0()).await;
+    assert!(about(&store.accepted(), UNIT_OBJECT).is_empty());
+    assert_eq!(learner.count("unit_statement_outbox"), 0);
+
+    learner.end_sessions();
+    learner.pass(t0() + Duration::minutes(1)).await;
+    assert_eq!(about(&store.accepted(), UNIT_OBJECT).len(), 1);
+}
+
+#[tokio::test]
+async fn a_unit_statement_deleted_before_it_is_sent_is_dropped_and_removal_voids_those_sent() {
+    let learner = Learner::new().await;
+    let deleted = learner.add_unit_statement("session-1", "terminated", UNIT_OBJECT);
+    let store = XapiStub::start(&["2.0.0"]).await;
+    let other = XapiStub::start(&["2.0.0"]).await;
+    let mut destinations_added = Vec::new();
+    for stub in [&store, &other] {
+        let mut request = learner.request(stub, "learner-key", &[&learner.course]);
+        request.include_interactions = true;
+        destinations_added.push(learner.add(request).await.unwrap());
+    }
+    store.refuse(503, "busy");
+    other.refuse(503, "busy");
+    learner.pass(t0()).await;
+    assert_eq!(learner.count("unit_statement_outbox"), 2, "queued for both");
+
+    learner.with_conn(|conn| {
+        crate::learning_records::activity_log::delete(conn, std::slice::from_ref(&deleted)).unwrap()
+    });
+    assert_eq!(
+        learner.count("unit_statement_outbox"),
+        0,
+        "dropped from every outbox"
+    );
+    learner.add_unit_statement("session-2", "terminated", "https://example.org/forklift/q2");
+    store.accept_all();
+    learner.pass(t0() + Duration::hours(1)).await;
+    assert!(about(&store.accepted(), UNIT_OBJECT).is_empty());
+    let sent = about(&store.accepted(), "https://example.org/forklift/q2");
+    assert_eq!(sent.len(), 1);
+
+    let report = destinations::remove(
+        &learner.db,
+        &destinations_added[0].id,
+        &learner.secret,
+        &learner.did,
+        t0() + Duration::hours(1),
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.voided, 5);
+    let voided: Vec<Value> = store
+        .accepted()
+        .into_iter()
+        .filter(|s| s["verb"]["id"] == "http://adlnet.gov/expapi/verbs/voided")
+        .map(|s| s["object"]["id"].clone())
+        .collect();
+    assert!(
+        voided.contains(&sent[0]["id"]),
+        "the unit statement is voided"
+    );
 }

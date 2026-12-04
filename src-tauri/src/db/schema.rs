@@ -199,6 +199,9 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
     // record destination's address and credentials, an organisation grant's
     // choices.
     (54, "guardian_approval_subjects", include_str!("guardian_approval_subjects.sql")),
+    // The per-recipient outbox for statements cmi5 units write on their own,
+    // which are not learning records. See `crate::record_sending::outbox`.
+    (55, "unit_statement_outbox", include_str!("unit_statement_outbox.sql")),
 ];
 
 pub(crate) const MIGRATION_018_CALL_KINDS: &str = r#"

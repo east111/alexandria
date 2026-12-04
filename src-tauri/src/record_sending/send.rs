@@ -7,7 +7,7 @@ use serde::Serialize;
 
 use super::access_log::{self, AccessAction, NewAccessEntry};
 use super::{outbox, run_step, timestamp, RecipientEntry, RecordDb, SendError, Transport};
-use crate::learning_records;
+use crate::learning_records::{self, unit_records::UnitStatement, LearningRecord};
 
 /// Records per request. Stores accept far larger batches; this keeps one
 /// refused statement from holding back many others for long.
@@ -64,12 +64,14 @@ pub async fn send_due<D: RecordDb>(
     let mut outcome = BatchOutcome::default();
     for _ in 0..MAX_BATCHES_PER_PASS {
         let entry = recipient.clone();
-        let records = run_step(db, "records.outbox.due", move |db| {
+        let items = run_step(db, "records.outbox.due", move |db| {
             outbox::queue(db.conn(), &entry, now)?;
-            outbox::due(db.conn(), &entry.id, now, BATCH_SIZE)
+            let records = outbox::due(db.conn(), &entry.id, now, BATCH_SIZE)?;
+            let units = outbox::due_units(db.conn(), &entry.id, now, BATCH_SIZE)?;
+            Ok(oldest_first(records, units))
         })
         .await?;
-        if records.is_empty() {
+        if items.is_empty() {
             break;
         }
 
@@ -77,17 +79,30 @@ pub async fn send_due<D: RecordDb>(
         let mut unbuildable = Vec::new();
         let mut ids = Vec::new();
         let mut statements = Vec::new();
-        for record in records {
-            if !recipient.scope.admits(&record) {
-                outside.push(record.id);
+        for item in items {
+            let (id, admitted, built) = match item {
+                Due::Record(record) => (
+                    record.id.clone(),
+                    recipient.scope.admits(&record),
+                    learning_records::statement(&record, &built_for, &build_options())
+                        .map_err(|e| e.to_string()),
+                ),
+                Due::Unit(unit) => (
+                    unit.local_id(),
+                    recipient.scope.admits_unit(&unit.course_id),
+                    unit.build(&built_for).map_err(|e| e.to_string()),
+                ),
+            };
+            if !admitted {
+                outside.push(id);
                 continue;
             }
-            match learning_records::statement(&record, &built_for, &build_options()) {
+            match built {
                 Ok(statement) => {
-                    ids.push(record.id);
+                    ids.push(id);
                     statements.push(statement);
                 }
-                Err(error) => unbuildable.push((record.id, error.to_string())),
+                Err(error) => unbuildable.push((id, error)),
             }
         }
         outcome.failed += unbuildable.len() as u32;
@@ -130,6 +145,30 @@ pub async fn send_due<D: RecordDb>(
         }
     }
     Ok(outcome)
+}
+
+/// One item waiting in a recipient's outbox.
+enum Due {
+    Record(Box<LearningRecord>),
+    Unit(UnitStatement),
+}
+
+/// Records and unit statements in one batch, oldest first, at most
+/// [`BATCH_SIZE`]; the rest wait for the next batch.
+fn oldest_first(records: Vec<LearningRecord>, units: Vec<UnitStatement>) -> Vec<Due> {
+    let mut items: Vec<(String, Due)> = records
+        .into_iter()
+        .map(|r| (r.recorded_at.clone(), Due::Record(Box::new(r))))
+        .chain(
+            units
+                .into_iter()
+                .map(|u| (u.stored_at.clone(), Due::Unit(u))),
+        )
+        .collect();
+    // Stable: each kind keeps its own order among equal times.
+    items.sort_by(|a, b| a.0.cmp(&b.0));
+    items.truncate(BATCH_SIZE);
+    items.into_iter().map(|(_, item)| item).collect()
 }
 
 /// Sends a batch. A store refuses a whole batch for one bad statement, so a
