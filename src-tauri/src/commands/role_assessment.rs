@@ -1295,6 +1295,13 @@ mod tests {
             params!["climb", subject.0, role.id, NOW],
         )
         .unwrap();
+        graded(
+            conn,
+            &SigningKey::from_bytes(&[2u8; 32]),
+            "att-climb",
+            "climb",
+            0.9,
+        );
         let refused_at = |rung: &str| {
             format!("issuance policy: verification rung '{rung}' does not meet the 'live' minimum")
         };
@@ -1351,6 +1358,13 @@ mod tests {
         .unwrap();
         seed_session(conn, "sess_ok", "completed", 0.9, 0);
         seed_attempt(conn, "att_ok", &ra.id, &subject.0, "sess_ok", Some(true));
+        graded(
+            conn,
+            &SigningKey::from_bytes(&[2u8; 32]),
+            "att_ok",
+            "sess_ok",
+            0.82,
+        );
 
         let vc = issue_role_credential_impl(
             conn,
@@ -1413,7 +1427,51 @@ mod tests {
         let ra = ready_to_issue_role(conn, org_did, "SRE L4");
         seed_session(conn, "sess_ok", "completed", 0.95, 0);
         seed_attempt(conn, "att_ok", &ra, &subject.0, "sess_ok", Some(true));
+        // Graded with a credential when `subject` is the setup's subject or
+        // its issuer (the org's owner): the attempt's credential is the
+        // subject's own.
+        if let Some(subject_key) = [[2u8; 32], [1u8; 32]]
+            .map(|b| SigningKey::from_bytes(&b))
+            .into_iter()
+            .find(|k| derive_did_key(k) == *subject)
+        {
+            graded(conn, &subject_key, "att_ok", "sess_ok", 0.82);
+        }
         ra
+    }
+
+    /// The assessment credential grading issued for the attempt `attempt`
+    /// on `session`, signed by its subject's `subject_key`, its skill claim
+    /// scoring `score`, recorded on the attempt as a passed attempt's is.
+    fn graded(
+        conn: &Connection,
+        subject_key: &SigningKey,
+        attempt: &str,
+        session: &str,
+        score: f64,
+    ) -> VerifiableCredential {
+        let subject = derive_did_key(subject_key);
+        let mut req = crate::credentials::fixtures::sample_request(subject);
+        req.credential_type = CredentialType::AssessmentCredential;
+        req.integrity_session_id = Some(session.into());
+        if let Claim::Skill(claim) = &mut req.claim {
+            claim.score = score;
+        }
+        let vc = credentials::issue_with(
+            conn,
+            &Issuer::from_key(subject_key.clone()),
+            &req,
+            NOW,
+            &credentials::EvidenceSource::native(),
+        )
+        .unwrap()
+        .credential;
+        conn.execute(
+            "UPDATE assessment_attempts SET credential_id = ?1, score = ?2 WHERE id = ?3",
+            params![vc.id, score, attempt],
+        )
+        .unwrap();
+        vc
     }
 
     /// An org + role assessment titled `title`, with no session.
@@ -1493,6 +1551,12 @@ mod tests {
         let (db, key, _, subject) = setup();
         let conn = db.conn();
         let role_assessment_id = ready_to_issue(conn, None, &subject);
+        // The attempt's own credential (and its status lists) came first.
+        let lists_before: i64 = conn
+            .query_row("SELECT COUNT(*) FROM credential_status_lists", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
         conn.execute_batch(
             "CREATE TRIGGER fail_role_credential_insert BEFORE INSERT ON credentials \
              BEGIN SELECT RAISE(ABORT, 'injected credential failure'); END;",
@@ -1524,7 +1588,7 @@ mod tests {
                 row.get(0)
             })
             .unwrap();
-        assert_eq!(status_lists, 0);
+        assert_eq!(status_lists, lists_before);
 
         conn.execute_batch("DROP TRIGGER fail_role_credential_insert")
             .unwrap();

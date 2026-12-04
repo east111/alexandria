@@ -59,7 +59,9 @@ fn gate(
 /// evaluate_assessed`]); one issued from a hosted attempt by what the issuer
 /// found ([`alexandria_verify::policy::evaluate_hosted`]), as the hosted
 /// service judged it; any other by its own attestation evidence checked
-/// against `trust`. Used at issuance and by the credential exchange's picker.
+/// against `trust` and its skill claim's score. Each judges the role's pass
+/// mark against the score it can see. Used at issuance and by the credential
+/// exchange's picker.
 pub(crate) fn judge_shared_rule(
     policy: &IssuancePolicy,
     assertion: &IntegrityAssertion,
@@ -77,7 +79,8 @@ pub(crate) fn judge_shared_rule(
         alexandria_verify::policy::evaluate_hosted(policy, assertion, &hosted)?;
     } else {
         let attestation = alexandria_verify::attestation::verify_evidence(vc, trust);
-        alexandria_verify::policy::evaluate(policy, assertion, &attestation)?;
+        let score = alexandria_verify::policy::claim_score(vc);
+        alexandria_verify::policy::evaluate(policy, assertion, &attestation, score)?;
     }
     Ok(())
 }
@@ -623,6 +626,7 @@ mod tests {
                 companion: false,
             },
         )
+        .with_score(0.75)
         .into_entry()];
         let policy = IssuancePolicy {
             required_answer_custody: Some(AnswerCustody::Issuer),

@@ -297,10 +297,14 @@ this set.
 hosted service both apply. Each file is a `policy`, the `integrity` assertion,
 the `attestation` outcome a verifier established and, for a role credential,
 the `assessed` entry naming the credential it was issued on or the `hosted`
-entry naming the hosted attempt it was issued from. `expect.refusal` is `null`
-or the first unmet requirement with its stable `code`, in the order custody
-(`custody_below_required`), status, score, flags, assurance, floor, rung,
-probes. A required answer custody of `issuer` is met only by a role
+entry naming the hosted attempt it was issued from, and the `score` the
+credential states (its skill claim's; a role credential's entry states its own
+`score` instead). `expect.refusal` is `null` or the first unmet requirement
+with its stable `code`, in the order custody (`custody_below_required`), pass
+mark (`score_below_pass`, `no_score`), status, integrity score, flags,
+assurance, floor, rung, probes. The pass mark is the policy's `pass_mark`, or
+0.7 while unset; a score at it meets it, a stored one outside 0 to 1 is never
+met, and the rule refuses `no_score` when there is no score to judge (54–71). A required answer custody of `issuer` is met only by a role
 credential from a hosted attempt: an assertion stating `issuer` beside a
 `hosted` entry that says the issuer held the answers and graded. Without such
 an entry the rule credits `device` whatever the assertion states, since anyone

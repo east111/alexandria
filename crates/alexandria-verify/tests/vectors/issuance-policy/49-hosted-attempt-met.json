@@ -47,6 +47,7 @@
     "attemptId": "hatt_policy_vector",
     "answerCustody": "issuer",
     "gradedBy": "issuer",
+    "score": 0.8,
     "probe": {
       "outcome": "satisfied",
       "policies": [

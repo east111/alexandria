@@ -3,12 +3,15 @@
 //! `tests/vectors/issuance-policy/*.json` is the authority. Each file is
 //! self-contained: an issuance policy, the integrity assertion a credential
 //! carries, the attestation outcome a verifier established for that
-//! credential, and the expected result: no refusal, or the first unmet
-//! requirement with its stable code. A vector with an `assessed` entry is a
-//! role credential issued on an assessed credential, judged from that entry
-//! (`evaluate_assessed`); one with a `hosted` entry is a role credential
-//! issued from a hosted attempt, judged from that entry (`evaluate_hosted`). The app and the hosted service judge a
-//! role's policy with this one rule, so both must reproduce every file.
+//! credential, the score the credential states (its skill claim's), and the
+//! expected result: no refusal, or the first unmet requirement with its
+//! stable code. A vector with an `assessed` entry is a role credential issued
+//! on an assessed credential, judged from that entry (`evaluate_assessed`),
+//! score included; one with a `hosted` entry is a role credential issued from
+//! a hosted attempt, judged from that entry (`evaluate_hosted`), whose
+//! `score` is the issuer's grade. Neither carries a top-level `score`. The
+//! app and the hosted service judge a role's policy with this one rule, so
+//! both must reproduce every file.
 //!
 //! # Regenerating
 //!
@@ -44,12 +47,19 @@ struct Vector {
     policy: IssuancePolicy,
     integrity: IntegrityAssertion,
     attestation: AttestationOutcome,
+    /// The score the credential states (its skill claim's), which
+    /// `evaluate` judges against the pass mark. Absent on a role-credential
+    /// vector, whose entry states the score, and where the credential states
+    /// none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    score: Option<f64>,
     /// For a role credential: the entry naming the credential it was issued
-    /// on, from which the rule takes its assurance.
+    /// on, from which the rule takes its assurance and score.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     assessed: Option<AssessedCredentialEvidence>,
     /// For a role credential from a hosted attempt: the entry naming the
-    /// attempt, from which the rule takes its assurance and probe outcome.
+    /// attempt, from which the rule takes its assurance, probe outcome and
+    /// score.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hosted: Option<HostedAttemptEvidence>,
     expect: Expect,
@@ -139,6 +149,9 @@ fn build_all() -> Vec<(&'static str, Vector)> {
         companion: true,
     };
     let none = AttestationOutcome::NotSupplied;
+    // A score that meets the default pass mark, so the vectors that judge
+    // other requirements keep their expectations.
+    let passing = 0.8;
     let vector = |description: &str,
                   policy: IssuancePolicy,
                   integrity: IntegrityAssertion,
@@ -148,6 +161,7 @@ fn build_all() -> Vec<(&'static str, Vector)> {
         policy,
         integrity,
         attestation,
+        score: Some(passing),
         assessed: None,
         hosted: None,
         expect: Expect { refusal },
@@ -165,6 +179,7 @@ fn build_all() -> Vec<(&'static str, Vector)> {
         // The role credential's own evidence: the issuer's device could
         // only carry the session's.
         attestation: session_bound,
+        score: None,
         assessed: Some(AssessedCredentialEvidence {
             type_: ASSESSED_CREDENTIAL_EVIDENCE_TYPE.into(),
             credential_id: Some("urn:uuid:11111111-1111-4111-8111-111111111111".into()),
@@ -172,6 +187,7 @@ fn build_all() -> Vec<(&'static str, Vector)> {
                 .into(),
             attestation: assessed_outcome,
             verified_assurance_level: stated,
+            score: Some(passing),
         }),
         hosted: None,
         expect: Expect { refusal },
@@ -195,6 +211,7 @@ fn build_all() -> Vec<(&'static str, Vector)> {
         min_trust_profile: Some(TrustProfile::Camera),
         min_verification_rung: Some(VerificationRung::Probed),
         required_answer_custody: None,
+        pass_mark: None,
     };
     let custody = |required: AnswerCustody| IssuancePolicy {
         required_answer_custody: Some(required),
@@ -253,13 +270,16 @@ fn build_all() -> Vec<(&'static str, Vector)> {
         integrity: hosted_assertion(),
         // The role credential carries no attestation evidence of its own.
         attestation: AttestationOutcome::NotSupplied,
+        score: None,
         assessed: None,
-        hosted: Some(HostedAttemptEvidence::new(
-            "hatt_policy_vector",
-            probe,
-            found,
-        )),
+        hosted: Some(
+            HostedAttemptEvidence::new("hatt_policy_vector", probe, found).with_score(passing),
+        ),
         expect: Expect { refusal },
+    };
+    let pass_mark = |pass_mark: f64| IssuancePolicy {
+        pass_mark: Some(pass_mark),
+        ..Default::default()
     };
     let below = |stated: &str, required: &str| {
         Some(PolicyRefusal::RungBelowMinimum {
@@ -1079,6 +1099,7 @@ fn build_all() -> Vec<(&'static str, Vector)> {
                         Some(service_probe.clone()),
                         credential_bound,
                     )
+                    .with_score(passing)
                 }),
                 ..from_hosted(
                     "",
@@ -1091,7 +1112,299 @@ fn build_all() -> Vec<(&'static str, Vector)> {
                 )
             },
         ),
+        (
+            "54-pass-mark-default-unmet",
+            vector(
+                "No pass mark set: the default 0.7 applies, and the credential's score of \
+                 0.65 is below it.",
+                IssuancePolicy::default(),
+                clean(),
+                none,
+                Some(PolicyRefusal::ScoreBelowPass {
+                    score: 0.65,
+                    pass_mark: 0.7,
+                }),
+            )
+            .scored(Some(0.65)),
+        ),
+        (
+            "55-pass-mark-default-met-at-mark",
+            vector(
+                "No pass mark set, and the credential scores exactly the default 0.7: a \
+                 score at the pass mark meets it.",
+                IssuancePolicy::default(),
+                clean(),
+                none,
+                None,
+            )
+            .scored(Some(0.7)),
+        ),
+        (
+            "56-pass-mark-set-unmet",
+            vector(
+                "The role sets a pass mark of 0.85 and the credential scores 0.8, which \
+                 meets the default but not the role's.",
+                pass_mark(0.85),
+                clean(),
+                none,
+                Some(PolicyRefusal::ScoreBelowPass {
+                    score: 0.8,
+                    pass_mark: 0.85,
+                }),
+            ),
+        ),
+        (
+            "57-pass-mark-set-met-at-mark",
+            vector(
+                "The role sets a pass mark of 0.85 and the credential scores 0.85.",
+                pass_mark(0.85),
+                clean(),
+                none,
+                None,
+            )
+            .scored(Some(0.85)),
+        ),
+        (
+            "58-pass-mark-set-below-default",
+            vector(
+                "The role sets a pass mark of 0.5, below the default: a score of 0.6 \
+                 meets it.",
+                pass_mark(0.5),
+                clean(),
+                none,
+                None,
+            )
+            .scored(Some(0.6)),
+        ),
+        (
+            "59-no-score",
+            vector(
+                "The credential states no score (it carries no skill claim): the rule has \
+                 nothing to judge against the pass mark.",
+                IssuancePolicy::default(),
+                clean(),
+                none,
+                Some(PolicyRefusal::NoScore),
+            )
+            .scored(None),
+        ),
+        (
+            "60-stored-pass-mark-above-one",
+            vector(
+                "A stored pass mark of 1.5, outside 0 to 1, is never met, not even by a \
+                 perfect score.",
+                pass_mark(1.5),
+                clean(),
+                none,
+                Some(PolicyRefusal::ScoreBelowPass {
+                    score: 1.0,
+                    pass_mark: 1.5,
+                }),
+            )
+            .scored(Some(1.0)),
+        ),
+        (
+            "61-stored-pass-mark-below-zero",
+            vector(
+                "A stored pass mark of -0.1, outside 0 to 1, is never met: it does not \
+                 let every score through.",
+                pass_mark(-0.1),
+                clean(),
+                none,
+                Some(PolicyRefusal::ScoreBelowPass {
+                    score: 0.8,
+                    pass_mark: -0.1,
+                }),
+            ),
+        ),
+        (
+            "62-pass-mark-after-custody",
+            vector(
+                "The role requires `issuer` custody and the score is below the pass mark: \
+                 custody is judged first.",
+                IssuancePolicy {
+                    pass_mark: Some(0.9),
+                    ..custody(AnswerCustody::Issuer)
+                },
+                clean(),
+                none,
+                Some(PolicyRefusal::CustodyBelowRequired {
+                    custody: "device".into(),
+                    required: "issuer".into(),
+                }),
+            ),
+        ),
+        (
+            "63-pass-mark-before-status",
+            vector(
+                "A clean session is required, the session was flagged and the score is \
+                 below the pass mark: the pass mark is judged before the status.",
+                IssuancePolicy {
+                    require_clean: true,
+                    ..pass_mark(0.9)
+                },
+                IntegrityAssertion {
+                    status: "flagged".into(),
+                    ..clean()
+                },
+                none,
+                Some(PolicyRefusal::ScoreBelowPass {
+                    score: 0.8,
+                    pass_mark: 0.9,
+                }),
+            ),
+        ),
+        (
+            "64-assessed-pass-mark-default-unmet",
+            Vector {
+                description: "A role credential issued on an assessed credential whose \
+                     entry states a score of 0.65. No pass mark is set: the default 0.7 \
+                     applies to the entry's score."
+                    .into(),
+                policy: IssuancePolicy::default(),
+                ..role_on(
+                    "",
+                    credential_bound,
+                    VerifiedAssuranceLevel::DeviceAttested,
+                    Some(PolicyRefusal::ScoreBelowPass {
+                        score: 0.65,
+                        pass_mark: 0.7,
+                    }),
+                )
+                .entry_scored(Some(0.65))
+            },
+        ),
+        (
+            "65-assessed-pass-mark-set-met",
+            Vector {
+                description: "A role credential issued on an assessed credential whose \
+                     entry states a score of 0.85, for a role with a pass mark of 0.85. Met."
+                    .into(),
+                policy: pass_mark(0.85),
+                ..role_on(
+                    "",
+                    credential_bound,
+                    VerifiedAssuranceLevel::DeviceAttested,
+                    None,
+                )
+                .entry_scored(Some(0.85))
+            },
+        ),
+        (
+            "66-assessed-pass-mark-set-unmet",
+            Vector {
+                description: "The same role with a pass mark of 0.85, and the entry states \
+                     0.8."
+                    .into(),
+                policy: pass_mark(0.85),
+                ..role_on(
+                    "",
+                    credential_bound,
+                    VerifiedAssuranceLevel::DeviceAttested,
+                    Some(PolicyRefusal::ScoreBelowPass {
+                        score: 0.8,
+                        pass_mark: 0.85,
+                    }),
+                )
+            },
+        ),
+        (
+            "67-assessed-entry-without-score",
+            Vector {
+                description: "A role credential whose assessed entry states no score (one \
+                     issued before the entry carried it): the rule has nothing to judge \
+                     against the pass mark."
+                    .into(),
+                policy: IssuancePolicy::default(),
+                ..role_on(
+                    "",
+                    credential_bound,
+                    VerifiedAssuranceLevel::DeviceAttested,
+                    Some(PolicyRefusal::NoScore),
+                )
+                .entry_scored(None)
+            },
+        ),
+        (
+            "68-hosted-pass-mark-set-unmet",
+            Vector {
+                description: "A role credential from a hosted attempt for a role with a \
+                     pass mark of 0.75: the issuer graded 0.6 of the drawn items."
+                    .into(),
+                policy: IssuancePolicy {
+                    pass_mark: Some(0.75),
+                    ..hosted_role.clone()
+                },
+                ..from_hosted(
+                    "",
+                    credential_bound,
+                    Some(service_probe.clone()),
+                    Some(PolicyRefusal::ScoreBelowPass {
+                        score: 0.6,
+                        pass_mark: 0.75,
+                    }),
+                )
+                .entry_scored(Some(0.6))
+            },
+        ),
+        (
+            "69-hosted-pass-mark-default-met-at-mark",
+            Vector {
+                description: "A role credential from a hosted attempt with no pass mark \
+                     set: the issuer graded exactly 0.7, which meets the default."
+                    .into(),
+                ..from_hosted("", credential_bound, Some(service_probe.clone()), None)
+                    .entry_scored(Some(0.7))
+            },
+        ),
+        (
+            "70-hosted-pass-mark-set-met",
+            Vector {
+                description: "A role credential from a hosted attempt for a role with a \
+                     pass mark of 0.75: the issuer graded 0.75. Met."
+                    .into(),
+                policy: IssuancePolicy {
+                    pass_mark: Some(0.75),
+                    ..hosted_role.clone()
+                },
+                ..from_hosted("", credential_bound, Some(service_probe.clone()), None)
+                    .entry_scored(Some(0.75))
+            },
+        ),
+        (
+            "71-hosted-entry-without-score",
+            Vector {
+                description: "A role credential from a hosted attempt whose entry states \
+                     no score: the rule has nothing to judge against the pass mark."
+                    .into(),
+                ..from_hosted(
+                    "",
+                    credential_bound,
+                    Some(service_probe.clone()),
+                    Some(PolicyRefusal::NoScore),
+                )
+                .entry_scored(None)
+            },
+        ),
     ]
+}
+
+impl Vector {
+    /// The vector with the credential stating `score`.
+    fn scored(self, score: Option<f64>) -> Self {
+        Self { score, ..self }
+    }
+
+    /// The vector with its role-credential entry stating `score`.
+    fn entry_scored(mut self, score: Option<f64>) -> Self {
+        if let Some(assessed) = self.assessed.as_mut() {
+            assessed.score = score;
+        }
+        if let Some(hosted) = self.hosted.as_mut() {
+            hosted.score = score;
+        }
+        self
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1133,7 +1446,7 @@ fn policy_vectors_match_this_implementation() {
         let judged = match (&v.assessed, &v.hosted) {
             (Some(assessed), _) => evaluate_assessed(&v.policy, &v.integrity, assessed),
             (None, Some(hosted)) => evaluate_hosted(&v.policy, &v.integrity, hosted),
-            (None, None) => evaluate(&v.policy, &v.integrity, &v.attestation),
+            (None, None) => evaluate(&v.policy, &v.integrity, &v.attestation, v.score),
         };
         let got = Expect {
             refusal: judged.err(),
@@ -1192,6 +1505,8 @@ fn the_suite_covers_every_refusal_code() {
         "probe_policy_not_run",
         "probe_failed",
         "custody_below_required",
+        "score_below_pass",
+        "no_score",
     ] {
         assert!(codes.iter().any(|c| c == code), "no vector for {code}");
     }
@@ -1207,6 +1522,7 @@ fn stored_role_policies_deserialize_unchanged() {
         r#"{"min_verification_rung":"probed","required_answer_custody":"issuer"}"#,
         r#"{"min_integrity":0.7,"max_critical":null,"max_warning":null,"require_clean":true,"required_assurance_level":null,"probe_policy":null,"min_trust_profile":null,"min_verification_rung":null}"#,
         r#"{"min_integrity":null,"max_critical":0,"max_warning":2,"require_clean":false,"required_assurance_level":"device_attested","probe_policy":"llm","probe_connection_id":"conn","min_trust_profile":"camera","min_verification_rung":"probed"}"#,
+        r#"{"min_verification_rung":"probed","pass_mark":0.85}"#,
     ] {
         let policy: IssuancePolicy = serde_json::from_str(stored).expect(stored);
         let back: IssuancePolicy =
@@ -1230,10 +1546,12 @@ fn stored_role_policies_deserialize_unchanged() {
             min_trust_profile: Some(TrustProfile::Camera),
             min_verification_rung: Some(VerificationRung::Probed),
             required_answer_custody: None,
+            pass_mark: None,
         }
     );
     // The serialized shape is the one the app has always written: every
-    // field by its snake_case name, the connection id only when set.
+    // field by its snake_case name, the connection id, custody and pass mark
+    // only when set.
     assert_eq!(
         serde_json::to_value(IssuancePolicy {
             require_clean: true,
@@ -1278,7 +1596,12 @@ fn device_attested_is_met_by_credential_bound_evidence_only() {
             required_assurance_level: Some("device_attested".into()),
             ..Default::default()
         };
-        evaluate(&policy, v.credential.integrity.as_ref().unwrap(), &outcome)
+        evaluate(
+            &policy,
+            v.credential.integrity.as_ref().unwrap(),
+            &outcome,
+            alexandria_verify::policy::claim_score(&v.credential),
+        )
     };
     assert_eq!(judge("02-ios-credential-bound.json"), Ok(()));
     assert_eq!(

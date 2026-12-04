@@ -10,13 +10,17 @@
 //! outcome and verified assurance level the issuer established when it
 //! verified that credential. The issuer's signature is what vouches for it.
 //!
-//! The issuance policy rule judges a role credential's assurance from this
-//! entry ([`crate::policy::evaluate_assessed`]).
+//! The entry also states the score the assessed credential's skill claim
+//! carries, so the issuer states the score it judged against the role's pass
+//! mark and any verifier can check it.
+//!
+//! The issuance policy rule judges a role credential's assurance and score
+//! from this entry ([`crate::policy::evaluate_assessed`]).
 
 use serde::{Deserialize, Serialize};
 
 use crate::attestation::{AttestationOutcome, VerifiedAssuranceLevel};
-use crate::vc::{EvidenceEntry, VcError, VerifiableCredential};
+use crate::vc::{EvidenceEntry, SkillClaim, VcError, VerifiableCredential};
 
 /// The `type` of an [`AssessedCredentialEvidence`] entry.
 pub const ASSESSED_CREDENTIAL_EVIDENCE_TYPE: &str = "AssessedCredentialEvidence";
@@ -30,10 +34,15 @@ pub const ASSESSED_CREDENTIAL_EVIDENCE_TYPE: &str = "AssessedCredentialEvidence"
 ///   "credentialId": "urn:uuid:…",
 ///   "integrityHash": "<hex BLAKE3 of the JCS-canonical credential without proofValue>",
 ///   "attestation": { "outcome": "verified_credential_bound", "platform": "ios" },
-///   "verifiedAssuranceLevel": "device_attested"
+///   "verifiedAssuranceLevel": "device_attested",
+///   "score": 0.85
 /// }
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// `score` is omitted when the assessed credential carries no skill claim,
+/// and on entries issued before the field existed. Verifiers before 0.10.0
+/// ignore it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AssessedCredentialEvidence {
     /// Always [`ASSESSED_CREDENTIAL_EVIDENCE_TYPE`].
@@ -48,6 +57,30 @@ pub struct AssessedCredentialEvidence {
     pub attestation: AttestationOutcome,
     /// The verified assurance level that outcome establishes.
     pub verified_assurance_level: VerifiedAssuranceLevel,
+    /// The assessed credential's skill-claim score, a fraction in `[0,1]`:
+    /// the score the issuer judged against the role's pass mark. A score
+    /// outside `[0,1]` makes the entry malformed.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_score"
+    )]
+    pub score: Option<f64>,
+}
+
+/// A stated score is a finite fraction in `[0,1]`, or the entry does not
+/// parse.
+fn deserialize_score<'de, D>(deserializer: D) -> Result<Option<f64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let score = Option::<f64>::deserialize(deserializer)?;
+    match score {
+        Some(s) if !(s.is_finite() && (0.0..=1.0).contains(&s)) => Err(serde::de::Error::custom(
+            format!("score {s} is not a fraction from 0 to 1"),
+        )),
+        _ => Ok(score),
+    }
 }
 
 /// Why a credential's [`AssessedCredentialEvidence`] cannot be read.
@@ -61,17 +94,26 @@ pub enum AssessedEvidenceError {
 
 impl AssessedCredentialEvidence {
     /// The entry naming `assessed`, with the `attestation` outcome the issuer
-    /// established for it and the level that outcome verifies.
+    /// established for it, the level that outcome verifies and the score its
+    /// skill claim states (none without a skill claim). Refuses a skill-claim
+    /// score outside `[0,1]`, which would make the entry malformed.
     pub fn new(
         assessed: &VerifiableCredential,
         attestation: AttestationOutcome,
     ) -> Result<Self, VcError> {
+        let score = SkillClaim::extract(&assessed.credential_subject).map(|claim| claim.score);
+        if let Some(s) = score.filter(|s| !(s.is_finite() && (0.0..=1.0).contains(s))) {
+            return Err(VcError::InvalidCredential(format!(
+                "skill claim score {s} is not a fraction from 0 to 1"
+            )));
+        }
         Ok(Self {
             type_: ASSESSED_CREDENTIAL_EVIDENCE_TYPE.into(),
             credential_id: assessed.id.clone(),
             integrity_hash: crate::vc::anchor::integrity_hash(assessed)?,
             verified_assurance_level: attestation.verified_assurance_level(),
             attestation,
+            score,
         })
     }
 
@@ -173,6 +215,69 @@ mod tests {
         );
     }
 
+    /// The issuer states the assessed credential's skill-claim score, so a
+    /// verifier can check the pass mark itself.
+    #[test]
+    fn the_entry_states_the_skill_claims_score() {
+        let mut credential = assessed();
+        credential.credential_subject.properties = crate::vc::SkillClaim {
+            skill_id: "skill_rust".into(),
+            level: 3,
+            score: 0.85,
+            evidence_refs: vec![],
+            rubric_version: None,
+            assessment_method: None,
+            provenance: None,
+        }
+        .into_properties();
+        let entry =
+            AssessedCredentialEvidence::new(&credential, AttestationOutcome::NotSupplied).unwrap();
+        assert_eq!(entry.score, Some(0.85));
+        assert_eq!(entry.clone().into_entry().0["score"], 0.85);
+
+        let mut role = assessed();
+        role.evidence.push(entry.clone().into_entry());
+        assert_eq!(AssessedCredentialEvidence::find(&role), Ok(Some(entry)));
+    }
+
+    /// A score outside `[0,1]` makes the entry malformed, and an assessed
+    /// credential claiming one is refused an entry.
+    #[test]
+    fn a_score_outside_zero_to_one_is_malformed() {
+        for bad in [1.5, -0.1] {
+            let mut entry =
+                AssessedCredentialEvidence::new(&assessed(), AttestationOutcome::NotSupplied)
+                    .unwrap()
+                    .into_entry();
+            entry.0.insert("score".into(), serde_json::json!(bad));
+            let mut role = assessed();
+            role.evidence.push(entry);
+            assert!(
+                matches!(
+                    AssessedCredentialEvidence::find(&role),
+                    Err(AssessedEvidenceError::Malformed(_))
+                ),
+                "{bad}"
+            );
+
+            let mut credential = assessed();
+            credential.credential_subject.properties = crate::vc::SkillClaim {
+                skill_id: "skill_rust".into(),
+                level: 3,
+                score: bad,
+                evidence_refs: vec![],
+                rubric_version: None,
+                assessment_method: None,
+                provenance: None,
+            }
+            .into_properties();
+            assert!(matches!(
+                AssessedCredentialEvidence::new(&credential, AttestationOutcome::NotSupplied),
+                Err(VcError::InvalidCredential(_))
+            ));
+        }
+    }
+
     #[test]
     fn a_credential_without_an_id_is_named_by_null() {
         let mut credential = assessed();
@@ -182,6 +287,8 @@ mod tests {
             .into_entry();
         assert_eq!(entry.0["credentialId"], serde_json::Value::Null);
         assert_eq!(entry.0["verifiedAssuranceLevel"], "local");
+        // No skill claim, no score.
+        assert!(!entry.0.contains_key("score"));
     }
 
     #[test]

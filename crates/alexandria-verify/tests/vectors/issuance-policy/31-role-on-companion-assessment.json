@@ -50,7 +50,8 @@
       "platform": "ios",
       "companion": true
     },
-    "verifiedAssuranceLevel": "companion_attested"
+    "verifiedAssuranceLevel": "companion_attested",
+    "score": 0.8
   },
   "expect": {
     "refusal": {
