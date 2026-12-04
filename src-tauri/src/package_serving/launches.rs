@@ -8,9 +8,10 @@ use rand::RngCore;
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
 use crate::domain::package_launch::OpenedPackageLaunch;
+use crate::packages::extraction::Extraction;
 
 /// One open launch.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(super) struct OpenLaunch {
     pub package_hash: String,
     /// The package's extracted files, canonical.
@@ -18,11 +19,14 @@ pub(super) struct OpenLaunch {
     /// The port of the cmi5 session endpoint this launch's content may
     /// connect to, while a session is open.
     pub endpoint_port: Option<u16>,
+    /// The package's extraction, while it is still under way when the
+    /// launch opens: a file not yet written is waited for.
+    pub extraction: Option<Arc<Extraction>>,
 }
 
 /// The launches open in this profile. Held in the app state, read by the
 /// scheme handler on every request, and emptied when the profile stops.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Launches {
     open: Mutex<HashMap<String, OpenLaunch>>,
     extracting: Mutex<HashMap<String, Arc<AsyncMutex<()>>>>,
@@ -36,6 +40,16 @@ impl Launches {
     /// Binds a new prefix to a package whose files are at `root`. The prefix
     /// is 128 random bits; nothing else can name the launch.
     pub fn open(&self, package_hash: &str, root: &Path) -> std::io::Result<OpenedPackageLaunch> {
+        self.open_extracting(package_hash, root, None)
+    }
+
+    /// As [`Self::open`], for files still being extracted by `extraction`.
+    pub(crate) fn open_extracting(
+        &self,
+        package_hash: &str,
+        root: &Path,
+        extraction: Option<Arc<Extraction>>,
+    ) -> std::io::Result<OpenedPackageLaunch> {
         let root = std::fs::canonicalize(root)?;
         if !root.is_dir() {
             return Err(std::io::Error::new(
@@ -55,6 +69,7 @@ impl Launches {
                     package_hash: package_hash.to_string(),
                     root,
                     endpoint_port: None,
+                    extraction,
                 },
             );
         Ok(OpenedPackageLaunch {

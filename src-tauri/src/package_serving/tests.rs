@@ -7,6 +7,7 @@ use tauri::http::{Request, Response, StatusCode};
 use tempfile::TempDir;
 
 use super::*;
+use crate::packages::extraction::test_hooks;
 
 const HASH_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HASH_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -101,6 +102,7 @@ async fn open_ended_and_suffix_ranges_are_answered_within_the_chunk_limit() {
     let limits = ServeLimits {
         whole_file: 1_000,
         range_chunk: 4_096,
+        ..ServeLimits::DEFAULT
     };
 
     let start = serve(
@@ -153,6 +155,7 @@ async fn a_file_above_the_whole_file_cap_is_served_only_by_range() {
     let limits = ServeLimits {
         whole_file: 1_000,
         range_chunk: 4_096,
+        ..ServeLimits::DEFAULT
     };
 
     let whole = serve(&launches, limits, get(&url(&prefix, "intro.mp4"))).await;
@@ -815,6 +818,17 @@ struct Profile {
 
 impl Profile {
     async fn with_package() -> Self {
+        Self::with_archive(&[
+            ("imsmanifest.xml", MANIFEST.as_bytes()),
+            (
+                "welcome/index.html",
+                b"<html><head></head><body>Welcome</body></html>",
+            ),
+        ])
+        .await
+    }
+
+    async fn with_archive(entries: &[(&str, &[u8])]) -> Self {
         let root = TempDir::new().expect("temp dir");
         let dirs = PackageDirs {
             archives: root.path().join("packages"),
@@ -827,17 +841,7 @@ impl Profile {
         db.run_migrations().expect("migrations");
         let db = std::sync::Mutex::new(db);
         let archive = root.path().join("lesson.zip");
-        std::fs::write(
-            &archive,
-            fixture::zip(&[
-                ("imsmanifest.xml", MANIFEST.as_bytes()),
-                (
-                    "welcome/index.html",
-                    b"<html><head></head><body>Welcome</body></html>",
-                ),
-            ]),
-        )
-        .expect("write archive");
+        std::fs::write(&archive, fixture::zip(entries)).expect("write archive");
         let package = packages::import(&db, &dirs, &archive)
             .await
             .expect("import");
@@ -848,6 +852,32 @@ impl Profile {
             hash: package.hash,
             _root: root,
         }
+    }
+
+    async fn open_launch(&self, launches: &Launches, reports: Option<&Reports>) -> String {
+        let sink = reports.cloned().unwrap_or_default();
+        open_launch(
+            launches,
+            &self.db,
+            &self.node,
+            &self.dirs,
+            &self.hash,
+            move |report| sink.lock().unwrap().push(report),
+        )
+        .await
+        .expect("open launch")
+        .prefix
+    }
+
+    /// Waits until the whole package has landed.
+    async fn extracted(&self) {
+        packages::ensure_extracted(&self.db, &self.node, &self.dirs, &self.hash, |_| {})
+            .await
+            .expect("extracted");
+    }
+
+    fn file(&self, path: &str) -> std::path::PathBuf {
+        self.dirs.cache.join(&self.hash).join(path)
     }
 }
 
@@ -893,39 +923,191 @@ async fn an_open_launch_serves_its_package_until_it_is_closed() {
     assert_eq!(after.status(), StatusCode::NOT_FOUND);
 }
 
+// ── launching before the whole package is extracted ──────────────────────
+
+const STAGED_MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<manifest identifier="com.example.staged" version="1.0"
+    xmlns="http://www.imsproject.org/xsd/imscp_rootv1p1p2"
+    xmlns:adlcp="http://www.adlnet.org/xsd/adlcp_rootv1p2">
+  <metadata>
+    <schema>ADL SCORM</schema>
+    <schemaversion>1.2</schemaversion>
+  </metadata>
+  <organizations default="org">
+    <organization identifier="org">
+      <title>Staged</title>
+      <item identifier="lesson" identifierref="res-lesson">
+        <title>Lesson</title>
+      </item>
+    </organization>
+  </organizations>
+  <resources>
+    <resource identifier="res-lesson" type="webcontent" adlcp:scormtype="sco" href="lesson/index.html">
+      <file href="lesson/index.html"/>
+    </resource>
+  </resources>
+</manifest>"#;
+
+/// A package whose launch file comes last in archive order. Extraction
+/// writes `lesson/index.html`, `lesson/extra.js`, `media/clip.bin`, then
+/// `imsmanifest.xml`.
+async fn staged_profile() -> Profile {
+    Profile::with_archive(&[
+        ("media/clip.bin", &media(4_096)),
+        ("lesson/extra.js", b"window.extra = 1"),
+        ("imsmanifest.xml", STAGED_MANIFEST.as_bytes()),
+        (
+            "lesson/index.html",
+            b"<html><head></head><body>Lesson</body></html>",
+        ),
+    ])
+    .await
+}
+
 #[tokio::test]
-async fn two_launches_opened_at_once_extract_the_package_once() {
-    let profile = Profile::with_package().await;
+async fn a_launch_opens_once_its_lesson_has_landed_and_the_rest_keeps_landing() {
+    let profile = staged_profile().await;
     let launches = Launches::new();
-    let (first_reports, first_progress) = recorder();
-    let (second_reports, second_progress) = recorder();
+    let pace = test_hooks::pace(&profile.dirs.cache, &profile.hash);
+    let reports = Reports::default();
+
+    let prefix = profile.open_launch(&launches, Some(&reports)).await;
+
+    assert!(profile.file("lesson/index.html").is_file());
+    assert!(
+        !profile.file("imsmanifest.xml").exists(),
+        "the archive's first file has not been written"
+    );
+    assert!(!packages::is_extracted(&profile.dirs, &profile.hash));
+    let lesson = send(&launches, get(&url(&prefix, "lesson/index.html"))).await;
+    assert_eq!(lesson.status(), StatusCode::OK);
+    assert!(body(&lesson).contains("Lesson"));
+
+    drop(pace);
+    profile.extracted().await;
+    assert!(packages::is_extracted(&profile.dirs, &profile.hash));
+    let last = reports.lock().unwrap().last().cloned().expect("progress");
+    assert_eq!((last.files_done, last.files_total), (4, 4));
+    let manifest = send(&launches, get(&url(&prefix, "imsmanifest.xml"))).await;
+    assert_eq!(manifest.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_file_not_yet_written_is_waited_for_and_a_path_outside_the_archive_is_not() {
+    let profile = staged_profile().await;
+    let launches = Launches::new();
+    let pace = test_hooks::pace(&profile.dirs.cache, &profile.hash);
+    let prefix = profile.open_launch(&launches, None).await;
+
+    let request = send(&launches, get(&url(&prefix, "lesson/extra.js")));
+    tokio::pin!(request);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(200), &mut request)
+            .await
+            .is_err(),
+        "the request waits for the file"
+    );
+    pace.send(()).expect("release one file");
+    let script = request.await;
+    assert_eq!(script.status(), StatusCode::OK);
+    assert_eq!(script.body(), b"window.extra = 1");
+
+    let asked = std::time::Instant::now();
+    let missing = send(&launches, get(&url(&prefix, "lesson/missing.js"))).await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    assert!(
+        asked.elapsed() < std::time::Duration::from_secs(5),
+        "a path outside the archive is refused without waiting"
+    );
+
+    drop(pace);
+    profile.extracted().await;
+}
+
+#[tokio::test]
+async fn a_file_that_never_lands_is_refused_after_the_wait_limit() {
+    let profile = staged_profile().await;
+    let launches = Launches::new();
+    let pace = test_hooks::pace(&profile.dirs.cache, &profile.hash);
+    let prefix = profile.open_launch(&launches, None).await;
+    let limits = ServeLimits {
+        extraction_wait: std::time::Duration::from_millis(300),
+        ..ServeLimits::DEFAULT
+    };
+
+    let asked = std::time::Instant::now();
+    let clip = serve(&launches, limits, get(&url(&prefix, "media/clip.bin"))).await;
+
+    assert_eq!(clip.status(), StatusCode::NOT_FOUND);
+    assert!(asked.elapsed() >= limits.extraction_wait);
+    drop(pace);
+    profile.extracted().await;
+}
+
+#[tokio::test]
+async fn stopping_during_extraction_leaves_the_package_not_extracted_and_the_next_launch_extracts_it_again(
+) {
+    let profile = staged_profile().await;
+    let launches = Launches::new();
+    let pace = test_hooks::pace(&profile.dirs.cache, &profile.hash);
+    let prefix = profile.open_launch(&launches, None).await;
+    let extraction = launches
+        .get(&prefix)
+        .and_then(|launch| launch.extraction)
+        .expect("extraction under way");
+
+    // What the profile stopping does: launches close, extractions stop.
+    launches.close_all();
+    extraction.stop();
+    drop(pace);
+    assert!(extraction.wait_done().await.is_err());
+
+    assert!(!packages::is_extracted(&profile.dirs, &profile.hash));
+    assert!(
+        !profile.file("lesson/index.html").exists(),
+        "what was written is removed"
+    );
+    assert_eq!(test_hooks::starts(&profile.dirs.cache, &profile.hash), 1);
+
+    packages::clear_scratch(&profile.dirs).expect("profile start");
+    let prefix = profile.open_launch(&launches, None).await;
+    profile.extracted().await;
+    assert_eq!(test_hooks::starts(&profile.dirs.cache, &profile.hash), 2);
+    for path in ["lesson/index.html", "imsmanifest.xml", "media/clip.bin"] {
+        let response = send(&launches, get(&url(&prefix, path))).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn two_launches_of_one_package_share_one_extraction() {
+    let profile = staged_profile().await;
+    let launches = Launches::new();
+    let pace = test_hooks::pace(&profile.dirs.cache, &profile.hash);
+    let first_reports = Reports::default();
+    let second_reports = Reports::default();
 
     let (first, second) = tokio::join!(
-        open_launch(
-            &launches,
-            &profile.db,
-            &profile.node,
-            &profile.dirs,
-            &profile.hash,
-            first_progress,
-        ),
-        open_launch(
-            &launches,
-            &profile.db,
-            &profile.node,
-            &profile.dirs,
-            &profile.hash,
-            second_progress,
-        ),
+        profile.open_launch(&launches, Some(&first_reports)),
+        profile.open_launch(&launches, Some(&second_reports)),
     );
-    let (first, second) = (first.expect("first"), second.expect("second"));
 
-    assert_ne!(first.prefix, second.prefix);
-    let extractions = [first_reports, second_reports]
-        .iter()
-        .filter(|reports| !reports.lock().unwrap().is_empty())
-        .count();
-    assert_eq!(extractions, 1);
+    assert_ne!(first, second);
+    assert!(packages::is_extracting(&profile.dirs, &profile.hash));
+    drop(pace);
+    profile.extracted().await;
+    assert_eq!(test_hooks::starts(&profile.dirs.cache, &profile.hash), 1);
+    for reports in [first_reports, second_reports] {
+        let last = reports.lock().unwrap().last().cloned().expect("progress");
+        assert_eq!(
+            last.files_done, 4,
+            "both launches see the extraction finish"
+        );
+    }
+    for prefix in [first, second] {
+        let response = send(&launches, get(&url(&prefix, "media/clip.bin"))).await;
+        assert_eq!(response.status(), StatusCode::OK);
+    }
 }
 
 #[tokio::test]

@@ -12,6 +12,8 @@ use std::fs;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use zip::read::{ArchiveOffset, Config};
 use zip::ZipArchive;
@@ -225,6 +227,7 @@ impl<R: Read + Seek> Archive<R> {
                 entry,
                 &mut io::sink(),
                 &mut allowance,
+                None,
                 |_| {},
             );
             match outcome {
@@ -240,64 +243,213 @@ impl<R: Read + Seek> Archive<R> {
         })
     }
 
-    fn write_to(
+    /// Writes one file under `target_dir`: into a scratch name beside it,
+    /// then renamed into place, so the file is never seen partly written.
+    fn write_file(
         &mut self,
+        at: usize,
         target_dir: &Path,
-        limits: &Limits,
+        allowance: &mut Allowance,
+        stop: Option<&AtomicBool>,
+        mut tick: impl FnMut(u64),
+    ) -> Result<(), ExtractError> {
+        let entry = &self.entries[at];
+        // Every part of `entry.path` is a plain name, so this cannot leave
+        // `target_dir`.
+        let destination = entry
+            .path
+            .split('/')
+            .fold(target_dir.to_path_buf(), |path, part| path.join(part));
+        let parent = destination
+            .parent()
+            .expect("a joined entry path has a parent")
+            .to_path_buf();
+        fs::create_dir_all(&parent)?;
+        let scratch = parent.join(format!("{SCRATCH_PREFIX}{at}{SCRATCH_SUFFIX}"));
+        // `create_new` never follows a link and never overwrites.
+        let mut out = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&scratch)?;
+        let written = pour(&mut self.zip, entry, &mut out, allowance, stop, &mut tick)
+            .and_then(|()| out.flush().map_err(ExtractError::from));
+        drop(out);
+        let landed = written.and_then(|()| {
+            // The destination is new: names were checked to be distinct and
+            // the target started empty. Checked anyway, since a rename would
+            // replace it.
+            if fs::symlink_metadata(&destination).is_ok() {
+                return Err(ExtractError::Io(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    format!("{} was already written", entry.path),
+                )));
+            }
+            fs::rename(&scratch, &destination).map_err(ExtractError::from)
+        });
+        if landed.is_err() {
+            let _ = fs::remove_file(&scratch);
+        }
+        landed
+    }
+}
+
+/// Scratch names a file is written under before it is renamed into place:
+/// `.alexandria-<n>.part` beside it.
+const SCRATCH_PREFIX: &str = ".alexandria-";
+const SCRATCH_SUFFIX: &str = ".part";
+
+/// A package archive being written out one file at a time, in an order the
+/// caller may change: what [`extract_package`] does in one call, for a caller
+/// that serves files while the rest are still being written.
+///
+/// Entry names are all checked when it is opened, before anything is
+/// written, and the full list of files is known from then on. Each file is
+/// written under a scratch name beside its destination and renamed into
+/// place, so a file at its own path is always whole. The same [`Limits`] as
+/// import apply, counted as bytes are written. Nothing is removed on error:
+/// that is the caller's to do.
+pub struct Extractor<R> {
+    archive: Archive<R>,
+    target_dir: PathBuf,
+    limits: Limits,
+    /// Places in `archive.entries` of the files still to write, next last.
+    pending: Vec<usize>,
+    allowance: Allowance,
+    files_done: u64,
+    stop: Option<Arc<AtomicBool>>,
+}
+
+impl<R: Read + Seek> Extractor<R> {
+    /// Opens `archive` to be written under `target_dir`, which must be
+    /// missing or empty; it is created if missing. Files are written in the
+    /// order the archive lists them unless [`Self::put_first`] changes it.
+    pub fn open(archive: R, target_dir: &Path, limits: &Limits) -> Result<Self, ExtractError> {
+        let archive = Archive::open(archive, limits)?;
+        fs::create_dir_all(target_dir)?;
+        if fs::read_dir(target_dir)?.next().is_some() {
+            return Err(ExtractError::TargetNotEmpty);
+        }
+        let mut pending: Vec<usize> = archive
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| !entry.is_dir)
+            .map(|(at, _)| at)
+            .collect();
+        pending.reverse();
+        let allowance = Allowance::new(limits, archive.len);
+        Ok(Self {
+            archive,
+            target_dir: target_dir.to_path_buf(),
+            limits: *limits,
+            pending,
+            allowance,
+            files_done: 0,
+            stop: None,
+        })
+    }
+
+    /// Writes the file at `path` first, then the other files in its folder
+    /// and below it, then the rest, each group in archive order. A path the
+    /// archive does not hold changes nothing. Call before the first write.
+    pub fn put_first(&mut self, path: &str) {
+        let Some(FileRef(first)) = self.archive.file(path) else {
+            return;
+        };
+        let folder = path
+            .rsplit_once('/')
+            .map(|(folder, _)| format!("{folder}/"));
+        let entries = &self.archive.entries;
+        let under_folder = |at: usize| {
+            folder
+                .as_ref()
+                .is_none_or(|folder| entries[at].path.starts_with(folder))
+        };
+        let mut order: Vec<usize> = self.pending.iter().rev().copied().collect();
+        // A stable sort keeps archive order within each group.
+        order.sort_by_key(|&at| (at != first, !under_folder(at)));
+        order.reverse();
+        self.pending = order;
+    }
+
+    /// Stops the write under way, between two chunks, once `flag` is set:
+    /// [`Self::write_next`] then fails with [`ExtractError::Stopped`].
+    pub fn stop_when(&mut self, flag: Arc<AtomicBool>) {
+        self.stop = Some(flag);
+    }
+
+    /// The files still to write, as paths inside the archive, next first.
+    pub fn pending(&self) -> impl Iterator<Item = &str> {
+        self.pending
+            .iter()
+            .rev()
+            .map(|&at| self.archive.entries[at].path.as_str())
+    }
+
+    /// Writes the next file and returns its path inside the archive, or
+    /// `None` once every file is written (the archive's empty folders are
+    /// created then). `progress` is called about once a mebibyte inside a
+    /// large file and once the file is whole.
+    pub fn write_next(
+        &mut self,
         progress: &mut dyn FnMut(&ExtractProgress<'_>),
-    ) -> Result<ExtractSummary, ExtractError> {
-        let mut allowance = Allowance::new(limits, self.len);
-        let mut files = 0;
-        for entry in &self.entries {
-            // Every part of `entry.path` is a plain name, so this cannot
-            // leave `target_dir`.
+    ) -> Result<Option<String>, ExtractError> {
+        let Some(&at) = self.pending.last() else {
+            self.create_folders()?;
+            return Ok(None);
+        };
+        let path = self.archive.entries[at].path.clone();
+        let files_done = self.files_done;
+        let mut reported = self.allowance.used;
+        let stop = self.stop.clone();
+        let mut allowance = std::mem::replace(&mut self.allowance, Allowance::new(&self.limits, 0));
+        let written = self.archive.write_file(
+            at,
+            &self.target_dir,
+            &mut allowance,
+            stop.as_deref(),
+            |bytes_done| {
+                if bytes_done - reported >= PROGRESS_STEP {
+                    reported = bytes_done;
+                    progress(&ExtractProgress {
+                        path: &path,
+                        file_complete: false,
+                        files_done,
+                        bytes_done,
+                    });
+                }
+            },
+        );
+        self.allowance = allowance;
+        written?;
+        self.pending.pop();
+        self.files_done += 1;
+        progress(&ExtractProgress {
+            path: &path,
+            file_complete: true,
+            files_done: self.files_done,
+            bytes_done: self.allowance.used,
+        });
+        Ok(Some(path))
+    }
+
+    /// What has been written so far.
+    pub fn summary(&self) -> ExtractSummary {
+        ExtractSummary {
+            files: self.files_done,
+            bytes: self.allowance.used,
+        }
+    }
+
+    fn create_folders(&self) -> io::Result<()> {
+        for entry in self.archive.entries.iter().filter(|entry| entry.is_dir) {
             let destination = entry
                 .path
                 .split('/')
-                .fold(target_dir.to_path_buf(), |path, part| path.join(part));
-            if entry.is_dir {
-                fs::create_dir_all(&destination)?;
-                continue;
-            }
-            if let Some(parent) = destination.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            // `create_new` never follows a link and never overwrites.
-            let mut out = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&destination)?;
-            let mut reported = allowance.used;
-            pour(
-                &mut self.zip,
-                entry,
-                &mut out,
-                &mut allowance,
-                |bytes_done| {
-                    if bytes_done - reported >= PROGRESS_STEP {
-                        reported = bytes_done;
-                        progress(&ExtractProgress {
-                            path: &entry.path,
-                            file_complete: false,
-                            files_done: files,
-                            bytes_done,
-                        });
-                    }
-                },
-            )?;
-            out.flush()?;
-            files += 1;
-            progress(&ExtractProgress {
-                path: &entry.path,
-                file_complete: true,
-                files_done: files,
-                bytes_done: allowance.used,
-            });
+                .fold(self.target_dir.clone(), |path, part| path.join(part));
+            fs::create_dir_all(destination)?;
         }
-        Ok(ExtractSummary {
-            files,
-            bytes: allowance.used,
-        })
+        Ok(())
     }
 }
 
@@ -313,6 +465,7 @@ fn pour<R: Read + Seek>(
     entry: &Entry,
     out: &mut dyn Write,
     allowance: &mut Allowance,
+    stop: Option<&AtomicBool>,
     mut tick: impl FnMut(u64),
 ) -> Result<(), ExtractError> {
     let mut reader = zip
@@ -320,6 +473,9 @@ fn pour<R: Read + Seek>(
         .map_err(|error| unreadable(&entry.path, error))?;
     let mut buffer = vec![0u8; COPY_BUFFER];
     loop {
+        if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+            return Err(ExtractError::Stopped);
+        }
         let read = match reader.read(&mut buffer) {
             Ok(0) => return Ok(()),
             Ok(read) => read,
@@ -488,6 +644,9 @@ pub enum ExtractError {
     /// The disk is at fault.
     #[error("io_error: {0}")]
     Io(#[from] io::Error),
+    /// The caller asked [`Extractor`] to stop.
+    #[error("stopped: extraction was stopped")]
+    Stopped,
 }
 
 /// Writes a package archive's files under `target_dir`.
@@ -504,26 +663,26 @@ pub enum ExtractError {
 /// The files are not synced to disk and a crash can leave a partial tree:
 /// extract into a scratch directory and rename it into place.
 ///
-/// Files are written in the order the archive lists them. `progress` is
-/// called from the calling thread; run this off the interface thread.
+/// Files are written in the order the archive lists them, each under a
+/// scratch name and renamed into place. `progress` is called from the
+/// calling thread; run this off the interface thread.
 pub fn extract_package<R: Read + Seek>(
     archive: R,
     target_dir: &Path,
     limits: &Limits,
     progress: &mut dyn FnMut(&ExtractProgress<'_>),
 ) -> Result<ExtractSummary, ExtractError> {
-    let mut archive = Archive::open(archive, limits)?;
-
-    fs::create_dir_all(target_dir)?;
-    if fs::read_dir(target_dir)?.next().is_some() {
-        return Err(ExtractError::TargetNotEmpty);
+    let mut extractor = Extractor::open(archive, target_dir, limits)?;
+    loop {
+        match extractor.write_next(progress) {
+            Ok(Some(_)) => {}
+            Ok(None) => return Ok(extractor.summary()),
+            Err(error) => {
+                empty_dir(target_dir);
+                return Err(error);
+            }
+        }
     }
-
-    let outcome = archive.write_to(target_dir, limits, progress);
-    if outcome.is_err() {
-        empty_dir(target_dir);
-    }
-    outcome
 }
 
 /// Best-effort removal of everything inside `dir`. The failure that led here

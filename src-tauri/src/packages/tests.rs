@@ -426,10 +426,12 @@ async fn publishing_moves_the_archive_into_the_served_store_where_extraction_fin
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     assert_eq!(
-        leftovers,
-        std::slice::from_ref(&package.hash),
-        "no exported copy is left behind"
+        leftovers.len(),
+        2,
+        "no exported copy is left behind: {leftovers:?}"
     );
+    assert!(leftovers.contains(&package.hash));
+    assert!(leftovers.contains(&format!(".complete-{}", package.hash)));
 
     // Importing the same file again after publishing keeps the one copy.
     let again = import(&profile.db, &profile.dirs, &source)
@@ -894,13 +896,21 @@ async fn profile_start_clears_what_an_interrupted_extraction_left_behind() {
     )
     .await
     .expect("extract");
-    // What a crash in the middle of each step leaves.
-    let half_extracted = profile
-        .dirs
-        .cache
-        .join(format!(".extract-{}-crashed", package.hash));
+    // What a crash in the middle of each step leaves: another package's
+    // directory without its completion mark, with a file under its scratch
+    // name; a mark whose directory is gone; an export and an import.
+    let half_extracted = profile.dirs.cache.join("c".repeat(64));
     std::fs::create_dir_all(half_extracted.join("welcome")).unwrap();
-    std::fs::write(half_extracted.join("welcome/index.html"), b"<ht").unwrap();
+    std::fs::write(half_extracted.join("welcome/index.html"), b"<html>").unwrap();
+    std::fs::write(half_extracted.join("welcome/.alexandria-1.part"), b"<ht").unwrap();
+    std::fs::write(
+        profile
+            .dirs
+            .cache
+            .join(format!(".complete-{}", "d".repeat(64))),
+        b"",
+    )
+    .unwrap();
     std::fs::write(profile.dirs.cache.join(".archive-crashed.zip"), b"PK").unwrap();
     std::fs::write(profile.dirs.archives.join(".import-crashed.zip"), b"PK").unwrap();
 
@@ -919,10 +929,60 @@ async fn profile_start_clears_what_an_interrupted_extraction_left_behind() {
     };
     assert_eq!(
         names(&profile.dirs.cache),
-        std::slice::from_ref(&package.hash)
+        [format!(".complete-{}", package.hash), package.hash.clone()]
     );
     assert_eq!(
         names(&profile.dirs.archives),
         [format!("{}.zip", package.hash)]
     );
+}
+
+#[tokio::test]
+async fn a_package_left_half_extracted_is_not_extracted_and_extracts_again() {
+    let profile = Profile::new().await;
+    let source = profile.outside_file("induction.zip", &induction_package());
+    let package = import(&profile.db, &profile.dirs, &source)
+        .await
+        .expect("import");
+    let (_, progress) = recorder();
+    let extracted = ensure_extracted(
+        &profile.db,
+        &profile.node,
+        &profile.dirs,
+        &package.hash,
+        progress,
+    )
+    .await
+    .expect("extract");
+    assert!(is_extracted(&profile.dirs, &package.hash));
+
+    // The app stopped before the last file landed: no completion mark, one
+    // file missing, one under its scratch name.
+    std::fs::remove_file(
+        profile
+            .dirs
+            .cache
+            .join(format!(".complete-{}", package.hash)),
+    )
+    .unwrap();
+    std::fs::remove_file(extracted.root.join("shared/script.js")).unwrap();
+    std::fs::write(extracted.root.join("shared/.alexandria-3.part"), b"wind").unwrap();
+    assert!(!is_extracted(&profile.dirs, &package.hash));
+
+    clear_scratch(&profile.dirs).expect("profile start");
+    let (reports, progress) = recorder();
+    let again = ensure_extracted(
+        &profile.db,
+        &profile.node,
+        &profile.dirs,
+        &package.hash,
+        progress,
+    )
+    .await
+    .expect("extract again");
+
+    assert!(!reports.lock().unwrap().is_empty(), "extracted again");
+    assert_induction_files(&again.root);
+    assert!(!again.root.join("shared/.alexandria-3.part").exists());
+    assert!(is_extracted(&profile.dirs, &package.hash));
 }

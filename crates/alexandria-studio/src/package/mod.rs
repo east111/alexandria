@@ -32,7 +32,7 @@ use std::io::{Read, Seek};
 
 use serde::{Deserialize, Serialize};
 
-pub use archive::{extract_package, ExtractError, ExtractProgress, ExtractSummary};
+pub use archive::{extract_package, ExtractError, ExtractProgress, ExtractSummary, Extractor};
 pub use cmi5::{Cmi5Activity, Cmi5Course, Cmi5Objective, LaunchMethod, MoveOn};
 
 /// The caps import and extraction hold an archive to.

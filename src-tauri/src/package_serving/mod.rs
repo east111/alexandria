@@ -58,9 +58,10 @@ pub fn origin() -> &'static str {
 }
 
 /// Opens a launch of the package with this hash: extracts its files if the
-/// cache does not hold them, reporting progress, then binds a new launch
-/// prefix to them. Two launches of the same package never extract twice at
-/// once.
+/// cache does not hold them, reporting progress, and binds a new launch
+/// prefix to them as soon as the first lesson's file has landed. The
+/// extraction carries on behind the launch, which waits for a file not yet
+/// written. Two launches of the same package share one extraction.
 pub async fn open_launch(
     launches: &Launches,
     db: &impl PackageDb,
@@ -71,12 +72,16 @@ pub async fn open_launch(
 ) -> Result<OpenedPackageLaunch, PackageError> {
     let hash = packages::checked_hash(hash)?;
     let _extracting = launches.lock_extraction(&hash).await;
-    let extracted = packages::ensure_extracted(db, node, dirs, &hash, progress).await?;
-    Ok(launches.open(&extracted.package.hash, &extracted.root)?)
+    let launchable = packages::ensure_launchable(db, node, dirs, &hash, progress).await?;
+    Ok(launches.open_extracting(
+        &launchable.extracted.package.hash,
+        &launchable.extracted.root,
+        launchable.extracting,
+    )?)
 }
 
-/// Drops a package's extracted files unless a launch of it is open; returns
-/// whether anything was dropped. It holds the extraction lock [`open_launch`]
+/// Drops a package's extracted files unless a launch of it is open or it is
+/// still being extracted; returns whether anything was dropped. It holds the extraction lock [`open_launch`]
 /// holds, so a launch being opened either registered before the check (and
 /// the files stay) or extracts again after the drop.
 pub async fn drop_unless_open(
@@ -86,7 +91,7 @@ pub async fn drop_unless_open(
 ) -> Result<bool, PackageError> {
     let hash = hash.to_ascii_lowercase();
     let _extracting = launches.lock_extraction(&hash).await;
-    if launches.is_package_open(&hash) {
+    if launches.is_package_open(&hash) || packages::is_extracting(dirs, &hash) {
         return Ok(false);
     }
     packages::drop_extracted(dirs, &hash).await

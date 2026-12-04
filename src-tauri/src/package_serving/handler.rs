@@ -15,6 +15,7 @@
 
 use std::io::SeekFrom;
 use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 
 use tauri::http::header::{HeaderValue, CONTENT_TYPE, RANGE};
 use tauri::http::{Method, Request, Response, StatusCode};
@@ -32,12 +33,16 @@ pub struct ServeLimits {
     /// Largest slice sent for one range request; a longer or open-ended
     /// range is answered with its first `range_chunk` bytes.
     pub range_chunk: u64,
+    /// Longest wait for a file the package's archive holds but its
+    /// extraction has not written yet; then the request is refused.
+    pub extraction_wait: Duration,
 }
 
 impl ServeLimits {
     pub const DEFAULT: ServeLimits = ServeLimits {
         whole_file: 32 * 1024 * 1024,
         range_chunk: 8 * 1024 * 1024,
+        extraction_wait: Duration::from_secs(30),
     };
 }
 
@@ -227,6 +232,14 @@ async fn serve_file(
     range: Option<&str>,
     limits: ServeLimits,
 ) -> Response<Vec<u8>> {
+    if let Some(extraction) = launch.extraction.as_ref().filter(|e| e.is_running()) {
+        if !extraction
+            .wait_for_file(path, Some(limits.extraction_wait))
+            .await
+        {
+            return refusal(StatusCode::NOT_FOUND);
+        }
+    }
     let Some(file) = resolve(&launch.root, path).await else {
         return refusal(StatusCode::NOT_FOUND);
     };
