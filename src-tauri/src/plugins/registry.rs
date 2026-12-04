@@ -59,7 +59,7 @@ pub fn read_file_with_limit(path: &Path, limit: u64) -> Result<Vec<u8>, String> 
     let input = fs::File::open(path).map_err(|e| e.to_string())?;
     let mut bytes = Vec::with_capacity(usize::try_from(size.min(limit)).unwrap_or(0));
     input
-        .take(limit + 1)
+        .take(limit.saturating_add(1))
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
     if bytes.len() as u64 > limit {
