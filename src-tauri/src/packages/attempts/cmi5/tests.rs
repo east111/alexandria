@@ -846,8 +846,9 @@ async fn a_unit_statement_the_learner_deleted_stays_deleted_when_sent_again() {
 
     {
         let db = learner.db.lock().unwrap();
-        let removed = crate::learning_records::activity_log::delete(db.conn(), &[id.clone()])
-            .expect("delete");
+        let removed =
+            crate::learning_records::activity_log::delete(db.conn(), std::slice::from_ref(&id))
+                .expect("delete");
         assert_eq!(removed, 1);
     }
     // The unit sends the same statement again: it is accepted and ignored.
