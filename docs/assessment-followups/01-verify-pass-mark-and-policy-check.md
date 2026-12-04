@@ -1,6 +1,6 @@
 # 01 Pass mark and role-policy check in the verifier library (0.10.0)
 
-Triage: ready-for-agent
+Triage: done
 Type: task
 Repos: alexandria
 Part of: alexandria/docs/assessment-followups-spec.md
@@ -25,10 +25,10 @@ In `crates/alexandria-verify`:
 
 ## Acceptance criteria
 
-- [ ] Vectors and unit tests above pass. Every existing vector keeps its expected result.
-- [ ] `cargo test -p alexandria-verify` (with and without `--features attestation`), `cargo test -p alexandria-verify-wasm`, and the app's workspace tests pass.
-- [ ] fmt, workspace clippy `-D warnings`, `check-docs.sh` pass.
-- [ ] Glossary entry **Pass mark** proposed (spec *Vocabulary*), with *Avoid: pass threshold* (that is a question bank's).
+- [x] Vectors and unit tests above pass. Every existing vector keeps its expected result.
+- [x] `cargo test -p alexandria-verify` (with and without `--features attestation`), `cargo test -p alexandria-verify-wasm`, and the app's workspace tests pass.
+- [x] fmt, workspace clippy `-D warnings`, `check-docs.sh` pass.
+- [x] Glossary entry **Pass mark** proposed (spec *Vocabulary*), with *Avoid: pass threshold* (that is a question bank's).
 
 ## Pointers
 
@@ -40,3 +40,7 @@ In `crates/alexandria-verify`:
 
 - Publishing 0.10.0 to crates.io is the owner's step after merge. The hosted service vendors from source (ticket 05) and does not wait for it.
 - Older verifiers ignore the new `score` on `AssessedCredentialEvidence` (the entry does not deny unknown fields). Keep it that way.
+- 2026-12-04 done (app `73a775f6`). `IssuancePolicy::pass_mark` (default `DEFAULT_PASS_MARK` 0.7), `effective_pass_mark`, `check_role_policy` returning `RolePolicyDefect` (`live_requires_issuer_custody`, `pass_mark_out_of_range`), `claim_score`, and the refusals `score_below_pass` (with `score`, `pass_mark`) and `no_score`, judged right after custody. `evaluate` takes the score as a new argument; `evaluate_assessed` and `evaluate_hosted` read it from the entry. `AssessedCredentialEvidence` gains `score`, filled from the skill claim; a score outside 0 to 1 does not parse. Vectors 54 to 71 added, every existing vector given a passing score and regenerated with unchanged results. Version 0.10.0 in the crate, the wasm crate's pin and `Cargo.lock`; README "New in 0.10.0" and CHANGELOG "0.10.0 (unreleased)" (0.9.0 dated). Not published.
+- Red: with the pass-mark check disabled, vector 54 fails; restored. Green: `cargo test -p alexandria-verify` with and without `--features attestation`, `cargo test -p alexandria-verify-wasm`, verify clippy, workspace clippy (`personhood-lab,dev-seeding`, without the two video crates locally), fmt.
+- App callers: `judge_shared_rule` passes `claim_score` of the credential being judged. A role credential issued on a sponsor's device now needs the attempt's assessment credential to state a score (its assessed entry carries it); the role tests grade attempts with a credential (`graded` fixture). An attempt passed without a credential is refused `no_score`.
+- The glossary entry landed with ticket 08.

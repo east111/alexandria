@@ -1,8 +1,8 @@
 # Assessment hardening follow-ups: `live` only where it can be met, an attempt key that survives a restart, and a pass mark per role
 
-Status: draft
+Status: implemented
 Updated: 2026-12-04
-Triage: ready-for-agent
+Triage: done
 Repos: alexandria, alexandria-cloud, website
 
 Three follow-ups to [assessment-hardening-spec.md](assessment-hardening-spec.md), decided on 2026-12-04. Each closes something its notes left open: a role can require a rung it can never reach, an attested hosted attempt cannot survive an app restart, and the hosted service judges every role against one fixed pass mark. Background: [ADR 0008](adr/0008-hosted-organisation-issued-credentials.md), [ADR 0009](adr/0009-hosted-attempts-issuer-holds-answers.md), the hosted service's `docs/hosted-attempts.md`, the verifier library's [README](../crates/alexandria-verify/README.md). Vocabulary: [GLOSSARY.md](../GLOSSARY.md).
@@ -164,3 +164,7 @@ Ticket 01 lands first: it changes the library's API, so the app tickets that use
 | 06 | [Hosted service refuses `live` without issuer custody; pass mark in the console](assessment-followups/06-cloud-policy-check-and-editor.md) | alexandria-cloud | 05 |
 | 07 | [Website verifier against 0.10.0](assessment-followups/07-website-verifier-check.md) | website | 01 |
 | 08 | [Docs, glossary and close](assessment-followups/08-docs-and-close.md) | alexandria, alexandria-cloud | 01–07 |
+
+## Notes
+
+- 2026-12-04 implemented: tickets 01 to 08 are done (app `73a775f6`, `bf1f0d99`, `605bba1f`, `4499b6f9`, `1125cacb`; hosted service `0d17153`, `a3c26ce`, `6b636bc`). Deviations: the new role-form strings are translated in every locale rather than left English-only (ticket 04); a role credential on a sponsor's device now needs the attempt's assessment credential to state a score, so an attempt passed without one is refused `no_score` (ticket 01); the request card always lists the pass mark, so its "no requirements" line is gone (ticket 04); the website branch's PR note is left to the owner (ticket 07). Open for the owner: publishing `alexandria-verify` 0.10.0, the iPhone restart check (ticket 03), and the website branch's pin once a release carries 0.10.0.

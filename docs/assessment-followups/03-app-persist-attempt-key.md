@@ -1,6 +1,6 @@
 # 03 An attested hosted attempt's key survives a restart
 
-Triage: ready-for-agent
+Triage: done
 Type: task
 Repos: alexandria
 Part of: alexandria/docs/assessment-followups-spec.md
@@ -19,11 +19,11 @@ Spec sections: *The attempt key is kept with the profile*, stories 11, 12, 15.
 
 ## Acceptance criteria
 
-- [ ] Stub-service test with an in-memory profile database and a recording fake `PlatformKey`: an attested attempt opened by one `HostedService` is answered by a fresh `HostedService` (a restart) with an assertion from the same key id, which the stub sees on the answer request.
-- [ ] Test: the row is gone after a successful close, and after a `not_found` resume.
-- [ ] Test: an unattested attempt stores nothing and sends no assertion.
-- [ ] Test: no captured log line contains the key id. The existing item-text test still passes.
-- [ ] fmt, clippy on desktop, and `cargo check --target aarch64-apple-ios --features tutoring-video-ios` pass.
+- [x] Stub-service test with an in-memory profile database and a recording fake `PlatformKey`: an attested attempt opened by one `HostedService` is answered by a fresh `HostedService` (a restart) with an assertion from the same key id, which the stub sees on the answer request.
+- [x] Test: the row is gone after a successful close, and after a `not_found` resume.
+- [x] Test: an unattested attempt stores nothing and sends no assertion.
+- [x] Test: no captured log line contains the key id. The existing item-text test still passes.
+- [x] fmt, clippy on desktop, and `cargo check --target aarch64-apple-ios --features tutoring-video-ios` pass.
 
 ## Pointers
 
@@ -35,3 +35,6 @@ Spec sections: *The attempt key is kept with the profile*, stories 11, 12, 15.
 - Storage is plain profile data and is not cfg-gated, so desktop tests cover it. Only `NativePlatformKey` reaches App Attest, and it is chosen at runtime for iOS as today.
 - The real-device check (restart an iPhone mid-attempt on a `device_attested` role and finish it) is the owner's. It joins the device task in [sentinel trust profiles ticket 16](../sentinel-trust-profiles/16-device-runtime-verification.md).
 - Propose the new table for `docs/database-schema.md`.
+- 2026-12-04 done (app `605bba1f`). New `assessment/hosted/keys.rs`: the `hosted_attempt_keys` table (migration 51, `WITHOUT ROWID`, primary key origin and attempt id, `created_at` unix seconds), the `AttemptKeys` store and the `open`/`resume`/`answer`/`close`/`result` calls the commands use. The key is stored once the service accepts the open, read for each asserted request, forgotten on a confirmed close, on a result reading `closed` and on `not_found`; an open prunes rows older than a day. `HostedService` keeps no key map: `open` returns `Opened` with the key, `answer` and `close` take it. `AttemptKeyId` and `DeviceKey` have redacted `Debug`.
+- Tests: `an_attested_attempts_key_survives_a_restart` (a new service and the same profile database assert the next answer and the close with the registered key), `an_attempt_reported_gone_forgets_its_key`, `an_unattested_attempt_keeps_no_key_and_sends_no_assertion` (also pruning); schema tests updated (158 tables in the test count, migration 51). iOS `cargo check -p alexandria-node --target aarch64-apple-ios --features tutoring-video-ios` passes.
+- The real-device restart check stays with the owner (see above). The schema doc landed with ticket 08, with `hosted_attempt_keys` filed under Assessments in the generator.
