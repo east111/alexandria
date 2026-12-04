@@ -1,4 +1,6 @@
 import type { Chapter, Course, Element, Package, PackageDescription } from '@/types'
+import { cmi5Backend } from './cmi5Backend'
+import cmi5Description from './package-player/cmi5/description.json'
 import { packageBackend, packageDescriptionOf, type PackageFixtureName } from './packageBackend'
 
 const HASH = 'ab'.repeat(32)
@@ -13,14 +15,18 @@ export const REFUSAL_CODES = [
 /**
  * A fake host for the course editor: an instructor's draft course with a text
  * lesson and a package element over a player fixture package (the SCORM 1.2
- * player fixture unless `fixture` names another). Importing answers from a
- * table of file paths; a preview is served by the player fixture's backend,
- * so the preview really launches the package. Every command is recorded.
+ * player fixture unless `fixture` names another, or the cmi5 fixture with
+ * `cmi5`). Importing answers from a table of file paths; a preview is served
+ * by the player fixture's backend, so the preview really launches the
+ * package. Every command is recorded.
  */
-export function courseEditorBackend(options: { fixture?: PackageFixtureName } = {}) {
+export function courseEditorBackend(options: { fixture?: PackageFixtureName, cmi5?: boolean } = {}) {
   const fixture = options.fixture ?? 'package-player'
-  const player = packageBackend({ fixture })
-  const packageDescription: PackageDescription = packageDescriptionOf(fixture)
+  const cmi5 = options.cmi5 ? cmi5Backend() : null
+  const player = cmi5 ?? packageBackend({ fixture })
+  const packageDescription: PackageDescription = cmi5
+    ? cmi5Description as unknown as PackageDescription
+    : packageDescriptionOf(fixture)
   const stored: Package = { hash: HASH, standard: packageDescription.standard, title: packageDescription.title, description: packageDescription,
     archive_bytes: 4096, location: 'draft', imported_at: '2026-11-01T00:00:00Z', last_opened_at: null }
   const course: Course = {
@@ -51,6 +57,7 @@ export function courseEditorBackend(options: { fixture?: PackageFixtureName } = 
 
   async function invoke(command: string, args: Record<string, unknown> = {}): Promise<unknown> {
     calls.push({ command, args: command === 'package_launch_open' ? { hash: args.hash } : structuredClone(args) })
+    if (cmi5 && command.startsWith('package_preview_')) return cmi5.invoke(command, args)
     switch (command) {
       case 'plugin:dialog|open': return control.nextPath
       case 'get_course': return args.courseId === course.id ? course : null
@@ -88,7 +95,7 @@ export function courseEditorBackend(options: { fixture?: PackageFixtureName } = 
         return { ...element }
       }
       // A preview runs on the player fixture's attempt rules, through the
-      // preview commands only.
+      // preview commands only. The cmi5 host answers them itself.
       case 'package_preview_open': return player.invoke('package_attempt_open', args)
       case 'package_preview_fresh': return player.invoke('package_attempt_fresh', args)
       case 'package_preview_initialise': return player.invoke('package_attempt_initialise', args)
@@ -105,5 +112,7 @@ export function courseEditorBackend(options: { fixture?: PackageFixtureName } = 
     invoke,
     control,
     called: (command: string) => calls.filter(call => call.command === command),
+    /** The cmi5 fixture's session endpoint, when the element holds it. */
+    endpoint: cmi5?.endpoint,
   }
 }

@@ -270,11 +270,13 @@ if (screen === 'motion') {
   // The real course editor over an instructor's draft holding a package
   // element, with a fake host. The spec serves the package origin for the
   // preview and reads what the host received from `courseEditorFixture`.
-  // `?package=` puts another fixture package in the package element.
+  // `?package=` puts another fixture package in the package element;
+  // `?package=cmi5` the cmi5 fixture, whose session endpoint the spec routes
+  // the loopback address to (`cmi5Fixture.endpoint`).
   const { courseEditorBackend } = await import('./courseEditorBackend')
   const { isPackageFixtureName } = await import('./packageBackend')
   const requested = params.get('package')
-  const backend = courseEditorBackend({ fixture: isPackageFixtureName(requested) ? requested : undefined })
+  const backend = courseEditorBackend({ fixture: isPackageFixtureName(requested) ? requested : undefined, cmi5: requested === 'cmi5' })
   Object.defineProperty(window, '__TAURI_EVENT_PLUGIN_INTERNALS__', { value: { unregisterListener: () => {} } })
   Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: {
     invoke: (command: string, args?: Record<string, unknown>) => backend.invoke(command, args),
@@ -292,6 +294,7 @@ if (screen === 'motion') {
     control: backend.control,
     called: (command: string) => backend.called(command),
   } })
+  if (backend.endpoint) Object.assign(window, { cmi5Fixture: { endpoint: backend.endpoint } })
 } else if (screen === 'cmi5-player') {
   // The real course player over the cmi5 fixture package, with a fake host
   // bridge and a fake session endpoint the spec routes the loopback address to.

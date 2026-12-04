@@ -1,6 +1,6 @@
 # cmi5 author preview
 
-Triage: needs-info
+Triage: done
 Type: task
 Repos: alexandria
 Part of: docs/learning-standards-spec.md
@@ -19,11 +19,11 @@ An author who previews a cmi5 package element in the course editor sees a load e
 
 ## Acceptance criteria
 
-- [ ] Host-seam test: a preview of the built-in cmi5 fixture package launches a unit, accepts its statements over real HTTP and reaches satisfied, and afterwards no row exists in the cmi5 session tables, the learning records or the outbox.
-- [ ] Host-seam test: closing a preview whose unit did not terminate writes abandoned to the preview's in-memory statements only, and a fresh preview starts clean.
-- [ ] Interface test in the course-editor harness: previewing a cmi5 element plays it instead of showing the load error.
-- [ ] The "Not covered" line in the conformance statement drops the preview gap (propose the edit; wait for the owner's go-ahead).
-- [ ] fmt, clippy, `vue-tsc`, `npm run check:tauri-commands` pass.
+- [x] Host-seam test: a preview of the built-in cmi5 fixture package launches a unit, accepts its statements over real HTTP and reaches satisfied, and afterwards no row exists in the cmi5 session tables, the learning records or the outbox.
+- [x] Host-seam test: closing a preview whose unit did not terminate writes abandoned to the preview's in-memory statements only, and a fresh preview starts clean.
+- [x] Interface test in the course-editor harness: previewing a cmi5 element plays it instead of showing the load error.
+- [x] The "Not covered" line in the conformance statement drops the preview gap (propose the edit; wait for the owner's go-ahead).
+- [x] fmt, clippy, `vue-tsc`, `npm run check:tauri-commands` pass.
 
 ## Pointers
 
@@ -55,3 +55,4 @@ An author who previews a cmi5 package element in the course editor sees a load e
   - **Checks:** `cargo fmt --check` pass. `cargo clippy --all-targets --features personhood-lab,dev-seeding -- -D warnings` pass. `cargo test --lib preview`: 16 passed. No new commands, so `npm run check:tauri-commands` is unaffected.
   - **Proposed doc edit (owner's go-ahead).** The cmi5 "Not covered" line in `docs/learning-standards-conformance.md` would drop the cmi5 preview gap.
 - 2026-12-04: review follow-up. Ending a preview unit's session a second time (its own window closing after the player ended it, or the other way round) now answers from the preview's own database instead of falling through to the profile's and failing (`a_preview_unit_ended_twice_is_answered_from_the_preview`: red, then green). The preview's database is migrated on a blocking thread. `npx vue-tsc -b --noEmit` and `npm run check:tauri-commands` pass. The command layer (`package_cmi5_launch`/`end` routing a preview attempt) still has no test of its own: it needs a Tauri app handle, which the harness question above decides.
+- 2026-12-04: owner chose option (b), built. The fake cmi5 host (`tests/desktop-ui/cmi5Backend.ts`) now launches a unit only for an attempt it opened, a learner's (`package_attempt_open`) or a preview's (`package_preview_open`, which opens `preview-1` and so on, as the host's in-memory preview does), and refuses any other attempt id with `not_found`, as the host does. The course-editor harness can hold the cmi5 fixture (`?screen=course-editor&package=cmi5`), with the preview commands answered by that host and its session endpoint routed as in the player's cmi5 checks. The interface test «the course editor previews a cmi5 element: its unit plays instead of a load error» (in `cmi5-player.spec.ts`, which serves the cmi5 package origin and endpoint) previews the element, sees the unit fetch its token and run, launches it for the preview attempt, shows no error, and calls none of the learner's attempt commands. Red: with the fake host made to behave as the host did before this ticket (a preview opens no attempt units can launch for), the test fails on "The package could not be opened: Error: not_found: package attempt preview-1"; green on the current fake host. The cmi5 player and course-editor specs pass in Chromium and WebKit; `vue-tsc` passes. The conformance statement edit stays proposed, not made.

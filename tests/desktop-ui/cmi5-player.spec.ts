@@ -45,7 +45,8 @@ interface Cmi5Fixture {
 const fixture = <T>(page: Page, read: (fixture: Cmi5Fixture) => T) =>
   page.evaluate(`(${read.toString()})(window.cmi5Fixture)`) as Promise<T>
 
-async function open(page: Page) {
+/** Opens `screen` (the course player unless given) with the package origin and the session endpoint served. */
+async function open(page: Page, screen = 'cmi5-player') {
   // Same rule as `content_policy` in handler.rs: the session's loopback
   // endpoint joins connect-src, nothing else does.
   const policy = await handlerPolicy('other', ENDPOINT_PORT)
@@ -93,8 +94,8 @@ async function open(page: Page) {
       headers: { 'Content-Security-Policy': policy, 'Permissions-Policy': permissions },
     })
   })
-  await page.goto('/tests/desktop-ui/?screen=cmi5-player')
-  await expect(page.locator('[data-package-player]')).toBeVisible()
+  await page.goto(`/tests/desktop-ui/?screen=${screen}`)
+  if (screen === 'cmi5-player') await expect(page.locator('[data-package-player]')).toBeVisible()
   return { refused }
 }
 
@@ -207,3 +208,25 @@ test('picking two units in quick succession runs only the last one and ends the 
   // Every session but the running one was ended by the player.
   await expect.poll(() => fixture(page, f => f.notEndedByPlayer())).toEqual(['Safety check'])
 })
+
+test('the course editor previews a cmi5 element: its unit plays instead of a load error', async ({ page }) => {
+  const { refused } = await open(page, 'course-editor&package=cmi5')
+  await page.locator('[data-outline-element]', { hasText: 'Workshop safety' }).click()
+  await page.locator('[data-package-preview]').click()
+
+  const player = page.locator('[data-package-preview-frame] [data-package-player]')
+  await expect(player.locator('[data-package-preview-note]')).toBeVisible()
+  await expect(player.locator('[data-package-toc] [data-activity]')).toHaveText([/Walkaround/, /Safety check/, /Handbook/])
+  expect(await seen(page)).toMatchObject({ token: true, launchMode: 'Normal', moveOn: 'Completed' })
+  await expect(player.getByRole('alert')).toHaveCount(0)
+
+  const editor = (command: string) => page.evaluate(name =>
+    (window as unknown as { courseEditorFixture: { called: (command: string) => { args: Record<string, unknown> }[] } }).courseEditorFixture.called(name), command)
+  const launches = await editor('package_cmi5_launch')
+  expect(launches[0]?.args).toMatchObject({ attemptId: 'preview-1', activityId: 'https://example.org/cmi5/forklift/walkaround' })
+  for (const command of ['enroll', 'package_attempt_open', 'package_attempt_terminate', 'update_progress']) {
+    expect(await editor(command), command).toHaveLength(0)
+  }
+  expect(refused).toEqual([])
+})
+
