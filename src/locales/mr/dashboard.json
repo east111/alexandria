@@ -131,6 +131,7 @@
       "archive": "संग्रहित करा",
       "minProfile": "प्रोफाइल किमान {value}",
       "minRung": "पडताळणी किमान {value}",
+      "passMark": "उत्तीर्ण गुण {value}%",
       "probes": "पाठपुरावा प्रश्न: {value}"
     },
     "issue": {
@@ -166,6 +167,10 @@
       "jobPlaceholder": "मोठ्या प्रमाणावर उत्पादन चालवा…",
       "skillsLabel": "कौशल्य आयडी (स्वल्पविरामाने वेगळे)",
       "policy": "जारी धोरण",
+      "passMark": "उत्तीर्ण गुण",
+      "passMarkPlaceholder": "70",
+      "passMarkHint": "या भूमिकेचे क्रेडेन्शियल मिळवण्यासाठी किमान गुण. 70% साठी रिकामे ठेवा.",
+      "passMarkRange": "0 ते 100% दरम्यान उत्तीर्ण गुण भरा.",
       "minIntegrity": "किमान सचोटी",
       "maxCritical": "कमाल गंभीर",
       "maxWarning": "कमाल इशारा",

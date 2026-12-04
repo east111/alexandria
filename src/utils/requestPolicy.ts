@@ -1,12 +1,14 @@
 // An organisation's issuance policy, as carried in a credential request, read
 // as the requirements a candidate sees before starting, in the order the
-// shared rule judges them (custody, status, score, flags, assurance, floor,
-// rung, probes). Also what this device cannot run of the policy's trust profile
+// shared rule judges them (custody, pass mark, status, integrity score, flags,
+// assurance, floor, rung, probes). Also what this device cannot run of the policy's trust profile
 // floor, so the candidate is told before an attempt that could never issue.
+import { passMarkPercent } from '@/utils/sentinel/rolePolicy'
 import type { AnswerCustody, DeviceSupport, IssuancePolicy, ProbePolicy, TrustProfile, VerificationRung } from '@/types'
 
 export type Requirement =
   | { kind: 'custody'; custody: AnswerCustody }
+  | { kind: 'passMark'; percent: number }
   | { kind: 'clean' }
   | { kind: 'minIntegrity'; percent: number }
   | { kind: 'maxCritical'; count: number }
@@ -16,11 +18,13 @@ export type Requirement =
   | { kind: 'rung'; rung: VerificationRung }
   | { kind: 'probes'; policy: Exclude<ProbePolicy, 'none'> }
 
-/** What the policy asks for; empty when it asks for nothing. */
+/** What the policy asks for. Every policy has a pass mark, its own or the
+ *  default 70%, so the list is never empty. */
 export function policyRequirements(policy: IssuancePolicy): Requirement[] {
   const out: Requirement[] = []
   // `device` is what every credential from an app has, so it asks for nothing.
   if (policy.required_answer_custody === 'issuer') out.push({ kind: 'custody', custody: 'issuer' })
+  out.push({ kind: 'passMark', percent: passMarkPercent(policy.pass_mark) })
   if (policy.require_clean) out.push({ kind: 'clean' })
   if (typeof policy.min_integrity === 'number') {
     out.push({ kind: 'minIntegrity', percent: Math.round(policy.min_integrity * 100) })

@@ -281,7 +281,7 @@ describe('OrgRequests', () => {
       const wrapper = mount(OrgRequests); await flushPromises()
       const policy = wrapper.find('[data-testid=request-policy]')
       expect(policy.findAll('li').map((li) => li.attributes('data-testid'))).toEqual([
-        'requirement-clean', 'requirement-minIntegrity', 'requirement-maxCritical', 'requirement-maxWarning',
+        'requirement-passMark', 'requirement-clean', 'requirement-minIntegrity', 'requirement-maxCritical', 'requirement-maxWarning',
         'requirement-assurance', 'requirement-floor', 'requirement-rung', 'requirement-probes',
       ])
       expect(policy.find('[data-testid=requirement-maxCritical]').text()).toBe('organisations.requests.assessment.policy.noCritical')

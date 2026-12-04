@@ -6,8 +6,9 @@
  * policy + required assurance level, and issues gated RoleCredentials to
  * candidates from their passed attempt at the role.
  *
- * A role's integrity minimums (trust profile, verification rung, follow-up
- * questions) sit beside the coverage statement they imply, and the issue tab
+ * A role's pass mark (a percentage, saved as a fraction; empty for 70%) heads
+ * its issuance policy. Its integrity minimums (trust profile, verification
+ * rung, follow-up questions) sit beside the coverage statement they imply, and the issue tab
  * ranks the role's finished sessions for review by fusion posterior.
  */
 import { ref, computed, onMounted, watch } from 'vue'
@@ -17,7 +18,7 @@ import { useSponsor } from '@/composables/useSponsor'
 import { useAuth } from '@/composables/useAuth'
 import RoleIntegrityPolicy from '@/components/integrity/RoleIntegrityPolicy.vue'
 import SessionReviewList from '@/components/integrity/SessionReviewList.vue'
-import { integrityChoiceReady, integrityPolicyFields, noIntegrityMinimums, type RoleIntegrityChoice } from '@/utils/sentinel/rolePolicy'
+import { integrityChoiceReady, integrityPolicyFields, noIntegrityMinimums, passMarkFromPercent, passMarkPercent, type RoleIntegrityChoice } from '@/utils/sentinel/rolePolicy'
 import type { IssuancePolicy, RoleAttemptSummary, RoleSessionReview, VerifiableCredential, VerifiedAssuranceLevel } from '@/types'
 
 const { t } = useI18n()
@@ -59,6 +60,8 @@ const roleForm = ref({
   role_title: '',
   job_description: '',
   skill_ids: '',
+  /** A percentage from 0 to 100; empty for the default. */
+  pass_mark: '',
   min_integrity: '',
   max_critical: '',
   max_warning: '',
@@ -67,6 +70,7 @@ const roleForm = ref({
 })
 const roleBusy = ref(false)
 const roleIntegrity = ref<RoleIntegrityChoice>(noIntegrityMinimums())
+const passMark = computed(() => passMarkFromPercent(roleForm.value.pass_mark))
 
 function openRoleModal() {
   roleForm.value.org_id = sponsor.organizations.value[0]?.id ?? ''
@@ -75,6 +79,7 @@ function openRoleModal() {
 
 function buildPolicy(): IssuancePolicy | null {
   const p: IssuancePolicy = { ...integrityPolicyFields(roleIntegrity.value) }
+  if (passMark.value.valid && passMark.value.pass_mark !== undefined) p.pass_mark = passMark.value.pass_mark
   if (roleForm.value.min_integrity !== '') p.min_integrity = Number(roleForm.value.min_integrity)
   if (roleForm.value.max_critical !== '') p.max_critical = Number(roleForm.value.max_critical)
   if (roleForm.value.max_warning !== '') p.max_warning = Number(roleForm.value.max_warning)
@@ -85,7 +90,7 @@ function buildPolicy(): IssuancePolicy | null {
 
 async function createRole() {
   const f = roleForm.value
-  if (!f.org_id || !f.role_title.trim()) return
+  if (!f.org_id || !f.role_title.trim() || !passMark.value.valid) return
   roleBusy.value = true
   const ra = await sponsor.createRoleAssessment({
     org_id: f.org_id,
@@ -99,7 +104,7 @@ async function createRole() {
   if (ra) {
     roleForm.value = {
       org_id: '', role_title: '', job_description: '', skill_ids: '',
-      min_integrity: '', max_critical: '', max_warning: '',
+      pass_mark: '', min_integrity: '', max_critical: '', max_warning: '',
       require_clean: false, required_assurance_level: '',
     }
     roleIntegrity.value = noIntegrityMinimums()
@@ -265,6 +270,9 @@ onMounted(async () => {
             <span v-if="ra.issuance_policy?.min_verification_rung" class="text-muted-foreground">
               {{ $t('dashboard.sponsor.roles.minRung', { value: $t(`sentinel.trust.rung.${ra.issuance_policy.min_verification_rung}`) }) }}
             </span>
+            <span class="font-medium text-foreground" data-testid="role-pass-mark">
+              {{ $t('dashboard.sponsor.roles.passMark', { value: passMarkPercent(ra.issuance_policy?.pass_mark) }) }}
+            </span>
             <span v-if="ra.issuance_policy?.probe_policy && ra.issuance_policy.probe_policy !== 'none'" class="text-muted-foreground">
               {{ $t('dashboard.sponsor.roles.probes', { value: $t(`sentinel.trust.probePolicy.${ra.issuance_policy.probe_policy}`) }) }}
             </span>
@@ -353,6 +361,15 @@ onMounted(async () => {
         <AppTextarea v-model="roleForm.job_description" :label="$t('dashboard.sponsor.roleModal.jobLabel')" :placeholder="$t('dashboard.sponsor.roleModal.jobPlaceholder')" />
         <AppInput v-model="roleForm.skill_ids" :label="$t('dashboard.sponsor.roleModal.skillsLabel')" placeholder="skill:sre, skill:linux" />
         <p class="text-xs font-medium text-foreground">{{ $t('dashboard.sponsor.roleModal.policy') }}</p>
+        <AppInput
+          v-model="roleForm.pass_mark"
+          :label="$t('dashboard.sponsor.roleModal.passMark')"
+          :placeholder="$t('dashboard.sponsor.roleModal.passMarkPlaceholder')"
+          type="number"
+          suffix="%"
+          :hint="$t('dashboard.sponsor.roleModal.passMarkHint')"
+          :error="passMark.valid ? '' : $t('dashboard.sponsor.roleModal.passMarkRange')"
+        />
         <div class="grid grid-cols-3 gap-2">
           <AppInput v-model="roleForm.min_integrity" :label="$t('dashboard.sponsor.roleModal.minIntegrity')" placeholder="0.70" type="number" />
           <AppInput v-model="roleForm.max_critical" :label="$t('dashboard.sponsor.roleModal.maxCritical')" placeholder="0" type="number" />
@@ -370,7 +387,7 @@ onMounted(async () => {
         <RoleIntegrityPolicy v-model="roleIntegrity" />
         <div class="flex justify-end gap-2">
           <AppButton variant="ghost" size="sm" @click="roleModalOpen = false">{{ $t('common.actions.cancel') }}</AppButton>
-          <AppButton variant="primary" size="sm" :disabled="roleBusy || !roleForm.role_title.trim() || !roleForm.org_id || !integrityChoiceReady(roleIntegrity)" @click="createRole">{{ $t('dashboard.sponsor.actions.create') }}</AppButton>
+          <AppButton variant="primary" size="sm" :disabled="roleBusy || !roleForm.role_title.trim() || !roleForm.org_id || !passMark.valid || !integrityChoiceReady(roleIntegrity)" @click="createRole">{{ $t('dashboard.sponsor.actions.create') }}</AppButton>
         </div>
       </div>
     </AppModal>

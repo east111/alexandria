@@ -1,5 +1,6 @@
-// A sponsor role's integrity minimums as the policy form holds them, and as
-// the issuance policy stores them. Empty means no minimum.
+// A sponsor role's integrity minimums and pass mark as the policy form holds
+// them, and as the issuance policy stores them. Empty means no minimum, and
+// the default pass mark.
 import type { IssuancePolicy, ProbePolicy, TrustProfile, VerificationRung } from '@/types'
 
 export const TRUST_PROFILES: TrustProfile[] = ['core', 'attested', 'camera', 'full']
@@ -34,4 +35,26 @@ export function integrityPolicyFields(choice: RoleIntegrityChoice): IntegrityPol
   if (choice.probe_policy) fields.probe_policy = choice.probe_policy
   if (choice.probe_policy === 'llm' && choice.probe_connection_id) fields.probe_connection_id = choice.probe_connection_id
   return fields
+}
+
+/** The pass mark a policy without one is judged at. */
+export const DEFAULT_PASS_MARK = 0.7
+
+/** A pass mark as the form holds it: a percentage from 0 to 100, as text. */
+export type PassMarkEntry = { valid: true; pass_mark?: number } | { valid: false }
+
+/** The `pass_mark` for a percentage typed into the form. Empty saves none
+ *  (the default applies); anything outside 0 to 100 is not valid. */
+export function passMarkFromPercent(text: string): PassMarkEntry {
+  const trimmed = text.trim()
+  if (trimmed === '') return { valid: true }
+  const percent = Number(trimmed)
+  if (!Number.isFinite(percent) || percent < 0 || percent > 100) return { valid: false }
+  return { valid: true, pass_mark: percent / 100 }
+}
+
+/** A policy's pass mark as a percentage to a tenth, the default when unset. */
+export function passMarkPercent(passMark: number | null | undefined): number {
+  const fraction = typeof passMark === 'number' ? passMark : DEFAULT_PASS_MARK
+  return Math.round(fraction * 1000) / 10
 }

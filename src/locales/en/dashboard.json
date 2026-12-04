@@ -131,6 +131,7 @@
       "archive": "Archive",
       "minProfile": "profile at least {value}",
       "minRung": "verification at least {value}",
+      "passMark": "pass mark {value}%",
       "probes": "follow-ups: {value}"
     },
     "issue": {
@@ -166,6 +167,10 @@
       "jobPlaceholder": "Operate production at scale…",
       "skillsLabel": "Skill IDs (comma-separated)",
       "policy": "Issuance policy",
+      "passMark": "Pass mark",
+      "passMarkPlaceholder": "70",
+      "passMarkHint": "The lowest score that earns this role's credential. Leave empty for 70%.",
+      "passMarkRange": "Enter a pass mark from 0 to 100%.",
       "minIntegrity": "Min integrity",
       "maxCritical": "Max critical",
       "maxWarning": "Max warning",

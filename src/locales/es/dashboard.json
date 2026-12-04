@@ -131,6 +131,7 @@
       "archive": "Archivar",
       "minProfile": "perfil al menos {value}",
       "minRung": "verificación al menos {value}",
+      "passMark": "aprobado con {value} %",
       "probes": "seguimiento: {value}"
     },
     "issue": {
@@ -166,6 +167,10 @@
       "jobPlaceholder": "Operar producción a escala…",
       "skillsLabel": "ID de habilidades (separados por comas)",
       "policy": "Política de emisión",
+      "passMark": "Nota de aprobado",
+      "passMarkPlaceholder": "70",
+      "passMarkHint": "La puntuación más baja que obtiene la credencial de este puesto. Déjalo vacío para usar el 70 %.",
+      "passMarkRange": "Introduce una nota de aprobado entre el 0 y el 100 %.",
       "minIntegrity": "Integridad mínima",
       "maxCritical": "Máx. críticas",
       "maxWarning": "Máx. advertencias",

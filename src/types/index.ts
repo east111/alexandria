@@ -2590,6 +2590,11 @@ export interface IssuancePolicy {
   min_verification_rung?: VerificationRung | null
   /** Required answer custody: 'issuer' is met only by 'issuer'; 'device' accepts either. */
   required_answer_custody?: AnswerCustody | null
+  /**
+   * The lowest score, a fraction from 0 to 1, that earns the credential.
+   * Unset means the default, 0.7.
+   */
+  pass_mark?: number | null
 }
 
 export interface IssueCredentialRequest {

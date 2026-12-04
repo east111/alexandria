@@ -1335,6 +1335,99 @@ mod tests {
         }
     }
 
+    /// A pass mark outside 0 to 1 is refused at creation; the bounds are
+    /// accepted.
+    #[test]
+    fn a_pass_mark_outside_zero_to_one_is_refused_at_creation() {
+        use alexandria_verify::policy::RolePolicyDefect;
+        let (db, ..) = setup();
+        let conn = db.conn();
+        let marked = |pass_mark: f64| {
+            Some(IssuancePolicy {
+                pass_mark: Some(pass_mark),
+                ..Default::default()
+            })
+        };
+        for pass_mark in [-0.1, 1.5] {
+            let error = role_with_policy(conn, "Out of range", marked(pass_mark)).unwrap_err();
+            assert_eq!(
+                error,
+                RolePolicyDefect::PassMarkOutOfRange { pass_mark }.to_string()
+            );
+        }
+        assert_eq!(list_role_assessments_impl(conn, None).unwrap().len(), 0);
+        for pass_mark in [0.0, 1.0] {
+            let title = format!("Bound {pass_mark}");
+            let role = role_with_policy(conn, &title, marked(pass_mark)).unwrap();
+            assert_eq!(
+                role.issuance_policy.and_then(|p| p.pass_mark),
+                Some(pass_mark)
+            );
+        }
+    }
+
+    /// A role's credential needs the attempt's score at its pass mark: the
+    /// role's own when set, 70% otherwise. The issued credential's assessed
+    /// entry states the score it was judged on.
+    #[test]
+    fn a_role_credential_needs_the_score_at_the_roles_pass_mark() {
+        use alexandria_verify::assessed::AssessedCredentialEvidence;
+        let (db, key, owner, subject) = setup();
+        let conn = db.conn();
+        let subject_key = SigningKey::from_bytes(&[2u8; 32]);
+        let org =
+            create_organization_impl(conn, "Acme", "stake_owner", Some(&owner.0), NOW).unwrap();
+        let role = |title: &str, pass_mark: Option<f64>| {
+            create_role_assessment_impl(
+                conn,
+                &CreateRoleAssessmentRequest {
+                    org_id: org.id.clone(),
+                    role_title: title.into(),
+                    job_description: None,
+                    course_id: None,
+                    skill_ids: vec![],
+                    issuance_policy: pass_mark.map(|pass_mark| IssuancePolicy {
+                        pass_mark: Some(pass_mark),
+                        ..Default::default()
+                    }),
+                    required_assurance_level: None,
+                },
+                NOW,
+            )
+            .unwrap()
+        };
+        let marked = role("Marked", Some(0.85));
+        assert_eq!(
+            marked.issuance_policy.as_ref().and_then(|p| p.pass_mark),
+            Some(0.85)
+        );
+        let unmarked = role("Unmarked", None);
+        assert_eq!(
+            unmarked.issuance_policy.as_ref().and_then(|p| p.pass_mark),
+            None
+        );
+
+        let attempt = |role: &str, n: usize, score: f64| {
+            let (session, attempt) = (format!("sess_{n}"), format!("att_{n}"));
+            seed_session(conn, &session, "completed", 0.95, 0);
+            seed_attempt(conn, &attempt, role, &subject.0, &session, Some(true));
+            graded(conn, &subject_key, &attempt, &session, score);
+            issue_on(conn, &key, role, &subject, &session)
+        };
+        let below = "issuance policy: score 0.800 below the pass mark 0.850";
+        assert_eq!(attempt(&marked.id, 1, 0.8).unwrap_err(), below);
+        let below = "issuance policy: score 0.690 below the pass mark 0.700";
+        assert_eq!(attempt(&unmarked.id, 2, 0.69).unwrap_err(), below);
+
+        for (role, n, score) in [(&marked.id, 3, 0.85), (&unmarked.id, 4, 0.7)] {
+            let vc = attempt(role, n, score).unwrap();
+            let entry = AssessedCredentialEvidence::find(&vc)
+                .unwrap()
+                .expect("assessed entry");
+            assert_eq!(entry.score, Some(score), "{role}");
+        }
+    }
+
     #[test]
     fn issue_role_credential_passes_gate_and_embeds_role() {
         let (db, key, _, subject) = setup();

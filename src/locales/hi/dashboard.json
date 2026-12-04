@@ -131,6 +131,7 @@
       "archive": "संग्रहित करें",
       "minProfile": "प्रोफ़ाइल कम से कम {value}",
       "minRung": "सत्यापन कम से कम {value}",
+      "passMark": "उत्तीर्ण अंक {value}%",
       "probes": "अनुवर्ती प्रश्न: {value}"
     },
     "issue": {
@@ -166,6 +167,10 @@
       "jobPlaceholder": "बड़े पैमाने पर उत्पादन संचालित करें…",
       "skillsLabel": "कौशल ID (अल्पविराम से अलग)",
       "policy": "जारी करने की नीति",
+      "passMark": "उत्तीर्ण अंक",
+      "passMarkPlaceholder": "70",
+      "passMarkHint": "इस भूमिका का क्रेडेंशियल पाने के लिए न्यूनतम स्कोर। 70% के लिए खाली छोड़ें।",
+      "passMarkRange": "0 से 100% के बीच उत्तीर्ण अंक दर्ज करें।",
       "minIntegrity": "न्यूनतम अखंडता",
       "maxCritical": "अधिकतम गंभीर",
       "maxWarning": "अधिकतम चेतावनी",
