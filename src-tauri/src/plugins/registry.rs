@@ -1380,6 +1380,40 @@ fn row_to_installed(row: &rusqlite::Row<'_>) -> rusqlite::Result<InstalledPlugin
     })
 }
 
+/// Point every install's recorded `install_path` at `plugins_dir/<cid>`,
+/// where every bundle is written. iOS moves an app's data container when the
+/// app is reinstalled or updated, so a path recorded by an earlier install no
+/// longer exists and the plugin's screen reads as missing. Run on profile
+/// open, before anything reads the paths. Returns the number of rows moved.
+pub fn rebase_install_paths(db: &Database, plugins_dir: &Path) -> Result<usize, String> {
+    let rows: Vec<(String, String)> = {
+        let conn = db.conn();
+        let mut stmt = conn
+            .prepare("SELECT plugin_cid, install_path FROM plugin_installed")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        rows
+    };
+    let mut moved = 0;
+    for (cid, recorded) in rows {
+        let current = plugins_dir.join(&cid).to_string_lossy().to_string();
+        if recorded != current {
+            db.conn()
+                .execute(
+                    "UPDATE plugin_installed SET install_path = ?1 WHERE plugin_cid = ?2",
+                    params![current, cid],
+                )
+                .map_err(|e| e.to_string())?;
+            moved += 1;
+        }
+    }
+    Ok(moved)
+}
+
 /// Remove every `source = 'builtin'` install whose CID is not in
 /// `keep_cids` — used at startup to drop stale builtin rows left behind
 /// when a builtin's manifest (and therefore its CID) changes between

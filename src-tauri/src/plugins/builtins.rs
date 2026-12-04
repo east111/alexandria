@@ -312,6 +312,11 @@ fn install_all_for_build(
     use crate::plugins::verifier;
 
     let mut stats = InstallStats::default();
+    match registry::rebase_install_paths(db, plugins_dir) {
+        Ok(n) if n > 0 => log::info!("plugins: {n} install path(s) moved to this data directory"),
+        Ok(_) => {}
+        Err(e) => log::warn!("plugins: install paths not rebased: {e}"),
+    }
     // Installed builtins' files only change when the binary does, so rewrite
     // them only when this build differs from the one that last refreshed them.
     let refresh = refreshed_build(db).as_deref() != Some(build);
@@ -1044,6 +1049,33 @@ mod tests {
 
     fn installed(db: &Database, cid: &str) -> crate::domain::plugin::InstalledPlugin {
         registry::get_installed(db, cid).unwrap().unwrap()
+    }
+
+    #[test]
+    fn a_moved_data_directory_keeps_installed_screens_playable() {
+        use registry::ScreenState;
+        let db = test_db();
+        let dir = TempDir::new().unwrap();
+        let b = bundle("irl-review");
+        let cid = verifier::compute_plugin_cid(b.manifest_json);
+        registry::install_builtin(&db, dir.path(), store(), b).unwrap();
+
+        // iOS reinstalled the app: the container the row recorded is gone.
+        db.conn()
+            .execute(
+                "UPDATE plugin_installed SET install_path = ?1 WHERE plugin_cid = ?2",
+                rusqlite::params![format!("/gone/plugins/{cid}"), cid],
+            )
+            .unwrap();
+        assert_eq!(
+            registry::screen_state(&installed(&db, &cid)),
+            ScreenState::Missing
+        );
+
+        install_all(&db, dir.path(), store());
+        let row = installed(&db, &cid);
+        assert_eq!(Path::new(&row.install_path), dir.path().join(&cid));
+        assert_eq!(registry::screen_state(&row), ScreenState::Current);
     }
 
     #[test]
