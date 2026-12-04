@@ -30,18 +30,19 @@
 //!   attester the caller passes.
 //! - **Attested roles**: the open request registers an App Attest key and
 //!   each answer and the close carry an assertion from it
-//!   ([`PlatformKey`]). The key id is held in memory for the attempt.
+//!   ([`PlatformKey`]). The key id is kept against the attempt in the
+//!   profile database ([`keys`]), so an attempt resumed after a restart
+//!   asserts with the key it registered; it is deleted when the attempt
+//!   closes or the service reports it gone. It never reaches a log line.
 //!
 //! Refusal codes are explained in plain words by [`refusal`].
 
+pub mod keys;
 pub mod refusal;
 pub mod wire;
 
 #[cfg(test)]
 mod tests;
-
-use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
 
 use ed25519_dalek::SigningKey;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -248,18 +249,24 @@ impl PlatformKey for NativePlatformKey {
     }
 }
 
-/// Attempt id → App Attest key id, for attested attempts opened in this run
-/// of the app.
-fn device_keys() -> &'static Mutex<HashMap<String, String>> {
-    static KEYS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
-    KEYS.get_or_init(Default::default)
+/// An opened attempt: the service's reply and, for an attested attempt, the
+/// key it registered, which the caller keeps ([`keys::AttemptKeys`]).
+#[derive(Debug)]
+pub struct Opened {
+    state: AttemptState,
+    pub device_key: Option<keys::AttemptKeyId>,
 }
 
-fn device_key_for(attempt: &str) -> Option<String> {
-    device_keys()
-        .lock()
-        .ok()
-        .and_then(|keys| keys.get(attempt).cloned())
+impl Opened {
+    pub fn attempt_id(&self) -> &str {
+        &self.state.attempt.id
+    }
+
+    /// The first item, once checked as every item received is: a plugin
+    /// item must name a plugin this app bundles.
+    pub fn into_state(self) -> Result<AttemptState, HostedError> {
+        HostedService::received(self.state)
+    }
 }
 
 // ── The candidate API ─────────────────────────────────────────────
@@ -292,6 +299,11 @@ impl HostedService {
         &self.did
     }
 
+    /// The service origin, without a trailing slash.
+    pub fn origin(&self) -> &str {
+        &self.origin
+    }
+
     fn path(&self, rest: &str) -> String {
         format!("{HOSTED_ATTEMPTS_PATH}{}/{rest}", self.did.as_str())
     }
@@ -305,7 +317,7 @@ impl HostedService {
         path: &str,
         body: Option<Vec<u8>>,
         nonce: Option<String>,
-        assert_with: Option<(&dyn PlatformKey, &str)>,
+        assert_with: Option<(&dyn PlatformKey, &keys::AttemptKeyId)>,
     ) -> Result<T, HostedError> {
         let timestamp = chrono::Utc::now().timestamp();
         let nonce = nonce.unwrap_or_else(crate::cloud::nonce);
@@ -320,7 +332,7 @@ impl HostedService {
             let challenge = format!("{}\n{path}\n{timestamp}\n{nonce}", method.as_str());
             let data = request_client_data(&challenge, body.as_deref().unwrap_or_default());
             let assertion = platform
-                .assert(key_id, &data)
+                .assert(key_id.as_str(), &data)
                 .map_err(HostedError::Device)?;
             request = request.header(ASSERTION_HEADER, assertion);
         }
@@ -412,15 +424,16 @@ impl HostedService {
 
     /// Open an attempt: refused here, before anything is sent, unless the
     /// candidate accepted the terms. An attested role registers this phone's
-    /// key over the open request's own nonce. The reply carries the first
-    /// item, whose clock starts now.
+    /// key over the open request's own nonce, and the reply hands it back
+    /// for the caller to keep. The reply carries the first item, whose clock
+    /// starts now ([`Opened::into_state`]).
     pub async fn open(
         &self,
         invite: &str,
         consent: &Consent,
         attested: bool,
         platform: &dyn PlatformKey,
-    ) -> Result<AttemptState, HostedError> {
+    ) -> Result<Opened, HostedError> {
         if !consent.accepted || consent.terms_digest.trim().is_empty() {
             return Err(HostedError::ConsentRequired);
         }
@@ -432,7 +445,9 @@ impl HostedService {
         } else {
             None
         };
-        let key_id = device_key.as_ref().map(|k| k.key_id.clone());
+        let key_id = device_key
+            .as_ref()
+            .map(|k| keys::AttemptKeyId::new(k.key_id.clone()));
         let body = serde_json::to_vec(&OpenBody {
             consent: consent.clone(),
             device_key,
@@ -441,10 +456,10 @@ impl HostedService {
         let state: AttemptState = self
             .send(reqwest::Method::POST, &path, Some(body), Some(nonce), None)
             .await?;
-        if let (Some(key_id), Ok(mut keys)) = (key_id, device_keys().lock()) {
-            keys.insert(state.attempt.id.clone(), key_id);
-        }
-        Self::received(state)
+        Ok(Opened {
+            state,
+            device_key: key_id,
+        })
     }
 
     /// The item the candidate is on, as sent: after a dropped connection the
@@ -470,52 +485,49 @@ impl HostedService {
     }
 
     /// Answer the current item; the reply carries the next. Nothing in it
-    /// says whether the answer was right.
+    /// says whether the answer was right. An attested attempt's answer
+    /// carries an assertion from `key`, the key it registered at open.
     pub async fn answer(
         &self,
         attempt: &str,
         answer: &AnswerBody,
         platform: &dyn PlatformKey,
+        key: Option<&keys::AttemptKeyId>,
     ) -> Result<AttemptState, HostedError> {
         let path = self.path(&format!("attempts/{attempt}/answers"));
         let body = serde_json::to_vec(answer).map_err(|e| HostedError::Protocol(e.to_string()))?;
-        let key = device_key_for(attempt);
         let state = self
             .send(
                 reqwest::Method::POST,
                 &path,
                 Some(body),
                 None,
-                key.as_deref().map(|k| (platform, k)),
+                key.map(|k| (platform, k)),
             )
             .await?;
         Self::received(state)
     }
 
-    /// Close the attempt with the session's assertion and evidence. The reply
-    /// carries the service's grade and what became of issuance.
+    /// Close the attempt with the session's assertion and evidence, asserted
+    /// with `key` for an attested attempt. The reply carries the service's
+    /// grade and what became of issuance.
     pub async fn close(
         &self,
         attempt: &str,
         close: &CloseBody,
         platform: &dyn PlatformKey,
+        key: Option<&keys::AttemptKeyId>,
     ) -> Result<CloseReply, HostedError> {
         let path = self.path(&format!("attempts/{attempt}/close"));
         let body = serde_json::to_vec(close).map_err(|e| HostedError::Protocol(e.to_string()))?;
-        let key = device_key_for(attempt);
-        let reply = self
-            .send(
-                reqwest::Method::POST,
-                &path,
-                Some(body),
-                None,
-                key.as_deref().map(|k| (platform, k)),
-            )
-            .await?;
-        if let Ok(mut keys) = device_keys().lock() {
-            keys.remove(attempt);
-        }
-        Ok(reply)
+        self.send(
+            reqwest::Method::POST,
+            &path,
+            Some(body),
+            None,
+            key.map(|k| (platform, k)),
+        )
+        .await
     }
 
     /// What became of a closed attempt: the service's result and issuance.

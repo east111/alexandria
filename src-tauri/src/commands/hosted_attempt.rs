@@ -9,12 +9,17 @@
 //! the plugins it depends on are installed from the app's own bundle before
 //! the item reaches the screen ([`with_plugin_installed`]).
 //!
+//! An attested attempt's App Attest key id is kept in the profile database
+//! ([`crate::assessment::hosted::keys`]), so an attempt resumed after a
+//! restart asserts with the key it registered.
+//!
 //! Errors read `hosted_attempt:<code>: <message>`
 //! ([`HostedError::into_command_error`]), except the verified-device refusal,
 //! which keeps its own `verified_device_required:` form.
 
 use serde::Serialize;
 
+use crate::assessment::hosted::keys::{self, AttemptKeyId, AttemptKeys};
 use crate::assessment::hosted::refusal::{self, Explanation};
 use crate::assessment::hosted::wire::{
     AnswerBody, AttemptResult, AttemptState, CloseReply, Consent, Issuance, TermsReply,
@@ -75,6 +80,65 @@ fn platform() -> &'static dyn PlatformKey {
         &NativePlatformKey
     } else {
         &NoPlatformKey
+    }
+}
+
+/// The active profile's attempt keys, in its database.
+struct ProfileKeys<'a, 'b> {
+    state: &'a State<'b, AppState>,
+}
+
+impl ProfileKeys<'_, '_> {
+    async fn run<T: Send + 'static>(
+        &self,
+        label: &'static str,
+        job: impl FnOnce(&rusqlite::Connection) -> rusqlite::Result<T> + Send + 'static,
+    ) -> Result<T, String> {
+        self.state
+            .db_executor
+            .execute(
+                DatabaseWorkload::Learner,
+                self.state.profile_lease(),
+                label,
+                move |db| job(db.conn()).map_err(|e| e.to_string()),
+            )
+            .await
+    }
+}
+
+impl AttemptKeys for ProfileKeys<'_, '_> {
+    async fn find(&self, origin: &str, attempt: &str) -> Result<Option<AttemptKeyId>, String> {
+        let (origin, attempt) = (origin.to_string(), attempt.to_string());
+        self.run("hosted_attempt.key.find", move |conn| {
+            keys::find(conn, &origin, &attempt)
+        })
+        .await
+    }
+
+    async fn opened(
+        &self,
+        origin: &str,
+        attempt: &str,
+        key: Option<AttemptKeyId>,
+    ) -> Result<(), String> {
+        let (origin, attempt) = (origin.to_string(), attempt.to_string());
+        let now = chrono::Utc::now().timestamp();
+        self.run("hosted_attempt.key.opened", move |conn| {
+            keys::prune(conn, now)?;
+            match key {
+                Some(key) => keys::store(conn, &origin, &attempt, &key, now),
+                None => Ok(()),
+            }
+        })
+        .await
+    }
+
+    async fn forget(&self, origin: &str, attempt: &str) -> Result<(), String> {
+        let (origin, attempt) = (origin.to_string(), attempt.to_string());
+        self.run("hosted_attempt.key.forget", move |conn| {
+            keys::forget(conn, &origin, &attempt)
+        })
+        .await
     }
 }
 
@@ -165,10 +229,16 @@ pub async fn hosted_attempt_open(
             crate::sentinel::attestation::AttemptDevice::current(),
         )?;
     }
-    let opened = service
-        .open(&request_id, &consent, attested, platform())
-        .await
-        .map_err(HostedError::into_command_error)?;
+    let opened = keys::open(
+        &service,
+        &ProfileKeys { state: &state },
+        &request_id,
+        &consent,
+        attested,
+        platform(),
+    )
+    .await
+    .map_err(HostedError::into_command_error)?;
     with_plugin_installed(&state, opened).await
 }
 
@@ -181,9 +251,8 @@ pub async fn hosted_attempt_resume(
     directory_url: String,
     attempt_id: String,
 ) -> Result<AttemptState, String> {
-    let resumed = service(&state, &directory_url)
-        .await?
-        .resume(&attempt_id)
+    let service = service(&state, &directory_url).await?;
+    let resumed = keys::resume(&service, &ProfileKeys { state: &state }, &attempt_id)
         .await
         .map_err(HostedError::into_command_error)?;
     with_plugin_installed(&state, resumed).await
@@ -199,11 +268,16 @@ pub async fn hosted_attempt_answer(
     attempt_id: String,
     answer: AnswerBody,
 ) -> Result<AttemptState, String> {
-    let next = service(&state, &directory_url)
-        .await?
-        .answer(&attempt_id, &answer, platform())
-        .await
-        .map_err(HostedError::into_command_error)?;
+    let service = service(&state, &directory_url).await?;
+    let next = keys::answer(
+        &service,
+        &ProfileKeys { state: &state },
+        &attempt_id,
+        &answer,
+        platform(),
+    )
+    .await
+    .map_err(HostedError::into_command_error)?;
     with_plugin_installed(&state, next).await
 }
 
@@ -259,10 +333,15 @@ pub async fn hosted_attempt_close(
     let body = tokio::task::spawn_blocking(move || inputs.into_body(&did, &attempt, &attester))
         .await
         .map_err(|e| format!("evidence worker failed: {e}"))?;
-    let reply = service
-        .close(&attempt_id, &body, platform())
-        .await
-        .map_err(HostedError::into_command_error)?;
+    let reply = keys::close(
+        &service,
+        &ProfileKeys { state: &state },
+        &attempt_id,
+        &body,
+        platform(),
+    )
+    .await
+    .map_err(HostedError::into_command_error)?;
     crate::plugins::lifecycle::release_holds();
     Ok(outcome(&state, &directory_url, reply).await)
 }
@@ -275,9 +354,8 @@ pub async fn hosted_attempt_result(
     directory_url: String,
     attempt_id: String,
 ) -> Result<HostedOutcome, String> {
-    let reply = service(&state, &directory_url)
-        .await?
-        .result(&attempt_id)
+    let service = service(&state, &directory_url).await?;
+    let reply = keys::result(&service, &ProfileKeys { state: &state }, &attempt_id)
         .await
         .map_err(HostedError::into_command_error)?;
     Ok(outcome(&state, &directory_url, reply).await)

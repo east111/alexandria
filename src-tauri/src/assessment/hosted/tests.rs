@@ -1,6 +1,7 @@
 //! The hosted attempt client against a stub hosted service and an in-memory
 //! profile database: what the device sends, and what it keeps.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::{json, Value};
@@ -76,6 +77,8 @@ struct Seen {
     method: String,
     path: String,
     body: String,
+    /// The App Attest assertion header, when the request carried one.
+    assertion: Option<String>,
 }
 
 /// Serves one hosted attempt for [`INVITE`] (by default the choice items of
@@ -84,6 +87,9 @@ struct Seen {
 struct Stub {
     origin: String,
     seen: Arc<Mutex<Vec<Seen>>>,
+    /// Once set, the attempt is gone: closed or abandoned, every attempt
+    /// route answers `not_found`.
+    gone: Arc<AtomicBool>,
 }
 
 /// The probe [`Stub::with_probe`] holds back until Start.
@@ -176,11 +182,17 @@ async fn read_request(socket: &mut tokio::net::TcpStream) -> Option<Seen> {
         }
         buffer.extend_from_slice(&chunk[..n]);
     }
+    let assertion = head.lines().find_map(|l| {
+        let (name, value) = l.split_once(':')?;
+        name.eq_ignore_ascii_case(ASSERTION_HEADER)
+            .then(|| value.trim().to_string())
+    });
     let mut first = head.lines().next()?.split(' ');
     Some(Seen {
         method: first.next()?.to_string(),
         path: first.next()?.to_string(),
         body: String::from_utf8_lossy(&buffer[header_end..]).to_string(),
+        assertion,
     })
 }
 
@@ -205,12 +217,15 @@ impl Stub {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let seen: Arc<Mutex<Vec<Seen>>> = Arc::default();
+        let gone: Arc<AtomicBool> = Arc::default();
         let answered = Arc::new(Mutex::new(0usize));
         let served = seen.clone();
+        let gone_flag = gone.clone();
         tokio::spawn(async move {
             while let Ok((mut socket, _)) = listener.accept().await {
                 let (seen, answered, items) = (served.clone(), answered.clone(), items.clone());
                 let probe_state = probe_state.clone();
+                let gone = gone_flag.clone();
                 tokio::spawn(async move {
                     let Some(request) = read_request(&mut socket).await else {
                         return;
@@ -220,6 +235,11 @@ impl Stub {
                     let rest = request.path.strip_prefix(base).unwrap_or_default();
                     let route = rest.split_once('/').map(|(_, r)| r).unwrap_or_default();
                     let (status, body) = match (request.method.as_str(), route) {
+                        (_, r) if r.starts_with("attempts/") && gone.load(Ordering::SeqCst) => (
+                            404,
+                            json!({"error": "There is no hosted attempt here for this key.",
+                                   "code": "not_found"}),
+                        ),
                         ("GET", r) if r == format!("invites/{INVITE}") => (
                             200,
                             json!({
@@ -322,7 +342,12 @@ impl Stub {
                 });
             }
         });
-        Self { origin, seen }
+        Self { origin, seen, gone }
+    }
+
+    /// From now on the attempt is gone (closed or abandoned).
+    fn lose_the_attempt(&self) {
+        self.gone.store(true, Ordering::SeqCst);
     }
 
     fn seen(&self) -> Vec<Seen> {
@@ -394,6 +419,8 @@ async fn a_hosted_attempts_item_text_stays_out_of_the_database_and_logs() {
     let mut state = service
         .open(INVITE, &consent, false, &NoPlatformKey)
         .await
+        .unwrap()
+        .into_state()
         .unwrap();
     // A dropped connection: the same item again.
     let resumed = service.resume(&state.attempt.id).await.unwrap();
@@ -409,6 +436,7 @@ async fn a_hosted_attempts_item_text_stays_out_of_the_database_and_logs() {
                     device_timings: Some(json!({"shown_ms": 1200})),
                 },
                 &NoPlatformKey,
+                None,
             )
             .await
             .unwrap();
@@ -418,7 +446,10 @@ async fn a_hosted_attempts_item_text_stays_out_of_the_database_and_logs() {
     let body = CloseInputs::read(db.conn(), "sess-hosted", NOW, &TrustConfig::default())
         .unwrap()
         .into_body(&did, ATTEMPT, &NativeAttester);
-    let closed = service.close(ATTEMPT, &body, &NoPlatformKey).await.unwrap();
+    let closed = service
+        .close(ATTEMPT, &body, &NoPlatformKey, None)
+        .await
+        .unwrap();
     assert!(matches!(closed.issuance, wire::Issuance::Refused { .. }));
     let close = stub
         .seen()
@@ -467,6 +498,8 @@ async fn a_waiting_probe_is_fetched_only_on_start() {
     let state = service
         .open(INVITE, &consent, false, &NoPlatformKey)
         .await
+        .unwrap()
+        .into_state()
         .unwrap();
     let first = state.item.unwrap();
     let answer = AnswerBody {
@@ -476,7 +509,7 @@ async fn a_waiting_probe_is_fetched_only_on_start() {
         device_timings: None,
     };
     let waiting = service
-        .answer(ATTEMPT, &answer, &NoPlatformKey)
+        .answer(ATTEMPT, &answer, &NoPlatformKey, None)
         .await
         .unwrap();
     assert!(waiting.item.is_none());
@@ -615,6 +648,8 @@ async fn a_hosted_plugin_item_is_answered_with_the_editors_submission() {
     let state = service
         .open(INVITE, &consent, false, &NoPlatformKey)
         .await
+        .unwrap()
+        .into_state()
         .unwrap();
     let item = state.item.expect("the plugin item");
     let plugin = item.plugin.clone().expect("sent as a plugin item");
@@ -632,6 +667,7 @@ async fn a_hosted_plugin_item_is_answered_with_the_editors_submission() {
                 device_timings: Some(json!({"shown_ms": 90_000})),
             },
             &NoPlatformKey,
+            None,
         )
         .await
         .unwrap();
@@ -675,6 +711,254 @@ async fn a_plugin_item_naming_a_plugin_the_app_does_not_bundle_is_refused() {
     let refused = service
         .open(INVITE, &consent, false, &NoPlatformKey)
         .await
+        .unwrap()
+        .into_state()
         .unwrap_err();
     assert_eq!(refused.code(), "plugin_not_bundled");
+}
+
+// ── Attested attempts and their key ───────────────────────────────
+
+/// The App Attest key id the recording fake registers.
+const FAKE_KEY_ID: &str = "fake-app-attest-key-7d1e9c";
+
+/// A platform key that registers [`FAKE_KEY_ID`] and records every assertion
+/// it makes: the key it was asked to assert with, and what it returned.
+#[derive(Default)]
+struct RecordingKey {
+    registered: Mutex<u32>,
+    asserted: Mutex<Vec<(String, String)>>,
+}
+
+impl RecordingKey {
+    fn registrations(&self) -> u32 {
+        *self.registered.lock().unwrap()
+    }
+    fn assertions(&self) -> Vec<(String, String)> {
+        self.asserted.lock().unwrap().clone()
+    }
+}
+
+impl PlatformKey for RecordingKey {
+    fn register(&self, _: &[u8; 32]) -> Result<wire::DeviceKey, String> {
+        *self.registered.lock().unwrap() += 1;
+        Ok(wire::DeviceKey {
+            key_id: FAKE_KEY_ID.into(),
+            attestation: "YXR0ZXN0YXRpb24=".into(),
+        })
+    }
+    fn assert(&self, key_id: &str, client_data: &[u8]) -> Result<String, String> {
+        use sha2::{Digest, Sha256};
+        // The assertion names no key id, so only the record says which key
+        // made it.
+        let assertion = hex::encode(Sha256::digest([key_id.as_bytes(), client_data].concat()));
+        self.asserted
+            .lock()
+            .unwrap()
+            .push((key_id.to_string(), assertion.clone()));
+        Ok(assertion)
+    }
+}
+
+/// The profile database as the commands reach it, without the executor.
+struct ProfileDb(Mutex<crate::db::Database>);
+
+impl ProfileDb {
+    fn new() -> Self {
+        let (db, _, _, _) = fixtures::setup();
+        finished_session(db.conn(), "sess-hosted");
+        Self(Mutex::new(db))
+    }
+    fn with<T>(&self, f: impl FnOnce(&rusqlite::Connection) -> T) -> T {
+        f(self.0.lock().unwrap().conn())
+    }
+    fn rows(&self) -> i64 {
+        self.with(|conn| {
+            conn.query_row("SELECT COUNT(*) FROM hosted_attempt_keys", [], |r| r.get(0))
+                .unwrap()
+        })
+    }
+}
+
+impl keys::AttemptKeys for ProfileDb {
+    async fn find(
+        &self,
+        origin: &str,
+        attempt: &str,
+    ) -> Result<Option<keys::AttemptKeyId>, String> {
+        self.with(|conn| keys::find(conn, origin, attempt).map_err(|e| e.to_string()))
+    }
+    async fn opened(
+        &self,
+        origin: &str,
+        attempt: &str,
+        key: Option<keys::AttemptKeyId>,
+    ) -> Result<(), String> {
+        let now = chrono::Utc::now().timestamp();
+        self.with(|conn| {
+            keys::prune(conn, now)?;
+            match key {
+                Some(key) => keys::store(conn, origin, attempt, &key, now),
+                None => Ok(()),
+            }
+        })
+        .map_err(|e| e.to_string())
+    }
+    async fn forget(&self, origin: &str, attempt: &str) -> Result<(), String> {
+        self.with(|conn| keys::forget(conn, origin, attempt).map_err(|e| e.to_string()))
+    }
+}
+
+fn candidate(origin: &str) -> HostedService {
+    let key = test_key("candidate");
+    let did = derive_did_key(&key);
+    HostedService::new(origin, key, did).unwrap()
+}
+
+async fn accepted(service: &HostedService) -> Consent {
+    let terms = service.terms(INVITE).await.unwrap();
+    Consent {
+        accepted: true,
+        terms_digest: terms.terms_digest,
+    }
+}
+
+fn choose_first(item: &wire::Item) -> AnswerBody {
+    AnswerBody {
+        seq: item.seq,
+        selected: vec![0],
+        submission: None,
+        device_timings: None,
+    }
+}
+
+/// An attested attempt survives a restart: a fresh client (the app started
+/// again) resumes it and asserts the next answer with the key registered at
+/// open, read from the profile database. The key is forgotten once the
+/// close goes through, and no log line or `Debug` output names it.
+#[tokio::test]
+async fn an_attested_attempts_key_survives_a_restart() {
+    let logs = capturing();
+    let stub = Stub::start("rung_below_minimum").await;
+    let db = ProfileDb::new();
+    let phone = RecordingKey::default();
+
+    let service = candidate(&stub.origin);
+    let consent = accepted(&service).await;
+    keys::open(&service, &db, INVITE, &consent, true, &phone)
+        .await
+        .unwrap();
+    assert_eq!(phone.registrations(), 1);
+    let open = stub
+        .seen()
+        .into_iter()
+        .find(|s| s.method == "POST" && s.path.contains("/invites/"))
+        .unwrap();
+    let sent: Value = serde_json::from_str(&open.body).unwrap();
+    assert_eq!(sent["device_key"]["key_id"], FAKE_KEY_ID);
+    let stored = db.with(|conn| keys::find(conn, service.origin(), ATTEMPT).unwrap());
+    assert_eq!(stored.as_ref().map(|k| k.as_str()), Some(FAKE_KEY_ID));
+    assert!(!format!("{stored:?}").contains(FAKE_KEY_ID));
+    drop(service);
+
+    // The app restarts: a new client, nothing in memory.
+    let service = candidate(&stub.origin);
+    let resumed = keys::resume(&service, &db, ATTEMPT).await.unwrap();
+    let item = resumed.item.expect("the item the attempt is on");
+    keys::answer(&service, &db, ATTEMPT, &choose_first(&item), &phone)
+        .await
+        .unwrap();
+    assert_eq!(phone.registrations(), 1, "no new key after the restart");
+    let answered = stub
+        .seen()
+        .into_iter()
+        .find(|s| s.path.ends_with("/answers"))
+        .unwrap();
+    let assertion = answered.assertion.expect("the answer is asserted");
+    assert!(
+        phone
+            .assertions()
+            .contains(&(FAKE_KEY_ID.to_string(), assertion)),
+        "asserted with the key registered at open"
+    );
+
+    let body = db
+        .with(|conn| CloseInputs::read(conn, "sess-hosted", NOW, &TrustConfig::default()))
+        .unwrap()
+        .into_body(service.did(), ATTEMPT, &NativeAttester);
+    keys::close(&service, &db, ATTEMPT, &body, &phone)
+        .await
+        .unwrap();
+    let close = stub
+        .seen()
+        .into_iter()
+        .find(|s| s.path.ends_with("/close"))
+        .unwrap();
+    assert!(phone
+        .assertions()
+        .iter()
+        .any(|(key, made)| key == FAKE_KEY_ID && Some(made) == close.assertion.as_ref()));
+    assert_eq!(db.rows(), 0, "forgotten once the attempt closed");
+
+    let lines = logs.0.lock().unwrap().clone();
+    assert!(lines.iter().any(|l| l.contains("/answers")));
+    assert!(
+        !lines.iter().any(|l| l.contains(FAKE_KEY_ID)),
+        "a log line names the key id"
+    );
+}
+
+/// An attempt the service reports gone (closed or abandoned) leaves no key
+/// behind: resume answers `not_found` and the row is deleted.
+#[tokio::test]
+async fn an_attempt_reported_gone_forgets_its_key() {
+    let stub = Stub::start("rung_below_minimum").await;
+    let db = ProfileDb::new();
+    let phone = RecordingKey::default();
+    let service = candidate(&stub.origin);
+    let consent = accepted(&service).await;
+    keys::open(&service, &db, INVITE, &consent, true, &phone)
+        .await
+        .unwrap();
+    assert_eq!(db.rows(), 1);
+
+    stub.lose_the_attempt();
+    let gone = keys::resume(&service, &db, ATTEMPT).await.unwrap_err();
+    assert!(gone.is_not_found());
+    assert_eq!(db.rows(), 0);
+}
+
+/// An unattested attempt registers nothing, stores nothing and asserts
+/// nothing. Opening an attempt prunes keys older than a day.
+#[tokio::test]
+async fn an_unattested_attempt_keeps_no_key_and_sends_no_assertion() {
+    let stub = Stub::start("rung_below_minimum").await;
+    let db = ProfileDb::new();
+    let phone = RecordingKey::default();
+    let now = chrono::Utc::now().timestamp();
+    db.with(|conn| {
+        let stale = keys::AttemptKeyId::new("stale-key");
+        keys::store(
+            conn,
+            "https://old.example",
+            "lapsed",
+            &stale,
+            now - 2 * 86_400,
+        )
+        .unwrap();
+    });
+    let service = candidate(&stub.origin);
+    let consent = accepted(&service).await;
+    let state = keys::open(&service, &db, INVITE, &consent, false, &phone)
+        .await
+        .unwrap();
+    assert_eq!(db.rows(), 0, "nothing stored, the lapsed key pruned");
+
+    let item = state.item.expect("the first item");
+    keys::answer(&service, &db, ATTEMPT, &choose_first(&item), &phone)
+        .await
+        .unwrap();
+    assert_eq!(phone.registrations(), 0);
+    assert!(phone.assertions().is_empty());
+    assert!(stub.seen().iter().all(|s| s.assertion.is_none()));
 }
