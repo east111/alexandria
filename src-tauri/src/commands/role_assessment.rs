@@ -182,6 +182,13 @@ pub fn create_role_assessment_impl(
                 Some(alexandria_verify::integrity::AnswerCustody::Device)
         }
     }
+    // The shared role-policy check, on the policy as stored: with `device`
+    // custody it refuses a `live` rung (a live segment counts only for an
+    // attempt the organisation's hosted service runs), and it refuses a pass
+    // mark outside 0 to 1.
+    policy
+        .check_role_policy()
+        .map_err(|defect| defect.to_string())?;
     let id = entity_id(&[&req.org_id, &req.role_title, now]);
     let skill_ids_json = serde_json::to_string(&req.skill_ids).map_err(|e| e.to_string())?;
     let policy_json = Some(serde_json::to_string(&policy).map_err(|e| e.to_string())?);
@@ -1265,65 +1272,160 @@ mod tests {
         assert!(error.contains("issuer"), "{error}");
     }
 
+    /// A role made on a device keeps the answers on candidates' devices, and
+    /// a live segment counts only for an attempt the organisation's hosted
+    /// service runs: a role requiring `live` is refused, whatever custody the
+    /// request names. The live-segment counting itself belongs to interviews.
     #[test]
-    fn a_role_that_requires_live_issues_only_once_the_panel_marked_a_live_segment() {
-        use crate::credentials::fixtures::{assessed, scored_with_history, verified};
+    fn a_role_that_requires_live_is_refused_on_a_device() {
         use crate::sentinel::scoring::VerificationRung;
+        use alexandria_verify::integrity::AnswerCustody;
+        use alexandria_verify::policy::RolePolicyDefect;
+        let (db, ..) = setup();
+        let conn = db.conn();
+        let live = |custody: Option<AnswerCustody>| IssuancePolicy {
+            min_verification_rung: Some(VerificationRung::Live),
+            required_answer_custody: custody,
+            ..Default::default()
+        };
+        for custody in [None, Some(AnswerCustody::Device)] {
+            let error = role_with_policy(conn, "Live", Some(live(custody))).unwrap_err();
+            assert_eq!(
+                error,
+                RolePolicyDefect::LiveRequiresIssuerCustody.to_string(),
+                "{custody:?}"
+            );
+            assert!(error.contains("hosted service"), "{error}");
+        }
+        // Issuer custody is still refused first, with its own reason.
+        let error =
+            role_with_policy(conn, "Live", Some(live(Some(AnswerCustody::Issuer)))).unwrap_err();
+        assert!(
+            error.contains("cannot require issuer answer custody"),
+            "{error}"
+        );
+        assert_eq!(list_role_assessments_impl(conn, None).unwrap().len(), 0);
+    }
+
+    /// Every rung below `live` is still accepted.
+    #[test]
+    fn every_other_rung_is_accepted_on_a_device() {
+        use crate::sentinel::scoring::VerificationRung;
+        let (db, ..) = setup();
+        let conn = db.conn();
+        for rung in [
+            VerificationRung::None,
+            VerificationRung::Process,
+            VerificationRung::Probed,
+            VerificationRung::Consistent,
+        ] {
+            let role = role_with_policy(
+                conn,
+                rung.as_str(),
+                Some(IssuancePolicy {
+                    min_verification_rung: Some(rung),
+                    ..Default::default()
+                }),
+            )
+            .unwrap();
+            assert_eq!(
+                role.issuance_policy.and_then(|p| p.min_verification_rung),
+                Some(rung)
+            );
+        }
+    }
+
+    /// A pass mark outside 0 to 1 is refused at creation; the bounds are
+    /// accepted.
+    #[test]
+    fn a_pass_mark_outside_zero_to_one_is_refused_at_creation() {
+        use alexandria_verify::policy::RolePolicyDefect;
+        let (db, ..) = setup();
+        let conn = db.conn();
+        let marked = |pass_mark: f64| {
+            Some(IssuancePolicy {
+                pass_mark: Some(pass_mark),
+                ..Default::default()
+            })
+        };
+        for pass_mark in [-0.1, 1.5] {
+            let error = role_with_policy(conn, "Out of range", marked(pass_mark)).unwrap_err();
+            assert_eq!(
+                error,
+                RolePolicyDefect::PassMarkOutOfRange { pass_mark }.to_string()
+            );
+        }
+        assert_eq!(list_role_assessments_impl(conn, None).unwrap().len(), 0);
+        for pass_mark in [0.0, 1.0] {
+            let title = format!("Bound {pass_mark}");
+            let role = role_with_policy(conn, &title, marked(pass_mark)).unwrap();
+            assert_eq!(
+                role.issuance_policy.and_then(|p| p.pass_mark),
+                Some(pass_mark)
+            );
+        }
+    }
+
+    /// A role's credential needs the attempt's score at its pass mark: the
+    /// role's own when set, 70% otherwise. The issued credential's assessed
+    /// entry states the score it was judged on.
+    #[test]
+    fn a_role_credential_needs_the_score_at_the_roles_pass_mark() {
+        use alexandria_verify::assessed::AssessedCredentialEvidence;
         let (db, key, owner, subject) = setup();
         let conn = db.conn();
-        let role = role_with_policy(
-            conn,
-            "Live",
-            Some(IssuancePolicy {
-                min_verification_rung: Some(VerificationRung::Live),
-                ..Default::default()
-            }),
-        )
-        .unwrap();
-        conn.execute(
-            "UPDATE organizations SET did = ?1 WHERE id = ?2",
-            params![owner.0, role.org_id],
-        )
-        .unwrap();
-        // The subject's passed attempt for the role, whose response process
-        // was observed in full.
-        assessed(conn, "climb", false, 2, 2);
-        conn.execute(
-            "UPDATE assessment_attempts
-                SET subject_did = ?2, role_assessment_id = ?3, passed = 1, graded_at = ?4
-              WHERE integrity_session_id = ?1",
-            params!["climb", subject.0, role.id, NOW],
-        )
-        .unwrap();
-        let refused_at = |rung: &str| {
-            format!("issuance policy: verification rung '{rung}' does not meet the 'live' minimum")
+        let subject_key = SigningKey::from_bytes(&[2u8; 32]);
+        let org =
+            create_organization_impl(conn, "Acme", "stake_owner", Some(&owner.0), NOW).unwrap();
+        let role = |title: &str, pass_mark: Option<f64>| {
+            create_role_assessment_impl(
+                conn,
+                &CreateRoleAssessmentRequest {
+                    org_id: org.id.clone(),
+                    role_title: title.into(),
+                    job_description: None,
+                    course_id: None,
+                    skill_ids: vec![],
+                    issuance_policy: pass_mark.map(|pass_mark| IssuancePolicy {
+                        pass_mark: Some(pass_mark),
+                        ..Default::default()
+                    }),
+                    required_assurance_level: None,
+                },
+                NOW,
+            )
+            .unwrap()
         };
-
-        let err = issue_on(conn, &key, &role.id, &subject, "climb").unwrap_err();
-        assert_eq!(err, refused_at("process"));
-        verified(conn, "climb", "probe", "authored", "satisfied");
-        let err = issue_on(conn, &key, &role.id, &subject, "climb").unwrap_err();
-        assert_eq!(err, refused_at("probed"));
-        scored_with_history(conn, "climb", 0.9, 6, 1.0);
-        let err = issue_on(conn, &key, &role.id, &subject, "climb").unwrap_err();
-        assert_eq!(err, refused_at("consistent"));
-
-        // The panel marks a live segment done: the recorded verification the
-        // interview flow writes (step `interview`, policy `panel`).
-        verified(
-            conn,
-            "climb",
-            crate::sentinel::verification::STEP_INTERVIEW,
-            crate::commands::hiring::LIVE_SEGMENT_POLICY,
-            "satisfied",
-        );
-        let vc = issue_on(conn, &key, &role.id, &subject, "climb").unwrap();
-        let integrity = vc.integrity.expect("integrity embedded");
-        assert_eq!(integrity.verification_rung.as_deref(), Some("live"));
+        let marked = role("Marked", Some(0.85));
         assert_eq!(
-            integrity.answer_custody,
-            Some(alexandria_verify::integrity::AnswerCustody::Device)
+            marked.issuance_policy.as_ref().and_then(|p| p.pass_mark),
+            Some(0.85)
         );
+        let unmarked = role("Unmarked", None);
+        assert_eq!(
+            unmarked.issuance_policy.as_ref().and_then(|p| p.pass_mark),
+            None
+        );
+
+        let attempt = |role: &str, n: usize, score: f64| {
+            let (session, attempt) = (format!("sess_{n}"), format!("att_{n}"));
+            seed_session(conn, &session, "completed", 0.95, 0);
+            seed_attempt(conn, &attempt, role, &subject.0, &session, Some(true));
+            graded(conn, &subject_key, &attempt, &session, score);
+            issue_on(conn, &key, role, &subject, &session)
+        };
+        let below = "issuance policy: score 0.800 below the pass mark 0.850";
+        assert_eq!(attempt(&marked.id, 1, 0.8).unwrap_err(), below);
+        let below = "issuance policy: score 0.690 below the pass mark 0.700";
+        assert_eq!(attempt(&unmarked.id, 2, 0.69).unwrap_err(), below);
+
+        for (role, n, score) in [(&marked.id, 3, 0.85), (&unmarked.id, 4, 0.7)] {
+            let vc = attempt(role, n, score).unwrap();
+            let entry = AssessedCredentialEvidence::find(&vc)
+                .unwrap()
+                .expect("assessed entry");
+            assert_eq!(entry.score, Some(score), "{role}");
+        }
     }
 
     #[test]
@@ -1351,6 +1453,13 @@ mod tests {
         .unwrap();
         seed_session(conn, "sess_ok", "completed", 0.9, 0);
         seed_attempt(conn, "att_ok", &ra.id, &subject.0, "sess_ok", Some(true));
+        graded(
+            conn,
+            &SigningKey::from_bytes(&[2u8; 32]),
+            "att_ok",
+            "sess_ok",
+            0.82,
+        );
 
         let vc = issue_role_credential_impl(
             conn,
@@ -1413,7 +1522,51 @@ mod tests {
         let ra = ready_to_issue_role(conn, org_did, "SRE L4");
         seed_session(conn, "sess_ok", "completed", 0.95, 0);
         seed_attempt(conn, "att_ok", &ra, &subject.0, "sess_ok", Some(true));
+        // Graded with a credential when `subject` is the setup's subject or
+        // its issuer (the org's owner): the attempt's credential is the
+        // subject's own.
+        if let Some(subject_key) = [[2u8; 32], [1u8; 32]]
+            .map(|b| SigningKey::from_bytes(&b))
+            .into_iter()
+            .find(|k| derive_did_key(k) == *subject)
+        {
+            graded(conn, &subject_key, "att_ok", "sess_ok", 0.82);
+        }
         ra
+    }
+
+    /// The assessment credential grading issued for the attempt `attempt`
+    /// on `session`, signed by its subject's `subject_key`, its skill claim
+    /// scoring `score`, recorded on the attempt as a passed attempt's is.
+    fn graded(
+        conn: &Connection,
+        subject_key: &SigningKey,
+        attempt: &str,
+        session: &str,
+        score: f64,
+    ) -> VerifiableCredential {
+        let subject = derive_did_key(subject_key);
+        let mut req = crate::credentials::fixtures::sample_request(subject);
+        req.credential_type = CredentialType::AssessmentCredential;
+        req.integrity_session_id = Some(session.into());
+        if let Claim::Skill(claim) = &mut req.claim {
+            claim.score = score;
+        }
+        let vc = credentials::issue_with(
+            conn,
+            &Issuer::from_key(subject_key.clone()),
+            &req,
+            NOW,
+            &credentials::EvidenceSource::native(),
+        )
+        .unwrap()
+        .credential;
+        conn.execute(
+            "UPDATE assessment_attempts SET credential_id = ?1, score = ?2 WHERE id = ?3",
+            params![vc.id, score, attempt],
+        )
+        .unwrap();
+        vc
     }
 
     /// An org + role assessment titled `title`, with no session.
@@ -1493,6 +1646,12 @@ mod tests {
         let (db, key, _, subject) = setup();
         let conn = db.conn();
         let role_assessment_id = ready_to_issue(conn, None, &subject);
+        // The attempt's own credential (and its status lists) came first.
+        let lists_before: i64 = conn
+            .query_row("SELECT COUNT(*) FROM credential_status_lists", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
         conn.execute_batch(
             "CREATE TRIGGER fail_role_credential_insert BEFORE INSERT ON credentials \
              BEGIN SELECT RAISE(ABORT, 'injected credential failure'); END;",
@@ -1524,7 +1683,7 @@ mod tests {
                 row.get(0)
             })
             .unwrap();
-        assert_eq!(status_lists, 0);
+        assert_eq!(status_lists, lists_before);
 
         conn.execute_batch("DROP TRIGGER fail_role_credential_insert")
             .unwrap();

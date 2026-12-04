@@ -6,13 +6,12 @@ Verifiable Credentials Data Model 2.0 secured with Data Integrity proofs
 revocation and suspension, `did:key` resolution, and JCS canonicalization
 (RFC 8785).
 
-New in 0.9.0: answer custody and the hosted attempt evidence entry (with the
-issuer's score), the `companion_attested` level, required custody and the
-strict rung ladder in the issuance policy, and coverage statement version 3.
-`issuer` custody counts only on a credential from a hosted attempt. Credential
-bundles open here, believing only issuer-signed status lists, and each result
-carries the date its status was signed. It breaks the 0.7 API; see
-[CHANGELOG.md](CHANGELOG.md).
+New in 0.10.0: a pass mark per role in the issuance policy (`pass_mark`,
+0.7 unless set), judged on every path against the score the rule can see, and
+a role-policy check that refuses a policy no candidate could meet (`live`
+without `issuer` custody, or a pass mark outside 0 to 1). The assessed
+credential entry states the score it was issued on. The default policy now
+asks for 70%. It breaks the 0.9 API; see [CHANGELOG.md](CHANGELOG.md).
 
 `MIT OR Apache-2.0`, while the Alexandria application itself is
 AGPL-3.0-or-later. That split is deliberate. Alexandria promises that checking a
@@ -122,8 +121,14 @@ lists read for it: the bundle proves the status as of then, and nothing later.
   assertion and attestation outcome, returning the first unmet requirement
   with a stable code. `evaluate_assessed` judges a role credential from its
   `AssessedCredentialEvidence` entry (`assessed`), `evaluate_hosted` from its
-  `HostedAttemptEvidence` entry. A required answer custody is judged first; the
-  required rung on the strict ladder, where `probed` and above need a probe
+  `HostedAttemptEvidence` entry. A required answer custody is judged first,
+  then the pass mark (`pass_mark`, `DEFAULT_PASS_MARK` 0.7 while unset)
+  against the score each entry point sees: the hosted entry's grade, the
+  assessed entry's score, or the score `evaluate`'s caller passes
+  (`claim_score`). `IssuancePolicy::check_role_policy` is for the places a
+  role's policy is saved: it refuses the `live` rung without `issuer` custody
+  and a pass mark outside 0 to 1. The
+  required rung is judged on the strict ladder, where `probed` and above need a probe
   step with every probe satisfied. A floor's device attestation counts only
   for the attempt's own device, never a paired phone. A policy floor counts
   the camera despite degraded windows only when the assertion states

@@ -1,6 +1,6 @@
 # 07 Website verifier against 0.10.0
 
-Triage: ready-for-agent
+Triage: done
 Type: task
 Repos: website
 Part of: alexandria/docs/assessment-followups-spec.md
@@ -18,9 +18,13 @@ Confirm, and record, that the website's verifier needs no change for `alexandria
 
 ## Acceptance criteria
 
-- [ ] A note here records what was checked on main and on the pending branch, and the outcome.
-- [ ] If a change is needed, it is described, not made.
+- [x] A note here records what was checked on main and on the pending branch, and the outcome.
+- [x] If a change is needed, it is described, not made.
 
 ## Pointers
 
 - Website: `pages/verify.vue`, `utils/credential.ts`. App: `crates/alexandria-verify-wasm/src/lib.rs`, `src/tests.rs`.
+
+## Notes
+- 2026-12-04 done; no website change needed. Main (`utils/credential.ts`, `pages/verify.vue`): the checks are signature, status list and validity window; neither reads an issuance policy or an evidence entry, so the pass mark and the assessed entry's `score` never reach them. Pending branch that moves the page to the browser build: its pin (`verifier.pin.json`) is still the `UNRELEASED` placeholder, and the wrapper (`crates/alexandria-verify-wasm`) applies only the default verification policy. The one 0.10.0 change it can show is an assessed entry with an out-of-range `score` reading as malformed. When the branch moves its pin to a release carrying 0.10.0, nothing more is needed.
+- Not recorded on that branch's PR: commenting on a PR is outside this build's remit, so the owner adds the line.

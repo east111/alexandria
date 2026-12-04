@@ -66,13 +66,20 @@ pub struct Consent {
     pub terms_digest: String,
 }
 
-/// The App Attest key an attested attempt registers at open.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// The App Attest key an attested attempt registers at open. Its `Debug`
+/// leaves the key id and attestation out.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct DeviceKey {
     /// Standard base64.
     pub key_id: String,
     /// Standard base64 of the attestation object.
     pub attestation: String,
+}
+
+impl std::fmt::Debug for DeviceKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DeviceKey(..)")
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]

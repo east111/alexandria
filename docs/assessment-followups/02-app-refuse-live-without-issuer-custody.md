@@ -1,6 +1,6 @@
 # 02 The app refuses `live` on a role made on a device
 
-Triage: ready-for-agent
+Triage: done
 Type: task
 Repos: alexandria
 Part of: alexandria/docs/assessment-followups-spec.md
@@ -17,10 +17,10 @@ Spec sections: *`live` needs issuer custody*, stories 1, 8.
 
 ## Acceptance criteria
 
-- [ ] Test: creating a role with `min_verification_rung: live` is refused with the shared check's code or message, whatever custody the request names.
-- [ ] Test: every other rung is still accepted, and `issuer` custody is still refused first.
-- [ ] Vitest: the role form offers no `live` choice and shows the reason.
-- [ ] fmt, clippy, `vue-tsc`, `npm run check:tauri-commands`, i18n parity (new strings English-only, listed pending) pass.
+- [x] Test: creating a role with `min_verification_rung: live` is refused with the shared check's code or message, whatever custody the request names.
+- [x] Test: every other rung is still accepted, and `issuer` custody is still refused first.
+- [x] Vitest: the role form offers no `live` choice and shows the reason.
+- [x] fmt, clippy, `vue-tsc`, `npm run check:tauri-commands`, i18n parity (new strings English-only, listed pending) pass.
 
 ## Pointers
 
@@ -29,3 +29,6 @@ Spec sections: *`live` needs issuer custody*, stories 1, 8.
 ## Notes
 
 - Propose a line in `docs/sentinel.md` where the role form's rung is described.
+- 2026-12-04 done (app `bf1f0d99`). `create_role_assessment_impl` runs `check_role_policy` after it sets `device` custody and returns the defect's message, so a role requiring `live` is refused whatever custody the request names (issuer custody keeps its own refusal first). `RoleIntegrityPolicy.vue` stops the rung choice at `consistent` and states why (`dashboard.sponsor.roleModal.liveNotOffered`, translated in all 9 locales).
+- Tests: `a_role_that_requires_live_is_refused_on_a_device`, `every_other_rung_is_accepted_on_a_device`; `RoleIntegrityPolicy.test.ts` (no `live` option, reason shown). i18n parity and no-raw-text pass.
+- The `docs/sentinel.md` line landed with ticket 08.

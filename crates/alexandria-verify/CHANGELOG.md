@@ -1,6 +1,53 @@
 # Changelog
 
-## 0.9.0 (unreleased)
+## 0.10.0 (unreleased)
+
+A pass mark per role, and a check for the places a role's policy is saved.
+
+### Breaking changes
+
+- **The default policy now asks for 70%.** `IssuancePolicy::pass_mark:
+  Option<f64>` (`pass_mark`, omitted while unset) is the lowest score a role
+  accepts, as a fraction of the attempt; the rule judges
+  `policy::DEFAULT_PASS_MARK` (0.7) while it is unset, so a policy stored
+  before this version, and `IssuancePolicy::default()`, now refuse a score
+  below 0.7. A stored pass mark that is not finite or lies outside [0,1] is
+  never met. A struct literal of `IssuancePolicy` must set it.
+- **`policy::evaluate` takes the score.** Its new fourth argument,
+  `score: Option<f64>`, is the score of the credential being judged: its
+  skill claim's, which `policy::claim_score` reads. `evaluate_hosted` judges
+  `HostedAttemptEvidence::score` and `evaluate_assessed` judges
+  `AssessedCredentialEvidence::score`. The pass mark is judged right after
+  custody and before status.
+- **`PolicyRefusal` gains two variants.** `ScoreBelowPass { score,
+  pass_mark }` (`score_below_pass`) and `NoScore` (`no_score`), when the rule
+  has no score to judge or the one stated is not a fraction in [0,1]. A
+  match over `PolicyRefusal` must handle them.
+- **The assessed credential entry states its score.**
+  `AssessedCredentialEvidence::score: Option<f64>` (`score`, omitted while
+  unset), which `AssessedCredentialEvidence::new` fills from the assessed
+  credential's skill claim, so the issuer states the score it judged. A score
+  outside [0,1] makes the entry malformed, and `new` refuses an assessed
+  credential claiming one. Verifiers before 0.10.0 ignore the field.
+  `AssessedCredentialEvidence` no longer derives `Eq`, and a struct literal
+  must set `score`.
+- **New role-policy check.** `IssuancePolicy::check_role_policy` returns the
+  first `policy::RolePolicyDefect`: `LiveRequiresIssuerCustody`
+  (`live_requires_issuer_custody`), for a `live` rung without `issuer`
+  answer custody, since a live segment counts only for an attempt the
+  organisation's hosted service runs; and `PassMarkOutOfRange`
+  (`pass_mark_out_of_range`). Call it where a role's policy is created or
+  saved, not where a credential is judged.
+
+### Vectors
+
+The issuance-policy vector format gains a `score` input for `evaluate`; a
+role-credential vector's entry states its score. Existing vectors carry a
+passing score and keep their expected results. Vectors 54–71 cover the pass
+mark at the default and at a set value on each entry point, `no_score`, and a
+stored pass mark outside [0,1].
+
+## 0.9.0 (2026-12-04)
 
 Review fixes to the unreleased 0.8.0 (never published; read its notes below
 as part of this release): `issuer` answer custody is no longer taken on the

@@ -41,6 +41,23 @@ fn percent(value: Option<f64>) -> String {
         .unwrap_or_else(|| "?".into())
 }
 
+/// A fraction as a percentage to a tenth, without a trailing `.0`. A score
+/// is rounded down, so a score below the pass mark never reads as equal to it.
+fn tenths(value: f64, round_down: bool) -> String {
+    let tenths = value * 1000.0;
+    // The epsilon keeps 0.29 (28.999... tenths of a percent) at 29%.
+    let tenths = if round_down {
+        (tenths + 1e-6).floor()
+    } else {
+        tenths.round()
+    };
+    if tenths % 10.0 == 0.0 {
+        format!("{:.0}%", tenths / 10.0)
+    } else {
+        format!("{:.1}%", tenths / 10.0)
+    }
+}
+
 /// Explain the refusal the service recorded: `{"code": ..., ...fields}`.
 pub fn explain(refusal: &Value) -> Explanation {
     let code = refusal
@@ -133,8 +150,23 @@ pub fn explain(refusal: &Value) -> Explanation {
                 .to_string(),
             true,
         ),
-        "score_below_pass" => (
-            "The organisation's grade of your answers was below the pass mark.".to_string(),
+        "score_below_pass" => match (number("score"), number("pass_mark")) {
+            (Some(score), Some(pass_mark)) => (
+                format!(
+                    "Your score was {}, and this role needs at least {}.",
+                    tenths(score, true),
+                    tenths(pass_mark, false)
+                ),
+                true,
+            ),
+            // An older service sends the code alone.
+            _ => (
+                "The organisation's grade of your answers was below the pass mark.".to_string(),
+                true,
+            ),
+        },
+        "no_score" => (
+            "The attempt carried no score to check against the pass mark.".to_string(),
             true,
         ),
         "no_integrity_assertion" => ("The attempt carried no integrity result.".to_string(), true),
@@ -212,18 +244,62 @@ mod tests {
              so the organisation could not rely on the session."
         );
 
-        let score = explain(&json!({"code": "score_below_pass"}));
-        assert_eq!(
-            score.message,
-            "The organisation's grade of your answers was below the pass mark."
-        );
-        assert!(score.retake_may_help);
-
         let unverified = explain(&json!({"code": "organisation_not_verified"}));
         assert!(
             !unverified.retake_may_help,
             "the organisation must act, not the candidate"
         );
+    }
+
+    #[test]
+    fn a_score_below_the_pass_mark_names_both_numbers() {
+        let score = explain(&json!({
+            "code": "score_below_pass", "score": 0.8, "pass_mark": 0.85
+        }));
+        assert_eq!(score.code, "score_below_pass");
+        assert_eq!(
+            score.message,
+            "Your score was 80%, and this role needs at least 85%."
+        );
+        assert!(score.retake_may_help);
+
+        // A score just below the mark never reads as meeting it.
+        let close = explain(&json!({
+            "code": "score_below_pass", "score": 0.6999, "pass_mark": 0.7
+        }));
+        assert_eq!(
+            close.message,
+            "Your score was 69.9%, and this role needs at least 70%."
+        );
+        let tenth = explain(&json!({
+            "code": "score_below_pass", "score": 0.29, "pass_mark": 0.725
+        }));
+        assert_eq!(
+            tenth.message,
+            "Your score was 29%, and this role needs at least 72.5%."
+        );
+    }
+
+    #[test]
+    fn a_score_below_the_pass_mark_without_numbers_keeps_the_plain_sentence() {
+        for refusal in [
+            json!({"code": "score_below_pass"}),
+            json!({"code": "score_below_pass", "pass_mark": 0.7}),
+        ] {
+            let score = explain(&refusal);
+            assert_eq!(
+                score.message,
+                "The organisation's grade of your answers was below the pass mark."
+            );
+            assert!(score.retake_may_help);
+        }
+
+        let none = explain(&json!({"code": "no_score"}));
+        assert_eq!(
+            none.message,
+            "The attempt carried no score to check against the pass mark."
+        );
+        assert!(none.retake_may_help);
     }
 
     #[test]

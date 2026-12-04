@@ -50,6 +50,17 @@
 //! from a hosted attempt is judged by [`evaluate_hosted`]: its assurance and
 //! probe outcome come from the [`HostedAttemptEvidence`] entry.
 //!
+//! Every policy has a pass mark ([`IssuancePolicy::pass_mark`], 0.7 unless
+//! the role sets another), judged right after custody against the score the
+//! rule can see: the issuer's grade in a [`HostedAttemptEvidence`] entry, the
+//! score an [`AssessedCredentialEvidence`] entry states, or the score the
+//! caller of [`evaluate`] passes in (the credential's skill claim,
+//! [`claim_score`]). A pass mark is distinct from a question bank's pass
+//! threshold, which decides whether a learner's own assessment passed.
+//!
+//! Where a role's policy is created or saved, [`IssuancePolicy::
+//! check_role_policy`] refuses a policy no candidate could meet.
+//!
 //! What needs the session itself stays with the issuing app: that the floor
 //! judged at attempt start agrees with the one judged at issuance, and that
 //! the assertion was re-derived from the session.
@@ -62,7 +73,11 @@ use crate::custody::HostedAttemptEvidence;
 use crate::integrity::{
     camera_coverage_counts, AnswerCustody, ProfileSignal, TrustProfile, VerificationRung,
 };
-use crate::vc::{IntegrityAssertion, ProbeSummary};
+use crate::vc::{IntegrityAssertion, ProbeSummary, SkillClaim, VerifiableCredential};
+
+/// The pass mark of a policy that sets none: the lowest score, as a fraction
+/// of the attempt, a role accepts by default.
+pub const DEFAULT_PASS_MARK: f64 = 0.7;
 
 /// Where an attempt's probes come from. Set per assessment and per role (the
 /// role's issuance policy); a role's policy other than `none` wins.
@@ -103,8 +118,9 @@ impl ProbePolicy {
 }
 
 /// Bounds a credential's integrity session must meet for a role. Every field
-/// is opt-in; the default policy asks for nothing. Serialized with
-/// snake_case field names, the shape stored with a role.
+/// but the pass mark is opt-in; the default policy asks for a score of at
+/// least [`DEFAULT_PASS_MARK`] and nothing else. Serialized with snake_case
+/// field names, the shape stored with a role.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct IssuancePolicy {
     /// Minimum final integrity score in `[0,1]`.
@@ -155,6 +171,12 @@ pub struct IssuancePolicy {
     /// while unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub required_answer_custody: Option<AnswerCustody>,
+    /// The lowest score the role accepts, as a fraction of the attempt in
+    /// `[0,1]`; [`DEFAULT_PASS_MARK`] while unset. A stored pass mark that
+    /// is not finite or lies outside `[0,1]` is never met. Omitted from the
+    /// stored shape while unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pass_mark: Option<f64>,
 }
 
 impl IssuancePolicy {
@@ -167,6 +189,70 @@ impl IssuancePolicy {
             ..self.clone()
         }
     }
+
+    /// The pass mark the rule judges: the policy's, or [`DEFAULT_PASS_MARK`]
+    /// while unset.
+    pub fn effective_pass_mark(&self) -> f64 {
+        self.pass_mark.unwrap_or(DEFAULT_PASS_MARK)
+    }
+
+    /// Whether a role could ever issue under this policy, for the places a
+    /// role's policy is created or saved (not for judging credentials): the
+    /// `live` rung requires `issuer` answer custody, since a live segment
+    /// counts only for an attempt the organisation's hosted service runs,
+    /// and a pass mark is a finite fraction from 0 to 1 inclusive. Returns
+    /// the first defect.
+    pub fn check_role_policy(&self) -> Result<(), RolePolicyDefect> {
+        if self.min_verification_rung == Some(VerificationRung::Live)
+            && self.required_answer_custody != Some(AnswerCustody::Issuer)
+        {
+            return Err(RolePolicyDefect::LiveRequiresIssuerCustody);
+        }
+        if let Some(pass_mark) = self.pass_mark {
+            if !is_fraction(pass_mark) {
+                return Err(RolePolicyDefect::PassMarkOutOfRange { pass_mark });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Why a role's [`IssuancePolicy`] cannot be saved: no candidate could ever
+/// meet it. Found by [`IssuancePolicy::check_role_policy`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, thiserror::Error)]
+#[serde(tag = "code", rename_all = "snake_case")]
+pub enum RolePolicyDefect {
+    /// The role requires the `live` rung without `issuer` answer custody.
+    #[error(
+        "a role that requires the 'live' rung must require 'issuer' answer custody: a live \
+         segment counts only for an attempt the organisation's hosted service runs from an \
+         item bank it holds"
+    )]
+    LiveRequiresIssuerCustody,
+    /// The pass mark is not a finite fraction from 0 to 1.
+    #[error("pass mark {pass_mark} is outside 0 to 1 (0% to 100%)")]
+    PassMarkOutOfRange { pass_mark: f64 },
+}
+
+impl RolePolicyDefect {
+    /// The stable code naming the defect.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::LiveRequiresIssuerCustody => "live_requires_issuer_custody",
+            Self::PassMarkOutOfRange { .. } => "pass_mark_out_of_range",
+        }
+    }
+}
+
+/// Whether `value` is a finite fraction in `[0,1]`.
+fn is_fraction(value: f64) -> bool {
+    value.is_finite() && (0.0..=1.0).contains(&value)
+}
+
+/// The score [`evaluate`] judges for `credential`: its skill claim's score,
+/// or `None` when it carries no skill claim.
+pub fn claim_score(credential: &VerifiableCredential) -> Option<f64> {
+    SkillClaim::extract(&credential.credential_subject).map(|claim| claim.score)
 }
 
 /// The first requirement of an [`IssuancePolicy`] a credential does not
@@ -204,6 +290,14 @@ pub enum PolicyRefusal {
     /// only on a credential from a hosted attempt, else `device`.
     #[error("issuance policy: answer custody '{custody}' does not meet required '{required}'")]
     CustodyBelowRequired { custody: String, required: String },
+    /// `pass_mark` is the one the rule judged: the policy's, or
+    /// [`DEFAULT_PASS_MARK`] while unset.
+    #[error("issuance policy: score {score:.3} below the pass mark {pass_mark:.3}")]
+    ScoreBelowPass { score: f64, pass_mark: f64 },
+    /// The rule has no score to judge: none was stated, or the one stated is
+    /// not a fraction from 0 to 1.
+    #[error("issuance policy: a pass mark applies but the credential states no score")]
+    NoScore,
 }
 
 impl PolicyRefusal {
@@ -221,21 +315,26 @@ impl PolicyRefusal {
             Self::ProbePolicyNotRun { .. } => "probe_policy_not_run",
             Self::ProbeFailed { .. } => "probe_failed",
             Self::CustodyBelowRequired { .. } => "custody_below_required",
+            Self::ScoreBelowPass { .. } => "score_below_pass",
+            Self::NoScore => "no_score",
         }
     }
 }
 
-/// Judge `policy` against a credential's `integrity` assertion and the
-/// `attestation` outcome a verifier established for the same credential.
-/// Requirements are judged in a fixed order (custody, status, score, flags,
-/// assurance, floor, rung, probes); the first unmet one is returned. Custody
-/// comes first because no retake of the same kind of attempt can meet it.
-/// Answer custody is credited as `device` whatever the assertion states:
-/// only a hosted attempt entry proves `issuer` ([`evaluate_hosted`]).
+/// Judge `policy` against a credential's `integrity` assertion, the
+/// `attestation` outcome a verifier established for the same credential and
+/// the `score` it states (its skill claim's, [`claim_score`]).
+/// Requirements are judged in a fixed order (custody, pass mark, status,
+/// integrity score, flags, assurance, floor, rung, probes); the first unmet
+/// one is returned. Custody comes first because no retake of the same kind of
+/// attempt can meet it. Answer custody is credited as `device` whatever the
+/// assertion states: only a hosted attempt entry proves `issuer`
+/// ([`evaluate_hosted`]).
 pub fn evaluate(
     policy: &IssuancePolicy,
     integrity: &IntegrityAssertion,
     attestation: &AttestationOutcome,
+    score: Option<f64>,
 ) -> Result<(), PolicyRefusal> {
     judge(
         policy,
@@ -244,6 +343,7 @@ pub fn evaluate(
         attestation.verified_assurance_level(),
         integrity.probe.as_ref(),
         AnswerCustody::Device,
+        score,
     )
 }
 
@@ -255,7 +355,9 @@ pub fn evaluate(
 /// issuer's device cannot bind the candidate's session) is not judged.
 /// The entry's level counts only as far as its own outcome verifies it
 /// ([`AssessedCredentialEvidence::assurance_level`]). Answer custody is
-/// credited as `device`: an assessed credential is the candidate's own.
+/// credited as `device`: an assessed credential is the candidate's own. The
+/// score judged against the pass mark is the one the entry states
+/// ([`AssessedCredentialEvidence::score`]).
 pub fn evaluate_assessed(
     policy: &IssuancePolicy,
     integrity: &IntegrityAssertion,
@@ -268,6 +370,7 @@ pub fn evaluate_assessed(
         assessed.assurance_level(),
         integrity.probe.as_ref(),
         AnswerCustody::Device,
+        assessed.score,
     )
 }
 
@@ -280,8 +383,11 @@ pub fn evaluate_assessed(
 /// summary the device reported in the assertion. Status, score, flags,
 /// trust profile and rung are read from the assertion, which the issuer
 /// writes; its answer custody counts only when the entry says what a hosted
-/// attempt is (the issuer held the answers and graded), else `device`. The entry's level counts only as far as its own outcome
-/// verifies it ([`HostedAttemptEvidence::assurance_level`]).
+/// attempt is (the issuer held the answers and graded), else `device`. The
+/// entry's level counts only as far as its own outcome verifies it
+/// ([`HostedAttemptEvidence::assurance_level`]). The score judged against the
+/// pass mark is the issuer's grade the entry states
+/// ([`HostedAttemptEvidence::score`]).
 pub fn evaluate_hosted(
     policy: &IssuancePolicy,
     integrity: &IntegrityAssertion,
@@ -294,6 +400,7 @@ pub fn evaluate_hosted(
         hosted.assurance_level(),
         hosted.probe.as_ref(),
         hosted_custody(integrity, hosted),
+        hosted.score,
     )
 }
 
@@ -315,6 +422,7 @@ fn judge(
     level: VerifiedAssuranceLevel,
     probe: Option<&ProbeSummary>,
     custody: AnswerCustody,
+    score: Option<f64>,
 ) -> Result<(), PolicyRefusal> {
     let a = integrity;
     if let Some(required) = policy.required_answer_custody {
@@ -324,6 +432,16 @@ fn judge(
                 required: required.as_str().to_string(),
             });
         }
+    }
+    // A score that is not a fraction says nothing the rule can judge, and a
+    // stored pass mark outside `[0,1]` is never met.
+    let pass_mark = policy.effective_pass_mark();
+    match score.filter(|s| is_fraction(*s)) {
+        None => return Err(PolicyRefusal::NoScore),
+        Some(score) if !is_fraction(pass_mark) || score < pass_mark => {
+            return Err(PolicyRefusal::ScoreBelowPass { score, pass_mark });
+        }
+        Some(_) => {}
     }
     if policy.require_clean && a.status != "completed" {
         return Err(PolicyRefusal::NotClean {
@@ -473,4 +591,105 @@ fn credited(
         },
     };
     ran && counts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn role(rung: Option<VerificationRung>, custody: Option<AnswerCustody>) -> IssuancePolicy {
+        IssuancePolicy {
+            min_verification_rung: rung,
+            required_answer_custody: custody,
+            ..Default::default()
+        }
+    }
+
+    /// `live` stands only on an attempt the organisation's hosted service
+    /// runs, so a role requiring it must hold the answers.
+    #[test]
+    fn live_requires_issuer_custody() {
+        for custody in [None, Some(AnswerCustody::Device)] {
+            let defect = role(Some(VerificationRung::Live), custody)
+                .check_role_policy()
+                .unwrap_err();
+            assert_eq!(defect, RolePolicyDefect::LiveRequiresIssuerCustody);
+            assert_eq!(defect.code(), "live_requires_issuer_custody");
+            assert!(defect.to_string().contains("hosted service"), "{defect}");
+        }
+        assert_eq!(
+            role(Some(VerificationRung::Live), Some(AnswerCustody::Issuer)).check_role_policy(),
+            Ok(())
+        );
+    }
+
+    /// Every other rung stands with either custody.
+    #[test]
+    fn other_rungs_accept_either_custody() {
+        for rung in [
+            None,
+            Some(VerificationRung::None),
+            Some(VerificationRung::Process),
+            Some(VerificationRung::Probed),
+            Some(VerificationRung::Consistent),
+        ] {
+            for custody in [
+                None,
+                Some(AnswerCustody::Device),
+                Some(AnswerCustody::Issuer),
+            ] {
+                assert_eq!(role(rung, custody).check_role_policy(), Ok(()), "{rung:?}");
+            }
+        }
+    }
+
+    /// A pass mark is a finite fraction from 0 to 1 inclusive.
+    #[test]
+    fn a_pass_mark_lies_from_zero_to_one() {
+        let with = |pass_mark: f64| IssuancePolicy {
+            pass_mark: Some(pass_mark),
+            ..Default::default()
+        };
+        for ok in [0.0, 0.7, 0.85, 1.0] {
+            assert_eq!(with(ok).check_role_policy(), Ok(()), "{ok}");
+        }
+        for bad in [-0.1, 1.5, f64::NAN, f64::INFINITY] {
+            let defect = with(bad).check_role_policy().unwrap_err();
+            assert_eq!(defect.code(), "pass_mark_out_of_range", "{bad}");
+        }
+        assert_eq!(IssuancePolicy::default().check_role_policy(), Ok(()));
+    }
+
+    /// The wire tag is the stable code.
+    #[test]
+    fn defects_serialize_with_their_codes() {
+        for defect in [
+            RolePolicyDefect::LiveRequiresIssuerCustody,
+            RolePolicyDefect::PassMarkOutOfRange { pass_mark: 1.5 },
+        ] {
+            assert_eq!(
+                serde_json::to_value(&defect).unwrap()["code"],
+                defect.code()
+            );
+        }
+    }
+
+    /// An unset pass mark is judged at the default, left out of the stored
+    /// shape, and carried into a request when set.
+    #[test]
+    fn the_pass_mark_defaults_and_travels() {
+        let policy = IssuancePolicy::default();
+        assert_eq!(policy.effective_pass_mark(), DEFAULT_PASS_MARK);
+        assert!(serde_json::to_value(&policy)
+            .unwrap()
+            .get("pass_mark")
+            .is_none());
+        let set = IssuancePolicy {
+            pass_mark: Some(0.85),
+            probe_connection_id: Some("conn".into()),
+            ..Default::default()
+        };
+        assert_eq!(set.for_request().pass_mark, Some(0.85));
+        assert_eq!(serde_json::to_value(&set).unwrap()["pass_mark"], 0.85);
+    }
 }

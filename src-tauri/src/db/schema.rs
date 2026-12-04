@@ -185,6 +185,9 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
     // Each graded bank item records the manifest hash of the plugin version
     // that graded it, so an adaptive credential can name it.
     (50, "attempt_item_manifest", "ALTER TABLE attempt_items ADD COLUMN plugin_manifest_cid TEXT;"),
+    // The App Attest key id an attested hosted attempt registered at open,
+    // so it survives an app restart. See `crate::assessment::hosted::keys`.
+    (51, "hosted_attempt_keys", include_str!("hosted_attempt_keys.sql")),
 ];
 
 pub(crate) const MIGRATION_018_CALL_KINDS: &str = r#"

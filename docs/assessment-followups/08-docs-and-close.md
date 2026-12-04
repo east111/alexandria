@@ -1,6 +1,6 @@
 # 08 Docs, glossary and close
 
-Triage: ready-for-agent
+Triage: done
 Type: task
 Repos: alexandria, alexandria-cloud
 Part of: alexandria/docs/assessment-followups-spec.md
@@ -22,10 +22,13 @@ Then close the spec: set `Triage: done` and `Status: implemented` on the spec an
 
 ## Acceptance criteria
 
-- [ ] Every doc listed above matches the shipped behaviour.
-- [ ] `scripts/check-docs.sh` passes in both repos.
-- [ ] The spec carries a closing note.
+- [x] Every doc listed above matches the shipped behaviour.
+- [x] `scripts/check-docs.sh` passes in both repos.
+- [x] The spec carries a closing note.
 
 ## Pointers
 
 - [assessment-hardening/12-docs-and-glossary.md](../assessment-hardening/12-docs-and-glossary.md) as prior art; `docs/agents/issue-tracker.md` (closing a spec).
+
+## Notes
+- 2026-12-04 done (app `1125cacb`, cloud `6b636bc`). Landed: `GLOSSARY.md` **Pass mark** (and Required rung, Assessed credential evidence), `docs/sentinel.md` (the role form's rung, the pass mark on role issuance, requests and the picker, the rule's order), `docs/database-schema.md` regenerated for `hosted_attempt_keys`, the library README and CHANGELOG (ticket 01), the hosted service's `docs/hosted-attempts.md` (ticket 05) and `docs/organisations.md` (the role-policy check, the pass mark on the share path, the editor). `scripts/check-docs.sh` passes in both repos.

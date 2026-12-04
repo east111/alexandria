@@ -48,7 +48,8 @@
     "attestation": {
       "outcome": "not_supplied"
     },
-    "verifiedAssuranceLevel": "device_attested"
+    "verifiedAssuranceLevel": "device_attested",
+    "score": 0.8
   },
   "expect": {
     "refusal": {

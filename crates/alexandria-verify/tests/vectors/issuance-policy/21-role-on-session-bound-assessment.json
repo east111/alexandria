@@ -49,7 +49,8 @@
       "outcome": "verified_session_bound",
       "platform": "ios"
     },
-    "verifiedAssuranceLevel": "local"
+    "verifiedAssuranceLevel": "local",
+    "score": 0.8
   },
   "expect": {
     "refusal": {

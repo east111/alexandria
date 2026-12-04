@@ -131,6 +131,7 @@
       "archive": "归档",
       "minProfile": "档案至少为 {value}",
       "minRung": "验证至少为 {value}",
+      "passMark": "及格线 {value}%",
       "probes": "追问：{value}"
     },
     "issue": {
@@ -166,6 +167,10 @@
       "jobPlaceholder": "大规模运维生产环境…",
       "skillsLabel": "技能 ID（用逗号分隔）",
       "policy": "签发策略",
+      "passMark": "及格线",
+      "passMarkPlaceholder": "70",
+      "passMarkHint": "获得此岗位凭证所需的最低分数。留空则为 70%。",
+      "passMarkRange": "请输入 0 到 100% 之间的及格线。",
       "minIntegrity": "最低诚信度",
       "maxCritical": "最多严重项",
       "maxWarning": "最多警告项",
@@ -174,6 +179,7 @@
       "assuranceNone": "（无）",
       "minProfile": "最低信任档案",
       "minRung": "最低验证等级",
+      "liveNotOffered": "此处不提供实时面试：实时环节只对组织托管服务运行的作答计入，而在此设备上创建的岗位，答案保留在候选人的设备上。",
       "probePolicy": "追问",
       "noMinimum": "无最低要求",
       "coverageTitle": "按此政策签发的凭证涵盖什么",

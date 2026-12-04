@@ -131,6 +131,7 @@
       "archive": "Archive",
       "minProfile": "profile at least {value}",
       "minRung": "verification at least {value}",
+      "passMark": "pass mark {value}%",
       "probes": "follow-ups: {value}"
     },
     "issue": {
@@ -166,6 +167,10 @@
       "jobPlaceholder": "Operate production at scale…",
       "skillsLabel": "Skill IDs (comma-separated)",
       "policy": "Issuance policy",
+      "passMark": "Pass mark",
+      "passMarkPlaceholder": "70",
+      "passMarkHint": "The lowest score that earns this role's credential. Leave empty for 70%.",
+      "passMarkRange": "Enter a pass mark from 0 to 100%.",
       "minIntegrity": "Min integrity",
       "maxCritical": "Max critical",
       "maxWarning": "Max warning",
@@ -174,6 +179,7 @@
       "assuranceNone": "(none)",
       "minProfile": "Minimum trust profile",
       "minRung": "Minimum verification rung",
+      "liveNotOffered": "Live interview is not offered here: a live segment counts only for an attempt the organisation's hosted service runs, and a role made on this device keeps the answers on candidates' devices.",
       "probePolicy": "Follow-up questions",
       "noMinimum": "No minimum",
       "coverageTitle": "What a credential under this policy covers",

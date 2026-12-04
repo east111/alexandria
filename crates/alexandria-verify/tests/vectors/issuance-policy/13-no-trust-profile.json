@@ -32,6 +32,7 @@
   "attestation": {
     "outcome": "not_supplied"
   },
+  "score": 0.8,
   "expect": {
     "refusal": {
       "code": "trust_profile_below_floor",

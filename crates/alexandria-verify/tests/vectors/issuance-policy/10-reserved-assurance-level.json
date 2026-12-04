@@ -41,6 +41,7 @@
     "outcome": "verified_credential_bound",
     "platform": "ios"
   },
+  "score": 0.8,
   "expect": {
     "refusal": {
       "code": "assurance_below_required",

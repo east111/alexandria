@@ -40,6 +40,7 @@
   "attestation": {
     "outcome": "not_supplied"
   },
+  "score": 0.8,
   "expect": {
     "refusal": {
       "code": "integrity_below_minimum",

@@ -280,6 +280,7 @@ fn camera_policy() -> IssuancePolicy {
         min_trust_profile: Some(TrustProfile::Camera),
         min_verification_rung: Some(VerificationRung::Process),
         required_answer_custody: None,
+        pass_mark: Some(0.85),
     }
 }
 

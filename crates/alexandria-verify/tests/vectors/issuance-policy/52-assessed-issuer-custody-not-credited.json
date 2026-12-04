@@ -51,7 +51,8 @@
       "outcome": "verified_credential_bound",
       "platform": "ios"
     },
-    "verifiedAssuranceLevel": "device_attested"
+    "verifiedAssuranceLevel": "device_attested",
+    "score": 0.8
   },
   "expect": {
     "refusal": {

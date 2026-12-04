@@ -131,6 +131,7 @@
       "archive": "Archivar",
       "minProfile": "perfil al menos {value}",
       "minRung": "verificación al menos {value}",
+      "passMark": "aprobado con {value} %",
       "probes": "seguimiento: {value}"
     },
     "issue": {
@@ -166,6 +167,10 @@
       "jobPlaceholder": "Operar producción a escala…",
       "skillsLabel": "ID de habilidades (separados por comas)",
       "policy": "Política de emisión",
+      "passMark": "Nota de aprobado",
+      "passMarkPlaceholder": "70",
+      "passMarkHint": "La puntuación más baja que obtiene la credencial de este puesto. Déjalo vacío para usar el 70 %.",
+      "passMarkRange": "Introduce una nota de aprobado entre el 0 y el 100 %.",
       "minIntegrity": "Integridad mínima",
       "maxCritical": "Máx. críticas",
       "maxWarning": "Máx. advertencias",
@@ -174,6 +179,7 @@
       "assuranceNone": "(ninguno)",
       "minProfile": "Perfil de confianza mínimo",
       "minRung": "Nivel de verificación mínimo",
+      "liveNotOffered": "La entrevista en directo no se ofrece aquí: un segmento en directo solo cuenta en un intento que ejecuta el servicio alojado de la organización, y un puesto creado en este dispositivo deja las respuestas en los dispositivos de los candidatos.",
       "probePolicy": "Preguntas de seguimiento",
       "noMinimum": "Sin mínimo",
       "coverageTitle": "Qué cubre una credencial emitida con esta política",

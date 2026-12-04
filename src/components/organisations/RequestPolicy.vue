@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /**
  * The organisation's issuance policy on an assessment request, in plain words,
- * before the candidate starts: what an answer must meet for the organisation
+ * before the candidate starts: what an answer must meet, always including the
+ * pass mark (the default 70% when the policy sets none), for the organisation
  * to issue its own credential, and whether this device can run the monitoring
  * profile it asks for. A required `device_attested` is taken on a phone that
  * attests itself; on a device that cannot reach it (a computer, paired phone
@@ -33,6 +34,7 @@ const secondDevice = computed(() => secondDeviceNote(props.policy.min_verificati
 function label(r: Requirement): string {
   switch (r.kind) {
     case 'custody': return t('organisations.requests.assessment.policy.custodyIssuer')
+    case 'passMark': return t('organisations.requests.assessment.policy.passMark', { percent: r.percent })
     case 'clean': return t('organisations.requests.assessment.policy.clean')
     case 'minIntegrity': return t('organisations.requests.assessment.policy.minIntegrity', { percent: r.percent })
     case 'maxCritical':
@@ -60,13 +62,10 @@ function label(r: Requirement): string {
 
 <template>
   <div class="space-y-1 rounded-lg border border-border bg-muted/30 p-3 text-xs" data-testid="request-policy">
-    <p v-if="!items.length" class="text-muted-foreground">{{ t('organisations.requests.assessment.policy.empty', { org }) }}</p>
-    <template v-else>
-      <p class="font-medium text-foreground">{{ t('organisations.requests.assessment.policy.heading', { org }) }}</p>
-      <ul class="list-disc space-y-0.5 ps-5 text-muted-foreground">
-        <li v-for="r in items" :key="r.kind" :data-testid="`requirement-${r.kind}`">{{ label(r) }}</li>
-      </ul>
-    </template>
+    <p class="font-medium text-foreground">{{ t('organisations.requests.assessment.policy.heading', { org }) }}</p>
+    <ul class="list-disc space-y-0.5 ps-5 text-muted-foreground">
+      <li v-for="r in items" :key="r.kind" :data-testid="`requirement-${r.kind}`">{{ label(r) }}</li>
+    </ul>
     <p v-if="secondDevice" class="text-muted-foreground" data-testid="second-device">{{ secondDevice }}</p>
     <p v-if="verifiedDeviceBlocked" class="font-medium text-warning-text" data-testid="verified-device-blocker">
       {{ t(`organisations.requests.assessment.policy.verifiedDevice.${phones}`) }}

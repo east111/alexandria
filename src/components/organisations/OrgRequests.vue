@@ -141,6 +141,8 @@ function refusalReason(code: string | null, fallback: string | null): string {
     case 'no_integrity_assertion': return t('organisations.requests.assessment.refusal.no_integrity_assertion')
     case 'unreadable_evidence': return t('organisations.requests.assessment.refusal.unreadable_evidence')
     case 'custody_below_required': return t('organisations.requests.assessment.refusal.custody_below_required')
+    case 'score_below_pass': return t('organisations.requests.assessment.refusal.score_below_pass')
+    case 'no_score': return t('organisations.requests.assessment.refusal.no_score')
     default: return fallback ?? code ?? ''
   }
 }

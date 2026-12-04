@@ -661,6 +661,30 @@ mod tests {
         }
     }
 
+    /// The picker judges a credential's score against the request's pass
+    /// mark, as the organisation does: the stored credential scores 0.9.
+    #[test]
+    fn the_picker_refuses_a_credential_scoring_below_the_pass_mark() {
+        let db = Database::open_in_memory().unwrap();
+        db.run_migrations().unwrap();
+        store_credential(db.conn(), "urn:camera", "camera", &["core", "camera"]);
+        let trust = crate::sentinel::attestation::TrustConfig::default().inputs();
+        let marked = |pass_mark: f64| {
+            let mut req = camera_request();
+            if let Some(policy) = req.issuance_policy.as_mut() {
+                policy.pass_mark = Some(pass_mark);
+            }
+            req
+        };
+
+        let listed = shareable_credentials(db.conn(), &marked(0.95), &trust).unwrap();
+        assert!(!listed[0].meets_policy);
+        assert_eq!(listed[0].refusal_code.as_deref(), Some("score_below_pass"));
+
+        let listed = shareable_credentials(db.conn(), &marked(0.9), &trust).unwrap();
+        assert!(listed[0].meets_policy, "{:?}", listed[0].refusal);
+    }
+
     #[test]
     fn a_request_naming_a_model_connection_fails_validation() {
         let mut req = camera_request();

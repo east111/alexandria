@@ -234,6 +234,7 @@ mod tests {
             },
             &assertion,
             &companion,
+            Some(0.9),
         )
         .unwrap_err();
         assert!(
