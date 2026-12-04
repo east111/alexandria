@@ -1,59 +1,52 @@
 {
-  "CM-04b": {
-    "row": "root",
-    "why": "The case chooses the root of the activity tree, and the table of contents has no entry for the root.",
-    "failures": [
-      "Act14V1: Choice~the activity that corresponds to the root of \"LMS Test Content Package CM-04b\": the table of contents offers no entry for the root of the activity tree"
-    ]
-  },
   "CM-06": {
     "row": "delivery",
-    "why": "The sequencing engine delivers a different activity from the one the suite's pseudo-code run expects; all but T-01b are differences the runtime documents as deliberate (completion of an activity with no content, an empty child set in all and none rollup, ifNotSkipped, a named objective's progress, post-condition rules after exit parent).",
+    "why": "The sequencing engine delivers a different activity from the one the suite's pseudo-code run expects; all but T-01b and SX-04b are differences the runtime documents as deliberate (completion of an activity with no content, an empty child set in all and none rollup, ifNotSkipped, a named objective's progress, post-condition rules after exit parent). In SX-04b the runtime applies skip rules when a choice of a cluster flows into it, where the standard's choice flow evaluates none.",
     "failures": [
       "Act3V1: expected activity 3, the player delivered activity 2"
     ]
   },
   "CM-07a": {
     "row": "choice",
-    "why": "The choices offered differ from the suite's: the runtime's choice validity (stopForwardTraversal on the current activity not stopping a forward choice, choiceExit and forwardOnly edge cases, adl.nav.request_valid answering true for requests the engine then refuses).",
+    "why": "The choices offered differ from the suite's: the runtime's choice validity (stopForwardTraversal on the current activity not stopping a forward choice, choiceExit and forwardOnly edge cases, a choice of the root it accepts where the suite expects none, adl.nav.request_valid answering true for requests the engine then refuses).",
     "failures": [
       "Act6V1: toc.enabled: answered Y, expected N",
       "Act10V1: toc.enabled: answered Y, expected N"
     ]
   },
+  "CM-07b": {
+    "row": "choice",
+    "why": "The choices offered differ from the suite's: the runtime's choice validity (stopForwardTraversal on the current activity not stopping a forward choice, choiceExit and forwardOnly edge cases, a choice of the root it accepts where the suite expects none, adl.nav.request_valid answering true for requests the engine then refuses).",
+    "failures": [
+      "Act3V1: toc.enabled.selectable@the activity that corresponds to the root of \"LMS Test Content Package CM-07b\": answered Y, expected N"
+    ]
+  },
   "CM-07c": {
     "row": "choice",
-    "why": "The choices offered differ from the suite's: the runtime's choice validity (stopForwardTraversal on the current activity not stopping a forward choice, choiceExit and forwardOnly edge cases, adl.nav.request_valid answering true for requests the engine then refuses).",
+    "why": "The choices offered differ from the suite's: the runtime's choice validity (stopForwardTraversal on the current activity not stopping a forward choice, choiceExit and forwardOnly edge cases, a choice of the root it accepts where the suite expects none, adl.nav.request_valid answering true for requests the engine then refuses).",
     "failures": [
       "Act3V1: previous.disabled: answered N, expected Y",
+      "Act3V1: toc.enabled.selectable@the activity that corresponds to the root of \"LMS Test Content Package CM-07c\": answered Y, expected N",
       "Act3V1: toc.enabled.selectable@Activity 2: answered Y, expected N",
       "Act17V1: toc.enabled.selectable@Activity 13: answered Y, expected N",
+      "Act17V1: toc.enabled.selectable@the activity that corresponds to the root of \"LMS Test Content Package CM-07c\": answered Y, expected N",
       "Act17V1: toc.enabled.selectable@Activity 11: answered Y, expected N",
       "Act17V1: toc.enabled.selectable@Activity 12: answered Y, expected N"
     ]
   },
-  "CM-07d": {
-    "row": "root",
-    "why": "The case chooses the root of the activity tree, and the table of contents has no entry for the root.",
-    "failures": [
-      "Act3V1: toc.enabled.selectable@the activity that corresponds to the root of \"LMS Test Content Package CM-07d\": answered N, expected Y",
-      "Act6V1: toc.enabled.selectable@the activity that corresponds to the root of \"LMS Test Content Package CM-07d\": answered N, expected Y"
-    ]
-  },
   "CM-07e": {
     "row": "choice",
-    "why": "The choices offered differ from the suite's: the runtime's choice validity (stopForwardTraversal on the current activity not stopping a forward choice, choiceExit and forwardOnly edge cases, adl.nav.request_valid answering true for requests the engine then refuses).",
+    "why": "The choices offered differ from the suite's: the runtime's choice validity (stopForwardTraversal on the current activity not stopping a forward choice, choiceExit and forwardOnly edge cases, a choice of the root it accepts where the suite expects none, adl.nav.request_valid answering true for requests the engine then refuses).",
     "failures": [
       "Act1V1: toc.enabled.selectable@Activity 4: answered N, expected Y",
       "Act5V1: toc.enabled.selectable@Activity 3: answered N, expected Y",
       "Act5V1: previous.enabled: answered Y, expected N",
-      "Act6V1: toc.enabled.selectable@the activity that corresponds to the root of \"LMS Test Content Package CM-07e\": answered N, expected Y",
       "Act1V2: toc.enabled.selectable@Activity 4: answered N, expected Y"
     ]
   },
   "CM-07f": {
     "row": "choice",
-    "why": "The choices offered differ from the suite's: the runtime's choice validity (stopForwardTraversal on the current activity not stopping a forward choice, choiceExit and forwardOnly edge cases, adl.nav.request_valid answering true for requests the engine then refuses).",
+    "why": "The choices offered differ from the suite's: the runtime's choice validity (stopForwardTraversal on the current activity not stopping a forward choice, choiceExit and forwardOnly edge cases, a choice of the root it accepts where the suite expects none, adl.nav.request_valid answering true for requests the engine then refuses).",
     "failures": [
       "Act1V1: toc.enabled.selectable@Activity 1: answered N, expected Y",
       "Act1V1: toc.enabled.selectable@Activity 3: answered Y, expected N",
@@ -64,7 +57,7 @@
   },
   "CO-04c": {
     "row": "delivery",
-    "why": "The sequencing engine delivers a different activity from the one the suite's pseudo-code run expects; all but T-01b are differences the runtime documents as deliberate (completion of an activity with no content, an empty child set in all and none rollup, ifNotSkipped, a named objective's progress, post-condition rules after exit parent).",
+    "why": "The sequencing engine delivers a different activity from the one the suite's pseudo-code run expects; all but T-01b and SX-04b are differences the runtime documents as deliberate (completion of an activity with no content, an empty child set in all and none rollup, ifNotSkipped, a named objective's progress, post-condition rules after exit parent). In SX-04b the runtime applies skip rules when a choice of a cluster flows into it, where the standard's choice flow evaluates none.",
     "failures": [
       "Act3V1: expected activity 3, the player delivered activity 2"
     ]
@@ -85,7 +78,7 @@
   },
   "CO-13a": {
     "row": "delivery",
-    "why": "The sequencing engine delivers a different activity from the one the suite's pseudo-code run expects; all but T-01b are differences the runtime documents as deliberate (completion of an activity with no content, an empty child set in all and none rollup, ifNotSkipped, a named objective's progress, post-condition rules after exit parent).",
+    "why": "The sequencing engine delivers a different activity from the one the suite's pseudo-code run expects; all but T-01b and SX-04b are differences the runtime documents as deliberate (completion of an activity with no content, an empty child set in all and none rollup, ifNotSkipped, a named objective's progress, post-condition rules after exit parent). In SX-04b the runtime applies skip rules when a choice of a cluster flows into it, where the standard's choice flow evaluates none.",
     "failures": [
       "Act3V1: expected activity 3, the player delivered activity 2"
     ]
@@ -378,37 +371,37 @@
   },
   "RU-11": {
     "row": "delivery",
-    "why": "The sequencing engine delivers a different activity from the one the suite's pseudo-code run expects; all but T-01b are differences the runtime documents as deliberate (completion of an activity with no content, an empty child set in all and none rollup, ifNotSkipped, a named objective's progress, post-condition rules after exit parent).",
+    "why": "The sequencing engine delivers a different activity from the one the suite's pseudo-code run expects; all but T-01b and SX-04b are differences the runtime documents as deliberate (completion of an activity with no content, an empty child set in all and none rollup, ifNotSkipped, a named objective's progress, post-condition rules after exit parent). In SX-04b the runtime applies skip rules when a choice of a cluster flows into it, where the standard's choice flow evaluates none.",
     "failures": [
       "Act1V2: expected activity 1, the player delivered activity 4"
     ]
   },
   "RU-13d": {
     "row": "delivery",
-    "why": "The sequencing engine delivers a different activity from the one the suite's pseudo-code run expects; all but T-01b are differences the runtime documents as deliberate (completion of an activity with no content, an empty child set in all and none rollup, ifNotSkipped, a named objective's progress, post-condition rules after exit parent).",
+    "why": "The sequencing engine delivers a different activity from the one the suite's pseudo-code run expects; all but T-01b and SX-04b are differences the runtime documents as deliberate (completion of an activity with no content, an empty child set in all and none rollup, ifNotSkipped, a named objective's progress, post-condition rules after exit parent). In SX-04b the runtime applies skip rules when a choice of a cluster flows into it, where the standard's choice flow evaluates none.",
     "failures": [
       "Act6V1: expected activity 6, the player delivered activity 2"
     ]
   },
   "RU-15b": {
     "row": "delivery",
-    "why": "The sequencing engine delivers a different activity from the one the suite's pseudo-code run expects; all but T-01b are differences the runtime documents as deliberate (completion of an activity with no content, an empty child set in all and none rollup, ifNotSkipped, a named objective's progress, post-condition rules after exit parent).",
+    "why": "The sequencing engine delivers a different activity from the one the suite's pseudo-code run expects; all but T-01b and SX-04b are differences the runtime documents as deliberate (completion of an activity with no content, an empty child set in all and none rollup, ifNotSkipped, a named objective's progress, post-condition rules after exit parent). In SX-04b the runtime applies skip rules when a choice of a cluster flows into it, where the standard's choice flow evaluates none.",
     "failures": [
       "Act1V2: expected activity 1, the player delivered activity 6"
     ]
   },
   "RU-19b": {
     "row": "delivery",
-    "why": "The sequencing engine delivers a different activity from the one the suite's pseudo-code run expects; all but T-01b are differences the runtime documents as deliberate (completion of an activity with no content, an empty child set in all and none rollup, ifNotSkipped, a named objective's progress, post-condition rules after exit parent).",
+    "why": "The sequencing engine delivers a different activity from the one the suite's pseudo-code run expects; all but T-01b and SX-04b are differences the runtime documents as deliberate (completion of an activity with no content, an empty child set in all and none rollup, ifNotSkipped, a named objective's progress, post-condition rules after exit parent). In SX-04b the runtime applies skip rules when a choice of a cluster flows into it, where the standard's choice flow evaluates none.",
     "failures": [
       "Act5V1: expected activity 5, the player delivered activity 2"
     ]
   },
   "SX-04b": {
-    "row": "root",
-    "why": "The case chooses the root of the activity tree, and the table of contents has no entry for the root.",
+    "row": "delivery",
+    "why": "The sequencing engine delivers a different activity from the one the suite's pseudo-code run expects; all but T-01b and SX-04b are differences the runtime documents as deliberate (completion of an activity with no content, an empty child set in all and none rollup, ifNotSkipped, a named objective's progress, post-condition rules after exit parent). In SX-04b the runtime applies skip rules when a choice of a cluster flows into it, where the standard's choice flow evaluates none.",
     "failures": [
-      "Act1V1: RootSX4b: the table of contents offers no entry for the root of the activity tree"
+      "Act1V2: expected activity 1, the player delivered activity 2"
     ]
   },
   "SX-11c": {
@@ -423,7 +416,7 @@
   },
   "T-01b": {
     "row": "delivery",
-    "why": "The sequencing engine delivers a different activity from the one the suite's pseudo-code run expects; all but T-01b are differences the runtime documents as deliberate (completion of an activity with no content, an empty child set in all and none rollup, ifNotSkipped, a named objective's progress, post-condition rules after exit parent).",
+    "why": "The sequencing engine delivers a different activity from the one the suite's pseudo-code run expects; all but T-01b and SX-04b are differences the runtime documents as deliberate (completion of an activity with no content, an empty child set in all and none rollup, ifNotSkipped, a named objective's progress, post-condition rules after exit parent). In SX-04b the runtime applies skip rules when a choice of a cluster flows into it, where the standard's choice flow evaluates none.",
     "failures": [
       "Act18V1: expected activity 18, the player delivered activity 15"
     ]

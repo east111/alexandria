@@ -209,6 +209,8 @@ if (screen === 'motion') {
   // `?adl=<id>` one of the SCORM 2004 test suite's LMS test packages.
   // `?flow=off` turns a SCORM 2004 package's flow control off at its root, so
   // starting delivers nothing and the learner chooses a lesson.
+  // `?choice-exit=off` forbids a choice that leaves the package's first
+  // lesson while it runs (its choiceExit control off).
   const { packageBackend, isPackageFixtureName, packageDescriptionOf } = await import('./packageBackend')
   const requested = params.get('package')
   const adl = params.get('adl')
@@ -220,6 +222,8 @@ if (screen === 'motion') {
     : packageDescriptionOf(isPackageFixtureName(requested) ? requested : 'package-player')
   const controlMode = packageDescription.tree.sequencing?.control_mode
   if (params.get('flow') === 'off' && controlMode) controlMode.flow = false
+  const first = packageDescription.tree.children?.[0]
+  if (params.get('choice-exit') === 'off' && controlMode && first?.sequencing) first.sequencing.control_mode = { ...controlMode, choice_exit: false }
   const backend = packageBackend({ description: packageDescription })
   // The launch's extraction progress channel, so the spec can report what
   // the host's extraction would after the lesson opened (`unpack`).

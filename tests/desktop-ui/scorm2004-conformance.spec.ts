@@ -127,8 +127,12 @@ async function settle(page: Page, previous: string | null, want: 'lesson' | 'end
   }
 }
 
+/** How a case's instructions name the root of the activity tree, which has its own entry in the table of contents. */
+const ROOT = 'the root of the activity tree'
+const ROOT_PHRASE = 'the activity that corresponds to the root'
+
 function titles(tree: Activity): Map<string, string> {
-  const out = new Map<string, string>()
+  const out = new Map<string, string>([[ROOT, tree.id]])
   const walk = (activity: Activity) => {
     out.set(activity.title.trim(), activity.id)
     for (const child of activity.children ?? []) walk(child)
@@ -143,7 +147,7 @@ function titles(tree: Activity): Map<string, string> {
  * disabled: the suite's own answers treat it so (CM-01 and OB-04 hide
  * Continue and expect "a disabled Continue").
  */
-async function answer(page: Page, question: string): Promise<'Y' | 'N'> {
+async function answer(page: Page, question: string, ids: Map<string, string>): Promise<'Y' | 'N'> {
   const at = question.indexOf('@')
   const key = at < 0 ? question : question.slice(0, at)
   const title = at < 0 ? '' : question.slice(at + 1)
@@ -154,7 +158,8 @@ async function answer(page: Page, question: string): Promise<'Y' | 'N'> {
     return yes(usable === enabled)
   }
   const toc = page.locator('[data-package-toc]')
-  const entry = toc.getByText(title, { exact: true })
+  const root = title.startsWith(ROOT_PHRASE)
+  const entry = root ? toc.locator(`[data-activity="${ids.get(ROOT)}"]`) : toc.getByText(title, { exact: true })
   switch (key) {
     case 'continue.enabled': return control('continue', true)
     case 'continue.disabled': return control('continue', false)
@@ -162,7 +167,9 @@ async function answer(page: Page, question: string): Promise<'Y' | 'N'> {
     case 'previous.disabled': return control('previous', false)
     case 'toc.enabled': return yes((await toc.locator('button[data-activity]:not([disabled])').count()) > 0)
     case 'toc.enabled.selectable': {
-      const button = toc.locator('button[data-activity]').filter({ has: page.getByText(title, { exact: true }) })
+      const button = root
+        ? toc.locator(`button[data-activity="${ids.get(ROOT)}"]`)
+        : toc.locator('button[data-activity]').filter({ has: page.getByText(title, { exact: true }) })
       return yes((await button.count()) > 0 && (await button.first().isEnabled()))
     }
     case 'toc.visible': return yes((await entry.count()) > 0)
@@ -177,9 +184,7 @@ type Action = { kind: 'continue' | 'previous' | 'suspendAll' | 'exitAll' | 'rela
 
 function actions(instruction: string): Action[] {
   const [name = '', argument = ''] = instruction.split('~')
-  const choose = (title: string): Action => title.startsWith('the activity that corresponds to the root')
-    ? { kind: 'unsupported', why: 'the table of contents offers no entry for the root of the activity tree' }
-    : { kind: 'choice', title }
+  const choose = (title: string): Action => ({ kind: 'choice', title: title.startsWith(ROOT_PHRASE) ? ROOT : title })
   switch (name) {
     case '': case 'AutoTest': case 'HasEnded': case 'OKEnd': return []
     case 'Continue': return [{ kind: 'continue' }]
@@ -275,7 +280,7 @@ async function replay(page: Page, test: AdlCase): Promise<string[]> {
 
     if (visit.questions.length) {
       const given: string[] = []
-      for (const question of visit.questions) given.push(await answer(page, question))
+      for (const question of visit.questions) given.push(await answer(page, question, ids))
       visit.questions.forEach((question, at) => {
         if (given[at] !== visit.answers[at]) failures.push(`${visit.key}: ${question}: answered ${given[at]}, expected ${visit.answers[at]}`)
       })
@@ -736,7 +741,7 @@ test('preview runs a SCORM 2004 package under its sequencing rules through the p
   await page.locator('[data-outline-element]', { hasText: 'Workshop safety' }).click()
   await page.locator('[data-package-preview]').click()
   const player = page.locator('[data-package-preview-frame] [data-package-player]')
-  await expect(player.locator('[data-package-toc] [data-activity]')).toHaveText([/First lesson/, /Second lesson/])
+  await expect(player.locator('[data-package-toc] [data-activity]')).toHaveText([/SCORM 2004 3rd Edition/, /First lesson/, /Second lesson/])
   await expect(player.locator('[data-package-toc] [data-activity="second"]')).toBeDisabled()
 
   const first = await lessonFrame(page, 'probe.html?first')

@@ -109,8 +109,12 @@ const sequencedPhase = ref<Sequenced>('running')
 const endedReason = ref<string | null>(null)
 const confirmingExit = ref(false)
 
-const sequencedRows = computed<SequencedRow[]>(() =>
-  outline(navigation.value?.tree?.children).map(({ item, depth }) => ({ node: item, depth, lesson: item.children.length === 0 })))
+// The root of the activity tree heads the list: an entry when the engine
+// would accept a choice of it, a heading otherwise.
+const sequencedRows = computed<SequencedRow[]>(() => {
+  const tree = navigation.value?.tree
+  return outline(tree ? [tree] : []).map(({ item, depth }) => ({ node: item, depth, lesson: item.children.length === 0 }))
+})
 const sequencedLessonCount = computed(() => sequencedRows.value.filter(row => row.lesson).length)
 const hidden = (control: string) => navigation.value?.hidden.includes(control) ?? false
 

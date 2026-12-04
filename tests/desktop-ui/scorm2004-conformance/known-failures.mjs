@@ -13,17 +13,15 @@ const recFile = process.argv[2]
 const outFile = new URL('./adl-known-failures.json', import.meta.url)
 if (!recFile) throw new Error('usage: known-failures.mjs <recorded run>')
 const WHY = {
-  choice: 'The choices offered differ from the suite\'s: the runtime\'s choice validity (stopForwardTraversal on the current activity not stopping a forward choice, choiceExit and forwardOnly edge cases, adl.nav.request_valid answering true for requests the engine then refuses).',
-  root: 'The case chooses the root of the activity tree, and the table of contents has no entry for the root.',
-  delivery: 'The sequencing engine delivers a different activity from the one the suite\'s pseudo-code run expects; all but T-01b are differences the runtime documents as deliberate (completion of an activity with no content, an empty child set in all and none rollup, ifNotSkipped, a named objective\'s progress, post-condition rules after exit parent).',
+  choice: 'The choices offered differ from the suite\'s: the runtime\'s choice validity (stopForwardTraversal on the current activity not stopping a forward choice, choiceExit and forwardOnly edge cases, a choice of the root it accepts where the suite expects none, adl.nav.request_valid answering true for requests the engine then refuses).',
+  delivery: 'The sequencing engine delivers a different activity from the one the suite\'s pseudo-code run expects; all but T-01b and SX-04b are differences the runtime documents as deliberate (completion of an activity with no content, an empty child set in all and none rollup, ifNotSkipped, a named objective\'s progress, post-condition rules after exit parent). In SX-04b the runtime applies skip rules when a choice of a cluster flows into it, where the standard\'s choice flow evaluates none.',
   end: 'An exit rule or exit-parent rule ends the attempt on the root, but the engine does not end the sequencing session; the player offers a choice instead.',
   validation: 'The runtime accepts values the standard refuses (timestamps with a zone after minutes, more than two fraction digits or years past 2038; durations without T; identifiers such as "urn:"; unknown language tags; malformed response patterns), answers 403 or 0 instead of 301 for a read past the end of a list, and 408 where the suite expects 351.',
   design: 'By design: the case reads objectives or data an earlier package of the suite wrote (adlseq:objectivesGlobalToSystem, adlcp:sharedDataGlobalToSystem); each package keeps its own objectives and data, so the second package starts without them.',
 }
 const ROW = {
-  choice: ['CM-07a', 'CM-07c', 'CM-07e', 'CM-07f'],
-  root: ['CM-04b', 'CM-07d', 'SX-04b'],
-  delivery: ['CM-06', 'CO-04c', 'CO-13a', 'RU-11', 'RU-13d', 'RU-15b', 'RU-19b', 'T-01b'],
+  choice: ['CM-07a', 'CM-07b', 'CM-07c', 'CM-07e', 'CM-07f'],
+  delivery: ['CM-06', 'CO-04c', 'CO-13a', 'RU-11', 'RU-13d', 'RU-15b', 'RU-19b', 'SX-04b', 'T-01b'],
   end: ['CO-07a', 'OB-08a', 'OB-08b', 'OB-09a'],
   validation: ['DMI'],
   design: ['CO-07b', 'DDM', 'OB-03c', 'OB-09b', 'SX-11c'],
