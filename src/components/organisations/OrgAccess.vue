@@ -36,7 +36,10 @@ const props = defineProps<{
 interface AccessEntry {
   directory: string
   institution: string
-  role: string
+  /** `console_view`, `record_store_read` or `forwarded`. */
+  kind: string
+  /** Who looked, for a console view only. */
+  role: string | null
   moduleId: string | null
   granularity: string
   at: string
@@ -76,6 +79,22 @@ const orgOf = (g: GrantView): OrgCheck => ({ name: g.orgName, domain: g.orgDomai
 
 function when(unix: number): string {
   return new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium' }).format(new Date(unix * 1000))
+}
+
+/**
+ * One access log entry as a sentence. Roles and kinds are words from the
+ * hosted service, so each maps to its own translated sentence; none of them
+ * reaches the screen as it arrived.
+ */
+function accessSentence(a: AccessEntry): string {
+  const where = a.institution
+  if (a.kind === 'forwarded') return t('organisations.access.views.forwarded', { organisation: where })
+  if (a.kind === 'record_store_read') return t('organisations.access.views.recordStore', { organisation: where })
+  if (a.granularity !== 'named') return t('organisations.access.views.aggregate', { where })
+  const who = a.role === 'instructor' || a.role === 'administrator'
+    ? t(`organisations.access.views.roles.${a.role}`)
+    : t('organisations.access.views.roles.someone')
+  return t('organisations.access.views.named', { who, where })
 }
 
 function whenIso(iso: string): string {
@@ -416,10 +435,7 @@ onUnmounted(() => { generation++ })
       <p v-if="!views.length" class="text-sm text-muted-foreground">{{ t('organisations.access.views.empty') }}</p>
       <ul v-else class="space-y-1">
         <li v-for="(a, i) in views" :key="i" class="text-sm text-foreground">
-          <template v-if="a.granularity === 'named'">
-            {{ t('organisations.access.views.named', { who: a.role, where: a.institution }) }}
-          </template>
-          <template v-else>{{ t('organisations.access.views.aggregate', { where: a.institution }) }}</template>
+          {{ accessSentence(a) }}
           <span v-if="a.moduleId" class="text-muted-foreground">
             {{ t('organisations.access.views.module', { module: a.moduleId }) }}
           </span>

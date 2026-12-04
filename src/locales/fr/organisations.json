@@ -124,11 +124,18 @@
       "withdraw": "Retirer"
     },
     "views": {
-      "heading": "Consultations récentes",
+      "heading": "Accès récents",
       "empty": "Personne n'a encore consulté.",
       "named": "{who} de {where} a ouvert votre dossier",
       "aggregate": "{where} vous a compté dans un rapport qui ne nommait personne",
-      "module": "sur {module}"
+      "module": "sur {module}",
+      "forwarded": "Copié dans le propre entrepôt d'enregistrements de {organisation}",
+      "recordStore": "Lu via l'entrepôt d'enregistrements de {organisation}",
+      "roles": {
+        "instructor": "Un formateur",
+        "administrator": "Un administrateur",
+        "someone": "Quelqu'un"
+      }
     }
   },
   "problems": {

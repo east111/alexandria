@@ -124,11 +124,18 @@
       "withdraw": "撤回"
     },
     "views": {
-      "heading": "最近查看",
+      "heading": "最近访问",
       "empty": "还没有人查看过。",
       "named": "{where} 的 {who} 打开了你的记录",
       "aggregate": "{where} 在一份不点名的报告中统计了你",
-      "module": "于 {module}"
+      "module": "于 {module}",
+      "forwarded": "已复制到{organisation}自己的记录库",
+      "recordStore": "通过{organisation}的记录库读取",
+      "roles": {
+        "instructor": "一位讲师",
+        "administrator": "一位管理员",
+        "someone": "有人"
+      }
     }
   },
   "problems": {

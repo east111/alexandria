@@ -124,11 +124,18 @@
       "withdraw": "واپس لیں"
     },
     "views": {
-      "heading": "حالیہ ملاحظات",
+      "heading": "حالیہ رسائی",
       "empty": "ابھی تک کسی نے نہیں دیکھا۔",
       "named": "{where} میں {who} نے آپ کا ریکارڈ کھولا",
       "aggregate": "{where} نے آپ کو ایک ایسی رپورٹ میں شمار کیا جس میں کسی کا نام نہیں تھا",
-      "module": "{module} پر"
+      "module": "{module} پر",
+      "forwarded": "{organisation} کے اپنے ریکارڈ اسٹور میں کاپی کیا گیا",
+      "recordStore": "{organisation} کے ریکارڈ اسٹور کے ذریعے پڑھا گیا",
+      "roles": {
+        "instructor": "ایک انسٹرکٹر",
+        "administrator": "ایک منتظم",
+        "someone": "کوئی"
+      }
     }
   },
   "problems": {

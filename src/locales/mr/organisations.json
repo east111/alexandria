@@ -124,11 +124,18 @@
       "withdraw": "मागे घ्या"
     },
     "views": {
-      "heading": "अलीकडील पाहणी",
+      "heading": "अलीकडील प्रवेश",
       "empty": "अजून कोणीही पाहिलेले नाही.",
       "named": "{where} मधील {who} यांनी तुमचा रेकॉर्ड उघडला",
       "aggregate": "{where} ने तुम्हाला अशा अहवालात मोजले ज्यात कोणाचेही नाव नव्हते",
-      "module": "{module} वर"
+      "module": "{module} वर",
+      "forwarded": "{organisation} च्या स्वतःच्या रेकॉर्ड स्टोअरमध्ये कॉपी केले",
+      "recordStore": "{organisation} च्या रेकॉर्ड स्टोअरमधून वाचले",
+      "roles": {
+        "instructor": "एक प्रशिक्षक",
+        "administrator": "एक प्रशासक",
+        "someone": "कोणीतरी"
+      }
     }
   },
   "problems": {

@@ -124,11 +124,18 @@
       "withdraw": "वापस लें"
     },
     "views": {
-      "heading": "हाल में देखा गया",
+      "heading": "हाल की पहुँच",
       "empty": "अभी तक किसी ने नहीं देखा।",
       "named": "{where} में {who} ने आपका रिकॉर्ड खोला",
       "aggregate": "{where} ने आपको एक ऐसी रिपोर्ट में गिना जिसमें किसी का नाम नहीं था",
-      "module": "{module} पर"
+      "module": "{module} पर",
+      "forwarded": "{organisation} के अपने रिकॉर्ड स्टोर में कॉपी किया गया",
+      "recordStore": "{organisation} के रिकॉर्ड स्टोर के ज़रिए पढ़ा गया",
+      "roles": {
+        "instructor": "एक प्रशिक्षक",
+        "administrator": "एक प्रशासक",
+        "someone": "कोई"
+      }
     }
   },
   "problems": {

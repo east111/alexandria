@@ -49,7 +49,12 @@ pub(crate) use crate::cloud::{directories_db, nonce, proof, signed_get};
 pub struct AccessEntry {
     pub directory: String,
     pub institution: String,
-    pub role: String,
+    /// `console_view` (somebody in the organisation's console looked),
+    /// `record_store_read` (a read through its record store) or `forwarded`
+    /// (a copy delivered to its own record store).
+    pub kind: String,
+    /// Who looked, for a console view only.
+    pub role: Option<String>,
     pub module_id: Option<String>,
     /// `named` or `aggregate`.
     pub granularity: String,
@@ -112,19 +117,7 @@ pub async fn fetch_access_log(
                     .get("accesses")
                     .and_then(|v| serde_json::from_value(v.clone()).ok())
                     .unwrap_or_default();
-                for r in rows {
-                    items.push(AccessEntry {
-                        directory: dir.name.clone(),
-                        institution: string_at(&r, "institution"),
-                        role: string_at(&r, "role"),
-                        module_id: r
-                            .get("moduleId")
-                            .and_then(|v| v.as_str())
-                            .map(str::to_string),
-                        granularity: string_at(&r, "granularity"),
-                        at: string_at(&r, "at"),
-                    });
-                }
+                items.extend(rows.iter().map(|r| access_entry(&dir.name, r)));
             }
             Err(detail) => problems.push(Problem {
                 directory: dir.name.clone(),
@@ -134,6 +127,20 @@ pub async fn fetch_access_log(
     }
 
     Ok(PullResult { items, problems })
+}
+
+/// One row of a directory's access log as the learner sees it.
+fn access_entry(directory: &str, r: &serde_json::Value) -> AccessEntry {
+    let optional = |key: &str| r.get(key).and_then(|v| v.as_str()).map(str::to_string);
+    AccessEntry {
+        directory: directory.to_string(),
+        institution: string_at(r, "institution"),
+        kind: string_at(r, "kind"),
+        role: optional("role"),
+        module_id: optional("moduleId"),
+        granularity: string_at(r, "granularity"),
+        at: string_at(r, "at"),
+    }
 }
 
 fn string_at(v: &serde_json::Value, key: &str) -> String {
@@ -328,6 +335,33 @@ mod tests {
 
     fn key() -> SigningKey {
         SigningKey::from_bytes(&[7u8; 32])
+    }
+
+    /// Every entry keeps what kind of access it records; only a console
+    /// view names a role.
+    #[test]
+    fn access_log_rows_keep_their_kind_and_only_a_console_view_has_a_role() {
+        let forwarded = access_entry(
+            "Cloud",
+            &serde_json::json!({
+                "organisationId": "org", "institution": "Riverside", "kind": "forwarded",
+                "role": null, "moduleId": null, "granularity": "named", "at": "2026-12-01T10:00:00Z",
+            }),
+        );
+        assert_eq!(forwarded.kind, "forwarded");
+        assert_eq!(forwarded.role, None);
+        assert_eq!(forwarded.institution, "Riverside");
+
+        let viewed = access_entry(
+            "Cloud",
+            &serde_json::json!({
+                "organisationId": "org", "institution": "Riverside", "kind": "console_view",
+                "role": "instructor", "moduleId": "m1", "granularity": "named", "at": "2026-12-01T10:00:00Z",
+            }),
+        );
+        assert_eq!(viewed.kind, "console_view");
+        assert_eq!(viewed.role.as_deref(), Some("instructor"));
+        assert_eq!(viewed.module_id.as_deref(), Some("m1"));
     }
 
     /// The proof the directory checks is a signature over the exact challenge

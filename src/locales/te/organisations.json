@@ -124,11 +124,18 @@
       "withdraw": "ఉపసంహరించండి"
     },
     "views": {
-      "heading": "ఇటీవలి వీక్షణలు",
+      "heading": "ఇటీవలి యాక్సెస్",
       "empty": "ఇంకా ఎవరూ చూడలేదు.",
       "named": "{where}లోని {who} మీ రికార్డును తెరిచారు",
       "aggregate": "{where} ఎవరి పేరూ లేని నివేదికలో మిమ్మల్ని లెక్కించింది",
-      "module": "{module}లో"
+      "module": "{module}లో",
+      "forwarded": "{organisation} సొంత రికార్డ్ స్టోర్‌కు కాపీ చేయబడింది",
+      "recordStore": "{organisation} రికార్డ్ స్టోర్ ద్వారా చదవబడింది",
+      "roles": {
+        "instructor": "ఒక బోధకులు",
+        "administrator": "ఒక నిర్వాహకులు",
+        "someone": "ఎవరో"
+      }
     }
   },
   "problems": {

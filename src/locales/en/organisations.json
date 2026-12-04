@@ -169,11 +169,18 @@
       "withdraw": "Withdraw"
     },
     "views": {
-      "heading": "Recent views",
+      "heading": "Recent access",
       "empty": "Nobody has looked yet.",
       "named": "{who} at {where} opened your record",
       "aggregate": "{where} counted you in a report that named nobody",
-      "module": "on {module}"
+      "module": "on {module}",
+      "forwarded": "Copied to {organisation}'s own record store",
+      "recordStore": "Read through {organisation}'s record store",
+      "roles": {
+        "instructor": "An instructor",
+        "administrator": "An administrator",
+        "someone": "Someone"
+      }
     }
   },
   "problems": {
