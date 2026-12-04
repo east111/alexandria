@@ -1,6 +1,6 @@
 # 04 Guardian approval mocks
 
-Triage: ready-for-agent
+Triage: done
 Type: task
 Repos: alexandria
 Part of: alexandria/docs/learning-standards-followups-spec.md
@@ -22,8 +22,34 @@ Every string is the spec's proposed text (Implementation Decisions → 5, "Mocks
 
 ## Acceptance criteria
 
-- [ ] Boards shown to the owner; sign-off, any changes to screens or wording, noted here.
+- [x] Boards shown to the owner; sign-off, any changes to screens or wording, noted here.
 
 ## Pointers
 
 `src/components/guardian/GuardianAiRequests.vue`, `src/pages/guardian/ChildDetail.vue`, the chat's action card (`src/components/chat/ChatActionCard.vue`), `src/components/records/` (destinations panel and consent), `src/components/organisations/OrgAccess.vue`, `src/components/organisations/OrgRequests.vue` (the access request card).
+
+## Notes
+
+### 2026-12-04: signed off
+
+The owner signed off the boards on 2026-12-04, kept outside the repository, with these 12 choices:
+
+1. Every ward-side state names the guardian.
+2. With several guardians the button says "Ask your guardians to allow", and the answer names who gave it.
+3. A skills-only request gets two ask buttons.
+4. A destination that was not allowed or was withdrawn stays listed until dismissed, with no "Ask again".
+5. Cancel request has no confirmation.
+6. The sidebar's "My Children" gets a red count, and the child's page has the sections "Waiting for you" and "Answered".
+7. Notifications name nobody.
+8. "Recent views" becomes "Recent access".
+9. The notifications empty hint mentions guardian requests.
+10. An answered request collapses to one line, with a Withdraw link.
+11. "{org} knows these records are {name}'s." stays.
+12. The ward's AI-connection labels move to the Allow wording.
+
+Accepted notes where the spec's wording did not fit:
+
+- Don't allow sends the request back to the inbox with a notice until it is dismissed.
+- RecordConsent gets a supervised variant of "Nothing is sent until you approve".
+- A decline is final.
+- Withdraw asks for confirmation.

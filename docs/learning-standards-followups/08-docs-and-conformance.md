@@ -1,6 +1,6 @@
 # 08 Docs, the parent spec and the conformance statement
 
-Triage: ready-for-agent
+Triage: needs-info
 Type: task
 Repos: alexandria, alexandria-cloud
 Part of: alexandria/docs/learning-standards-followups-spec.md
@@ -29,8 +29,26 @@ Then list under Notes, for the owner's go-ahead, the remaining edits, each with 
 ## Acceptance criteria
 
 - [ ] The Decision 1 edits are made; the remaining list is under Notes, and the approved edits are made.
-- [ ] `scripts/check-docs.sh` passes in both repositories.
+- [x] `scripts/check-docs.sh` passes in both repositories.
 
 ## Pointers
 
 The parent spec's ticket 27 Notes hold the earlier consolidated list of proposed edits (item 3 includes the share wording); reconcile with it rather than duplicating.
+
+## Notes
+
+### 2026-12-04: Decision 1 edits made; the rest waits for the owner
+
+Made:
+
+- `docs/learning-standards-spec.md`: story 32 takes the text in Implementation Decisions → 1. Story 42 says a guardian allows each record destination and every organisation grant before anything is sent, and can withdraw it. The "Recipient identifier" rule already limited "cannot be linked to the learner's DID" to record destinations; it now also says the organisation's administrators see who holds an active share. A Notes entry points here.
+- `docs/learning-standards-conformance.md`, "Records leaving the device": the record share sentence that ended "(owner decision pending)" is replaced by the statement in Implementation Decisions → 1. The supervised-profile refusal is replaced by the guardian approval step for destinations and every grant. "Hosted record store": forwarded copies in the learner's access log, and documents that go with a share (revoke, narrowing, end of enrolment) with writes under a revoked share's identifier refused. The leftover "The owner may still choose to keep narrowed-away records instead" is removed, since narrowing is kept as built.
+
+Proposed, not made (for the owner's go-ahead). This reconciles with item 3 of the parent spec's ticket 27 Notes, whose "Sending records" bullet these edits supersede:
+
+1. `docs/protocol-specification.md`, Guardian Link Protocol: list the approval requests next to `Link`, `ActivityPush`, `ActivityPull` and `Revoke`. Requests are sealed per kind (`ai_connection`, `record_destination`, `org_grant`) and carry a binding (the endpoint, or a digest of the payload). There are field bounds (64 courses per scope, 64 skills per grant, 200 characters per title). A request goes to every active guardian link and the first answer the ward applies settles it. The ward sends a cancellation and tells the other guardians a request was answered. A guardian can withdraw an allowed request. A grant request carries its expiry.
+2. `docs/architecture.md`, Roles, Modes & Guardianship: a guardian allows a supervised profile's remote model connections, record destinations and every organisation grant (skills-only included), and can withdraw any of them. Narrowing, stopping sync and revoking never wait. The queue never device-syncs.
+3. `GLOSSARY.md`: **Guardian approval** (a supervised learner's request that a guardian allows before anything is sent; kinds, binding, withdrawal), to land with the parent spec's proposed "Learning standards" section (ticket 27 Notes, item 1), which is not in yet.
+4. alexandria-cloud `docs/organisations.md`: the learner's access log has three kinds of entry (console view, record store read, copy forwarded to the organisation's own store). A share's state and agent profile documents are deleted on revoke, narrowing and end of enrolment, and writes under a revoked share's identifier are refused with 403.
+5. `docs/database-schema.md` (generated) is current at 53 migrations; nothing to propose.
+
