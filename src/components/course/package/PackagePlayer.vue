@@ -110,10 +110,12 @@ const endedReason = ref<string | null>(null)
 const confirmingExit = ref(false)
 
 // The root of the activity tree heads the list: an entry when the engine
-// would accept a choice of it, a heading otherwise.
+// would accept a choice of it, a heading otherwise. A root hidden from choice
+// leaves its children at the top.
 const sequencedRows = computed<SequencedRow[]>(() => {
   const tree = navigation.value?.tree
-  return outline(tree ? [tree] : []).map(({ item, depth }) => ({ node: item, depth, lesson: item.children.length === 0 }))
+  const top = !tree ? [] : tree.visible ? [tree] : tree.children
+  return outline(top).map(({ item, depth }) => ({ node: item, depth, lesson: item.children.length === 0 }))
 })
 const sequencedLessonCount = computed(() => sequencedRows.value.filter(row => row.lesson).length)
 const hidden = (control: string) => navigation.value?.hidden.includes(control) ?? false
