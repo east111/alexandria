@@ -1908,7 +1908,7 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 
 - `recipient_id` TEXT PK
 - `statement_id` TEXT PK → `cmi5_statements.id`
-- `state` TEXT NOT NULL default `'queued'` — failed: the last try failed; retried at next_attempt_at
+- `state` TEXT NOT NULL default `'queued'` — failed: the last try failed; retried at next_attempt_at. skipped: a record share does not take it (its object is under no course); never tried again
 - `attempts` INTEGER NOT NULL default `0` — tries so far
 - `last_error` TEXT — why the last try failed, shown in the activity log
 - `next_attempt_at` TEXT — when to try again after a failure

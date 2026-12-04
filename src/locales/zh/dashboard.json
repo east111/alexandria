@@ -255,5 +255,10 @@
       "emptyTitle": "没有同步历史",
       "emptyBody": "首次同步后，你的同步历史将显示在这里。"
     }
+  },
+  "activityLog": {
+    "sendFailures": {
+      "notSent": "未发送到记录共享：它涉及课程以外的活动。"
+    }
   }
 }

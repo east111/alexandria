@@ -45,6 +45,15 @@ test('a record a recipient refused says so beside it, and the log counts what wa
   expect((await calls(page)).map(call => call.command)).toContain('record_send_failures')
 })
 
+test('a statement a record share does not take says it was not sent there, and is not counted as refused', async ({ page }) => {
+  await open(page)
+
+  const response = rows(page).nth(1)
+  await expect(response.locator('[data-send-skipped]')).toHaveText('Not sent to a record share: it is about an activity outside the course.')
+  await expect(response.locator('[data-send-failure]')).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Sending problems' })).toContainText('1 record was refused')
+})
+
 test('export saves the statement file and its signature unchanged', async ({ page }) => {
   await open(page)
 

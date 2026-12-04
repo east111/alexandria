@@ -6,7 +6,9 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 
 use super::access_log::{self, AccessAction, NewAccessEntry};
-use super::{outbox, run_step, timestamp, RecipientEntry, RecordDb, SendError, Transport};
+use super::{
+    outbox, run_step, timestamp, RecipientEntry, RecipientKind, RecordDb, SendError, Transport,
+};
 use crate::learning_records::{self, unit_records::UnitStatement, LearningRecord};
 
 /// Records per request. Stores accept far larger batches; this keeps one
@@ -76,6 +78,7 @@ pub async fn send_due<D: RecordDb>(
         }
 
         let mut outside = Vec::new();
+        let mut not_taken = Vec::new();
         let mut unbuildable = Vec::new();
         let mut ids = Vec::new();
         let mut statements = Vec::new();
@@ -87,6 +90,14 @@ pub async fn send_due<D: RecordDb>(
                     learning_records::statement(&record, &built_for, &build_options())
                         .map_err(|e| e.to_string()),
                 ),
+                // A record share places a statement under a course by its
+                // object; one about an activity under no course is set aside.
+                Due::Unit(unit)
+                    if recipient.kind == RecipientKind::Share && !unit.about_the_course() =>
+                {
+                    not_taken.push(unit.local_id());
+                    continue;
+                }
                 Due::Unit(unit) => (
                     unit.local_id(),
                     recipient.scope.admits_unit(&unit.course_id),
@@ -109,6 +120,7 @@ pub async fn send_due<D: RecordDb>(
         let entry = recipient.clone();
         run_step(db, "records.outbox.set-aside", move |db| {
             outbox::drop_queued(db.conn(), &entry.id, &outside)?;
+            outbox::mark_skipped(db.conn(), &entry.id, &not_taken, now)?;
             for (id, error) in unbuildable {
                 outbox::mark_unsent(db.conn(), &entry.id, &[id], &error, true, now)?;
             }

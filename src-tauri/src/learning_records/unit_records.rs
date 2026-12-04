@@ -7,7 +7,8 @@
 //! - **Listed** in the log as interaction-level entries, by the unit's
 //!   statement id.
 //! - **Counted** against the log's size limit, and the first to go past it
-//!   (oldest first, never from a session still open).
+//!   (oldest first, never from a session still open, nor one still waiting
+//!   in an outbox).
 //! - **Exported** with the log, rewritten for the learner: the learner's DID
 //!   as the actor, statement and registration identifiers keyed for the
 //!   activity log like every other record.
@@ -18,7 +19,10 @@
 //! - **Sent** to record destinations and record shares whose scope names
 //!   interaction-level records, once their session has closed, through the
 //!   per-recipient outbox (`unit_statement_outbox`). Each is built for its
-//!   recipient by [`UnitStatement::build`].
+//!   recipient by [`UnitStatement::build`]. A record share takes only those
+//!   whose object is under the course ([`UnitStatement::about_the_course`]);
+//!   the others are set aside for it, never retried, and the learner sees
+//!   them as not sent to that share.
 
 use alexandria_studio::xapi::{Agent, Recipient, Statement, StatementError};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -35,10 +39,11 @@ pub(crate) const UNIT_WRITTEN: &str = "verb IS NULL";
 pub(crate) const SESSION_CLOSED: &str = "NOT EXISTS (SELECT 1 FROM cmi5_sessions x \
                               WHERE x.id = cmi5_statements.session_id AND x.status = 'open')";
 
-/// Not waiting in any recipient's outbox. Names the table `cmi5_statements`
-/// unaliased.
+/// Not waiting in any recipient's outbox (one a share does not take is not
+/// waiting). Names the table `cmi5_statements` unaliased.
 const NOT_WAITING: &str = "NOT EXISTS (SELECT 1 FROM unit_statement_outbox o \
-                           WHERE o.statement_id = cmi5_statements.id AND o.state <> 'sent')";
+                           WHERE o.statement_id = cmi5_statements.id \
+                             AND o.state IN ('queued', 'failed'))";
 
 /// What a unit statement's local id starts with: the key of every
 /// identifier a recipient sees for it, and how the outbox and the access
@@ -287,6 +292,16 @@ impl UnitStatement {
         local_id(&self.id)
     }
 
+    /// Whether a record share can take it: its object is the course's
+    /// activity or one under it. A unit may name its own activities, and a
+    /// share places every statement under a course by its object. True when
+    /// the course's activity is not known, so [`Self::build`] says why.
+    pub fn about_the_course(&self) -> bool {
+        self.activities
+            .as_ref()
+            .is_none_or(|(_, course)| is_under(self.statement["object"]["id"].as_str(), course))
+    }
+
     /// The statement as `recipient` receives it:
     ///
     /// - rewritten for the recipient ([`for_recipient`]): its actor, id and
@@ -361,16 +376,19 @@ fn context_activities(statement: &Value) -> Vec<&Value> {
 /// Whether the object or any context activity is the course's activity or
 /// one under it.
 fn names_activity_under(statement: &Value, course: &str) -> bool {
-    let under = |id: &str| {
+    std::iter::once(&statement["object"])
+        .chain(context_activities(statement))
+        .any(|activity| is_under(activity["id"].as_str(), course))
+}
+
+/// Whether `id` is the course's activity or one under it.
+fn is_under(id: Option<&str>, course: &str) -> bool {
+    id.is_some_and(|id| {
         id == course
             || id
                 .strip_prefix(course)
                 .is_some_and(|rest| rest.starts_with('/'))
-    };
-    std::iter::once(&statement["object"])
-        .chain(context_activities(statement))
-        .filter_map(|activity| activity["id"].as_str())
-        .any(under)
+    })
 }
 
 fn add_grouping(statement: &mut Value, activity: &str) {

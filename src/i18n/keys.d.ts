@@ -1008,6 +1008,7 @@ export type MessageKey =
   | 'dashboard.activityLog.row.summary'
   | 'dashboard.activityLog.row.unknownCourse'
   | 'dashboard.activityLog.sendFailures.label'
+  | 'dashboard.activityLog.sendFailures.notSent'
   | 'dashboard.activityLog.sendFailures.row'
   | 'dashboard.activityLog.sendFailures.summary'
   | 'dashboard.activityLog.size.bytes'

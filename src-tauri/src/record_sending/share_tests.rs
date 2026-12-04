@@ -906,7 +906,8 @@ fn narrowing_revoking_and_unsupervised_grants_need_no_guardian() {
 #[tokio::test]
 async fn a_share_sends_unit_statements_in_its_signed_batch_only_when_interactions_are_in_scope() {
     let learner = Learner::new().await;
-    let unit = learner.add_unit_statement("session-1", "terminated", UNIT_OBJECT);
+    let object = format!("{}/q1", learner.unit_activity());
+    let unit = learner.add_unit_statement("session-1", "terminated", &object);
     let service = XapiStub::start(&["2.0.0"]).await;
     let completion_only = XapiStub::start(&["2.0.0"]).await;
     let request = request(&learner);
@@ -930,7 +931,7 @@ async fn a_share_sends_unit_statements_in_its_signed_batch_only_when_interaction
     let units = |stub: &XapiStub| -> Vec<Value> {
         stub.accepted()
             .into_iter()
-            .filter(|s| s["object"]["id"] == UNIT_OBJECT)
+            .filter(|s| s["object"]["id"] == object.as_str())
             .collect()
     };
     assert!(
@@ -959,29 +960,53 @@ async fn a_share_sends_unit_statements_in_its_signed_batch_only_when_interaction
     for unit_only in [UNIT_PSEUDONYM, UNIT_REGISTRATION, unit.as_str()] {
         assert!(!text.contains(unit_only), "{unit_only} left the device");
     }
-    // The grouping names the course's package activity. The in-process
-    // service does not check where a statement belongs; whether the hosted
-    // ingest accepts a unit statement placed this way is the open question
-    // in the learning-standards ticket 31 Notes.
-    let grouping: Vec<&str> = statement["context"]["contextActivities"]["grouping"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|a| a["id"].as_str().unwrap())
-        .collect();
-    assert!(
-        grouping
-            .iter()
-            .any(|id| id.contains(&format!("/courses/{}/", learner.course))),
-        "the grouping names an activity under the course: {grouping:?}"
-    );
 
     let batch = service
         .batches()
         .into_iter()
-        .find(|b| b.to_string().contains(UNIT_OBJECT))
+        .find(|b| b.to_string().contains(&object))
         .expect("in a signed batch");
     assert!(super::xapi_stub::batch_signature_checks(&batch));
     let batch: RecordBatch = serde_json::from_value(batch["batch"].clone()).unwrap();
     assert_eq!(batch.statements.len(), 5, "with the share's other records");
+}
+
+#[tokio::test]
+async fn a_share_does_not_take_a_unit_statement_about_an_activity_under_no_course_and_the_learner_sees_it_was_not_sent(
+) {
+    let learner = Learner::new().await;
+    let inside = format!("{}/q1", learner.unit_activity());
+    let stray = learner.add_unit_statement("session-1", "terminated", UNIT_OBJECT);
+    learner.add_unit_statement("session-2", "terminated", &inside);
+    let service = XapiStub::start(&["2.0.0"]).await;
+    let request = request(&learner);
+    approve(
+        &learner,
+        &service,
+        &request,
+        &decision(&[&learner.course], true, IdentifierChoice::Pairwise),
+    );
+
+    let outcome = pass(&learner, t0()).await;
+
+    let objects = courses_of(&service.accepted());
+    assert!(objects.contains(&inside), "one under the course is sent");
+    assert!(
+        !objects.iter().any(|o| o == UNIT_OBJECT),
+        "one about an activity under no course is not: {objects:?}"
+    );
+    assert_eq!(outcome.failed, 0, "not taking it is not a failure");
+    let shown = learner.with_conn(|conn| outbox::failures(conn).unwrap());
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert_eq!(shown[0].record_id, stray);
+    assert!(shown[0].skipped, "shown as not sent to that share");
+
+    // It is not tried again.
+    let batches = service.batches().len();
+    pass(&learner, t0() + Duration::hours(7)).await;
+    assert_eq!(service.batches().len(), batches);
+    assert_eq!(
+        learner.with_conn(|conn| outbox::next_retry(conn).unwrap()),
+        None
+    );
 }

@@ -12,7 +12,7 @@ const props = defineProps<{ failures: DeepReadonly<SendFailure[]> }>()
 const { t } = useI18n()
 const headingId = useId()
 
-const records = computed(() => new Set(props.failures.map(failure => failure.record_id)).size)
+const records = computed(() => new Set(props.failures.filter(failure => !failure.skipped).map(failure => failure.record_id)).size)
 </script>
 
 <template>
