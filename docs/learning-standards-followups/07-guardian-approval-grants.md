@@ -43,3 +43,18 @@ Deviations: "Sharing starts the next time you unlock this profile" (drawn for a 
 Tests: `a_supervised_grant_waits_for_its_guardian_then_sends_what_was_chosen` (skill-only, record-only and mixed: nothing signed, stored or sent before Allow; afterwards the grant carries the chosen skills and scope and record batches follow), `a_grant_its_guardian_does_not_allow_keeps_nothing_and_stays_unanswered`, `an_allow_after_the_request_expired_sends_nothing_and_says_so`, `a_guardian_withdrawal_stops_sends_at_once_and_revokes_when_reachable`, `a_withdrawal_while_the_grant_is_being_sent_still_revokes_it`, `narrowing_revoking_and_unsupervised_grants_need_no_guardian` and `a_grant_a_guardian_withdrew_is_no_longer_kept_up_to_date`. `a_withdrawal_while_the_grant_is_being_sent_still_revokes_it` failed with the race handling reverted, and `a_grant_a_guardian_withdrew_is_no_longer_kept_up_to_date` failed with the withdrawal check broken. Nine interface tests in `OrgRequests.test.ts` and `OrgAccess.test.ts` (each state on the ward side) failed against the previous components and pass now; the guardian side is covered by `GuardianRequests.test.ts`. The `OrgRequests.test.ts` assertion that no guardian step exists is replaced. Screens were checked against the boards on desktop and phone, light and dark.
 
 Commit: alexandria `87961169`.
+
+### 2026-12-04: review fixes
+
+- A "Keep up to date" withdrawn while it was being sent turns syncing off again. Before, it was recorded as done and stayed on.
+- An allowed grant is recorded as sent in the transaction that stores it, so a withdrawal that landed meanwhile stops its record share before any sending pass sees it.
+- The learner's choices get the same checks as an unsupervised grant before a guardian is asked, and chosen skills need evidence.
+- A grant or sync change is not asked about twice while one is waiting or allowed and unsent.
+- A request whose access request expired reads as expired when listed.
+- A skill without evidence is shown to the guardian without a level.
+- A supervised learner with no guardian is told to link one.
+- An allowed grant is sent at once whether or not notifications are on.
+
+Tests: `a_keep_up_to_date_withdrawn_while_it_is_being_sent_is_turned_off_again`, `an_allowed_grant_not_sent_yet_is_not_asked_about_again` and `a_request_nobody_answered_before_the_access_request_expired_reads_as_expired` failed before the fixes and pass now. Interface tests cover the no-guardian message and the levelless skill.
+
+Commit: alexandria `b8a24e9c`.

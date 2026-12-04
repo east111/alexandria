@@ -43,3 +43,11 @@ Deviations: a destination request has no expiry, since there is no organisation 
 Tests: `a_supervised_profile_asks_its_guardian_and_nothing_reaches_the_store_before_allow`, `a_store_the_guardian_did_not_allow_leaves_nothing_behind`, `cancelling_a_request_removes_the_waiting_store_and_its_secret`, `a_guardian_withdrawal_removes_the_store_and_voids_what_it_received`, `a_supervised_profile_with_no_guardian_is_told_to_link_one` and `an_unsupervised_profile_adds_a_store_without_asking_anyone` replace `a_supervised_profile_cannot_add_a_destination`, whose refusal made every supervised path fail before. Interface tests in `RecordDestinations.test.ts` and `GuardianRequests.test.ts`; the guardian motion spec in the desktop UI harness passes. Screens were checked against the boards on desktop and phone, light and dark.
 
 Commit: alexandria `cb0b8c8c`.
+
+### 2026-12-04: review fixes
+
+An allowed store that cannot be added (its address now leads to a different network, say) can be dropped with "Don't add it", which deletes the address, key and secret; before, it was tried on every pass with no way to stop it. A store withdrawn before it was added says nothing reached it, and the panel refreshes when an answer arrives. The two new strings are English only, like the rest of `organisations.records.*`.
+
+Tests: `an_allowed_store_that_cannot_be_added_can_be_dropped`, `a_store_withdrawn_before_it_was_added_says_nothing_reached_it`, and two interface tests in `RecordDestinations.test.ts`; the refresh test failed with the change reverted.
+
+Commit: alexandria `b8a24e9c`.

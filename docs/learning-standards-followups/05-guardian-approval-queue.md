@@ -48,3 +48,11 @@ Deviations: "answered elsewhere" is not a separate status. The guardian's copy k
 Tests: `a_request_of_each_kind_reaches_only_its_guardians_and_the_answer_only_its_ward`, `an_answer_for_a_changed_cancelled_or_expired_request_does_not_apply`, `with_two_guardians_the_first_answer_settles_it_and_either_can_withdraw`, `a_cancellation_reaches_every_guardian_and_leaves_no_way_to_allow`, `notifications_are_recorded_once_per_request_answer_and_withdrawal` (two profiles over `handle_guardian_request`), plus the queue's own tests and the existing model connection tests adapted. Written with the change.
 
 Commit: alexandria `fc3d5b59`.
+
+### 2026-12-04: review fixes
+
+An answer that does not apply now tells that guardian how the request stands. A second guardian giving the same answer hears who answered first. An Allow withdrawn before it reached the ward returns that guardian's copy to waiting, so it can be answered again, where before the request could wait forever. A request arriving or settling over the guardian link tells the interface whether or not notifications are on.
+
+Tests: `a_guardian_whose_answer_did_not_apply_hears_how_the_request_stands` failed before the fix and passes now.
+
+Commit: alexandria `b8a24e9c`.
