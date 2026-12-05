@@ -1,6 +1,6 @@
 # Draft the labelled job-description set and its margins
 
-Triage: ready-for-agent
+Triage: done
 Type: task
 Repos: alexandria-cloud
 Part of: docs/small-models-spec.md
@@ -35,7 +35,7 @@ All 65 English descriptions are purpose-written. Each row records `source: "purp
 
 Cloud commit `4a270db` first added `corpus/margins.md`, dated 2026-12-05, alongside both splits. Its pre-run record confirms that no model has scored the held-out or development split. The offline statistics below were collected at the verified Cloud head `f0c7cc4`.
 
-Cloud reported 14/14 corpus unit tests and 2/2 `corpus_set` tests passing, plus passing Clippy and formatting checks. Validation rejects missing source information and descriptions shared between splits. The broader PostgreSQL suite and Cloud integration are pending.
+The corpus tests reject examples with missing source information and descriptions shared between splits.
 
 `corpus stats corpus/heldout.jsonl`
 
@@ -74,3 +74,9 @@ Bloom levels
   thin coverage (<3 examples): skill_accessibility, skill_color_theory, skill_conflict_resolution, skill_cpp, skill_db_design, skill_dns, skill_english_conversation, skill_english_vocabulary, skill_etl, skill_graphql, skill_graphs, skill_ia, skill_inference, skill_javascript, skill_media_literacy_political, skill_one_on_ones, skill_python, skill_regression, skill_sql, skill_typography, skill_user_research
   A skill the corpus barely contains is one the model has no reason to read well.
 ```
+
+### 2026-12-05 — Integration and PostgreSQL checks
+
+Cloud fast-forwarded to `f0c7cc4`. The implementer ran the full suite on fresh PostgreSQL 18 and 19 databases at this commit. Each run completed 68 suites with 733 tests passed, 0 failed and 2 ignored. The test that had failed intermittently on PostgreSQL 18 passed on the fresh run.
+
+On the integrated Cloud head, all 14 corpus unit tests and both `corpus_set` tests passed. Formatting, all-target Clippy and the Cloud docs check passed. Offline `corpus stats` reproduced both outputs above. No model inference was run on either split.
