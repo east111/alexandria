@@ -563,6 +563,19 @@ pub mod keys {
         default: || false,
     };
 
+    /// Whether a chat names itself after its first exchange, with one short
+    /// extra request on the same connection. On by default; off, no title
+    /// request is made.
+    pub const CHAT_AUTO_TITLES: SettingKey<bool> = SettingKey {
+        key: "chat.auto_titles",
+        scope: Scope::Sync,
+        allowed_values: None,
+        category: "Chat",
+        label: "Automatic titles",
+        description: "Name each chat after its first exchange, with one short extra request to the same model.",
+        default: || true,
+    };
+
     /// The learner's targeted skill graphs. Shape: array of
     /// `{ id, label, source_did?, goal_skill_ids: [..], created_at }`.
     pub const LEARNER_TARGETS: SettingKey<JsonSetting> = SettingKey {
@@ -701,6 +714,7 @@ pub fn all_entries(
         entry!(TALENT_INDEX_SYNC),
         entry!(LEARNER_TARGETS),
         entry!(CHAT_REVIEW_BEFORE_SEND),
+        entry!(CHAT_AUTO_TITLES),
         entry!(IDENTITY_LOCAL_DID),
     ]
 }

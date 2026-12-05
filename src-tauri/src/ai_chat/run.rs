@@ -16,6 +16,9 @@
 //! * [`RunStore`]: how the profile database is reached. The executor under
 //!   the profile lease ([`ExecutorStore`]) in production, the connection held
 //!   directly in tests.
+//! * [`TitleSource`], optional: where a thread's automatic title comes from
+//!   after its first completed exchange ([`super::title`]). The AI crate's
+//!   adapter ([`ProviderTitle`]) in production, a stub in tests.
 //!
 //! See `docs/ai-chat-spec.md` section 11 for the event contract, checkpoint
 //! cadence, and stop semantics the run keeps.
@@ -33,6 +36,7 @@ use serde::Serialize;
 use tokio::sync::{mpsc, oneshot};
 
 use super::store::{self as chat_store, Finish};
+use super::title::{self, TitleCall};
 use super::turn::{self, Begun, Started, StartedRun};
 use super::vocab::ChatErrorCode;
 use super::{error_code, now, RunGuard};
@@ -76,6 +80,11 @@ pub enum ChatEventBody {
     },
     RunCancelled {
         error: Option<String>,
+    },
+    /// The thread was named after its first exchange. Comes after
+    /// `run_completed`, or not at all.
+    ThreadTitled {
+        title: String,
     },
 }
 
@@ -146,6 +155,12 @@ pub trait RunStore: Send + Sync {
     where
         T: Send + 'static,
         F: FnOnce(&Connection) -> Result<T, String> + Send + 'static;
+}
+
+/// Where a thread's automatic title comes from: the call's request sent to
+/// its connection, answered with the reply's text.
+pub trait TitleSource: Send + 'static {
+    fn ask(self: Box<Self>, call: TitleCall) -> SeamFuture<'static, Result<String, Failure>>;
 }
 
 // ─── production adapters ─────────────────────────────────────────────────
@@ -257,6 +272,35 @@ impl StreamSource for ProviderStream {
     }
 }
 
+/// Titles over the same production path as the answer: the call goes
+/// through [`ProviderStream`], so it passes Studio's gate, renews a sign-in
+/// and admits the bearer exactly as a chat turn does.
+pub struct ProviderTitle {
+    pub db: ExecutorStore,
+}
+
+impl TitleSource for ProviderTitle {
+    fn ask(self: Box<Self>, call: TitleCall) -> SeamFuture<'static, Result<String, Failure>> {
+        Box::pin(async move {
+            let mut source = ProviderStream {
+                db: self.db,
+                request: call.request,
+                key: call.key,
+                connection: call.connection,
+                adapter: None,
+            };
+            source.connect().await?;
+            // Nothing is shown while a title streams; the channel only has
+            // to stay open until the stream returns.
+            let (tx, mut rx) = mpsc::channel::<StreamEvent>(64);
+            let drain = tokio::spawn(async move { while rx.recv().await.is_some() {} });
+            let completion = source.stream(tx).await;
+            drain.abort();
+            completion.map(|c| c.text)
+        })
+    }
+}
+
 // ─── the run ─────────────────────────────────────────────────────────────
 
 /// A begun turn being streamed into its answer. [`Run::drive`] is its one
@@ -268,6 +312,7 @@ pub struct Run<Store, Source, Sink> {
     sink: Sink,
     cancel: oneshot::Receiver<()>,
     _guard: RunGuard,
+    titles: Option<Box<dyn TitleSource>>,
 }
 
 /// How the stream ended.
@@ -326,7 +371,15 @@ where
             sink,
             cancel,
             _guard: guard,
+            titles: None,
         }
+    }
+
+    /// Asks `titles` for the thread's automatic title once the answer is
+    /// saved, if [`title::gather`] allows it.
+    pub fn titled_by(mut self, titles: impl TitleSource) -> Self {
+        self.titles = Some(Box::new(titles));
+        self
     }
 
     /// Drives the run to its end: every event emitted in order, the answer
@@ -340,6 +393,7 @@ where
             sink,
             mut cancel,
             _guard,
+            titles,
         } = self;
         let mut events = Events {
             sink,
@@ -438,6 +492,15 @@ where
                 match complete(&store, begun, completion.text, usage).await {
                     Ok(Completed::Saved) => {
                         events.emit(ChatEventBody::RunCompleted { finish });
+                        // The answer is done: its slot is free while the
+                        // title is asked.
+                        drop(_guard);
+                        if let Some(titles) = titles {
+                            let thread_id = events.thread_id.clone();
+                            if let Some(title) = title::name(&store, &thread_id, titles).await {
+                                events.emit(ChatEventBody::ThreadTitled { title });
+                            }
+                        }
                     }
                     Ok(Completed::AssessmentActive) => {
                         let error = "assessment_active";
@@ -791,6 +854,62 @@ mod tests {
             Run::new(begun, store, source, sink, slot).drive().await;
             let events = events.lock().unwrap().clone();
             events
+        }
+    }
+
+    /// The test title source: records every request it is handed and
+    /// answers with its reply, or fails.
+    #[derive(Clone)]
+    struct StubTitle {
+        asked: Arc<Mutex<Vec<ChatRequest>>>,
+        reply: Result<&'static str, ()>,
+    }
+
+    impl StubTitle {
+        fn replying(reply: &'static str) -> Self {
+            Self {
+                asked: Arc::default(),
+                reply: Ok(reply),
+            }
+        }
+
+        fn asked(&self) -> Vec<ChatRequest> {
+            self.asked.lock().unwrap().clone()
+        }
+    }
+
+    impl TitleSource for StubTitle {
+        fn ask(self: Box<Self>, call: TitleCall) -> SeamFuture<'static, Result<String, Failure>> {
+            self.asked.lock().unwrap().push(call.request);
+            let reply = self
+                .reply
+                .map(str::to_owned)
+                .map_err(|()| Failure::Provider(alexandria_ai::Error::Unreachable));
+            Box::pin(std::future::ready(reply))
+        }
+    }
+
+    impl Harness {
+        /// Drives a begun turn with titles asked of `titles`.
+        async fn drive_titled(
+            &self,
+            started: &Started,
+            source: Scripted,
+            titles: &StubTitle,
+        ) -> Vec<serde_json::Value> {
+            let begun = started.begun();
+            let slot = self.runtime.register(&begun.run.run_id).unwrap();
+            let (sink, events) = vector_sink();
+            Run::new(begun, self.direct(), source, sink, slot)
+                .titled_by(titles.clone())
+                .drive()
+                .await;
+            let events = events.lock().unwrap().clone();
+            events
+        }
+
+        fn thread(&self) -> store::ChatThread {
+            self.conn(|c| store::thread(c, "t").unwrap())
         }
     }
 
@@ -1246,5 +1365,48 @@ mod tests {
         let messages = body["messages"].as_array().unwrap();
         assert_eq!(messages.last().unwrap()["role"], "user");
         assert!(messages.iter().all(|m| m["role"] != "system"));
+    }
+
+    // ─── automatic titles ───────────────────────────────────────────────
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_first_completed_exchange_names_the_thread() {
+        let harness = Harness::new("http://127.0.0.1:11434/v1");
+        let titles = StubTitle::replying("  \"Bayes rule basics.\"\n");
+        let started = harness.begin("What is Bayes' rule?");
+        assert_eq!(harness.thread().title, "What is Bayes' rule?");
+        assert_eq!(harness.thread().title_origin, "placeholder");
+
+        let events = harness
+            .drive_titled(&started, Scripted::answer(&["It relates ", "P(A|B)."], 1), &titles)
+            .await;
+
+        assert_eq!(
+            kinds(&events)[events.len() - 2..],
+            ["run_completed", "thread_titled"]
+        );
+        assert_eq!(events.last().unwrap()["title"], "Bayes rule basics");
+        let seqs: Vec<u64> = events.iter().map(|e| e["seq"].as_u64().unwrap()).collect();
+        assert!(seqs.windows(2).all(|w| w[1] == w[0] + 1));
+        assert_eq!(
+            titles.asked(),
+            [crate::ai_chat::title::request(
+                "llama3.1:8b",
+                "What is Bayes' rule?",
+                "It relates P(A|B)."
+            )]
+        );
+        let thread = harness.thread();
+        assert_eq!(thread.title, "Bayes rule basics");
+        assert_eq!(thread.title_origin, "automatic");
+
+        // The second exchange asks nothing more.
+        let started = harness.begin("And its inverse?");
+        let events = harness
+            .drive_titled(&started, Scripted::answer(&["Same rule."], 1), &titles)
+            .await;
+        assert_eq!(kinds(&events).last().unwrap(), "run_completed");
+        assert_eq!(titles.asked().len(), 1);
+        assert_eq!(harness.thread().title, "Bayes rule basics");
     }
 }

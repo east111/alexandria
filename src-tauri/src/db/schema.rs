@@ -202,6 +202,11 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
     // The per-recipient outbox for statements cmi5 units write on their own,
     // which are not learning records. See `crate::record_sending::outbox`.
     (55, "unit_statement_outbox", include_str!("unit_statement_outbox.sql")),
+    // Whether a chat thread's title is the placeholder from its first
+    // message, a name asked of the model after the first exchange, or one
+    // the person typed. A typed title is never replaced. See
+    // `crate::ai_chat::title`.
+    (62, "chat_title_origin", "ALTER TABLE chat_threads ADD COLUMN title_origin TEXT NOT NULL DEFAULT 'placeholder' CHECK (title_origin IN ('placeholder', 'automatic', 'typed'));"),
 ];
 
 pub(crate) const MIGRATION_018_CALL_KINDS: &str = r#"
