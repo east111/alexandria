@@ -1545,7 +1545,7 @@ const elementHostContext = computed<ElementHostContext | null>(() => {
           v-if="currentElement"
           ref="playerFooter"
           data-player-footer
-          class="flex-shrink-0 border-t border-border bg-card/60 px-1 pt-0.5 pb-[calc(0.125rem+var(--sab,env(safe-area-inset-bottom)))] md:px-6 md:py-3 md:pb-3"
+          class="flex-shrink-0 border-t border-border bg-card/60 px-1 pt-0.5 pb-[calc(0.125rem+var(--sab,env(safe-area-inset-bottom)))] md:px-6 md:py-3 md:pb-[calc(0.75rem+var(--sab,0px))]"
           :class="readingActive && ['reading-bar', 'reading-bar-bottom', { 'reading-bar-hidden': chromeHidden }]"
         >
           <p v-if="claimError" class="mx-auto mb-2 max-w-4xl text-xs text-destructive">
