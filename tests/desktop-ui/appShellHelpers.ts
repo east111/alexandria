@@ -88,6 +88,23 @@ export async function chromeAround(page: Page, content: Locator) {
   return { top, bottom, total: top + bottom }
 }
 
+/**
+ * The lesson player's chrome while its bars overlay the lesson (reading mode
+ * in a phone text lesson): the viewport height its header and footer cover
+ * at the top and the bottom, in px, from their rendered boxes.
+ */
+export async function playerChrome(page: Page) {
+  return page.evaluate(() => {
+    const height = window.innerHeight
+    const rect = (selector: string) => document.querySelector(selector)?.getBoundingClientRect()
+    const header = rect('[data-player-header]')
+    const footer = rect('[data-player-footer]')
+    const top = header ? Math.max(0, Math.min(height, header.bottom) - Math.max(0, header.top)) : 0
+    const bottom = footer ? Math.max(0, Math.min(height, footer.bottom) - Math.max(0, footer.top)) : 0
+    return { top, bottom, total: top + bottom }
+  })
+}
+
 /** No element in the page reaches past the viewport's sides, and nothing scrolls sideways. */
 export async function horizontalOverflow(page: Page) {
   return page.evaluate(() => {

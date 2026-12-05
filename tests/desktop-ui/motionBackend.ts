@@ -43,7 +43,7 @@ export function motionBackend({ inCall = true, theme = 'light', locale = 'en', i
     id: `reading-${position + 1}`, chapter_id: 'chapter-sorting', title, element_type: 'text',
     content_inline: `<p>${title} compares neighbouring items and moves the larger one along.</p>`
       + Array.from({ length: 14 }, (_, n) => paragraph(title, n + 1)).join('')
-      + '<p>Read more in <a href="https://en.wikipedia.org/wiki/Sorting_algorithm">sorting algorithms</a>.</p>',
+      + '<p>Read more in <a href="https://example.org/further-reading">further reading</a>.</p>',
     content_cid: null, position, duration_seconds: null,
   }))
   chapters.push({ id: 'chapter-mixed', course_id: 'course-mixed', title: 'Practice', description: null, position: 0 })

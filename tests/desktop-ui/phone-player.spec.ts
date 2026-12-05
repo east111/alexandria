@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import urLearn from '../../src/locales/ur/learn.json' with { type: 'json' }
 import urCommon from '../../src/locales/ur/common.json' with { type: 'json' }
 import urChat from '../../src/locales/ur/chat.json' with { type: 'json' }
-import { PHONES, THEMES, box, chromeAround, horizontalOverflow, openShell } from './appShellHelpers'
+import { PHONES, THEMES, box, chromeAround, horizontalOverflow, openShell, playerChrome } from './appShellHelpers'
 
 for (const viewport of PHONES) {
   for (const theme of THEMES) {
@@ -21,7 +21,8 @@ for (const viewport of PHONES) {
       await expect(body.getByText('Course progress')).toBeHidden()
       await expect(body.getByText('Reading', { exact: true })).toBeVisible()
       await expect(body.getByRole('link', { name: 'Sorting' })).toBeVisible()
-      const chrome = await chromeAround(page, body)
+      // A text lesson: the bars overlay the lesson (reading mode).
+      const chrome = await playerChrome(page)
       expect(chrome.top).toBe(56)
       expect(chrome.total).toBeLessThanOrEqual(105)
       await outline.click()
@@ -41,8 +42,8 @@ for (const theme of THEMES) {
     const body = page.locator('[data-lesson-body]')
     await expect(tutor).toBeVisible()
     await expect(chat).toHaveCount(1)
-    const footerStart = (await box(body))!.bottom
-    expect(viewport.height - footerStart).toBe(49)
+    expect((await playerChrome(page)).bottom).toBe(49)
+    const footerStart = viewport.height - 49
     const names = ['Previous', 'Feedback', 'Mark complete', 'Open chat', 'Open lesson tutor', 'Next']
     const boxes = await Promise.all(names.map(name => box(page.getByRole('button', { name, exact: true }))))
     let end = 0
