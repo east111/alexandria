@@ -1554,4 +1554,81 @@ mod tests {
             .unwrap();
         assert_eq!(count, 0);
     }
+
+    /// One of the learner's devices, holding course `c1` (lessons `l1`..`l3`)
+    /// and its enrolment `enr_1`, last written at `updated_at`.
+    fn device_with_enrolment(updated_at: &str) -> Database {
+        let db = test_db();
+        db.conn()
+            .execute_batch(
+                "INSERT INTO courses (id, title, author_address) VALUES ('c1', 'Test', 'addr1');
+                 INSERT INTO course_chapters (id, course_id, title, position) VALUES ('ch1', 'c1', 'One', 0);
+                 INSERT INTO course_elements (id, chapter_id, title, element_type, position) VALUES ('l1', 'ch1', 'One', 'text', 0);
+                 INSERT INTO course_elements (id, chapter_id, title, element_type, position) VALUES ('l2', 'ch1', 'Two', 'text', 1);
+                 INSERT INTO course_elements (id, chapter_id, title, element_type, position) VALUES ('l3', 'ch1', 'Three', 'text', 2);",
+            )
+            .unwrap();
+        db.conn()
+            .execute(
+                "INSERT INTO enrollments (id, course_id, status, updated_at) VALUES ('enr_1', 'c1', 'active', ?1)",
+                params![updated_at],
+            )
+            .unwrap();
+        db
+    }
+
+    /// The device opens `lesson` at `at`: what the player records, with the
+    /// write time pinned so the test decides which write is newer.
+    fn open_lesson(db: &Database, lesson: &str, at: &str) {
+        crate::enrollment::record_last_lesson(db, "enr_1", lesson).unwrap();
+        db.conn()
+            .execute(
+                "UPDATE enrollments SET updated_at = ?1 WHERE id = 'enr_1'",
+                params![at],
+            )
+            .unwrap();
+    }
+
+    fn resumes_at(db: &Database) -> String {
+        crate::enrollment::resume_lesson(db, "c1", None)
+            .unwrap()
+            .unwrap()
+            .element_id
+    }
+
+    fn sync(from: &Database, to: &Database) {
+        let payload = build_sync_payload(from.conn()).unwrap();
+        apply_sync_payload(to.conn(), &payload).unwrap();
+    }
+
+    #[test]
+    fn the_last_lesson_travels_with_the_enrolment_and_the_newer_write_wins() {
+        let phone = device_with_enrolment("2026-12-01 09:00:00");
+        let laptop = device_with_enrolment("2026-12-01 09:00:00");
+
+        // The phone opens lesson 3; the laptop hears it and resumes there.
+        open_lesson(&phone, "l3", "2026-12-01 10:00:00");
+        let sent = build_sync_payload(phone.conn()).unwrap();
+        let (_, rows) = sent
+            .tables
+            .iter()
+            .find(|(table, _)| table == "enrollments")
+            .unwrap();
+        assert_eq!(rows[0].data.as_ref().unwrap()["last_element_id"], "l3");
+        sync(&phone, &laptop);
+        assert_eq!(resumes_at(&laptop), "l3");
+
+        // Later the laptop opens lesson 2: the phone takes the newer write.
+        open_lesson(&laptop, "l2", "2026-12-01 11:00:00");
+        sync(&laptop, &phone);
+        assert_eq!(resumes_at(&phone), "l2");
+
+        // An older write from either side does not win.
+        open_lesson(&phone, "l1", "2026-12-01 12:00:00");
+        open_lesson(&laptop, "l3", "2026-12-01 11:30:00");
+        sync(&laptop, &phone);
+        assert_eq!(resumes_at(&phone), "l1");
+        sync(&phone, &laptop);
+        assert_eq!(resumes_at(&laptop), "l1");
+    }
 }

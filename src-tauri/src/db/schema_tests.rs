@@ -714,7 +714,8 @@ fn provisional_notifications_upgrade_preserves_data_and_backfills_call_kinds() {
             (54, "guardian_approval_subjects".into()),
             (55, "unit_statement_outbox".into()),
             (56, "interview_panel_sent_scorecard".into()),
-            (57, "search_history".into())
+            (57, "search_history".into()),
+            (58, "enrollment_last_lesson".into())
         ]
     );
     let applied_at: String = db

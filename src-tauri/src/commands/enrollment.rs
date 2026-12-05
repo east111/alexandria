@@ -156,6 +156,51 @@ pub async fn get_progress(
         .await
 }
 
+/// The lesson the player opens in a course: `element_id` when the URL names
+/// one, else the resume order in [`enrollment::resume_lesson`]. `None` for a
+/// course with no lessons.
+#[tauri::command]
+pub async fn resume_lesson(
+    state: State<'_, AppState>,
+    course_id: String,
+    element_id: Option<String>,
+) -> Result<Option<enrollment::ResumeLesson>, String> {
+    state
+        .db_executor
+        .execute(
+            DatabaseWorkload::Learner,
+            state.profile_lease(),
+            "enrollment.resume_lesson",
+            move |db| {
+                enrollment::resume_lesson(db, &course_id, element_id.as_deref())
+                    .map_err(|e| e.to_string())
+            },
+        )
+        .await
+}
+
+/// Record the lesson the learner opened as the enrolment's last lesson, so
+/// the course reopens there on any of their devices.
+#[tauri::command]
+pub async fn record_last_lesson(
+    state: State<'_, AppState>,
+    enrollment_id: String,
+    element_id: String,
+) -> Result<(), String> {
+    state
+        .db_executor
+        .execute(
+            DatabaseWorkload::Learner,
+            state.profile_lease(),
+            "enrollment.record_last_lesson",
+            move |db| {
+                enrollment::record_last_lesson(db, &enrollment_id, &element_id)
+                    .map_err(|e| e.to_string())
+            },
+        )
+        .await
+}
+
 /// Record a built-in assessment response. See
 /// [`enrollment::record_submission`].
 #[tauri::command]

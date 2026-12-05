@@ -212,6 +212,10 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
     // What the search palette remembers, on this device only. See
     // `crate::search_history`.
     (57, "search_history", include_str!("search_history.sql")),
+    // The lesson the learner last opened in each enrolment, so the player
+    // reopens it on any of their devices: the column travels with the
+    // enrolment rows device sync already sends. No new synced table.
+    (58, "enrollment_last_lesson", "ALTER TABLE enrollments ADD COLUMN last_element_id TEXT;"),
 ];
 
 const MIGRATION_056_INTERVIEW_PANEL_SENT_SCORECARD: &str = r#"

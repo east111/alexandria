@@ -1766,6 +1766,8 @@ pub fn run() {
             commands::enrollment::restart_course,
             commands::enrollment::update_progress,
             commands::enrollment::get_progress,
+            commands::enrollment::resume_lesson,
+            commands::enrollment::record_last_lesson,
             commands::enrollment::record_element_submission,
             commands::enrollment::get_element_submission,
             // Standards package launches (package scheme)
