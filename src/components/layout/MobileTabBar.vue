@@ -1,17 +1,21 @@
 <script setup lang="ts">
 import { phoneTabs } from '@/layouts/phoneNavigation'
+import { useHaptics } from '@/composables/useHaptics'
 import { useI18n } from 'vue-i18n'
 import { useRouter, useRoute } from 'vue-router'
 
 const { t } = useI18n()
 const router = useRouter()
 const route = useRoute()
+const haptics = useHaptics()
 
 function isActive(path: string) {
   return route.path === path || route.path.startsWith(path + '/')
 }
 
 function navigate(path: string) {
+  // A selection tick only when the tab actually changes.
+  if (!isActive(path)) void haptics.tabChanged()
   router.push(path)
 }
 
