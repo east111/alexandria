@@ -1,7 +1,7 @@
 # Multi-User Profiles
 
 Status: implemented
-Updated: 2026-10-27
+Updated: 2026-12-04
 
 ## Motivation
 
@@ -49,7 +49,9 @@ Multi-user accounts let one device host several learners, each with their own cr
       alexandria.db    # SQLCipher, password-derived key
       iroh/            # iroh blob store, per-profile peer id
       plugins/         # installed plugin bundles
-      videocache/      # materialized video files for asset:// protocol
+      videocache/      # materialized video files for asset:// protocol; wiped on lock
+      packages/        # draft standards package archives, never served
+      packagecache/    # extracted package files, rebuilt from the archive; kept across locks
     <profile-uuid-2>/
       ...
   profiles_index.json  # PUBLIC sidecar; rendered without unlocking anything
@@ -110,6 +112,8 @@ pub struct ActiveProfile {
     pub db_path:      PathBuf,        // root/alexandria.db
     pub plugins_dir:  PathBuf,        // root/plugins
     pub video_cache:  PathBuf,        // root/videocache
+    pub packages_dir: PathBuf,        // root/packages
+    pub package_cache: PathBuf,       // root/packagecache
     pub iroh_dir:     PathBuf,        // root/iroh
     pub keystore:     Keystore,
     pub db:           Database,
