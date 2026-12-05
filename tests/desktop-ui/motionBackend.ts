@@ -1,6 +1,6 @@
 import type {
   AppNotification, Chapter, ChatMessage, ChatPreparedMessage, ChatThread, Classroom, ClassroomChannel, ClassroomMessage, Course, Element, Enrollment,
-  Goal, GoalTemplate, GuardianLinkInfo, GuardianWardRequest, Identity, SkillInfo, StudioConnection, StudioDocument, TutoringSessionInfo,
+  Goal, GoalTemplate, GuardianLinkInfo, GuardianWardRequest, Identity, InterviewBundle, SkillInfo, StudioConnection, StudioDocument, TutoringSessionInfo,
   TutoringSessionStatus,
 } from '@/types'
 import type { SettingEntry } from '@/composables/useSettings'
@@ -14,7 +14,8 @@ import type { SettingEntry } from '@/composables/useSettings'
  * answered with an empty list (`list_*`, `*_list`) or null.
  * `inCall: false` leaves this device out of the live tutoring call.
  */
-export function motionBackend({ inCall = true, theme = 'light', locale = 'en', instructor = false }: {
+export function motionBackend({ inCall = true, theme = 'light', locale = 'en', instructor = false, callKind = 'tutoring' }: {
+  callKind?: TutoringSessionInfo['kind']
   inCall?: boolean
   theme?: 'light' | 'dark'
   locale?: string
@@ -88,7 +89,16 @@ export function motionBackend({ inCall = true, theme = 'light', locale = 'en', i
   const call: TutoringSessionStatus = { session_id: 'session-fixture', session_title: 'Sorting help', ticket: 'ticket-fixture',
     peers: [], video_enabled: false, audio_enabled: true, screen_sharing: false, camera_name: null, started_at: Date.now() }
   const callInfo: TutoringSessionInfo = { id: call.session_id, title: call.session_title, ticket: call.ticket, status: 'active',
-    created_at: '2026-11-04', ended_at: null, kind: 'tutoring', context_id: null }
+    created_at: '2026-11-04', ended_at: null, kind: callKind, context_id: callKind === 'tutoring' ? null : 'interview-fixture' }
+
+  const interview: InterviewBundle = {
+    session: { id: 'interview-fixture', title: 'Algorithms interview', objective: null, role_assessment_id: null,
+      tutoring_session_id: call.session_id, status: 'live', duration_minutes: 30, retention_days: 7,
+      record_audio: false, record_video: false, sentinel_enabled: false, integrity_session_id: null,
+      summary: null, conclusion: null, created_at: callInfo.created_at, started_at: callInfo.created_at,
+      ended_at: null, expires_at: '2026-12-12' },
+    participants: [], criteria: [], transcript: [], notes: [], followups: [],
+  }
 
   // A classroom with one channel and a short conversation.
   const classroom: Classroom = { id: 'classroom-fixture', name: 'Algorithms club', description: null, icon_emoji: null,
@@ -139,6 +149,7 @@ export function motionBackend({ inCall = true, theme = 'light', locale = 'en', i
     assessment_plan_goal: { steps: [] }, instructor_inbox: [], search_catalog: [], decision_search: {},
     chat_status: { assessment_active: false }, chat_get_draft: '',
     get_wallet_info: { stake_address: 'stake-instructor', payment_address: 'payment-fixture', has_mnemonic_backup: true },
+    interview_get: interview, interview_panel_status: null,
     tutoring_list_sessions: [callInfo], tutoring_peers: [], tutoring_send_chat: null,
     classroom_list: [classroom], classroom_get: classroom, classroom_list_channels: [channel], classroom_get_active_call: null, classroom_list_join_requests: [], classroom_subscribe: null,
     classroom_list_members: [{ classroom_id: classroom.id, stake_address: 'stake-instructor', role: 'owner', display_name: 'Fixture instructor', joined_at: '2026-11-01' }],

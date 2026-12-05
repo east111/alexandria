@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useAndroidBack } from '@/composables/useAndroidBack'
 import { useLocalApi } from '@/composables/useLocalApi'
 import { AppButton, AppInput, AppModal, AppTextarea } from '@/components/ui'
 import { restrictsAppsForMinors } from '@/utils/providerTerms'
@@ -34,6 +35,11 @@ const addingConnection = ref(false)
 const savingConnection = ref(false)
 const apiKey = ref('')
 const connection = ref<StudioDocument<StudioConnection> | null>(null)
+
+useAndroidBack(open, () => {
+  if (addingConnection.value) addingConnection.value = false
+  else open.value = false
+})
 
 const availableConnections = computed(() => connections.value.filter(item =>
   item.value.enabled && item.value.capability === 'text' && CHAT_LOCATION_OF_CONNECTION[item.value.location] != null,
