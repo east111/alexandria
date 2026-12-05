@@ -206,6 +206,10 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
     // bare signature, and says whether this device issues it or holds a copy
     // received by gossip or fetch. See `crate::credentials::status_list`.
     (56, "status_list_documents", include_str!("status_list_documents.sql")),
+    // The lesson the learner last opened in each enrolment, so the player
+    // reopens it on any of their devices: the column travels with the
+    // enrolment rows device sync already sends. No new synced table.
+    (59, "enrollment_last_lesson", "ALTER TABLE enrollments ADD COLUMN last_element_id TEXT;"),
 ];
 
 pub(crate) const MIGRATION_018_CALL_KINDS: &str = r#"
