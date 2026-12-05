@@ -302,3 +302,23 @@ A good test here drives what a person sees or what a command returns: a region's
 - The research measured layouts from stylesheets and reproduced two claims in headless Chromium; nothing was checked in WebKit or on a device. Slice 1 should confirm the zero-height stage in the desktop UI suite before fixing it, so the test is seen to fail first.
 - When a slice lands, [interview-assistant.md](interview-assistant.md) (user flow, routes, shared live-session UI, consent), [sentinel.md](sentinel.md), the database schema guide and Cloud's organisations guide need matching edits.
 - Mocks for the interviewer, panel, candidate, scorecard and Cloud layouts were reviewed with the owner on 2026-12-05; the target layouts in part D of the research note are their written form.
+
+## Tickets
+
+| Ticket | Repos | Title |
+|---|---|---|
+| [01](interviews-visual-pass/01-call-fits-the-window.md) | alexandria | The interviewer and panel call fits the window |
+| [02](interviews-visual-pass/02-call-shell-interviewer-and-panel.md) | alexandria | The call shell and the role-to-panels rule, for the interviewer and the panel seat |
+| [03](interviews-visual-pass/03-call-shell-on-phones.md) | alexandria | The call shell on phones: bottom sheet, pinned bar and no app chrome |
+| [04](interviews-visual-pass/04-candidate-and-tutoring-calls-in-the-shell.md) | alexandria | The candidate's and the tutoring call in the shell |
+| [05](interviews-visual-pass/05-per-person-audio-state.md) | alexandria | Per-person microphone and speaking state |
+| [06](interviews-visual-pass/06-shared-lobby.md) | alexandria | One lobby for the interviewer, the panel seat and the candidate |
+| [07](interviews-visual-pass/07-own-device-consent.md) | alexandria | Each person gives their own choices on their own device |
+| [08](interviews-visual-pass/08-scorecard-first-review.md) | alexandria | The review opens on the scorecard and remembers that it was sent |
+| [09](interviews-visual-pass/09-no-time-works-decline.md) | both | "None of these work" on the wire and in Cloud's store |
+| [10](interviews-visual-pass/10-candidate-interviews-page.md) | alexandria | The candidate's Interviews page, invitation cards and the ways in |
+| [11](interviews-visual-pass/11-interviewer-list.md) | alexandria | The interviewer's list: segments, rows and a loading state |
+| [12](interviews-visual-pass/12-dialog-elevation.md) | alexandria | Every dialog stands off the page |
+| [13](interviews-visual-pass/13-cloud-interview-page-and-invite-dialog.md) | alexandria-cloud | Cloud: the interview page in two columns, the invite dialog and styled fields |
+| [14](interviews-visual-pass/14-translations-right-to-left-and-sweep.md) | alexandria | Translations, right-to-left and the cross-screen sweep |
+| [15](interviews-visual-pass/15-device-pass.md) | alexandria | Real-device pass with a live call |

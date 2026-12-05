@@ -213,3 +213,19 @@ A good test here checks what a person on a phone would see or be unable to do: a
 - Whether the haptics plugin builds on the repository's pinned Rust toolchain, and whether it stays silent when Android's system haptics are off, were not verified. If either fails, haptics ship on the platform where they work and the switch is hidden elsewhere.
 - Hiding the tab bar in the player follows the platform guidance's exception for full-screen tasks; the clear leave control in the header is what makes it acceptable. Do not remove it to save space.
 - The footer arrangement with chat, tutor and Feedback at 360 px is the tightest layout in this spec and should be the first thing mocked.
+
+## Tickets
+
+| Ticket | Repos | Title |
+|---|---|---|
+| [01](phone-chrome/01-full-screen-task-routes.md) | alexandria | Full-screen task routes, no empty band, readable tab labels |
+| [02](phone-chrome/02-phone-top-bar.md) | alexandria | The phone top bar, with Settings using it |
+| [03](phone-chrome/03-player-header-and-footer.md) | alexandria | One player header and footer, with chat and tutor in the footer |
+| [04](phone-chrome/04-lesson-url-and-system-back.md) | alexandria | The lesson in the URL, and system Back |
+| [05](phone-chrome/05-android-safe-area-insets.md) | alexandria | Android safe-area insets from the native shell |
+| [06](phone-chrome/06-stage-1-phone-pass.md) | alexandria | Stage 1 real-phone pass |
+| [07](phone-chrome/07-reading-mode.md) | alexandria | Reading mode in text lessons |
+| [08](phone-chrome/08-resume-last-lesson.md) | alexandria | Resume at the last lesson, on every device |
+| [09](phone-chrome/09-reading-position.md) | alexandria | Reading position on this device |
+| [10](phone-chrome/10-haptics.md) | alexandria | Haptics for lesson completion and tab changes |
+| [11](phone-chrome/11-stage-2-phone-pass.md) | alexandria | Stage 2 real-phone pass |
