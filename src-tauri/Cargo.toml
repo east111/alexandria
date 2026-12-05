@@ -329,6 +329,7 @@ wasmtime = { version = "36.0.24", default-features = false, features = ["craneli
 objc2-core-foundation = { version = "0.3", features = ["objc2"] }
 
 [dev-dependencies]
+rusqlite = { version = "0.38", features = ["hooks"] }
 tokio = { version = "1", features = ["test-util"] }
 tempfile = "3"
 # Synthetic App Attest certificate chains and Play Integrity tokens for the
