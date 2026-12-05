@@ -39,7 +39,6 @@ for (const theme of THEMES) {
     await openShell(page, '/learn/course-sorting', { viewport, theme })
     const chat = page.getByRole('button', { name: 'Open chat', exact: true })
     const tutor = page.getByRole('button', { name: 'Open lesson tutor' })
-    const body = page.locator('[data-lesson-body]')
     await expect(tutor).toBeVisible()
     await expect(chat).toHaveCount(1)
     expect((await playerChrome(page)).bottom).toBe(49)

@@ -1546,7 +1546,7 @@ const elementHostContext = computed<ElementHostContext | null>(() => {
           ref="playerFooter"
           data-player-footer
           class="flex-shrink-0 border-t border-border bg-card/60 px-1 pt-0.5 pb-[calc(0.125rem+var(--sab,env(safe-area-inset-bottom)))] md:px-6 md:py-3 md:pb-3"
-          :class="readingActive && ['reading-bar', 'reading-bar-bottom', 'bg-card/80', 'backdrop-blur', { 'reading-bar-hidden': chromeHidden }]"
+          :class="readingActive && ['reading-bar', 'reading-bar-bottom', { 'reading-bar-hidden': chromeHidden }]"
         >
           <p v-if="claimError" class="mx-auto mb-2 max-w-4xl text-xs text-destructive">
             {{ $t('learn.player.finishError', { error: claimError }) }}
@@ -1844,6 +1844,8 @@ const elementHostContext = computed<ElementHostContext | null>(() => {
   position: absolute;
   inset-inline: 0;
   z-index: 20;
+  /* Solid over the lesson text it now covers. */
+  background-color: var(--color-card);
   transition: transform var(--transition-base);
 }
 .reading-bar-top { top: 0; }
