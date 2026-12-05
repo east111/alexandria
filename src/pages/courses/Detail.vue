@@ -58,9 +58,9 @@ onMounted(async () => {
   try {
     const c = await invoke<Course | null>('get_course', { courseId })
     // Tutorials have no meaningful detail/enroll step — clicking one should
-    // start playing immediately. Whatever entry point routed here, hand off to
-    // the player, which auto-enrolls tutorials and resumes the first element.
-    if (c?.kind === 'tutorial') {
+    // start playing immediately. The player's explicit Back to course action
+    // opens the overview so the learner can leave the full-screen task.
+    if (c?.kind === 'tutorial' && route.query.overview !== '1') {
       router.replace(`/learn/${courseId}`)
       return
     }
