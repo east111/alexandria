@@ -12,32 +12,34 @@ const nestedOpen = ref(false)
 </script>
 
 <template>
-  <main class="fixture">
-    <h1>Desktop UI regression fixture</h1>
-    <section aria-label="Goal picker">
-      <h2>What are you working toward?</h2>
-      <GoalPicker />
-    </section>
-    <section aria-label="Profile form">
-      <AppInput v-model="name" label="Display name" />
-      <AppInput model-value="" label="Invalid name" error="Enter a display name" />
-      <progress value="50" max="100" aria-label="Sample download" class="w-full" />
-      <AppButton @click="open = true">Open long dialog</AppButton>
-    </section>
-    <!-- The later-opened dialog is mounted first, so DOM order cannot determine which one receives taps. -->
-    <AppModal :open="nestedOpen" title="Nested dialog" @close="nestedOpen = false">
-      <AppButton @click="nestedOpen = false">Close nested dialog</AppButton>
-    </AppModal>
-    <AppModal :open="open" title="Long settings dialog" @close="open = false">
-      <AppInput v-model="name" label="Dialog display name" />
-      <AppButton @click="nestedOpen = true">Open nested dialog</AppButton>
-      <p v-for="n in 30" :key="n" class="fixture-paragraph">Setting {{ n }}: explanatory text that must remain scrollable in a small desktop window.</p>
-      <template #footer>
-        <AppButton @click="open = false">Save settings</AppButton>
-      </template>
-    </AppModal>
+  <div class="flex h-full flex-col">
+    <main class="fixture w-full min-h-0 flex-1 overflow-y-auto">
+      <h1>Desktop UI regression fixture</h1>
+      <section aria-label="Goal picker">
+        <h2>What are you working toward?</h2>
+        <GoalPicker />
+      </section>
+      <section aria-label="Profile form">
+        <AppInput v-model="name" label="Display name" />
+        <AppInput model-value="" label="Invalid name" error="Enter a display name" />
+        <progress value="50" max="100" aria-label="Sample download" class="w-full" />
+        <AppButton @click="open = true">Open long dialog</AppButton>
+      </section>
+      <!-- The later-opened dialog is mounted first, so DOM order cannot determine which one receives taps. -->
+      <AppModal :open="nestedOpen" title="Nested dialog" @close="nestedOpen = false">
+        <AppButton @click="nestedOpen = false">Close nested dialog</AppButton>
+      </AppModal>
+      <AppModal :open="open" title="Long settings dialog" @close="open = false">
+        <AppInput v-model="name" label="Dialog display name" />
+        <AppButton @click="nestedOpen = true">Open nested dialog</AppButton>
+        <p v-for="n in 30" :key="n" class="fixture-paragraph">Setting {{ n }}: explanatory text that must remain scrollable in a small desktop window.</p>
+        <template #footer>
+          <AppButton @click="open = false">Save settings</AppButton>
+        </template>
+      </AppModal>
+    </main>
     <MobileTabBar />
-  </main>
+  </div>
 </template>
 
 <style scoped>
