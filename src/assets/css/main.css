@@ -316,10 +316,11 @@ pre,
     padding-right: var(--sar, env(safe-area-inset-right));
   }
 
-  /* Main content area needs bottom padding for the tab bar and the chat
-     button floating above it, so the last controls scroll clear of both. */
+  /* Scrolling pages end with room for the chat button floating above the
+     tab bar, so the last controls scroll clear of it. The tab bar sits in
+     flow below the content and clears the bottom inset itself. */
   .mobile-content-padding {
-    padding-bottom: calc(8.5rem + var(--sab, env(safe-area-inset-bottom)));
+    padding-bottom: 5.5rem;
   }
 
   .keyboard-open .mobile-content-padding {

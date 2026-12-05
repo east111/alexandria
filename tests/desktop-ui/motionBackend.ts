@@ -12,8 +12,9 @@ import type { SettingEntry } from '@/composables/useSettings'
  * more history than its panel shows, and answers each question at once.
  * Unknown commands are recorded, then
  * answered with an empty list (`list_*`, `*_list`) or null.
+ * `inCall: false` leaves this device out of the live tutoring call.
  */
-export function motionBackend() {
+export function motionBackend({ inCall = true }: { inCall?: boolean } = {}) {
   const course = (id: string, title: string, kind: 'course' | 'tutorial'): Course => ({
     id, title, kind, description: 'Fixture learning content', author_address: 'stake-instructor', author_name: 'Fixture instructor',
     content_cid: null, thumbnail_cid: null, thumbnail_svg: null, tags: null, skill_ids: ['skill-sorting'],
@@ -170,7 +171,7 @@ export function motionBackend() {
         return { run_id: `run-${answer.id}`, thread_id: thread.id, user_message: question, assistant_message: answer, existing: false }
       }
       case 'chat_get_thread': return { thread, messages: structuredClone(chatMessages), bindings: [], practice: [], memory_proposals: [], artifacts: [], active_run_id: null }
-      case 'tutoring_status': return structuredClone(call)
+      case 'tutoring_status': return inCall ? structuredClone(call) : null
       case 'tutoring_toggle_audio': call.audio_enabled = Boolean(args?.enable); return call.audio_enabled
       case 'tutoring_toggle_video': call.video_enabled = Boolean(args?.enable); return call.video_enabled
       case 'classroom_get_messages': {

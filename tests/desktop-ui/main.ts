@@ -125,9 +125,14 @@ if (screen === 'motion') {
     path: () => router.currentRoute.value.fullPath,
     openLink: (url: string) => useDeepLinks().openLink(url),
   } })
-} else if (screen === 'motion-surfaces') {
+} else if (screen === 'motion-surfaces' || screen === 'app-layout') {
+  // `motion-surfaces`: the step 2 motion surfaces in a slim test frame.
+  // `app-layout`: the same pages and the call routes inside the real
+  // `AppLayout` (top bar, tab bar, chat host), for the phone chrome specs.
+  // Both run over `motionBackend` and take `?path=` (default `/home`);
+  // `?call=off` leaves this device out of the fixture's live call.
   const { motionBackend } = await import('./motionBackend')
-  const backend = motionBackend()
+  const backend = motionBackend({ inCall: params.get('call') !== 'off' })
   // Backend events: listeners are kept by event name, so the spec can emit.
   const callbacks = new Map<number, (message: unknown) => void>()
   const listeners = new Map<string, number[]>()
@@ -158,35 +163,50 @@ if (screen === 'motion') {
   await useProfiles().initialize()
   await Promise.all([useSettings().initialize(), useAccountStatus().refreshAccountStatus(), useNotifications().init()])
   const page = { render: () => h('p', 'Fixture page') }
+  // Route names match the app router's: the shell keys its layout rules on them.
   const router = createRouter({ history: createMemoryHistory(), routes: [
-    { path: '/home', component: (await import('@/pages/Home.vue')).default },
-    { path: '/goals', component: (await import('@/pages/goals/Index.vue')).default },
-    { path: '/courses', component: (await import('@/pages/courses/Index.vue')).default },
-    { path: '/learn/:id', component: (await import('@/pages/learn/Player.vue')).default },
-    { path: '/settings/:section?', name: 'settings', component: (await import('@/pages/Settings.vue')).default },
-    { path: '/chat', component: (await import('./ChatFixture.vue')).default },
-    { path: '/tutoring/:id', name: 'tutoring-session', component: (await import('@/pages/tutoring/Session.vue')).default },
-    { path: '/classrooms', component: (await import('@/pages/classrooms/Index.vue')).default },
-    { path: '/classrooms/:id', name: 'classroom', component: (await import('@/pages/classrooms/Classroom.vue')).default },
+    { path: '/home', name: 'home', component: () => import('@/pages/Home.vue') },
+    { path: '/goals', component: () => import('@/pages/goals/Index.vue') },
+    { path: '/courses', name: 'courses', component: () => import('@/pages/courses/Index.vue') },
+    // The shell's routes beyond the motion surfaces: the course page and every call.
+    ...screen === 'app-layout' ? [
+      { path: '/courses/:id', name: 'course-detail', component: () => import('@/pages/courses/Detail.vue') },
+      { path: '/interview-call/:id', name: 'interview-call', component: () => import('@/pages/tutoring/Session.vue') },
+      { path: '/interviews/:id', name: 'interview-session', component: () => import('@/pages/interviews/Session.vue') },
+      { path: '/panel/:id', name: 'panel-session', component: () => import('@/pages/interviews/Session.vue') },
+    ] : [],
+    { path: '/learn/:id', name: 'learn', component: () => import('@/pages/learn/Player.vue') },
+    { path: '/settings/:section?', name: 'settings', component: () => import('@/pages/Settings.vue') },
+    { path: '/chat', component: () => import('./ChatFixture.vue') },
+    { path: '/tutoring/:id', name: 'tutoring-session', component: () => import('@/pages/tutoring/Session.vue') },
+    { path: '/classrooms', name: 'classrooms', component: () => import('@/pages/classrooms/Index.vue') },
+    { path: '/classrooms/:id', name: 'classroom', component: () => import('@/pages/classrooms/Classroom.vue') },
     { path: '/classrooms/:id/requests', name: 'classroom-requests', component: page },
     { path: '/classrooms/:id/settings', name: 'classroom-settings', component: page },
-    { path: '/guardian', component: (await import('@/pages/guardian/Children.vue')).default },
-    { path: '/guardian/child/:linkId', component: (await import('@/pages/guardian/ChildDetail.vue')).default },
-    { path: '/instructor/courses', component: (await import('@/pages/instructor/MyCourses.vue')).default },
-    { path: '/instructor/composer/:id', component: (await import('@/pages/instructor/Composer.vue')).default },
-    { path: '/notifications', component: (await import('@/pages/Notifications.vue')).default },
+    { path: '/guardian', component: () => import('@/pages/guardian/Children.vue') },
+    { path: '/guardian/child/:linkId', component: () => import('@/pages/guardian/ChildDetail.vue') },
+    { path: '/instructor/courses', component: () => import('@/pages/instructor/MyCourses.vue') },
+    { path: '/instructor/composer/:id', component: () => import('@/pages/instructor/Composer.vue') },
+    { path: '/notifications', component: () => import('@/pages/Notifications.vue') },
     { path: '/:pathMatch(.*)*', component: page },
   ] })
   await router.push(params.get('path') ?? '/home')
-  const { default: MotionSurfacesFixture } = await import('./MotionSurfacesFixture.vue')
-  createApp(MotionSurfacesFixture).use(i18n).use(router).mount('#app')
+  if (screen === 'app-layout') {
+    const { default: AppLayout } = await import('@/layouts/AppLayout.vue')
+    createApp({ render: () => h(AppLayout, null, { default: () => h(RouterView) }) }).use(i18n).use(router).mount('#app')
+  } else {
+    const { default: MotionSurfacesFixture } = await import('./MotionSurfacesFixture.vue')
+    createApp(MotionSurfacesFixture).use(i18n).use(router).mount('#app')
+  }
   const session = getProfileSessionToken()
-  Object.assign(window, { motionFixture: {
+  const fixture = {
     unexpected: backend.unexpected,
+    path: () => router.currentRoute.value.fullPath,
     navigate: (path: string) => router.push(path),
     notify: (kind: AppNotification['kind']) => emit('notifications:new', { session, row: backend.notify(kind) }),
     removeNotification: (kind: AppNotification['kind']) => emit('notifications:changed', { session, unread: backend.removeNotification(kind) }),
-  } })
+  }
+  Object.assign(window, screen === 'app-layout' ? { appLayoutFixture: fixture } : { motionFixture: fixture })
 } else if (screen === 'activity-log') {
   // The real activity log page over an in-memory log. `?records=<n>` seeds n
   // launches instead of the four mixed records. Calls are recorded.

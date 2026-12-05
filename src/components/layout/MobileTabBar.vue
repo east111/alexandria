@@ -47,12 +47,13 @@ function navigate(path: string) {
 </script>
 
 <template>
-  <div class="hide-with-keyboard md:hidden fixed bottom-0 start-0 end-0 z-40">
+  <!-- In flow at the foot of the shell, so content above ends exactly at its top edge. -->
+  <div class="hide-with-keyboard md:hidden relative z-40 shrink-0">
     <nav class="flex items-stretch border-t border-border bg-card safe-area-bottom">
       <button
         v-for="tab in tabs"
         :key="tab.path"
-        class="tab-item pressable selection-indicator flex flex-1 flex-col items-center justify-center gap-0.5 pt-2 pb-1"
+        class="tab-item pressable selection-indicator flex flex-1 min-w-0 flex-col items-center justify-center pt-2 pb-1"
         :class="isActive(tab.path) ? 'text-primary' : 'text-muted-foreground'"
         :aria-current="isActive(tab.path) ? 'page' : undefined"
         @click="navigate(tab.path)"
@@ -60,7 +61,7 @@ function navigate(path: string) {
         <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" :stroke-width="isActive(tab.path) ? 2.25 : 1.75">
           <path stroke-linecap="round" stroke-linejoin="round" :d="tab.icon" />
         </svg>
-        <span class="text-[0.6rem] font-medium leading-tight">{{ tab.label }}</span>
+        <span class="max-w-full truncate px-1 text-[0.6875rem] font-medium leading-[0.875rem]">{{ tab.label }}</span>
       </button>
     </nav>
   </div>
