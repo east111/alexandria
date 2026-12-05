@@ -22,8 +22,18 @@ The tracer bullet: a search typed in the palette, with a result opened from it, 
 
 ## Acceptance criteria
 
-- [ ] Rust command tests (in-memory database plus migrations): the cap for each kind; de-duplication across capitals, spacing and Unicode forms with the repeat moved to the top; expiry at 90 days; the two-character and 200-character limits; delete of one row; clear returning the rows and restore putting exactly them back; record, restore and list while the setting is off; writing the setting off clearing the store and writing it on again starting empty; record, restore and list while an assessment is in progress.
+- [x] Rust command tests (in-memory database plus migrations): the cap for each kind; de-duplication across capitals, spacing and Unicode forms with the repeat moved to the top; expiry at 90 days; the two-character and 200-character limits; delete of one row; clear returning the rows and restore putting exactly them back; record, restore and list while the setting is off; writing the setting off clearing the store and writing it on again starting empty; record, restore and list while an assessment is in progress.
 - [ ] Boundary tests in the style of `guardian_tables_never_device_synced` and `published_profile_carries_no_account_private_fields`: `search_history` is not in `SYNCABLE_TABLES`, not in `GUARDIAN_SYNC_TABLES`, and is read by no broker operation and no chat context source.
-- [ ] A paired-device test in the style of `sync_scoped_setting_propagates_a_to_b` shows the outbound settings snapshot carries no search state, and the registry no longer declares `ui.omni_recents`.
-- [ ] Vitest, extending the `useOmniSearch` test: opening a result from a query records the query and the item; opening a "Jump back in" row records only the item; lock empties the list; nothing is shown and the starting hint returns when the list command returns nothing; no search state is written to web storage.
+- [x] A paired-device test in the style of `sync_scoped_setting_propagates_a_to_b` shows the outbound settings snapshot carries no search state, and the registry no longer declares `ui.omni_recents`.
+- [x] Vitest, extending the `useOmniSearch` test: opening a result from a query records the query and the item; opening a "Jump back in" row records only the item; lock empties the list; nothing is shown and the starting hint returns when the list command returns nothing; no search state is written to web storage.
 - [ ] `npm run check:tauri-commands`, `npm run i18n:parity`, `vue-tsc -b --noEmit`, `cargo fmt --check`, `cargo clippy -- -D warnings` and the Rust and Vitest suites pass.
+
+## Notes
+
+2026-12-05
+
+- `6f6f89f2` adds migration 56, the device preference and the five profile-scoped commands. The paired-device test first reproduced the retired recents key in an outbound snapshot. Outbound settings now follow the current registry. Broker fixture requests check SQLite reads, and a chat test checks the assembled request with both a goal and a lesson attached.
+- `0957d187` connects palette selection, replay and profile locking to the store. The selection test first failed on the missing record command. The two-group component tests first failed on the headings. Both suites passed after the palette changes. Chromium and WebKit passed the light and dark layout checks at 360×800, 390×844 and 1280×800.
+- `0df9d355` updates the schema inventory generator and migration expectations. Pending owner approval, regenerate `database-schema.md` and document the new device setting and removal of synced recents in `settings.md`.
+- `8ac1b7fd` also checks SQLite reads during chat request assembly. The full frontend suite passed (1,222 tests). Workspace Clippy passed with all targets and the non-video CI features.
+- Integration order: the scorecard schema occupies migration 56 on its feature line. This ticket retains migration 56 against its original baseline. At integration, apply scorecard 56 first, place search history at 57, adjust the migration expectations and schema inventory, and verify fresh databases and upgrades from the shared prerequisite.
