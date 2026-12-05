@@ -185,3 +185,12 @@ A good test here checks what a person or another part of the system can observe:
   - Zag.js, Ark UI and `autocomplete.js`: each would own markup that Vue already owns.
 - Adopted as patterns instead: the ARIA combobox with a grid popup, and the layout grid example with a remove cell per row.
 - Platform guidance disagrees on clearing: Apple advises against alerts for common, undoable actions and Android asks for a confirmation dialog. The palette follows the first (Undo) and Settings the second (confirm), because Settings has nowhere to show Undo.
+
+## Tickets
+
+| Ticket | Repos | Title |
+|---|---|---|
+| [01](search-history/01-store-commands-and-palette-groups.md) | alexandria | The search history store, its rules and the palette's two groups |
+| [02](search-history/02-palette-remove-clear-and-undo.md) | alexandria | Remove, Clear all and Undo in the palette |
+| [03](search-history/03-settings-privacy-group.md) | alexandria | The Privacy group in Settings → Security |
+| [04](search-history/04-real-phone-pass.md) | alexandria | Real-phone pass for the palette's history |
