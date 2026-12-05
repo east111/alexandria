@@ -121,3 +121,11 @@ A good test here checks what a person can observe: where the drag region is, tha
 - **Lost mouse-up on macOS.** A press that starts a window drag may never deliver its mouse-up to the page. Keeping every drag inside the strip, away from page content, is what removes the conflicts with panning, resizing, reordering and scrims.
 - **Checks worth a minute before building**, in a running desktop build: whether a press on a page heading moves the window today, and whether the mode switch takes a mouse click on Windows. Neither changes this spec; both tell the implementer which symptoms to confirm fixed.
 - **Documentation to update**, proposed with the code: the native checklist in the desktop UI validation doc, and the frontend notes for agents if they mention the drag listeners.
+
+## Tickets
+
+| Ticket | Repos | Title |
+|---|---|---|
+| [01](window-drag-regions/01-strip-on-screens-without-a-bar.md) | alexandria | The shared drag strip on screens without a bar |
+| [02](window-drag-regions/02-top-bar-is-the-strip.md) | alexandria | The top bar is the strip in the main app |
+| [03](window-drag-regions/03-native-drag-pass.md) | alexandria | Native drag pass on macOS, Windows and Linux |
