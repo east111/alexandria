@@ -29,6 +29,8 @@ export interface CallScenario {
   people: number
   /** Transcript segments already said. */
   transcript: number
+  collapsed?: boolean
+  voiceChecks?: boolean
 }
 
 const NAMES = ['Priya Raman', 'Jordan Ellis', 'Amara Okafor', 'Kenji Watanabe', 'Lucía Romero', 'Tomas Novak']
@@ -70,6 +72,7 @@ export function callBackend(scenario: CallScenario) {
     id: person.id, session_id: sessionId, peer_id: person.nodeId === 'self' ? null : person.nodeId,
     display_name: person.name, role: person.role, pseudonym: `P${person.id.slice(-1)}`,
     consent_transcription: true, consent_audio_recording: false, consent_video_recording: false,
+    ...(person.role === 'candidate' && scenario.voiceChecks ? { consent_voice: true } : {}),
     consent_sentinel: false, consent_camera: false, consented_at: created, revoked_at: null,
   }))
   const criteria: InterviewCriterion[] = ['System design', 'Communication', 'Testing habits'].map((label, position) => ({
@@ -109,6 +112,7 @@ export function callBackend(scenario: CallScenario) {
   const peers = (): TutoringPeer[] => people.slice(1).map(person => ({
     node_id: person.nodeId, display_name: person.name, broadcasts: person.video ? ['video', 'audio'] : ['audio'], connected: true,
   }))
+  let inRoom = true
   const self = people[0]!
   // The camera is published but has no system name, so the page keeps the
   // room's self frame and never opens a camera preview of its own.
@@ -122,7 +126,7 @@ export function callBackend(scenario: CallScenario) {
   const entry = (key: string, kind: SettingEntry['kind'], value: string): SettingEntry => ({
     key, scope: 'sync', category: '', label: key, description: '', kind, default_value: value, current_value: value, is_default: true,
   })
-  const settings: SettingEntry[] = [entry('ui.sidebar_collapsed', 'bool', 'false'), entry('ui.sidebar_sections', 'json', '{}')]
+  const settings: SettingEntry[] = [entry('ui.sidebar_collapsed', 'bool', String(!!scenario.collapsed)), entry('ui.sidebar_sections', 'json', '{}')]
 
   // ── The fake room channel: host events by name ──────────────────────
   const callbacks = new Map<number, (message: unknown) => void>()
@@ -143,7 +147,7 @@ export function callBackend(scenario: CallScenario) {
   const forbidden: string[] = []
   /** Commands that would open a device, a room or the network. */
   const FORBIDDEN = new Set([
-    'tutoring_create_room', 'tutoring_join_room', 'tutoring_leave_room', 'tutoring_set_camera', 'tutoring_toggle_screen_share',
+    'tutoring_create_room', 'tutoring_join_room', 'tutoring_set_camera', 'tutoring_toggle_screen_share',
     'tutoring_check_devices', 'interview_panel_open', 'interview_panel_set_room', 'p2p_start', 'integrity_start_session',
   ])
   const answers: Record<string, unknown> = {
@@ -184,7 +188,15 @@ export function callBackend(scenario: CallScenario) {
       case 'interview_panel_status':
         if (!panel) throw new Error('not a panel interview')
         return structuredClone(panel)
-      case 'tutoring_status': return status()
+      case 'tutoring_status': return inRoom ? status() : null
+      case 'tutoring_leave_room':
+        inRoom = false
+        return null
+      case 'interview_set_status':
+        if (args?.id !== sessionId || args.status !== 'completed') throw new Error('Unexpected interview transition')
+        bundle.session.status = 'completed'
+        return structuredClone(bundle)
+      case 'interview_generate_summary': return 'Fixture review'
       case 'tutoring_peers': return peers()
       case 'tutoring_toggle_audio': self.micOn = Boolean(args?.enable); return self.micOn
       case 'tutoring_toggle_video': self.video = Boolean(args?.enable); return self.video

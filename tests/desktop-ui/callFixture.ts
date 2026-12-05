@@ -10,13 +10,15 @@ export interface CallOptions {
   people?: number
   /** Transcript segments already said. */
   transcript?: number
+  collapsed?: boolean
+  voiceChecks?: boolean
   theme?: 'light' | 'dark'
   viewport?: { width: number, height: number }
 }
 
 export const PHONE = { width: 390, height: 844 }
 export const SMALL_PHONE = { width: 360, height: 800 }
-/** A desktop window between the phone layout and the full three columns, sidebar open. */
+/** A desktop window with the inline-end drawer. */
 export const NARROW_DESKTOP = { width: 1100, height: 800 }
 export const DESKTOP = { width: 1440, height: 900 }
 export const VIEWPORTS = { phone: PHONE, 'small phone': SMALL_PHONE, 'narrow desktop': NARROW_DESKTOP, desktop: DESKTOP }
@@ -38,7 +40,7 @@ export async function openCall(page: Page, options: CallOptions = {}) {
   const requests: string[] = []
   page.on('request', request => requests.push(request.url()))
   await page.setViewportSize(viewport)
-  await page.goto(`/tests/desktop-ui/?screen=call&seat=${seat}&people=${people}&transcript=${transcript}&theme=${theme}`)
+  await page.goto(`/tests/desktop-ui/?screen=call&seat=${seat}&people=${people}&transcript=${transcript}&theme=${theme}&collapsed=${!!options.collapsed}&voiceChecks=${!!options.voiceChecks}`)
   await expect(stage(page).getByRole('article')).toHaveCount(people, { timeout: 15_000 })
   // Send the frames until every tile shows one: the page may still be
   // installing its listeners when the tiles first appear. Match by name so
