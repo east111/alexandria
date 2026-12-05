@@ -1,6 +1,6 @@
 # Spike: which on-device search model, if any
 
-Triage: ready-for-human
+Triage: ready-for-agent
 Type: task
 Repos: alexandria
 Part of: docs/small-models-spec.md
@@ -38,6 +38,10 @@ Also commit the relevance judgement set, split into a held-out set and a develop
 ## Notes
 
 - 2026-12-05: ticket written with the spec.
+
+### 2026-12-05 owner decision
+
+Keep the spike open and investigate why tract and ONNX Runtime produce different embeddings for the same fixed graph and inputs. Use the development split to localise the discrepancy. The measured report and the keyword-first release recommendation remain under review. The model pack and semantic-search rollout await a further decision.
 
 ### 2026-12-05 pre-approval measurement
 
