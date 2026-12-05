@@ -10,16 +10,20 @@ import type { SettingEntry } from '@/composables/useSettings'
  * goals, a small catalog and one enrolled course of three readings: enough for
  * the motion surfaces to render real data. The chat thread already holds
  * more history than its panel shows, and answers each question at once.
+ * Each reading runs several screens on a phone and links its skill. An
+ * unlisted course, `course-mixed`, holds a quiz and a plugin lesson.
  * Unknown commands are recorded, then
  * answered with an empty list (`list_*`, `*_list`) or null.
  * `inCall: false` leaves this device out of the live tutoring call.
+ * `motion` stores a `ui.motion` preference on the device.
  */
-export function motionBackend({ inCall = true, theme = 'light', locale = 'en', instructor = false, callKind = 'tutoring' }: {
+export function motionBackend({ inCall = true, theme = 'light', locale = 'en', instructor = false, callKind = 'tutoring', motion }: {
   callKind?: TutoringSessionInfo['kind']
   inCall?: boolean
   theme?: 'light' | 'dark'
   locale?: string
   instructor?: boolean
+  motion?: 'system' | 'reduced' | 'off'
 } = {}) {
   const course = (id: string, title: string, kind: 'course' | 'tutorial'): Course => ({
     id, title, kind, description: 'Fixture learning content', author_address: 'stake-instructor', author_name: 'Fixture instructor',
@@ -34,10 +38,24 @@ export function motionBackend({ inCall = true, theme = 'light', locale = 'en', i
   const enrollments: Enrollment[] = [{ id: 'enrollment-sorting', course_id: 'course-sorting', course_document_cid: null, course_document_version: null,
     completion_policy_json: null, enrolled_at: '2026-11-01', completed_at: null, status: 'active', updated_at: '2026-11-01' }]
   const chapters: Chapter[] = [{ id: 'chapter-sorting', course_id: 'course-sorting', title: 'Comparison sorts', description: null, position: 0 }]
+  const paragraph = (title: string, n: number) => `<p>${title}, step ${n}: compare two neighbouring items, swap them when they are out of order, and move one place along. Each pass leaves one more item where it belongs, so the unsorted part of the list shrinks from the end.</p>`
   const elements: Element[] = ['Bubble sort', 'Insertion sort', 'Merge sort'].map((title, position) => ({
     id: `reading-${position + 1}`, chapter_id: 'chapter-sorting', title, element_type: 'text',
-    content_inline: `${title} compares neighbouring items and moves the larger one along.`, content_cid: null, position, duration_seconds: null,
+    content_inline: `<p>${title} compares neighbouring items and moves the larger one along.</p>`
+      + Array.from({ length: 14 }, (_, n) => paragraph(title, n + 1)).join('')
+      + '<p>Read more in <a href="https://example.org/further-reading">further reading</a>.</p>',
+    content_cid: null, position, duration_seconds: null,
   }))
+  chapters.push({ id: 'chapter-mixed', course_id: 'course-mixed', title: 'Practice', description: null, position: 0 })
+  const quiz = { title: 'Check', pass_threshold: 0.5, questions: Array.from({ length: 3 }, (_, n) => ({
+    id: `q${n + 1}`, type: 'single_choice', prompt: `Which pass places item ${n + 1}?`, options: ['The first', 'The last', 'Any'], correct_indices: [1], points: 1, difficulty: 1,
+  })) }
+  elements.push(
+    { id: 'quiz-mixed', chapter_id: 'chapter-mixed', title: 'Sorting check', element_type: 'quiz',
+      content_inline: JSON.stringify(quiz), content_cid: null, position: 0, duration_seconds: null },
+    { id: 'plugin-mixed', chapter_id: 'chapter-mixed', title: 'Sort it yourself', element_type: 'plugin',
+      content_inline: null, content_cid: null, position: 1, duration_seconds: null },
+  )
   chapters.push({ id: 'chapter-recursion', course_id: 'tutorial-recursion', title: 'Recursion', description: null, position: 0 })
   elements.push({ id: 'video-recursion', chapter_id: 'chapter-recursion', title: 'The base case', element_type: 'video',
     content_inline: null, content_cid: null, position: 0, duration_seconds: null })
@@ -61,6 +79,7 @@ export function motionBackend({ inCall = true, theme = 'light', locale = 'en', i
     entry('ui.sidebar_sections', 'sync', 'json', '{}'),
     entry('notifications.enabled', 'sync', 'bool', 'true'),
     entry('ui.haptics', 'device', 'bool', 'true'),
+    ...motion ? [entry('ui.motion', 'device', 'string', motion)] : [],
   ]
   const identity: Identity = { stake_address: 'stake-instructor', payment_address: 'payment-fixture', username: null,
     display_name: 'Motion learner', bio: null, avatar_cid: null, visibility: null, profile_hash: null, created_at: '', updated_at: '' }
@@ -168,7 +187,7 @@ export function motionBackend({ inCall = true, theme = 'light', locale = 'en', i
         if (found) found.current_value = String(args?.value)
         return null
       }
-      case 'get_course': return courses.find(item => item.id === args?.courseId) ?? null
+      case 'get_course': return [...courses, course('course-mixed', 'Sorting practice', 'course')].find(item => item.id === args?.courseId) ?? null
       case 'list_chapters': return chapters.filter(item => item.course_id === args?.courseId)
       case 'list_elements': return elements.filter(item => item.chapter_id === args?.chapterId)
       case 'create_element': {
