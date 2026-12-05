@@ -256,6 +256,12 @@ const flatElements = computed<FlatCourseElement[]>(() => {
   return out
 })
 
+watch(activeElement, element => {
+  if (element && route.params.id === courseId && element !== route.query?.element) {
+    void router.replace({ path: route.path, query: { ...route.query, element }, hash: route.hash })
+  }
+})
+
 // Moving between lessons keeps the learner's place in the course: the next
 // lesson arrives from the end of the reading direction, the previous one from
 // its start. Decorative only: the lesson is rendered and usable at once, and

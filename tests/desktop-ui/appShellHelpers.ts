@@ -18,13 +18,23 @@ export interface ShellOptions {
   call?: boolean
 }
 
+async function expectShellPath(page: Page, path: string) {
+  await expect.poll(() => page.evaluate(expected => {
+    const actual = (window as unknown as { appLayoutFixture?: { path: () => string } }).appLayoutFixture?.path()
+    // An unqualified player entry immediately names its selected lesson.
+    return expected.startsWith('/learn/') && !expected.includes('?')
+      ? actual?.split('?')[0]
+      : actual
+  }, path), { timeout: 25000 }).toBe(path)
+}
+
 /** Open `path` in the shell at `viewport`, in `theme`, and wait for the route to render. */
 export async function openShell(page: Page, path: string, { theme = 'light', locale = 'en', viewport, instructor = false, call = /^\/(tutoring|interview-call)\//.test(path) }: ShellOptions = {}) {
   if (viewport) await page.setViewportSize(viewport)
   // The shell's default theme follows the OS when the profile mounts.
   await page.emulateMedia({ colorScheme: theme })
   await page.goto(`/tests/desktop-ui/?screen=app-layout&locale=${locale}&theme=${theme}&mode=${instructor ? 'instructor' : 'learner'}${call ? '' : '&call=off'}&path=${encodeURIComponent(path)}`)
-  await expect.poll(() => page.evaluate(() => (window as unknown as { appLayoutFixture?: { path: () => string } }).appLayoutFixture?.path()), { timeout: 25000 }).toBe(path)
+  await expectShellPath(page, path)
   await expect(page.getByRole('main')).toBeVisible()
   await expect.poll(() => page.locator('html').evaluate(el => el.classList.contains('dark'))).toBe(theme === 'dark')
 }
@@ -32,7 +42,7 @@ export async function openShell(page: Page, path: string, { theme = 'light', loc
 /** Navigate inside the open shell, as a router push. */
 export async function navigateShell(page: Page, path: string) {
   await page.evaluate(path => (window as unknown as { appLayoutFixture: { navigate: (path: string) => Promise<unknown> } }).appLayoutFixture.navigate(path), path)
-  await expect.poll(() => page.evaluate(() => (window as unknown as { appLayoutFixture?: { path: () => string } }).appLayoutFixture?.path())).toBe(path)
+  await expectShellPath(page, path)
 }
 
 /** The app top bar: the shell's banner landmark. */
