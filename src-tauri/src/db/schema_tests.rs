@@ -101,6 +101,74 @@ fn the_baseline_comes_first_and_migrations_are_contiguous() {
     }
 }
 
+/// A migration is never edited once a release has applied it: a database that
+/// recorded it keeps the shape it produced, and the change never reaches that
+/// database. Change the schema by appending a migration instead. This digest
+/// changes only if the baseline text does.
+#[test]
+fn the_baseline_is_never_edited_in_place() {
+    use sha2::{Digest, Sha256};
+    let (_, _, baseline) = MIGRATIONS[0];
+    assert_eq!(
+        hex::encode(Sha256::digest(baseline.as_bytes())),
+        "ac6cbae0875b47f1ff7829e4873f474dd51295d23a80b08cb19484cc61b40dd7",
+        "the baseline changed: put the change in a new migration at the end of MIGRATIONS"
+    );
+}
+
+/// A profile from before status lists carried their signed documents gains
+/// the columns, and the lists it already held are marked as received until
+/// issuing adopts the issuer's own.
+#[test]
+fn status_lists_from_an_earlier_release_gain_document_and_issued_here() {
+    let db = Database::open_in_memory().expect("open database");
+    let before = MIGRATIONS
+        .iter()
+        .position(|(_, name, _)| *name == "status_list_documents")
+        .expect("status_list_documents migration");
+    db.run_migrations_from(&MIGRATIONS[..before])
+        .expect("apply earlier migrations");
+    db.conn()
+        .execute(
+            "INSERT INTO credential_status_lists (list_id, issuer_did, bits, signature) \
+             VALUES ('urn:list:1', 'did:key:z6Mk', x'00', 'sig')",
+            [],
+        )
+        .unwrap();
+
+    db.run_migrations().expect("apply the rest");
+
+    let cols = columns(db.conn(), "credential_status_lists");
+    assert!(cols.contains(&"document".to_string()));
+    assert!(cols.contains(&"issued_here".to_string()));
+    assert!(!cols.contains(&"signature".to_string()));
+    let held: i64 = db
+        .conn()
+        .query_row(
+            "SELECT issued_here FROM credential_status_lists WHERE list_id = 'urn:list:1'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(held, 0);
+    db.conn()
+        .execute(
+            "INSERT INTO credential_status_lists (list_id, issuer_did, bits) \
+             VALUES ('urn:list:2', 'did:key:z6Mk', x'00')",
+            [],
+        )
+        .unwrap();
+    let new: i64 = db
+        .conn()
+        .query_row(
+            "SELECT issued_here FROM credential_status_lists WHERE list_id = 'urn:list:2'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(new, 1);
+}
+
 #[test]
 fn forbidden_tables_are_absent() {
     let db = migrated();
@@ -569,7 +637,7 @@ fn with_provisional_notifications(db: Database) -> Database {
 #[test]
 fn provisional_notifications_upgrade_preserves_data_and_backfills_call_kinds() {
     let db = provisional_notification_database();
-    assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 37);
+    assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 38);
     assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 0);
     let saved: (
         String,
@@ -709,7 +777,8 @@ fn provisional_notifications_upgrade_preserves_data_and_backfills_call_kinds() {
             (52, "learning_record_tombstones".into()),
             (53, "guardian_approvals".into()),
             (54, "guardian_approval_subjects".into()),
-            (55, "unit_statement_outbox".into())
+            (55, "unit_statement_outbox".into()),
+            (56, "status_list_documents".into())
         ]
     );
     let applied_at: String = db
@@ -757,7 +826,7 @@ fn notifications_migrate_fresh_and_current_main_without_changing_existing_calls(
         }
         assert_eq!(
             super::run_migrations_on_connection(db.conn()).unwrap(),
-            55 - prior_version
+            56 - prior_version
         );
         assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 0);
         db.conn().execute_batch(
@@ -843,7 +912,7 @@ fn provisional_notifications_failed_upgrade_reopens_and_retries_atomically() {
     db.conn()
         .execute_batch("DROP TRIGGER fail_upgrade")
         .unwrap();
-    assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 37);
+    assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 38);
     assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 0);
 }
 
