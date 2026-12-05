@@ -102,6 +102,38 @@ for (const theme of ['light', 'dark']) {
     }
   })
 
+  test(`on Windows an open dialog takes the top bar out of caption hit testing (${theme})`, async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'Only Chromium engines compute app-region, as WebView2 does.')
+    await open(page, '/home', theme, 'windows')
+    const bar = page.getByRole('banner')
+    // Across the bar, the topmost box that sets a caption region decides what a
+    // press there does. With a dialog open it must never be the bar's drag rule.
+    const captionAcrossBar = () => page.evaluate(() => Array.from({ length: 21 }, (_, step) => {
+      const x = Math.min(innerWidth - 1, (innerWidth * step) / 20)
+      for (const element of document.elementsFromPoint(x, 24)) {
+        const region = getComputedStyle(element).getPropertyValue('app-region')
+        if (region === 'drag' || region === 'no-drag') return region
+      }
+      return 'none'
+    }))
+    expect(await captionAcrossBar()).toContain('drag')
+
+    await bar.getByRole('button', { name: 'Open search' }).click()
+    await expect(page.getByRole('dialog')).toBeVisible()
+    expect(new Set(await captionAcrossBar())).toEqual(new Set(['no-drag']))
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog')).toBeHidden()
+
+    await page.keyboard.press('Control+Shift+Slash')
+    await expect(page.getByRole('dialog')).toBeVisible()
+    expect(new Set(await captionAcrossBar())).toEqual(new Set(['no-drag']))
+    // Every layer teleported out of the app opts out, along with its contents.
+    const teleported = await page.evaluate(() => [...document.querySelectorAll('body > :not(#app), body > :not(#app) *')]
+      .map(element => getComputedStyle(element).getPropertyValue('app-region'))
+      .filter(region => region !== 'no-drag'))
+    expect(teleported).toEqual([])
+  })
+
   test(`top-bar controls keep their focus order and pointer targets (${theme})`, async ({ page }) => {
     await open(page, '/home', theme)
     const bar = page.getByRole('banner')

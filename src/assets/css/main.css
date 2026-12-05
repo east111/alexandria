@@ -324,6 +324,18 @@ pre,
   app-region: no-drag;
 }
 
+/* Layers teleported out of the app (dialog scrims and cards, search, sheets,
+   tooltips) paint over the top bar. WebView2 applies caption regions in
+   document order, so each layer and everything in it opts out: a press on a
+   scrim, a dialog or its close button over the bar never moves the window. */
+body > :not(#app),
+body > :not(#app) *,
+[data-modal-layer],
+[data-modal-layer] * {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
 /* ============================================
    Mobile / iOS — Touch handling & Safe Areas
    ============================================ */

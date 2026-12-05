@@ -57,7 +57,9 @@ screenshots, and traces for 14 days. The suite checks:
   between rows are excluded from dragging. Notification and search results
   respond to clicks and lie outside every drag region. The Windows fixture
   checks the bar's CSS drag rule and its buttons' no-drag rule in engines that
-  support them.
+  support them. With the search dialog or the shortcuts sheet open, every
+  caption region over the bar is no-drag, as is every layer teleported out of
+  the app.
 - A mouse drag selects individual words in lesson prose and code. A click on
   the search dialog's scrim over the strip dismisses the dialog.
 
@@ -104,7 +106,11 @@ architecture, display scale, and observed results with supporting evidence under
   menu. Drag from the bar to a screen edge to snap, then test double-click to
   maximise from a restored window. Click the mode switch with a mouse and check
   that the mode changes. Where available, move the window from the strip with
-  touch or pen and record which input was tested.
+  touch or pen and record which input was tested. Open search, a dialog and the
+  shortcuts sheet in turn; press, double-click and right-click the scrim, the
+  search field and the dialog's close button where they cover the bar. The
+  window must not move, maximise or show the system menu, and the dialog must
+  respond as it does elsewhere.
 - **Linux** — Repeat the move and stationary-window checks in both GNOME and
   KDE, using Wayland where available. In each session, double-click the strip
   to maximise and record the desktop and session type.
