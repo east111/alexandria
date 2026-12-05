@@ -161,6 +161,8 @@ Set these under **Settings → Secrets and variables → Actions**.
 | `APPLE_API_KEY_P8` | Raw contents of the `.p8` key, including the BEGIN/END lines | Download from App Store Connect |
 | `TAURI_SIGNING_PRIVATE_KEY` | Tauri updater private key | `cargo tauri signer generate` |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Password for that key | Set when generating |
+| `FIREBASE_IOS_PLIST` | Raw contents of `GoogleService-Info.plist` for iOS releases | Download the Apple app configuration from Firebase project settings |
+| `FIREBASE_ANDROID_JSON` | Raw contents of `google-services.json` for Android releases | Download the Android app configuration from the same Firebase project |
 | `ANDROID_KEYSTORE` | Android signing keystore (.jks) | `keytool`; `base64 -i release.jks \| pbcopy` |
 | `ANDROID_KEYSTORE_PASSWORD` | Keystore password | Set when generating |
 | `ANDROID_KEY_ALIAS` | Key alias in the keystore | Set when generating (e.g. "release-key") |

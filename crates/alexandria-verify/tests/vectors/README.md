@@ -269,6 +269,57 @@ the app's demo verifier (`scripts/demo/verify-credential.test.mjs`) and the
 browser build (`crates/alexandria-verify-wasm`) must agree.
 The independent verifier below does not check this set.
 
+## Access vectors
+
+`access/` holds signed access grants (`alexandria-grant/1`), including record
+shares. Each file is a `description`, `now`, the `signed` grant statement,
+optionally the `request` it answers or the `current` statement it follows, and
+`expect`: `accept`, `malformed`, `bad_signature`, `stale`, `mismatch` or
+`expired`. The outcome is the first refusal of: verifying the signature and
+freshness at `now`, validating the request and checking the grant answers it,
+then checking an update follows the current statement.
+
+A record scope names 1 to 64 distinct courses and kinds that always include
+`completion`; a grant must name the account its records carry. A grant may not
+share a course or kind that was not asked for, and an update may narrow the
+scope but may not widen it or change the account.
+
+| Vector | Asserts |
+|---|---|
+| `01-skills-grant-without-records` | A skills grant with no `records` field keeps its bytes; accepted |
+| `02-record-share-derived-account` | A record-only share under the account the app derived; accepted |
+| `03-record-share-narrowed` | One of two courses, completion only; accepted |
+| `04-record-share-proposed-account` | The account the organisation proposed; accepted |
+| `05-record-share-wider-courses` | A course that was not asked for; `mismatch` |
+| `06-record-share-unrequested-kind` | Interaction records when only completion was asked for; `mismatch` |
+| `07-records-not-asked-for` | Records in answer to a skills-only request; `mismatch` |
+| `08-grants-nothing` | No skills and no records; `malformed` |
+| `09-record-scope-without-completion` | Interaction records alone; `malformed` |
+| `10-record-scope-duplicate-course` | One course named twice; `malformed` |
+| `11-grant-without-account` | No account for the records; `malformed` |
+| `12-record-scope-tampered` | A course added after signing; `bad_signature` |
+| `13-update-narrows-records` | An update dropping a course and the interaction records; accepted |
+| `14-update-widens-records` | An update adding interaction records back; `mismatch` |
+| `15-update-changes-account` | An update moving the records to another account; `mismatch` |
+| `16-revoke-record-share` | A revoke with no skills and no scope; accepted |
+| `17-record-share-stale` | Signed an hour before it is checked; `stale` |
+
+`tests/access_vectors.rs` runs them, and the hosted service runs the same files
+from its vendored copy. The independent verifier below does not check this set.
+
+## Record export vectors
+
+`record-export/` holds exact-byte statement files, detached signature files and
+`manifest.json`, which pairs each statement file with a signature file and the
+outcome it must produce: `accept` (with the expected `signer`), `wrong_file`,
+`bad_signature`, `unknown_format`, `malformed` or `invalid_signer`. A signature
+file is `{format, signer, sha256, signature}` with `format`
+`alexandria-record-export/1`; the signature is Ed25519 by the signer's
+`did:key` over the ASCII format tag, one zero byte, then the statement file's
+exact bytes. `tests/record_export.rs` runs them against
+`alexandria_verify::record_export`. The independent verifier below does not
+check this set.
+
 ## Attestation vectors
 
 `attestation/` holds credentials with and without a `DeviceAttestationEvidence`
@@ -424,6 +475,8 @@ ALEXANDRIA_REGENERATE_VECTORS=1 cargo test -p alexandria-verify --test limit_vec
 ALEXANDRIA_REGENERATE_VECTORS=1 cargo test -p alexandria-verify --test endorsement_vectors
 ALEXANDRIA_REGENERATE_VECTORS=1 cargo test -p alexandria-verify --test policy_vectors
 ALEXANDRIA_REGENERATE_VECTORS=1 cargo test -p alexandria-verify --test bundle_vectors
+ALEXANDRIA_REGENERATE_VECTORS=1 cargo test -p alexandria-verify --test access_vectors
+ALEXANDRIA_REGENERATE_VECTORS=1 cargo test -p alexandria-verify --test record_export
 ALEXANDRIA_REGENERATE_VECTORS=1 cargo test -p alexandria-verify --features attestation --test attestation_vectors
 ```
 

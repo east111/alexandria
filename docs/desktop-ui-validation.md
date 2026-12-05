@@ -62,6 +62,35 @@ screenshots, and traces for 14 days. The suite checks:
   the app.
 - A mouse drag selects individual words in lesson prose and code. A click on
   the search dialog's scrim over the strip dismisses the dialog.
+- Standards packages at the player seam: the SCORM 1.2 and 2004 conformance
+  matrices, isolation with hostile fixture packages, the course editor's package
+  element, the `activity-log` screen and the `cmi5-player` screen (a built-in
+  cmi5 package against a fake endpoint).
+
+### Package harness
+
+`tests/desktop-ui/packageHarness.ts` runs the real course player, wrapper and
+vendored runtime against a fixture package from disk and a fake host bridge
+(`packageBackend.ts`). It cannot run the Rust scheme handler, so it serves the
+package origin with `page.route` and mirrors what the handler adds, read from
+`handler.rs` so a change there fails here: the content, document and
+permissions policies, the bootstrap, open launches only, and range limits.
+`openPlayer` takes a `fixture` (a directory under `tests/desktop-ui/` with a
+`package/`), or `adl` for a SCORM 2004 test suite package, plus `bootstrap`
+(off only for controls), `extraFiles`, `reservedFiles` and `commitIntervalMs`.
+In the fixture page, `?screen=package-player&package=<fixture>` or `&adl=<id>`
+picks the package.
+
+The SCORM 2004 test suite's data is vendored in
+`tests/desktop-ui/scorm2004-conformance/adl/` and replayed by the
+`ADL LMS` cases. Cases that do not pass yet are pinned in
+`adl-known-failures.json`. After a change, record a run in both engines and
+rewrite the file:
+
+```sh
+ADL_RECORD=/tmp/adl.jsonl npx playwright test scorm2004-conformance -g "ADL LMS"
+node tests/desktop-ui/scorm2004-conformance/known-failures.mjs /tmp/adl.jsonl
+```
 
 Chromium and Playwright WebKit are regression coverage, not a substitute for the
 installed Windows WebView2 or Linux WebKitGTK package. Native decorations, GPU

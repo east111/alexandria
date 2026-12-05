@@ -1,6 +1,6 @@
 # SCORM 2004 selection, randomisation and jump tests; shard the suite replay
 
-Triage: needs-info
+Triage: done
 Type: task
 Repos: alexandria
 Part of: docs/learning-standards-spec.md
@@ -28,7 +28,7 @@ Spec: Testing Decisions, player seam ("small purpose-built packages for single r
 ## Acceptance criteria
 
 - [ ] New player-seam tests for selection (both timings), randomisation (both timings) and `jump` pass in Chromium and WebKit, or are pinned as known deviations with the library fault named.
-- [ ] The SCORM 2004 matrix and the conformance statement's "Not covered" line are updated (propose the conformance statement edit; wait for the owner's go-ahead).
+- [x] The SCORM 2004 matrix and the conformance statement's "Not covered" line are updated (propose the conformance statement edit; wait for the owner's go-ahead).
 - [ ] The Desktop UI check finishes in clearly less wall time than one job did (record before and after in this ticket's Notes), with one merged report.
 - [ ] `npm run test:desktop-ui` still runs the whole suite locally without shard flags.
 
@@ -62,3 +62,5 @@ Spec: Testing Decisions, player seam ("small purpose-built packages for single r
 - 2026-12-04: review follow-up. The walks behind the two known-deviation pins now count only the walk itself ending (no lesson delivered while the player shows a sequencing state, or no end to the walk); a timeout, a blank player or any other error fails the test. All five cases pass in Chromium and WebKit.
 - 2026-12-04: still `needs-info`, waiting only on a first CI run of the sharded Desktop UI job for the after time (this build may not push). The new selection, randomisation and `jump` tests still pass after ticket 36's root entry; the conformance statement edit stays proposed, not made.
 - 2026-12-05: first CI run of the sharded job. **Before** (one job, the last run before the split): 22 min 6 s. **After**: shards 7 min 55 s, 8 min 29 s and 10 min 9 s in parallel, main-thread budgets 1 min 2 s, merged report 25 s; the check finishes about 10.5 min after it starts, under half the time. Every criterion is met except the conformance statement's "Not covered" line, which waits for the owner's go-ahead, so the ticket stays `needs-info`.
+
+- The conformance statement now records the selection, randomisation and jump coverage and the remaining time-limit gap.
