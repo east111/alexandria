@@ -187,6 +187,29 @@ if (screen === 'motion') {
     notify: (kind: AppNotification['kind']) => emit('notifications:new', { session, row: backend.notify(kind) }),
     removeNotification: (kind: AppNotification['kind']) => emit('notifications:changed', { session, unread: backend.removeNotification(kind) }),
   } })
+} else if (screen === 'interviewer-list') {
+  const { interviewerListBackend } = await import('./interviewerListBackend')
+  const backend = interviewerListBackend({
+    empty: params.get('empty') === '1',
+    hold: params.get('hold') === '1',
+  })
+  Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: {
+    invoke: backend.invoke, transformCallback: () => 1, unregisterCallback: () => {},
+  } })
+  const { default: InterviewsIndex } = await import('@/pages/interviews/Index.vue')
+  const placeholder = { render: () => h('p', 'Interview route') }
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/interviews', component: InterviewsIndex },
+    { path: '/interviews/:id', component: placeholder },
+    { path: '/interviews/:id/review', component: placeholder },
+    { path: '/:pathMatch(.*)*', component: InterviewsIndex },
+  ] })
+  await router.push('/interviews')
+  createApp({ render: () => h('div', { class: 'p-4 sm:p-6' }, [h(RouterView)]) }).use(i18n).use(router).mount('#app')
+  Object.assign(window, { interviewerListFixture: {
+    release: backend.release,
+    path: () => router.currentRoute.value.fullPath,
+  } })
 } else if (screen === 'activity-log') {
   // The real activity log page over an in-memory log. `?records=<n>` seeds n
   // launches instead of the four mixed records. Calls are recorded.
