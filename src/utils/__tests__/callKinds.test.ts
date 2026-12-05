@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { callSurface, callHome, callScreen, sharesInvites } from '../callKinds'
+import { callSurface, callHome, callScreen, callWording, sharesInvites } from '../callKinds'
 
 describe('call kinds', () => {
   it('offers invites only for open tutoring', () => {
@@ -44,5 +44,17 @@ describe('call surfaces', () => {
     ['tutoring', false, ['chat', 'people', 'invite'], guestBar, guestPhone],
   ] as const)('%s with voice checks %s', (kind, voiceChecks, panels, desktop, phone) => {
     expect(callSurface(kind, voiceChecks)).toEqual({ panels, desktop, phone })
+  })
+})
+
+describe('mini call window wording', () => {
+  it.each([
+    ['tutoring', 'tutoring.header.title', 'tutoring.pip.previewAlt'],
+    [null, 'tutoring.header.title', 'tutoring.pip.previewAlt'],
+    ['interview_candidate', 'interviews.call.title', 'interviews.call.preview'],
+    ['interview_panel', 'interviews.call.title', 'interviews.call.preview'],
+    ['interview_assistant', 'interviews.call.title', 'interviews.call.preview'],
+  ] as const)('%s calls itself by its own kind', (kind, title, preview) => {
+    expect(callWording(kind)).toEqual({ title, preview })
   })
 })

@@ -377,8 +377,9 @@ if (screen === 'motion') {
     .mount('#app')
 } else if (screen === 'call') {
   // A live interview call inside the real app layout, over a fake host (see
-  // `callBackend.ts`). `?seat=own|panel` picks the interviewer's own
-  // interview or a panel seat, `?people=<n>` the people in the call (this
+  // `callBackend.ts`). `?seat=own|panel|candidate|tutoring` picks the
+  // interviewer's own interview, a panel seat, the candidate's side or open
+  // tutoring; `?checks=true` starts the candidate's integrity check; `?people=<n>` the people in the call (this
   // device included, default 2), `?transcript=<n>` the segments already said.
   // Nothing here opens a camera, a microphone, a room or the network:
   // `callFixture.forbidden` and `callFixture.media` record any attempt.
@@ -386,12 +387,13 @@ if (screen === 'motion') {
   installKeyboardViewport()
   const { callBackend } = await import('./callBackend')
   const backend = callBackend({
-    seat: params.get('seat') === 'panel' ? 'panel' : 'own',
+    seat: (['panel', 'candidate', 'tutoring'] as const).find(seat => seat === params.get('seat')) ?? 'own',
     lobby: params.get('lobby') === 'true',
     people: Number(params.get('people') ?? 2),
     transcript: Number(params.get('transcript') ?? 0),
     collapsed: params.get('collapsed') === 'true',
     voiceChecks: params.get('voiceChecks') === 'true',
+    checks: params.get('checks') === 'true',
   })
   const media: string[] = []
   const refuse = (name: string) => async () => {
@@ -408,6 +410,12 @@ if (screen === 'motion') {
   } })
   const { useProfiles } = await import('@/composables/useProfiles')
   await useProfiles().initialize()
+  if (params.get('checks') === 'true') {
+    // The candidate chose the integrity check in the waiting room (without
+    // camera or voice checks, so no device opens).
+    const { useInterviewCheck } = await import('@/composables/useInterviewCheck')
+    await useInterviewCheck().begin({ interviewId: backend.cloudInterviewId, cloud: backend.cloud, camera: false })
+  }
   const { default: AppLayout } = await import('@/layouts/AppLayout.vue')
   const { default: Session } = await import('@/pages/interviews/Session.vue')
   const router = createRouter({ history: createMemoryHistory(), routes: [
@@ -429,6 +437,7 @@ if (screen === 'motion') {
     media,
     emit: backend.room.emit,
     showVideo: backend.room.showVideo,
+    endRoom: backend.room.end,
     navigate: (path: string) => router.push(path),
   } })
 } else if (screen === 'confirm-dialog') {

@@ -136,7 +136,7 @@ for (const seat of ['own', 'panel']) {
         (window as unknown as { callFixture: { navigate(path: string): Promise<void> } }).callFixture.navigate(path), path)
       for (const [path, title] of [
         ['/interview-room/fixture', 'Waiting for the panel to open the room'],
-        ['/interview-call/fixture', 'You are not in this session'],
+        ['/interview-call/fixture', 'You are not in this interview'],
         ['/tutoring/fixture', 'You are not in this session'],
       ] as const) {
         await navigate(path)
