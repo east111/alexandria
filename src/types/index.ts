@@ -2196,6 +2196,18 @@ export interface InterviewPanelSeat {
   sent_scorecard: InterviewSentScorecard | null
 }
 
+/** A seat on an organisation's interview panel held on this device (`interview_panel_seats`). */
+export interface HeldPanelSeat {
+  /** The local interview session the seat is attached to; its lobby is `/panel/{session_id}`. */
+  session_id: string
+  organization: string
+  title: string
+  status: InterviewStatus
+  created_at: string
+  ended_at: string | null
+  scorecard_sent_at: string | null
+}
+
 export interface InterviewBundle {
   session: InterviewSession
   participants: InterviewParticipant[]

@@ -17,6 +17,7 @@ import { bloomFill } from '@/utils/bloom'
 import { sanitizeSvg } from '@/utils/sanitize'
 import CourseCard from '@/components/course/CourseCard.vue'
 import LearningPathView from '@/components/skills/LearningPathView.vue'
+import HomeInterviewCard from '@/components/interviews/HomeInterviewCard.vue'
 import type {
   Course,
   DerivedSkillState,
@@ -305,6 +306,9 @@ onMounted(async () => {
         {{ $t('dashboard.home.conflict.pick') }}
       </button>
     </div>
+
+    <!-- An interview to join or an invitation to answer comes before everything else. -->
+    <HomeInterviewCard />
 
     <!-- ═══ Hero: single highest-value next action ═══ -->
     <button
