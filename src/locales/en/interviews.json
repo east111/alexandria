@@ -188,10 +188,31 @@
     "partialEvidence": "Partial evidence",
     "deletesLocally": "Deletes locally",
     "sectionsLabel": "Review sections",
+    "evidenceLabel": "Interview evidence",
     "tabs": {
+      "scorecard": "Scorecard",
       "summary": "Summary",
       "transcript": "Transcript",
+      "notes": "Notes",
+      "integrity": "Integrity",
       "privacy": "Privacy"
+    },
+    "notesTitle": "Private notes",
+    "notesEmpty": "No private notes were taken.",
+    "integrityNotRequested": "No integrity check was requested for this interview.",
+    "integrityOffline": "Integrity results appear when connected to {org}.",
+    "notFoundTitle": "Interview not found",
+    "notFoundBody": "This interview may have expired or been removed from this device.",
+    "backToPrevious": "Go back",
+    "coverageStatus": {
+      "covered": "Covered",
+      "partial": "Partial",
+      "not_covered": "Not covered"
+    },
+    "source": {
+      "local_stt": "On-device transcript",
+      "remote_stt": "Remote transcript",
+      "manual": "Manual entry"
     },
     "summaryTitle": "Evidence-linked summary",
     "summaryHint": "Generated locally from coverage states and recent attributed excerpts.",
@@ -240,10 +261,11 @@
     "scorecardHint": "Only your ratings, the criteria coverage, your recommendation and these notes are sent. The transcript and your private notes stay on this device.",
     "ratingFor": "Rating for {criterion}",
     "notRated": "Not rated",
-    "rating1": "1 · Weak",
-    "rating2": "2 · Mixed",
-    "rating3": "3 · Good",
-    "rating4": "4 · Strong",
+    "clearRating": "Clear",
+    "rating1": "1 Weak",
+    "rating2": "2 Mixed",
+    "rating3": "3 Good",
+    "rating4": "4 Strong",
     "recommendation": "Recommendation",
     "recommend": {
       "strong_yes": "Strong yes",
@@ -254,6 +276,10 @@
     "scorecardNotes": "Notes for the organisation",
     "sendScorecard": "Send to {org}",
     "scorecardSent": "Sent",
+    "sentAt": "Sent at {time}",
+    "editAndSendAgain": "Edit and send again",
+    "cancelEdit": "Cancel",
+    "scorecardLockedHint": "Sent to {org}. Edit and send again to replace it.",
     "writeScorecard": "Write scorecard",
     "integrity": {
       "title": "Candidate's integrity check",
