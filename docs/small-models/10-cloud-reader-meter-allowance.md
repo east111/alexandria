@@ -53,6 +53,6 @@ Checks at `d3a4625`:
 - `scripts/check-docs.sh`, `scripts/check-vendor.py` and `scripts/check-commit-messages.sh feat/small-models HEAD`: pass.
 - `invoice` tests are unchanged and pass.
 - The two rate-limit tests reported as failing on Cloud branches (`a_scan_of_the_public_index_is_cut_off`, `a_caller_cannot_escape_their_bucket_by_forging_a_header`) passed in both full runs here. One PG19 run had a separate failure in `status_lists::uploads_past_the_burst_are_refused_while_reads_continue`, which then passed in the next two full runs. It is timing-sensitive under load, so it was not chased.
-- The new billing section was not checked visually. It reuses the page's existing section classes.
+- 2026-12-06 visual check, against a fixture API during ticket 11: the billing section renders legibly in light and dark at 390 px and 1280 px, with no horizontal scroll. It is a plain heading and figure below the plan card, without the progress bar the seat and verification meters have.
 
 Doc proposal (not made): add the `job_description_reading` usage kind, `ALEXANDRIA_LLM_MONTHLY_READINGS_PER_ORG`, the `provision org reading-allowance` override and the `allowance_reached` result (HTTP 429) to `docs/billing.md`, `docs/jev-contracts.md`, `docs/deployment.md` and `docs/self-hosting-the-model.md`. The default model is unchanged.
