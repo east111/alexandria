@@ -267,6 +267,8 @@ def render(tables, indexes, views, triggers):
     w("- **Singleton identity per profile**: `local_identity` has `CHECK (id = 1)`. Each profile is its own database file, so the singleton is per profile, not per device.")
     w("- **No server tables**: the app is profile-based and local-first.")
     w("- **External content**: course content, published profiles and evidence bundles live in the iroh content store as BLAKE3-addressed blobs; SQLite holds metadata, references and caches.")
+    w("- **Standards packages**: a package archive lives in the content store, or as a draft in the profile's `packages/` directory, and its extracted files in `packagecache/`; SQLite holds package descriptions and attempt state.")
+    w("- **Package results never reach grading**: the four `package_element_*` triggers refuse a submission, a skill tag, a plugin or a plugin configuration on a package element, because a package's result is a self-report from untrusted script.")
     w("- **Text timestamps**: ISO-8601 `TEXT`, for portability and inspection.")
     w("- **Canonical source**: exact DDL, defaults, `CHECK` constraints and indexes are in `src-tauri/src/db/schema.rs`. This document is a rendering of it.")
     w("")

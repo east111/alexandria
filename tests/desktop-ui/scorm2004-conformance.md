@@ -121,7 +121,6 @@ Rows that pass list the test suite's passing cases; the cases that do not pass a
 
 ## Not covered here
 
-- Selection and randomisation, and `jump` requests: the test suite has no case for them and no purpose-built package covers them yet. The runtime library's own unit tests cover both.
 - Time limit rules (`timeLimitExceeded`) take the runtime's own clock and the content's reported times; the host gives the engine no clock (`getAttemptElapsedSeconds` is not wired), so a limit is measured within one launch of the player only.
 - Auxiliary resources: SCORM 2004 tells players to ignore them.
 - Device runs (iOS, Android) are manual and recorded in the conformance statement.

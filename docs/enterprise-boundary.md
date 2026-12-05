@@ -1,7 +1,7 @@
 # The enterprise boundary
 
 Status: live
-Updated: 2026-12-01
+Updated: 2026-12-04
 
 Alexandria is AGPL-3.0-or-later in full. The commercial Enterprise Edition is a **shell
 around** this application, in a separate repository, and nothing here references
@@ -69,6 +69,11 @@ If yes, it is core, and it is AGPL. There is no third category.
 | Answering an organisation's access request, keeping a grant in sync, and stopping it | **Core** | Deciding whether to share is a decision about the learner's own data, made on their machine with their key: every grant, update and revoke is a statement the learner signs, and the record sent under it is built on the device. Also the only way the "every look is shown to the learner" promise is kept: an access log nobody can read is a claim, not a control |
 | Checking who is asking — an organisation's proof against its domain's TXT record | **Core** | The name a learner trusts must not be one the relaying service chose. The app reads the record and checks the signature itself; the format lives in `alexandria-verify` |
 | Sitting on an interview panel in the app, and the candidate's way into the call | **Core** | It is the interview assistant and the tutoring room, both already core. What the organisation gets is the scorecard a panelist chooses to send; the transcript and notes stay on the device |
+| Playing a standards package (SCORM 1.2, SCORM 2004, cmi5) | **Core** | It is how a learner takes a course they were given |
+| Writing learning records, the activity log, its signed export | **Core** | Records about the learner, kept on their device, readable and exportable by them |
+| Sending records directly to a store the learner names | **Core** | The learner's own choice of where their records go; it needs no hosted service |
+| The record share consent and the batches the device builds | **Core** | Like any grant: deciding what leaves the device is the learner's decision, made on their machine |
+| The on-device cmi5 endpoint | **Core** | A launching system's duty to the unit it plays, alive only for one session; not a record store |
 | The signed-pull proof — challenge format, freshness window | **Core** | Both halves have to agree byte for byte, and the holder's half is what a learner is trusting. Defining it here means the service implements a published format rather than the client reverse-engineering whatever a server accepts |
 | SSO / SAML / OIDC, SCIM provisioning | **Enterprise** | Exists only because an org has many people |
 | Role-based access control, delegated admin | **Enterprise** | Same |
@@ -79,6 +84,7 @@ If yes, it is core, and it is AGPL. There is no third category.
 | Hosted verification API — rate limits, keys, SLA | **Enterprise** | The hosted *operation*; the logic underneath stays core |
 | Hosted item banks and hosted attempts — a role's items and answers held, drawn, timed and graded by the organisation's service | **Enterprise** | A hosted process an organisation runs over many candidates. Checking the resulting credential (answer custody, the hosted attempt entry, the policy rule) stays core, free and offline in `alexandria-verify`, and so does the app's side of taking the attempt |
 | Bulk verification | **Enterprise** | A metered enterprise operation |
+| The record store, forwarding to an organisation's own store, interface credentials | **Enterprise** | Server-side records about many learners, held by an organisation. The device's side of a record share stays core |
 | Human review queue over Sentinel flags | **Enterprise** | An org process with an adjudication workflow — but it may not request evidence, and released evidence is legible to the one reviewer assigned to the case rather than to the organisation; see `sentinel.md` |
 | Cohort analytics, skills intelligence | **Enterprise** | Cross-user server-side aggregation |
 | Alexandria Cloud's side of this — domain claims, access requests, the grants and snapshots it holds, interview scheduling, panel links and scorecards, the access log | **Enterprise** | Server-side state about many people, held by an organisation. Core asks it questions and answers it; it is not core |
