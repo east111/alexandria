@@ -104,6 +104,7 @@
     "unverifiedHint": "This reference is not one of the sources sent with the question.",
     "sourceHint": "Open the cited lesson",
     "usage": "{input} in · {output} out",
+    "cachedInput": "{cached} cached",
     "interruptedTitle": "Response interrupted",
     "interruptedBody": "The answer stopped before it finished. The provider may already have counted the request.",
     "failedTitle": "No answer",

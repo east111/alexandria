@@ -60,7 +60,7 @@ export function motionBackend() {
   const chatMessage = (role: ChatMessage['role'], content: string, replyTo: string | null): ChatMessage => ({
     id: `message-${chatMessages.length + 1}`, thread_id: thread.id, position: chatMessages.length, role, reply_to: replyTo, version: 1,
     content, status: 'complete', error: null, connection_id: connection.id, connection_name: 'Fixture model', model_id: 'fixture-model',
-    location: 'device', input_tokens: null, output_tokens: null, sources: [], created_at: '2026-11-04', completed_at: '2026-11-04',
+    location: 'device', input_tokens: null, output_tokens: null, cached_input_tokens: null, sources: [], created_at: '2026-11-04', completed_at: '2026-11-04',
   })
   const prepared = (text: string): ChatPreparedMessage => ({ prepare_id: `prepare-${text.length}`, digest: 'fixture', expires_at: '2026-11-05',
     destination: { connection_id: connection.id, connection_name: 'Fixture model', location: 'device', host: '127.0.0.1', model_id: 'fixture-model' },
@@ -69,7 +69,10 @@ export function motionBackend() {
   for (const topic of ['bubble sort', 'insertion sort', 'merge sort']) {
     const question = chatMessage('user', `How does ${topic} work?`, null)
     chatMessages.push(question)
-    chatMessages.push(chatMessage('assistant', `${topic} compares neighbouring items. `.repeat(12), question.id))
+    // The last answer reports usage with a cached part, as a provider with
+    // prompt caching does; the others report none.
+    const usage = topic === 'merge sort' ? { input_tokens: 2006, output_tokens: 300, cached_input_tokens: 1920 } : {}
+    chatMessages.push({ ...chatMessage('assistant', `${topic} compares neighbouring items. `.repeat(12), question.id), ...usage })
   }
   let pendingQuestion = ''
 

@@ -104,6 +104,7 @@
     "unverifiedHint": "这个引用不在随问题一起发送的来源中。",
     "sourceHint": "打开引用的课程",
     "usage": "输入 {input} · 输出 {output}",
+    "cachedInput": "缓存 {cached}",
     "interruptedTitle": "回答中断了",
     "interruptedBody": "回答在完成前停止了。提供方可能已经计入了这次请求。",
     "failedTitle": "没有回答",
