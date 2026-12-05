@@ -158,7 +158,34 @@ pub struct RelayProfile {
     pub dns_name: String,
     pub port: u16,
     pub fallback_ips: Vec<IpAddr>,
+    /// The transports the relay serves: at least one, none repeated, `tcp`
+    /// always among them. Bootstrap dials QUIC only to relays that list it.
+    pub transports: Vec<RelayTransport>,
     pub registry_https_origin: String,
+}
+
+impl RelayProfile {
+    /// Whether the relay serves `transport`.
+    pub fn serves(&self, transport: RelayTransport) -> bool {
+        self.transports.contains(&transport)
+    }
+}
+
+/// A transport a relay in the profile serves.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum RelayTransport {
+    Tcp,
+    Quic,
+}
+
+impl std::fmt::Display for RelayTransport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            RelayTransport::Tcp => "tcp",
+            RelayTransport::Quic => "quic",
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -284,6 +311,7 @@ impl NetworkProfile {
                     ));
                 }
             }
+            validate_relay_transports(&relay.dns_name, &relay.transports)?;
             validate_https_origin(&relay.registry_https_origin)?;
         }
 
@@ -551,6 +579,32 @@ fn validate_identifier(field: &str, value: &str) -> Result<(), NetworkProfileErr
     Ok(())
 }
 
+/// A relay's `transports`: at least one, none repeated, and `tcp` among
+/// them, since circuit addresses and the PROXY protocol path are TCP only.
+/// Unknown values never get here: the decoder refuses them.
+fn validate_relay_transports(
+    dns_name: &str,
+    transports: &[RelayTransport],
+) -> Result<(), NetworkProfileError> {
+    if transports.is_empty() {
+        return invalid(format!("relay {dns_name} must list at least one transport"));
+    }
+    let mut seen = HashSet::new();
+    for transport in transports {
+        if !seen.insert(transport) {
+            return invalid(format!(
+                "relay {dns_name} lists transport {transport} more than once"
+            ));
+        }
+    }
+    if !transports.contains(&RelayTransport::Tcp) {
+        return invalid(format!(
+            "relay {dns_name} must list tcp among its transports"
+        ));
+    }
+    Ok(())
+}
+
 fn validate_dns_name(value: &str) -> Result<(), NetworkProfileError> {
     reject_blank("relay dns_name", value)?;
     if value.len() > 253
@@ -685,6 +739,7 @@ fn reject_placeholders(profile: &NetworkProfile) -> Result<(), NetworkProfileErr
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn valid_profile() -> NetworkProfile {
         NetworkProfile::parse(EMBEDDED_PREPROD_JSON).unwrap()
@@ -970,6 +1025,82 @@ mod tests {
         profile.cloud_https_origin = Some("https://placeholder.example".into());
         profile.cloud_service_id = Some("cloud-a".into());
         assert!(profile.validate().is_err());
+    }
+
+    /// The embedded profile with the first relay's `transports` replaced by
+    /// `value` (or removed when `None`), parsed.
+    fn parse_with_transports(
+        value: Option<serde_json::Value>,
+    ) -> Result<NetworkProfile, NetworkProfileError> {
+        let mut doc: serde_json::Value = serde_json::from_slice(EMBEDDED_PREPROD_JSON).unwrap();
+        let relay = doc["relays"][0].as_object_mut().unwrap();
+        match value {
+            Some(value) => relay.insert("transports".into(), value),
+            None => relay.remove("transports"),
+        };
+        NetworkProfile::parse(&serde_json::to_vec(&doc).unwrap())
+    }
+
+    #[test]
+    fn embedded_relays_list_tcp() {
+        let profile = valid_profile();
+        for relay in &profile.relays {
+            assert!(
+                relay.serves(RelayTransport::Tcp),
+                "relay {} does not list tcp",
+                relay.dns_name
+            );
+        }
+    }
+
+    #[test]
+    fn relay_transports_accept_tcp_alone_or_with_quic() {
+        for good in [
+            json!(["tcp"]),
+            json!(["tcp", "quic"]),
+            json!(["quic", "tcp"]),
+        ] {
+            let profile = parse_with_transports(Some(good.clone()))
+                .unwrap_or_else(|e| panic!("{good} refused: {e}"));
+            assert_eq!(
+                profile.relays[0].serves(RelayTransport::Quic),
+                good.as_array().unwrap().contains(&json!("quic"))
+            );
+        }
+    }
+
+    #[test]
+    fn relay_transports_refuse_a_missing_field_or_an_unknown_value() {
+        for (value, what) in [
+            (None, "missing field"),
+            (Some(json!(["tcp", "udp"])), "unknown value"),
+            (Some(json!(["TCP"])), "unknown value"),
+            (Some(json!("tcp")), "not a list"),
+            (Some(json!(null)), "null"),
+        ] {
+            assert!(
+                matches!(
+                    parse_with_transports(value),
+                    Err(NetworkProfileError::InvalidJson(_))
+                ),
+                "{what} was accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn relay_transports_refuse_an_empty_repeated_or_tcp_less_list() {
+        for (value, expected) in [
+            (json!([]), "at least one transport"),
+            (json!(["tcp", "tcp"]), "more than once"),
+            (json!(["tcp", "quic", "quic"]), "more than once"),
+            (json!(["quic"]), "must list tcp"),
+        ] {
+            let error = parse_with_transports(Some(value.clone()))
+                .expect_err("profile accepted")
+                .to_string();
+            assert!(error.contains(expected), "{value}: {error}");
+        }
     }
 
     #[test]

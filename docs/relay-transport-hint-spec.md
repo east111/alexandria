@@ -1,6 +1,6 @@
 # Per-relay transport hint in the network profile
 
-Status: draft
+Status: active
 Updated: 2026-12-04
 Triage: ready-for-agent
 Repos: alexandria, alexandria-relay, alexandria-monitoring
@@ -110,3 +110,4 @@ A good test here feeds a profile in and checks the addresses that come out, or t
 ## Notes
 
 - 2026-12-04: spec written from the owner's answer to the relay follow-up questions: build the transport hint in the next coordinated deployment.
+- 2026-12-04: Tickets 01–03 built in the three repositories; ticket 04 (the coordinated deployment) is open with an ordered runbook. One deviation, recorded in ticket 02: the relay's `probe` reads an entry without `transports` as before (TCP unless `--quic`), so the CI deploy probe keeps passing between the relay release and the app merge.

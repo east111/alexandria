@@ -6,7 +6,7 @@ use std::time::Duration;
 use libp2p::{Multiaddr, PeerId};
 use serde::{Deserialize, Serialize};
 
-use crate::network_profile::{embedded_preprod, RelayProfile};
+use crate::network_profile::{embedded_preprod, RelayProfile, RelayTransport};
 
 /// User-configured additional relays (federation step 1): anyone can
 /// run `alexandria-relay` and point their node at it via the
@@ -279,52 +279,40 @@ pub fn relay_circuit_dial_addrs(peer_id: &PeerId) -> Vec<Multiaddr> {
         .collect()
 }
 
+/// Bootstrap addresses for every relay in the network profile and every
+/// extra relay.
 pub fn bootstrap_peers() -> Vec<Multiaddr> {
-    let mut addrs = Vec::new();
-
-    for relay in built_in_relays() {
-        // TCP via DNS
-        if let Ok(addr) = format!(
-            "/dns4/{}/tcp/{}/p2p/{}",
-            relay.dns_name, relay.port, relay.peer_id
-        )
-        .parse::<Multiaddr>()
-        {
-            addrs.push(addr);
-        }
-
-        // QUIC via DNS
-        if let Ok(addr) = format!(
-            "/dns4/{}/udp/{}/quic-v1/p2p/{}",
-            relay.dns_name, relay.port, relay.peer_id
-        )
-        .parse::<Multiaddr>()
-        {
-            addrs.push(addr);
-        }
-
-        for ip in &relay.fallback_ips {
-            let family = if ip.is_ipv4() { "ip4" } else { "ip6" };
-            for transport in [
-                format!("/{family}/{ip}/tcp/{}/p2p/{}", relay.port, relay.peer_id),
-                format!(
-                    "/{family}/{ip}/udp/{}/quic-v1/p2p/{}",
-                    relay.port, relay.peer_id
-                ),
-            ] {
-                if let Ok(addr) = transport.parse::<Multiaddr>() {
-                    addrs.push(addr);
-                }
-            }
-        }
-    }
-
+    let mut addrs = built_in_bootstrap_addrs(built_in_relays());
     addrs.extend(extra_bootstrap_addrs(&extra_relays()));
 
     if addrs.is_empty() {
         log::warn!("No relay peers configured — no bootstrap peers available");
     }
 
+    addrs
+}
+
+/// Bootstrap addresses for profile relays: TCP on each relay's DNS name and
+/// every fallback IP, and QUIC on the same hosts only when the relay's entry
+/// lists `quic`. A relay that does not serve QUIC advertises no QUIC address,
+/// so addresses learned later need no such filter.
+fn built_in_bootstrap_addrs(relays: &[RelayProfile]) -> Vec<Multiaddr> {
+    let mut addrs = Vec::new();
+    for relay in relays {
+        let serves_quic = relay.serves(RelayTransport::Quic);
+        let hosts = std::iter::once(format!("/dns4/{}", relay.dns_name))
+            .chain(relay.fallback_ips.iter().map(ip_prefix));
+        for host in hosts {
+            let tcp = format!("{host}/tcp/{}/p2p/{}", relay.port, relay.peer_id);
+            let quic = serves_quic
+                .then(|| format!("{host}/udp/{}/quic-v1/p2p/{}", relay.port, relay.peer_id));
+            for addr in std::iter::once(tcp).chain(quic) {
+                if let Ok(addr) = addr.parse::<Multiaddr>() {
+                    addrs.push(addr);
+                }
+            }
+        }
+    }
     addrs
 }
 
@@ -359,15 +347,98 @@ pub fn relay_namespace_key() -> libp2p::kad::RecordKey {
 mod tests {
     use super::*;
 
+    /// The bootstrap addresses `relay` should get: TCP on its DNS name and
+    /// every fallback IP, and QUIC on the same hosts when it lists `quic`,
+    /// built from the profile entry alone.
+    fn expected_bootstrap(relay: &RelayProfile) -> (Vec<String>, Vec<String>) {
+        let hosts: Vec<String> = std::iter::once(format!("/dns4/{}", relay.dns_name))
+            .chain(relay.fallback_ips.iter().map(ip_prefix))
+            .collect();
+        let tcp = hosts
+            .iter()
+            .map(|h| format!("{h}/tcp/{}/p2p/{}", relay.port, relay.peer_id))
+            .collect();
+        let quic = hosts
+            .iter()
+            .map(|h| format!("{h}/udp/{}/quic-v1/p2p/{}", relay.port, relay.peer_id))
+            .collect();
+        (tcp, quic)
+    }
+
+    fn is_quic(addr: &str) -> bool {
+        addr.contains("/quic-v1/")
+    }
+
+    /// Each relay's bootstrap addresses, by PeerId.
+    fn addrs_of<'a>(addrs: &'a [String], relay: &RelayProfile) -> Vec<&'a String> {
+        let suffix = format!("/p2p/{}", relay.peer_id);
+        addrs.iter().filter(|a| a.ends_with(&suffix)).collect()
+    }
+
     #[test]
-    fn bootstrap_peers_returns_all_relay_addrs() {
-        let peers = bootstrap_peers();
-        // 4 addrs per relay (DNS TCP/QUIC + IPv4 TCP/QUIC), 2 relays
-        assert_eq!(peers.len(), 8, "should return 4 addrs per relay * 2 relays");
-        // First relay addresses
-        assert!(peers[0].to_string().contains("alexandria-relay.fly.dev"));
-        // Second relay addresses
-        assert!(peers[4].to_string().contains("alexandria-relay-eu.fly.dev"));
+    fn bootstrap_peers_follow_each_built_in_relays_transports() {
+        let addrs: Vec<String> = bootstrap_peers().iter().map(ToString::to_string).collect();
+        let relays = built_in_relays();
+        assert!(!relays.is_empty());
+        for relay in relays {
+            let (tcp, quic) = expected_bootstrap(relay);
+            let ours = addrs_of(&addrs, relay);
+            for addr in &tcp {
+                assert!(ours.contains(&addr), "missing {addr}");
+            }
+            if relay.serves(RelayTransport::Quic) {
+                for addr in &quic {
+                    assert!(ours.contains(&addr), "missing {addr}");
+                }
+            } else {
+                assert!(
+                    ours.iter().all(|a| !is_quic(a)),
+                    "QUIC address for {}, which lists only tcp: {ours:?}",
+                    relay.dns_name
+                );
+            }
+            assert_eq!(
+                ours.len(),
+                tcp.len() + usize::from(relay.serves(RelayTransport::Quic)) * quic.len()
+            );
+        }
+    }
+
+    #[test]
+    fn bootstrap_dials_quic_only_to_relays_that_list_it() {
+        // A test profile: the embedded relays, the first serving QUIC and
+        // the rest TCP alone.
+        let mut relays = built_in_relays().to_vec();
+        for (i, relay) in relays.iter_mut().enumerate() {
+            relay.transports = if i == 0 {
+                vec![RelayTransport::Tcp, RelayTransport::Quic]
+            } else {
+                vec![RelayTransport::Tcp]
+            };
+        }
+        let addrs: Vec<String> = built_in_bootstrap_addrs(&relays)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+
+        let (tcp, quic) = expected_bootstrap(&relays[0]);
+        assert_eq!(
+            addrs_of(&addrs, &relays[0]),
+            tcp.iter()
+                .zip(&quic)
+                .flat_map(|(t, q)| [t, q])
+                .collect::<Vec<_>>(),
+            "TCP and QUIC on the DNS name and every fallback IP"
+        );
+        for relay in &relays[1..] {
+            let (tcp, _) = expected_bootstrap(relay);
+            assert_eq!(
+                addrs_of(&addrs, relay),
+                tcp.iter().collect::<Vec<_>>(),
+                "TCP alone for {}",
+                relay.dns_name
+            );
+        }
     }
 
     #[test]
