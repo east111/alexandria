@@ -498,8 +498,7 @@ function peerInitials(nodeId: string): string {
 
 <template>
   <div
-    class="flex flex-col"
-    style="height: calc(100vh - 4rem); height: calc(100dvh - 4rem); padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom);"
+    class="flex h-full min-h-0 flex-col"
   >
     <!-- Top bar -->
     <div class="flex items-center justify-between border-b border-border px-3 py-2.5 sm:px-4 sm:py-3 shrink-0 gap-2">

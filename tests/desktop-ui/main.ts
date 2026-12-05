@@ -382,9 +382,12 @@ if (screen === 'motion') {
   // device included, default 2), `?transcript=<n>` the segments already said.
   // Nothing here opens a camera, a microphone, a room or the network:
   // `callFixture.forbidden` and `callFixture.media` record any attempt.
+  const { installKeyboardViewport } = await import('@/utils/keyboardViewport')
+  installKeyboardViewport()
   const { callBackend } = await import('./callBackend')
   const backend = callBackend({
     seat: params.get('seat') === 'panel' ? 'panel' : 'own',
+    lobby: params.get('lobby') === 'true',
     people: Number(params.get('people') ?? 2),
     transcript: Number(params.get('transcript') ?? 0),
     collapsed: params.get('collapsed') === 'true',
@@ -410,6 +413,9 @@ if (screen === 'motion') {
   const router = createRouter({ history: createMemoryHistory(), routes: [
     { path: '/interviews/:id', name: 'interview-session', component: Session },
     { path: '/panel/:id', name: 'panel-session', component: Session },
+    { path: '/interview-room/:id', name: 'interview-room', component: () => import('@/pages/interviews/CandidateRoom.vue') },
+    { path: '/interview-call/:id', name: 'interview-call', component: () => import('@/pages/tutoring/Session.vue') },
+    { path: '/tutoring/:id', name: 'tutoring-session', component: () => import('@/pages/tutoring/Session.vue') },
     { path: '/:pathMatch(.*)*', component: { render: () => h('p', 'Elsewhere') } },
   ] })
   await router.push(backend.path)
