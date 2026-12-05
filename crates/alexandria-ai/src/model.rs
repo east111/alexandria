@@ -63,14 +63,30 @@ pub struct ChatRequest {
     pub max_output_tokens: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub temperature: Option<f32>,
+    /// How many leading messages form a stable prefix that later requests
+    /// repeat byte for byte: the instructions and the attached lesson text.
+    /// Adapters whose protocol takes an explicit cache marker put one at
+    /// the end of that prefix; the others send exactly what they would
+    /// without it. Zero asks for nothing.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cache_prefix: usize,
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
 }
 
 /// Token counts as the provider reported them. Missing values stay missing;
 /// nothing here is estimated.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Usage {
+    /// Every input token, cached or not.
     pub input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
+    /// The part of `input_tokens` the provider read from its prompt cache,
+    /// when it says.
+    #[serde(default)]
+    pub cached_input_tokens: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

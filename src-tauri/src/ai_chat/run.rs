@@ -639,6 +639,7 @@ mod tests {
                     usage: Some(Usage {
                         input_tokens: Some(40),
                         output_tokens: Some(3),
+                        cached_input_tokens: None,
                     }),
                     finish: FinishReason::Stop,
                 }),

@@ -52,6 +52,14 @@ impl Protocol {
         }
     }
 
+    /// Whether the protocol takes an explicit prompt-cache marker, so that a
+    /// caller can lay a request out with its stable part first (see
+    /// [`ChatRequest::cache_prefix`]). Protocols that cache on their own, or
+    /// not at all, answer false and are sent what they always were.
+    pub fn marks_cache_prefix(self) -> bool {
+        matches!(self, Protocol::Anthropic)
+    }
+
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             "compatible" => Some(Protocol::Compatible),
