@@ -386,9 +386,10 @@ if (screen === 'motion') {
   const { installKeyboardViewport } = await import('@/utils/keyboardViewport')
   installKeyboardViewport()
   const { callBackend } = await import('./callBackend')
+  const lobbyParam = params.get('lobby') === '1' || params.get('lobby') === 'true'
   const backend = callBackend({
+    lobby: lobbyParam,
     seat: (['panel', 'candidate', 'tutoring'] as const).find(seat => seat === params.get('seat')) ?? 'own',
-    lobby: params.get('lobby') === 'true',
     people: Number(params.get('people') ?? 2),
     transcript: Number(params.get('transcript') ?? 0),
     collapsed: params.get('collapsed') === 'true',
@@ -401,7 +402,33 @@ if (screen === 'motion') {
     throw new DOMException('The call fixture opens no device', 'NotAllowedError')
   }
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
-    getUserMedia: refuse('getUserMedia'), getDisplayMedia: refuse('getDisplayMedia'),
+    getUserMedia: lobbyParam ? async (constraints: MediaStreamConstraints) => {
+      media.push('getUserMedia')
+      const problem = params.get('permission')
+      if (problem) throw new DOMException('fixture', problem)
+      const stream = new MediaStream()
+      if (constraints.video) {
+        const canvas = document.createElement('canvas')
+        canvas.width = 160
+        canvas.height = 90
+        const context = canvas.getContext('2d')!
+        const video = canvas.captureStream(1)
+        video.getTracks().forEach(track => stream.addTrack(track))
+        context.fillStyle = '#396587'
+        context.fillRect(0, 0, 160, 90)
+      }
+      if (constraints.audio) {
+        const audio = new AudioContext()
+        const tone = audio.createOscillator()
+        const destination = audio.createMediaStreamDestination()
+        tone.connect(destination)
+        tone.start()
+        await audio.resume()
+        destination.stream.getTracks().forEach(track => stream.addTrack(track))
+      }
+      return stream
+    } : refuse('getUserMedia'),
+    getDisplayMedia: refuse('getDisplayMedia'),
     enumerateDevices: async () => [], addEventListener: () => {}, removeEventListener: () => {},
   } })
   Object.defineProperty(window, '__TAURI_EVENT_PLUGIN_INTERNALS__', { value: { unregisterListener: backend.unregisterListener } })
@@ -420,13 +447,19 @@ if (screen === 'motion') {
   const { default: Session } = await import('@/pages/interviews/Session.vue')
   const router = createRouter({ history: createMemoryHistory(), routes: [
     { path: '/interviews/:id', name: 'interview-session', component: Session },
+    { path: '/interview-room/:id', name: 'interview-room', component: (await import('@/pages/interviews/CandidateRoom.vue')).default },
+    { path: '/previous', component: { render: () => h('p', 'Previous page') } },
     { path: '/panel/:id', name: 'panel-session', component: Session },
     { path: '/interview-room/:id', name: 'interview-room', component: () => import('@/pages/interviews/CandidateRoom.vue') },
     { path: '/interview-call/:id', name: 'interview-call', component: () => import('@/pages/tutoring/Session.vue') },
     { path: '/tutoring/:id', name: 'tutoring-session', component: () => import('@/pages/tutoring/Session.vue') },
     { path: '/:pathMatch(.*)*', component: { render: () => h('p', 'Elsewhere') } },
   ] })
-  await router.push(backend.path)
+  await router.push('/previous')
+  const path = params.get('seat') === 'candidate' ? '/interview-room/fixture'
+    : params.get('missing') === '1' ? '/panel/missing' : backend.path
+  // Memory history doesn't populate the browser history adapter's back link.
+  await router.push({ path, state: { back: '/previous' } })
   // As in `App.vue`, the layout is the root and fills the window.
   createApp({ render: () => h(AppLayout, null, { default: () => h(RouterView) }) }).use(i18n).use(router).mount('#app')
   Object.assign(window, { callFixture: {

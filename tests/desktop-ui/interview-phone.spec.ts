@@ -134,13 +134,14 @@ for (const seat of ['own', 'panel']) {
       await expect(search).toBeHidden()
       const navigate = (path: string) => page.evaluate(path =>
         (window as unknown as { callFixture: { navigate(path: string): Promise<void> } }).callFixture.navigate(path), path)
-      for (const [path, title] of [
-        ['/interview-room/fixture', 'Waiting for the panel to open the room'],
-        ['/interview-call/fixture', 'You are not in this interview'],
-        ['/tutoring/fixture', 'You are not in this session'],
+      for (const [path, role, title] of [
+        // The candidate's lobby states its wait as a status line, not a heading.
+        ['/interview-room/fixture', 'status', 'Waiting for the panel to open the room'],
+        ['/interview-call/fixture', 'heading', 'You are not in this interview'],
+        ['/tutoring/fixture', 'heading', 'You are not in this session'],
       ] as const) {
         await navigate(path)
-        await expect(page.getByRole('heading', { name: title })).toBeVisible()
+        await expect(page.getByRole(role).filter({ hasText: title })).toBeVisible()
         await expect(home).toBeHidden()
         await expect(search).toBeHidden()
       }

@@ -36,6 +36,7 @@ const isImmersiveRoute = computed(() =>
   || route.name === 'settings'
   || route.name === 'classroom'
   || route.name === 'tutoring-session'
+  || route.name === 'interview-room'
   || route.name === 'interview-call'
   || route.name === 'interview-session'
   || route.name === 'panel-session',

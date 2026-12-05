@@ -27,12 +27,12 @@ export interface CallParticipant {
 }
 
 export interface CallScenario {
+  lobby?: boolean
   seat: CallSeat
   /** People in the call, this device included. */
   people: number
   /** Transcript segments already said. */
   transcript: number
-  lobby?: boolean
   collapsed?: boolean
   voiceChecks?: boolean
   /** The candidate is running the integrity check. */
@@ -181,17 +181,24 @@ export function callBackend(scenario: CallScenario) {
     get_active_profile_id: 'profile-call', get_profile_session_token: 'session-call',
     get_account_status: { roles: ['learner', 'instructor'], activation_state: 'active', is_minor: false },
     p2p_status: { is_running: false, peer_id: null, listening_addresses: [], connected_peers: 0, subscribed_topics: [], nat_status: 'unknown', relay_addresses: [] },
-    hiring_interview_room: { ticket: null, openedAt: null },
+    tutoring_list_devices: {
+      audio_inputs: [{ id: 'mic-1', name: 'Fixture microphone', is_default: true }],
+      audio_outputs: [{ id: 'out-1', name: 'Fixture speaker', is_default: true }],
+      cameras: [{ index: 'front', name: 'Fixture camera' }], selected_audio_input: null, selected_audio_output: null },
+    hiring_interview_room: { directoryUrl: 'https://fixture.example', ticket: null, openedAt: null, integrityCheck: true },
     // What the candidate's check sent, once it has run.
     hiring_interview_integrity_sent: scenario.checks && scenario.seat === 'candidate'
       ? [{ integrity_session_id: 'integrity-fixture', interview_id: cloudInterviewId, organization: 'Fixture Labs', sent_at: created,
           report: { outcome: 'clear', score: 96, started_at: startedAt / 1000, ended_at: startedAt / 1000 + 1800, snapshots: 60, camera: false,
             camera_coverage: 0, flags: [], assurance_level: 'local', verification_rung: 'none' } }]
       : [],
-    tutoring_list_devices: { audio_inputs: [], audio_outputs: [], cameras: [], selected_audio_input: null, selected_audio_output: null },
+    tutoring_test_speaker: null, tutoring_open_media_settings: null,
     interview_set_criterion: null, tutoring_send_chat: null, tutoring_send_transcript: null, tutoring_send_interview_signal: null,
     tutoring_diagnostics: null, interview_recommend_followups: [], interview_followups_for_signal: [],
-    hydrate_catalog_courses: 0, notifications_unread_count: 0, hiring_history: history,
+    hydrate_catalog_courses: 0, notifications_unread_count: 0,
+    // The candidate's lobby (`/interview-room/fixture`) and their call both read the accepted invitation.
+    hiring_history: [...history, { id: 'fixture', directory_url: 'https://fixture.example', kind: 'interview', decision: 'accept',
+      organization: 'Fixture Labs', role_label: 'Backend engineer', chosen_slot: startedAt / 1000 }],
     integrity_start_session: { session_id: 'integrity-fixture' },
   }
 
@@ -223,7 +230,7 @@ export function callBackend(scenario: CallScenario) {
         if (!panel) throw new Error('not a panel interview')
         return structuredClone(panel)
       case 'tutoring_status': return inRoom ? status() : null
-      case 'tutoring_list_sessions': return [structuredClone(room)]
+      case 'tutoring_list_sessions': return scenario.lobby ? [] : [structuredClone(room)]
       case 'tutoring_leave_room':
         inRoom = false
         return null
