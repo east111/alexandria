@@ -29,7 +29,7 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div class="flex flex-wrap items-center justify-center gap-2 border-t border-border bg-card/95 px-3 py-3 backdrop-blur-sm">
+  <div class="flex flex-wrap items-center justify-center gap-2 border-t border-border bg-card/95 px-3 py-3 backdrop-blur-sm" data-testid="call-controls">
     <button
       class="relative grid h-10 w-10 place-items-center rounded-full border pressable disabled:cursor-wait disabled:opacity-60"
       :class="audioEnabled ? 'border-border bg-muted text-foreground hover:bg-border/70' : 'border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/20'"

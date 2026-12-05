@@ -50,7 +50,41 @@
     "createPlan": "Create plan",
     "deleteConfirmTitle": "Delete interview data?",
     "deleteConfirmDescription": "This permanently removes the local plan, participant consent record, transcript, notes, and review draft. Tutoring transport history is managed separately.",
-    "deleteLocal": "Delete local data"
+    "deleteLocal": "Delete local data",
+    "segments": {
+      "upcoming": "Upcoming",
+      "in_progress": "In progress",
+      "completed": "Completed"
+    },
+    "status": {
+      "draft": "Draft",
+      "ready": "Ready to start",
+      "live": "In progress",
+      "completed": "Completed"
+    },
+    "action": {
+      "upcoming": "Open plan",
+      "in_progress": "Rejoin call",
+      "completed": "Open review"
+    },
+    "time": {
+      "created": "Created {time}",
+      "started": "Started {time}",
+      "ended": "Ended {time}"
+    },
+    "deleteNamed": "Delete {title}",
+    "loading": "Loading interviews",
+    "coverage": {
+      "planned": "{count} criterion | {count} criteria",
+      "covered": "{covered} of {count} criterion covered | {covered} of {count} criteria covered"
+    },
+    "segmentEmpty": {
+      "upcoming": "No upcoming interviews",
+      "in_progress": "No interviews in progress",
+      "completed": "No completed interviews"
+    },
+    "defaultCriteria": "Communication\nProblem solving\nTechnical depth\nReflection and learning",
+    "defaultAssessmentTitle": "{role} interview"
   },
   "session": {
     "back": "Back to interviews",

@@ -187,6 +187,29 @@ if (screen === 'motion') {
     notify: (kind: AppNotification['kind']) => emit('notifications:new', { session, row: backend.notify(kind) }),
     removeNotification: (kind: AppNotification['kind']) => emit('notifications:changed', { session, unread: backend.removeNotification(kind) }),
   } })
+} else if (screen === 'interviewer-list') {
+  const { interviewerListBackend } = await import('./interviewerListBackend')
+  const backend = interviewerListBackend({
+    empty: params.get('empty') === '1',
+    hold: params.get('hold') === '1',
+  })
+  Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: {
+    invoke: backend.invoke, transformCallback: () => 1, unregisterCallback: () => {},
+  } })
+  const { default: InterviewsIndex } = await import('@/pages/interviews/Index.vue')
+  const placeholder = { render: () => h('p', 'Interview route') }
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/interviews', component: InterviewsIndex },
+    { path: '/interviews/:id', component: placeholder },
+    { path: '/interviews/:id/review', component: placeholder },
+    { path: '/:pathMatch(.*)*', component: InterviewsIndex },
+  ] })
+  await router.push('/interviews')
+  createApp({ render: () => h('div', { class: 'p-4 sm:p-6' }, [h(RouterView)]) }).use(i18n).use(router).mount('#app')
+  Object.assign(window, { interviewerListFixture: {
+    release: backend.release,
+    path: () => router.currentRoute.value.fullPath,
+  } })
 } else if (screen === 'activity-log') {
   // The real activity log page over an in-memory log. `?records=<n>` seeds n
   // launches instead of the four mixed records. Calls are recorded.
@@ -352,6 +375,54 @@ if (screen === 'motion') {
     .use(i18n)
     .use(router)
     .mount('#app')
+} else if (screen === 'call') {
+  // A live interview call inside the real app layout, over a fake host (see
+  // `callBackend.ts`). `?seat=own|panel` picks the interviewer's own
+  // interview or a panel seat, `?people=<n>` the people in the call (this
+  // device included, default 2), `?transcript=<n>` the segments already said.
+  // Nothing here opens a camera, a microphone, a room or the network:
+  // `callFixture.forbidden` and `callFixture.media` record any attempt.
+  const { callBackend } = await import('./callBackend')
+  const backend = callBackend({
+    seat: params.get('seat') === 'panel' ? 'panel' : 'own',
+    people: Number(params.get('people') ?? 2),
+    transcript: Number(params.get('transcript') ?? 0),
+  })
+  const media: string[] = []
+  const refuse = (name: string) => async () => {
+    media.push(name)
+    throw new DOMException('The call fixture opens no device', 'NotAllowedError')
+  }
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
+    getUserMedia: refuse('getUserMedia'), getDisplayMedia: refuse('getDisplayMedia'),
+    enumerateDevices: async () => [], addEventListener: () => {}, removeEventListener: () => {},
+  } })
+  Object.defineProperty(window, '__TAURI_EVENT_PLUGIN_INTERNALS__', { value: { unregisterListener: backend.unregisterListener } })
+  Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: {
+    invoke: backend.invoke, transformCallback: backend.transformCallback, unregisterCallback: backend.unregisterCallback,
+  } })
+  const { useProfiles } = await import('@/composables/useProfiles')
+  await useProfiles().initialize()
+  const { default: AppLayout } = await import('@/layouts/AppLayout.vue')
+  const { default: Session } = await import('@/pages/interviews/Session.vue')
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/interviews/:id', name: 'interview-session', component: Session },
+    { path: '/panel/:id', name: 'panel-session', component: Session },
+    { path: '/:pathMatch(.*)*', component: { render: () => h('p', 'Elsewhere') } },
+  ] })
+  await router.push(backend.path)
+  // As in `App.vue`, the layout is the root and fills the window.
+  createApp({ render: () => h(AppLayout, null, { default: () => h(RouterView) }) }).use(i18n).use(router).mount('#app')
+  Object.assign(window, { callFixture: {
+    people: backend.people,
+    calls: backend.calls,
+    unexpected: backend.unexpected,
+    forbidden: backend.forbidden,
+    media,
+    emit: backend.room.emit,
+    showVideo: backend.room.showVideo,
+    navigate: (path: string) => router.push(path),
+  } })
 } else if (screen === 'confirm-dialog') {
   const { default: ConfirmDialogFixture } = await import('./ConfirmDialogFixture.vue')
   createApp(ConfirmDialogFixture).use(i18n).mount('#app')
