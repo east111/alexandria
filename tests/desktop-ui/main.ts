@@ -450,13 +450,13 @@ if (screen === 'motion') {
     { path: '/interview-room/:id', name: 'interview-room', component: (await import('@/pages/interviews/CandidateRoom.vue')).default },
     { path: '/previous', component: { render: () => h('p', 'Previous page') } },
     { path: '/panel/:id', name: 'panel-session', component: Session },
-    { path: '/interview-room/:id', name: 'interview-room', component: () => import('@/pages/interviews/CandidateRoom.vue') },
     { path: '/interview-call/:id', name: 'interview-call', component: () => import('@/pages/tutoring/Session.vue') },
     { path: '/tutoring/:id', name: 'tutoring-session', component: () => import('@/pages/tutoring/Session.vue') },
     { path: '/:pathMatch(.*)*', component: { render: () => h('p', 'Elsewhere') } },
   ] })
   await router.push('/previous')
-  const path = params.get('seat') === 'candidate' ? '/interview-room/fixture'
+  // The candidate's lobby is their waiting room; in the call they are on the tutoring call screen.
+  const path = params.get('seat') === 'candidate' && lobbyParam ? '/interview-room/fixture'
     : params.get('missing') === '1' ? '/panel/missing' : backend.path
   // Memory history doesn't populate the browser history adapter's back link.
   await router.push({ path, state: { back: '/previous' } })
