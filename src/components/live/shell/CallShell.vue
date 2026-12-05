@@ -2,7 +2,11 @@
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import type { CallPanel } from '@/utils/callKinds'
 
-const props = defineProps<{ panels: CallPanel[] }>()
+const props = defineProps<{
+  panels: CallPanel[]
+  /** No panel until one is opened, at every width (a guest's call: nothing to peek at). */
+  startClosed?: boolean
+}>()
 const emit = defineEmits<{ panelChange: [panel: CallPanel | null] }>()
 const windowWidth = ref(window.innerWidth)
 const layoutHeight = ref(document.documentElement.clientHeight)
@@ -20,7 +24,7 @@ const sheet = computed(() => phone.value && windowWidth.value <= layoutHeight.va
 const rests = ['peek', 'half', 'full'] as const
 const rest = ref<typeof rests[number]>('peek')
 const peeking = computed(() => sheet.value && rest.value === 'peek')
-const visible = computed(() => wide.value || phone.value || expanded.value)
+const visible = computed(() => expanded.value || (!props.startClosed && (wide.value || phone.value)))
 watch([wide, phone], () => {
   expanded.value = false
   rest.value = 'peek'
@@ -28,6 +32,7 @@ watch([wide, phone], () => {
 function changeRest(direction: number) {
   const index = Math.max(0, Math.min(rests.length - 1, rests.indexOf(rest.value) + direction))
   rest.value = rests[index]!
+  if (props.startClosed && rest.value === 'peek') dismiss()
 }
 function dismiss() {
   expanded.value = false
@@ -49,7 +54,7 @@ function finishSheetDrag(event: PointerEvent) {
 }
 function stepSheet(event: MouseEvent) {
   if (dragged && event.detail) return
-  if (rest.value === 'full') rest.value = 'peek'
+  if (rest.value === 'full') changeRest(-2)
   else changeRest(1)
 }
 watch(() => props.panels, panels => {
@@ -61,7 +66,7 @@ onUnmounted(() => emit('panelChange', null))
 function openPanel(panel: CallPanel) {
   selected.value = panel
   expanded.value = true
-  if (peeking.value) rest.value = 'half'
+  if (rest.value === 'peek') rest.value = 'half'
 }
 
 const tabs = ref<HTMLElement>()
@@ -107,8 +112,8 @@ function resizeByKey(event: KeyboardEvent) {
 
 <template>
   <div class="call-shell flex min-h-0 flex-1 flex-col overflow-hidden">
-    <slot name="status" :phone="phone" />
-    <div class="call-workspace" :data-rest="sheet ? rest : undefined">
+    <slot name="status" :open-panel="openPanel" :phone="phone" />
+    <div class="call-workspace" :data-rest="sheet && visible ? rest : undefined" :data-panel="visible || undefined">
       <section class="stage-region flex min-h-0 min-w-0 flex-col" data-testid="call-column">
         <slot name="stage" :phone="phone" />
       </section>
@@ -137,7 +142,7 @@ function resizeByKey(event: KeyboardEvent) {
               :tabindex="selected === panel ? 0 : -1" :aria-selected="selected === panel" aria-controls="call-panel-content"
               @click="selected = panel" @keydown="moveTab($event, index)">{{ $t('interviews.shell.panel.' + panel) }}</button>
           </div>
-          <button v-if="!wide && !phone" class="h-11 w-11 shrink-0" :aria-label="$t('interviews.common.close')" @click="dismiss">×</button>
+          <button v-if="startClosed || (!wide && !phone)" class="h-11 w-11 shrink-0" :aria-label="$t('interviews.common.close')" @click="dismiss">×</button>
         </div>
         <div v-if="!peeking" id="call-panel-content" role="tabpanel" :aria-labelledby="'call-tab-' + selected" class="flex min-h-0 flex-1 flex-col overflow-y-auto">
           <slot :name="selected" />
@@ -173,8 +178,9 @@ function resizeByKey(event: KeyboardEvent) {
     grid-template-rows: minmax(0, 1fr) minmax(64px, 0fr) auto;
     transition: grid-template-rows var(--transition-base);
   }
+  .call-workspace:not([data-panel]) { grid-template-rows: minmax(0, 1fr) 0 auto; }
   .call-workspace[data-rest='half'] { grid-template-rows: minmax(0, 1fr) minmax(64px, 1fr) auto; }
-  :root.keyboard-open .call-workspace,
+  :root.keyboard-open .call-workspace[data-panel],
   .call-workspace[data-rest='full'] { grid-template-rows: minmax(0, 0fr) minmax(64px, 1fr) auto; }
   .stage-region { overflow: hidden; }
   .bar-region { grid-row: 3; }
@@ -182,7 +188,7 @@ function resizeByKey(event: KeyboardEvent) {
   [data-rest='peek'] .sheet-heading { flex: 1; }
 }
 @media (width < 1024px) and (orientation: landscape) {
-  .call-workspace { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+  .call-workspace[data-panel] { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
   .call-panel { inline-size: auto; border-inline-start: 1px solid var(--app-border); }
 }
 </style>
