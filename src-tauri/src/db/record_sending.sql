@@ -6,7 +6,7 @@
 CREATE TABLE record_recipients (
     id TEXT PRIMARY KEY,                                                            -- the recipient id in learning_record_outbox
     kind TEXT NOT NULL CHECK (kind IN ('destination', 'share')),                    -- destination: a store the learner named; share: a record share through the hosted service
-    label TEXT NOT NULL UNIQUE,                                                     -- every identifier the recipient sees is derived from this label; never changes
+    label TEXT NOT NULL UNIQUE,                                                     -- every identifier the recipient sees is derived from this label (a destination's statement and registration identifiers from it and this row's id); never changes
     identifier TEXT NOT NULL CHECK (identifier IN ('pairwise', 'real_did', 'proposed')), -- the actor the recipient sees: one made for it, the learner's DID, or an account it proposed
     proposed_home_page TEXT,                                                        -- the proposed account, when identifier = proposed
     proposed_name TEXT,

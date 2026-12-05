@@ -1,7 +1,7 @@
 # User guide: profiles, onboarding and your data
 
 Status: live
-Updated: 2026-10-27
+Updated: 2026-12-04
 
 How to set up Alexandria for the first time, share a device between several
 people, and find or remove your data. How profiles are isolated internally is
@@ -76,7 +76,18 @@ Inside it, every profile owns its own tree:
 | `profiles/<uuid>/alexandria.db` | The profile's SQLCipher database, keyed from its password |
 | `profiles/<uuid>/iroh/` | Content-addressed blob store (course content, profiles) and node secret |
 | `profiles/<uuid>/plugins/` | Installed plugin bundles |
-| `profiles/<uuid>/videocache/` | Materialised video files for playback |
+| `profiles/<uuid>/videocache/` | Materialised video files for playback, cleared when the profile locks |
+| `profiles/<uuid>/packages/` | SCORM and cmi5 package files you opened from disk, kept on this device and never shared unless you publish the course |
+| `profiles/<uuid>/packagecache/` | Unpacked package files, rebuilt from the package whenever they are needed |
+
+**Packages.** **Open a package file** on the courses page plays a SCORM or cmi5
+package from disk in a draft course that stays on this device. A package in a
+published course is stored with the course's other content in `iroh/`.
+
+**Activity log.** Your learning records (what you started, finished, passed and
+scored) are kept in the profile's database. Open them from the avatar menu →
+**Activity log**: you can export them as a signed file of standard xAPI
+statements, delete some or all of them, and see any record a recipient refused.
 
 ## Starting over
 

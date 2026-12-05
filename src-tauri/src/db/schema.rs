@@ -202,16 +202,20 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
     // The per-recipient outbox for statements cmi5 units write on their own,
     // which are not learning records. See `crate::record_sending::outbox`.
     (55, "unit_statement_outbox", include_str!("unit_statement_outbox.sql")),
+    // A status list keeps the issuer's signed document in place of the old
+    // bare signature, and says whether this device issues it or holds a copy
+    // received by gossip or fetch. See `crate::credentials::status_list`.
+    (56, "status_list_documents", include_str!("status_list_documents.sql")),
     // The last scorecard a panelist sent to Cloud for this seat, and when it
     // arrived, so the review keeps showing it across reloads and offline.
     (
-        56,
+        57,
         "interview_panel_sent_scorecard",
-        MIGRATION_056_INTERVIEW_PANEL_SENT_SCORECARD,
+        MIGRATION_057_INTERVIEW_PANEL_SENT_SCORECARD,
     ),
 ];
 
-const MIGRATION_056_INTERVIEW_PANEL_SENT_SCORECARD: &str = r#"
+const MIGRATION_057_INTERVIEW_PANEL_SENT_SCORECARD: &str = r#"
 ALTER TABLE interview_sessions ADD COLUMN sent_scorecard_json TEXT CHECK (sent_scorecard_json IS NULL OR json_valid(sent_scorecard_json));
 ALTER TABLE interview_sessions ADD COLUMN sent_scorecard_at TEXT;
 "#;
@@ -687,12 +691,11 @@ CREATE TABLE credential_anchors (
 CREATE TABLE credential_status_lists (
     list_id TEXT PRIMARY KEY,                            -- issuer's list identifier
     issuer_did TEXT NOT NULL,
-    version INTEGER NOT NULL DEFAULT 1,                  -- local change counter for lists issued here
+    version INTEGER NOT NULL DEFAULT 1,                  -- monotonic; older versions ignored
     status_purpose TEXT NOT NULL DEFAULT 'revocation',
     bits BLOB NOT NULL,                                  -- Bitstring Status List bitmap, most significant bit first
     bit_length INTEGER NOT NULL DEFAULT 0,
-    document TEXT,                                       -- the issuer's signed BitstringStatusListCredential for these bits; NULL until signed or received
-    issued_here INTEGER NOT NULL DEFAULT 1 CHECK (issued_here IN (0, 1)), -- 0 for a list received by gossip or fetch
+    signature TEXT,                                      -- issuer signature over (list_id, version, bits)
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
