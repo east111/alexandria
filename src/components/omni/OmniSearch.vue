@@ -174,6 +174,7 @@ watch(isOpen, async (val) => {
             <div
               v-else-if="visibleItems.length > 0"
               ref="listRef"
+              data-tauri-drag-region="false"
               class="max-h-[38vh] sm:max-h-[60vh] overflow-y-auto py-2"
             >
               <!-- Recents header when showing empty-query recents -->

@@ -67,7 +67,7 @@ async function onClear() {
     />
 
     <!-- Rows enter, leave and move like the other lists; Reduced and Off change at once. -->
-    <MotionList v-else tag="ul" appear class="divide-y divide-border rounded-lg border border-border bg-card" data-notification-list>
+    <MotionList v-else tag="ul" appear class="divide-y divide-border rounded-lg border border-border bg-card" data-notification-list data-tauri-drag-region="false">
       <li v-for="n in items" :key="n.id">
         <button
           type="button"
