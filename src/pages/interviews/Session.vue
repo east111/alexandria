@@ -132,6 +132,8 @@ const isLive = computed(() => session.value?.status === 'live')
 const tutoringActive = computed(() => !!session.value?.tutoring_session_id
   && tutoring.sessionStatus.value?.session_id === session.value.tutoring_session_id)
 const peers = computed(() => tutoring.sessionStatus.value?.peers ?? [])
+const selfSpeaking = computed(() => tutoring.sessionStatus.value?.self_speaking === true)
+const speakingTiles = computed(() => [...peers.value.map(peer => peer.speaking), selfSpeaking.value])
 const transcript = computed(() => activeInterview.value?.transcript ?? [])
 const suggestions = computed(() => activeInterview.value?.followups.filter(item => item.status === 'suggested') ?? [])
 const criteria = computed(() => activeInterview.value?.criteria ?? [])
@@ -767,9 +769,12 @@ function formatTime(ms: number) {
             <p class="text-sm text-foreground">{{ $t('interviews.session.callLost') }}</p>
             <AppButton size="sm" :loading="loading" @click="startInterview">{{ $t('interviews.session.rejoin') }}</AppButton>
           </div>
-          <CallStage v-slot="{ tileStyle }" :phone="phone" :count="peers.length + 1">
+          <CallStage v-slot="{ tileStyle, primaryIndex }" :phone="phone" :count="peers.length + 1" :speaking="speakingTiles">
             <LiveParticipantTile
-              v-for="peer in peers"
+              v-for="(peer, index) in peers"
+              :data-primary="index === primaryIndex"
+              :speaking="peer.speaking === true"
+              :muted="peer.mic_on === false"
               :key="peer.node_id"
               class="shrink-0"
               :style="tileStyle"
@@ -783,7 +788,9 @@ function formatTime(ms: number) {
               :name="interviewer?.display_name || $t('interviews.shell.interviewer')"
               :initials="participantInitials(interviewer?.display_name || $t('interviews.shell.interviewer'))"
               :video-src="tutoring.videoFrames.value.self"
-              :muted="!tutoring.sessionStatus.value?.audio_enabled"
+              :muted="tutoring.sessionStatus.value?.audio_enabled === false"
+              :data-primary="peers.length === primaryIndex"
+              :speaking="selfSpeaking"
               self
               class="shrink-0"
               :style="tileStyle"

@@ -20,6 +20,7 @@ export interface CallParticipant {
   role: InterviewParticipantRole
   /** Their placeholder video is on. */
   video: boolean
+  announced: boolean
   /** Their microphone is on. */
   micOn: boolean
   /** They are speaking now. */
@@ -53,8 +54,9 @@ export function callParticipants(scenario: CallScenario): CallParticipant[] {
     name: NAMES[index % NAMES.length]!,
     role: roles[index] ?? 'observer',
     video: true,
+    announced: index !== 1,
     micOn: index !== 2,
-    speaking: index === 1,
+    speaking: index === 3,
   }))
 }
 
@@ -124,6 +126,7 @@ export function callBackend(scenario: CallScenario) {
 
   const peers = (): TutoringPeer[] => people.slice(1).map(person => ({
     node_id: person.nodeId, display_name: person.name, broadcasts: person.video ? ['video', 'audio'] : ['audio'], connected: true,
+    mic_on: person.announced ? person.micOn : null, speaking: person.announced ? person.speaking : null,
   }))
   let inRoom = !scenario.lobby
   const self = people[0]!
@@ -131,7 +134,7 @@ export function callBackend(scenario: CallScenario) {
   // room's self frame and never opens a camera preview of its own.
   const status = (): TutoringSessionStatus => ({
     session_id: roomId, session_title: room.title, ticket: 'ticket-fixture', peers: peers(),
-    video_enabled: self.video, audio_enabled: self.micOn, screen_sharing: false, camera_name: null, started_at: startedAt,
+    video_enabled: self.video, audio_enabled: self.micOn, self_speaking: self.speaking, screen_sharing: false, camera_name: null, started_at: startedAt,
   })
   const kinds = { own: 'interview_assistant', panel: 'interview_panel', candidate: 'interview_candidate', tutoring: 'tutoring' } as const
   const cloudInterviewId = 'cloud-interview-fixture'
@@ -156,6 +159,12 @@ export function callBackend(scenario: CallScenario) {
   let nextCallback = 1
   function emit(event: string, payload: unknown) {
     for (const id of listeners.get(event) ?? []) callbacks.get(id)?.({ event, id, payload })
+  }
+  function setAudio(nodeId: string, micOn: boolean, speaking: boolean) {
+    const person = people.find(person => person.nodeId === nodeId)
+    if (!person) throw new Error(`Unknown call participant ${nodeId}`)
+    Object.assign(person, { announced: true, micOn, speaking })
+    emit('tutoring:participant-audio', { session_id: roomId, node_id: nodeId, mic_on: micOn, speaking })
   }
   /** Send every participant whose video is on their placeholder frame. */
   function showVideo() {
@@ -270,6 +279,7 @@ export function callBackend(scenario: CallScenario) {
     room: {
       emit,
       showVideo,
+      setAudio,
       /** The panel ends the room: the call stops and its record reads ended. */
       end() {
         inRoom = false

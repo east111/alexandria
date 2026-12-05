@@ -470,6 +470,7 @@ if (screen === 'motion') {
     media,
     emit: backend.room.emit,
     showVideo: backend.room.showVideo,
+    setAudio: backend.room.setAudio,
     endRoom: backend.room.end,
     navigate: (path: string) => router.push(path),
   } })

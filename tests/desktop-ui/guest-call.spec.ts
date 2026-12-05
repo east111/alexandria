@@ -214,3 +214,26 @@ for (const seat of ['candidate', 'tutoring'] as const) {
     }
   })
 }
+
+for (const seat of ['candidate', 'tutoring'] as const) {
+  for (const theme of ['light', 'dark'] as const) {
+    for (const viewport of [VIEWPORTS.phone, VIEWPORTS.desktop]) {
+      test(`the ${seat}'s stage shows each device's audio state at ${viewport.width} in ${theme}`, async ({ page }) => {
+        await openCall(page, { seat, people: 4, theme, viewport })
+        const tiles = stage(page).getByRole('article')
+        const tile = (name: string) => tiles.filter({ hasText: name })
+        // Amara's device says muted; Jordan's has not announced.
+        await expect(tile('Amara Okafor').getByRole('img', { name: 'Mic Off', exact: true })).toBeVisible()
+        await expect(tiles.getByRole('img', { name: 'Mic Off', exact: true })).toHaveCount(1)
+        const speaker = tile('Kenji Watanabe')
+        await expect(speaker).toHaveCSS('outline-style', 'solid')
+        for (const name of ['Jordan Ellis', 'Amara Okafor', 'Priya Raman']) {
+          await expect(tile(name)).toHaveCSS('outline-style', 'none')
+          if (viewport.width < 1024) {
+            expect((await bounds(speaker)).height).toBeGreaterThan(2 * (await bounds(tile(name))).height)
+          }
+        }
+      })
+    }
+  }
+}
