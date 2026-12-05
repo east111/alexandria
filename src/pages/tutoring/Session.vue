@@ -173,6 +173,8 @@ async function rejoin() {
 const peers = computed(() => sessionStatus.value?.peers ?? [])
 const videoEnabled = computed(() => sessionStatus.value?.video_enabled ?? false)
 const audioEnabled = computed(() => sessionStatus.value?.audio_enabled ?? false)
+const selfSpeaking = computed(() => sessionStatus.value?.self_speaking === true)
+const speakingTiles = computed(() => [...peers.value.map(peer => peer.speaking), selfSpeaking.value])
 const screenSharing = computed(() => sessionStatus.value?.screen_sharing ?? false)
 const latestCaption = computed(() => transcriptMessages.value[transcriptMessages.value.length - 1] ?? null)
 // Fallback for screen-share preview, which still flows through the Rust JPEG
@@ -574,10 +576,13 @@ function peerInitials(nodeId: string): string {
             <template v-if="isInterviewCall">{{ $t('interviews.call.waitingPanel') }}</template>
             <template v-else>{{ $t('tutoring.session.waitingPeers') }}<template v-if="offersInvites"> {{ $t('tutoring.session.shareHint') }}</template></template>
           </p>
-          <CallStage v-slot="{ tileStyle }" :phone="phone" :count="peers.length + 1">
+          <CallStage v-slot="{ tileStyle, primaryIndex }" :phone="phone" :count="peers.length + 1" :speaking="speakingTiles">
             <LiveParticipantTile
-              v-for="peer in peers"
+              v-for="(peer, index) in peers"
               :key="peer.node_id"
+              :data-primary="index === primaryIndex"
+              :speaking="peer.speaking === true"
+              :muted="peer.mic_on === false"
               class="shrink-0"
               :style="tileStyle"
               :name="peerDisplayName(peer.node_id)"
@@ -592,6 +597,8 @@ function peerInitials(nodeId: string): string {
               :initials="initials(selfName)"
               :video-src="selfVideoSrc"
               :muted="!audioEnabled"
+              :data-primary="peers.length === primaryIndex"
+              :speaking="selfSpeaking"
               :self="!!profiles.displayName.value"
               :label="$t('interviews.shell.local')"
             >
