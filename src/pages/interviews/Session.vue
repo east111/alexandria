@@ -879,13 +879,17 @@ function formatTime(ms: number) {
       </template>
       <template #peek="{ openPanel }">
         <button class="peek-arrow" :aria-label="$t('learn.player.previous')" :disabled="peekIndex === 0" @click="moveCriterion(-1)">
-          <span aria-hidden="true" class="inline-block rtl:rotate-180">‹</span>
+          <svg aria-hidden="true" class="size-5 rtl:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
+          </svg>
         </button>
-        <button class="min-w-0 flex-1 truncate text-start text-sm font-semibold" @click="openPanel('guide')">
+        <button class="min-w-0 flex-1 truncate rounded-lg px-2 text-start text-sm font-semibold hover:bg-muted" @click="openPanel('guide')">
           {{ peekCriterion?.label ?? $t('interviews.shell.panel.guide') }}
         </button>
         <button class="peek-arrow" :aria-label="$t('common.actions.next')" :disabled="peekIndex + 1 >= criteria.length" @click="moveCriterion(1)">
-          <span aria-hidden="true" class="inline-block rtl:rotate-180">›</span>
+          <svg aria-hidden="true" class="size-5 rtl:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+          </svg>
         </button>
       </template>
       <template #guide>
@@ -999,8 +1003,9 @@ function formatTime(ms: number) {
 </template>
 
 <style scoped>
-.peek-arrow { font-size: 1.5rem; }
-.peek-arrow:disabled { opacity: .4; }
+.peek-arrow { display: grid; place-items: center; flex-shrink: 0; border-radius: var(--radius-lg); color: var(--app-foreground); }
+.peek-arrow:not(:disabled):hover { background: var(--app-muted); }
+.peek-arrow:disabled { opacity: .35; }
 .more-item { min-height: 44px; padding-inline: .75rem; text-align: start; }
 .more-item:hover, .more-item:focus-visible { background: var(--app-muted); }
 .capture-chip { border-radius: var(--radius-lg); background: var(--app-muted); padding: .25rem .5rem; font-size: .75rem; }

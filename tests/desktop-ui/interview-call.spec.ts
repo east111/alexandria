@@ -161,6 +161,8 @@ test('the narrow Guide drawer leaves all control-bar buttons reachable', async (
   const bar = controlBar(page)
   await bar.getByRole('button', { name: 'Guide', exact: true }).click()
   const panel = page.getByRole('region', { name: 'Call panels' })
+  // The drawer slides in from its edge; measure where it comes to rest.
+  await panel.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)))
   const drawer = (await panel.boundingBox())!
   const video = (await stage(page).boundingBox())!
   expect(drawer.x).toBeLessThan(video.x + video.width)
