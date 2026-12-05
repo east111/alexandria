@@ -137,7 +137,7 @@ for (const seat of ['own', 'panel']) {
       for (const [path, role, title] of [
         // The candidate's lobby states its wait as a status line, not a heading.
         ['/interview-room/fixture', 'status', 'Waiting for the panel to open the room'],
-        ['/interview-call/fixture', 'heading', 'You are not in this session'],
+        ['/interview-call/fixture', 'heading', 'You are not in this interview'],
         ['/tutoring/fixture', 'heading', 'You are not in this session'],
       ] as const) {
         await navigate(path)

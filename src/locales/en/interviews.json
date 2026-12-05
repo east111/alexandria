@@ -355,5 +355,27 @@
       "interviewer": "Interviewer",
       "observer": "Observer"
     }
+  },
+  "call": {
+    "title": "Interview",
+    "preview": "Interview preview",
+    "stripTitle": "{role} at {organisation}",
+    "waitingPanel": "Waiting for the panel to join…",
+    "checksOn": "Checks on",
+    "checksTitle": "What is running",
+    "checksIntro": "You chose these checks in the waiting room. They run on this device until you leave the call.",
+    "cameraChecks": "Camera checks on",
+    "cameraChecksHint": "Checks that a face is in view and where you are looking. Frames are checked on this device and never kept.",
+    "endedTitle": "The interview has ended",
+    "endedBody": "The call is closed on this device. Thank you for your time.",
+    "sharedNothing": "Nothing was shared with the organisation from this device.",
+    "answerWhere": "When {organisation} replies, their answer appears in Settings under Organisations.",
+    "answerWhereGeneric": "When the organisation replies, their answer appears in Settings under Organisations.",
+    "openOrganisations": "Open Organisations",
+    "notJoinedTitle": "You are not in this interview",
+    "notJoinedBody": "Go back to the waiting room. You can join again while the panel has the room open.",
+    "backToRoom": "Back to the waiting room",
+    "people": "People in this call",
+    "you": "You"
   }
 }

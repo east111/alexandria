@@ -377,8 +377,9 @@ if (screen === 'motion') {
     .mount('#app')
 } else if (screen === 'call') {
   // A live interview call inside the real app layout, over a fake host (see
-  // `callBackend.ts`). `?seat=own|panel` picks the interviewer's own
-  // interview or a panel seat, `?people=<n>` the people in the call (this
+  // `callBackend.ts`). `?seat=own|panel|candidate|tutoring` picks the
+  // interviewer's own interview, a panel seat, the candidate's side or open
+  // tutoring; `?checks=true` starts the candidate's integrity check; `?people=<n>` the people in the call (this
   // device included, default 2), `?transcript=<n>` the segments already said.
   // Nothing here opens a camera, a microphone, a room or the network:
   // `callFixture.forbidden` and `callFixture.media` record any attempt.
@@ -388,11 +389,12 @@ if (screen === 'motion') {
   const lobbyParam = params.get('lobby') === '1' || params.get('lobby') === 'true'
   const backend = callBackend({
     lobby: lobbyParam,
-    seat: params.get('seat') === 'panel' ? 'panel' : 'own',
+    seat: (['panel', 'candidate', 'tutoring'] as const).find(seat => seat === params.get('seat')) ?? 'own',
     people: Number(params.get('people') ?? 2),
     transcript: Number(params.get('transcript') ?? 0),
     collapsed: params.get('collapsed') === 'true',
     voiceChecks: params.get('voiceChecks') === 'true',
+    checks: params.get('checks') === 'true',
   })
   const media: string[] = []
   const refuse = (name: string) => async () => {
@@ -435,6 +437,12 @@ if (screen === 'motion') {
   } })
   const { useProfiles } = await import('@/composables/useProfiles')
   await useProfiles().initialize()
+  if (params.get('checks') === 'true') {
+    // The candidate chose the integrity check in the waiting room (without
+    // camera or voice checks, so no device opens).
+    const { useInterviewCheck } = await import('@/composables/useInterviewCheck')
+    await useInterviewCheck().begin({ interviewId: backend.cloudInterviewId, cloud: backend.cloud, camera: false })
+  }
   const { default: AppLayout } = await import('@/layouts/AppLayout.vue')
   const { default: Session } = await import('@/pages/interviews/Session.vue')
   const router = createRouter({ history: createMemoryHistory(), routes: [
@@ -442,13 +450,13 @@ if (screen === 'motion') {
     { path: '/interview-room/:id', name: 'interview-room', component: (await import('@/pages/interviews/CandidateRoom.vue')).default },
     { path: '/previous', component: { render: () => h('p', 'Previous page') } },
     { path: '/panel/:id', name: 'panel-session', component: Session },
-    { path: '/interview-room/:id', name: 'interview-room', component: () => import('@/pages/interviews/CandidateRoom.vue') },
     { path: '/interview-call/:id', name: 'interview-call', component: () => import('@/pages/tutoring/Session.vue') },
     { path: '/tutoring/:id', name: 'tutoring-session', component: () => import('@/pages/tutoring/Session.vue') },
     { path: '/:pathMatch(.*)*', component: { render: () => h('p', 'Elsewhere') } },
   ] })
   await router.push('/previous')
-  const path = params.get('seat') === 'candidate' ? '/interview-room/fixture'
+  // The candidate's lobby is their waiting room; in the call they are on the tutoring call screen.
+  const path = params.get('seat') === 'candidate' && lobbyParam ? '/interview-room/fixture'
     : params.get('missing') === '1' ? '/panel/missing' : backend.path
   // Memory history doesn't populate the browser history adapter's back link.
   await router.push({ path, state: { back: '/previous' } })
@@ -462,6 +470,7 @@ if (screen === 'motion') {
     media,
     emit: backend.room.emit,
     showVideo: backend.room.showVideo,
+    endRoom: backend.room.end,
     navigate: (path: string) => router.push(path),
   } })
 } else if (screen === 'confirm-dialog') {
