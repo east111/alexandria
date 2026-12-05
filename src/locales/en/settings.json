@@ -314,6 +314,8 @@
     "system": "System",
     "reduced": "Reduced",
     "off": "Off",
-    "hint": "Saved on this device. System follows your accessibility preference."
+    "hint": "Saved on this device. System follows your accessibility preference.",
+    "haptics": "Haptics",
+    "hapticsHint": "A light tap when you complete a lesson or change tab. Your phone's own vibration setting still applies."
   }
 }

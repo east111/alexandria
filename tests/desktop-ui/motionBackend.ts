@@ -79,6 +79,7 @@ export function motionBackend({ inCall = true, theme = 'light', locale = 'en', i
     entry('user.language', 'sync', 'string', locale),
     entry('ui.sidebar_sections', 'sync', 'json', '{}'),
     entry('notifications.enabled', 'sync', 'bool', 'true'),
+    entry('ui.haptics', 'device', 'bool', 'true'),
     ...motion ? [entry('ui.motion', 'device', 'string', motion)] : [],
   ]
   const identity: Identity = { stake_address: 'stake-instructor', payment_address: 'payment-fixture', username: null,

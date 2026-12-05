@@ -3757,6 +3757,8 @@ export type MessageKey =
   | 'settings.guardian.shared.submissions'
   | 'settings.guardian.title'
   | 'settings.guardian.unlink'
+  | 'settings.motion.haptics'
+  | 'settings.motion.hapticsHint'
   | 'settings.motion.hint'
   | 'settings.motion.off'
   | 'settings.motion.reduced'

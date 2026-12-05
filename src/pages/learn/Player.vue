@@ -17,6 +17,7 @@ import { useChatAvailability } from '@/composables/useChatAvailability'
 import { useChatOffer, useChatRestriction } from '@/composables/useChatOffers'
 import { resolveElementBinding, type ElementHostContext } from '@/components/course/elementRegistry'
 import { useCourseCompletion } from '@/composables/useCourseCompletion'
+import { useHaptics } from '@/composables/useHaptics'
 import { announceCredentialsChanged } from '@/composables/credentialEvents'
 import { getProfileSessionToken } from '@/composables/profileSession'
 import type {
@@ -37,6 +38,7 @@ const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const courseCompletion = useCourseCompletion()
+const haptics = useHaptics()
 
 const phone = usePhoneLayout()
 const { panelOpen: chatOpen, setOpen: setChatOpen } = useChat()
@@ -734,6 +736,7 @@ async function markComplete(score?: number) {
   const elementId = activeElement.value
   const enrollmentId = enrollment.value.id
   const elementType = currentElement.value?.element_type
+  const wasCompleted = progress.value[elementId]?.status === 'completed'
   try {
     const req: UpdateProgressRequest = {
       element_id: elementId,
@@ -745,6 +748,7 @@ async function markComplete(score?: number) {
       req,
     })
     if (enrollment.value?.id !== enrollmentId) return
+    if (!wasCompleted) void haptics.lessonCompleted()
     // Update local progress
     progress.value[elementId] = {
       ...progress.value[elementId],

@@ -194,6 +194,18 @@ pub mod keys {
         default: || "system".to_string(),
     };
 
+    pub const UI_HAPTICS: SettingKey<bool> = SettingKey {
+        key: "ui.haptics",
+        scope: Scope::Device,
+        allowed_values: None,
+        category: "Appearance",
+        label: "Haptics",
+        description: "A light tap on lesson completion and tab changes, on phones only. \
+                      Independent of the motion level; the phone's own haptics setting \
+                      still applies.",
+        default: || true,
+    };
+
     pub const UI_SIDEBAR_COLLAPSED: SettingKey<bool> = SettingKey {
         key: "ui.sidebar_collapsed",
         scope: Scope::Sync,
@@ -666,6 +678,7 @@ pub fn all_entries(
     vec![
         entry!(UI_THEME),
         entry!(UI_MOTION),
+        entry!(UI_HAPTICS),
         entry!(UI_ACTIVE_MODE),
         entry!(UI_SIDEBAR_COLLAPSED),
         entry!(UI_SIDEBAR_SECTIONS),
@@ -739,6 +752,7 @@ pub fn lookup(key: &str) -> Option<KeyMeta> {
     }
     check!(UI_THEME);
     check!(UI_MOTION);
+    check!(UI_HAPTICS);
     check!(UI_ACTIVE_MODE);
     check!(UI_SIDEBAR_COLLAPSED);
     check!(UI_SIDEBAR_SECTIONS);
@@ -866,6 +880,21 @@ mod tests {
         assert_eq!(motion.current_value, "system");
         assert_eq!(motion.scope, Scope::Device);
         assert_eq!(lookup_meta("ui.motion"), Some((Scope::Device, "string")));
+    }
+
+    /// Haptics stay on this device (a phone and a tablet can differ) and
+    /// start on; the switch, not the motion level, silences them.
+    #[test]
+    fn haptics_preference_is_a_device_setting_on_by_default() {
+        let overrides = std::collections::HashMap::new();
+        let entries = all_entries(&overrides);
+        let haptics = entries
+            .iter()
+            .find(|e| e.key == "ui.haptics")
+            .expect("ui.haptics is registered");
+        assert_eq!(haptics.current_value, "true");
+        assert_eq!(haptics.scope, Scope::Device);
+        assert_eq!(lookup_meta("ui.haptics"), Some((Scope::Device, "bool")));
     }
 
     /// The skills page's remembered graph view (Web, Simple or Detailed)

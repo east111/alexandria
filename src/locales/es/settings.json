@@ -299,6 +299,8 @@
     "system": "Sistema",
     "reduced": "Reducido",
     "off": "Desactivado",
-    "hint": "Se guarda en este dispositivo. Sistema sigue tu preferencia de accesibilidad."
+    "hint": "Se guarda en este dispositivo. Sistema sigue tu preferencia de accesibilidad.",
+    "haptics": "Respuesta háptica",
+    "hapticsHint": "Un toque ligero al completar una lección o cambiar de pestaña. El ajuste de vibración de tu teléfono sigue aplicándose."
   }
 }
