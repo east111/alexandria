@@ -131,8 +131,10 @@ if (screen === 'motion') {
   // `app-layout`: the same pages and the call routes inside the real
   // `AppLayout` (top bar, tab bar, chat host), for the phone chrome specs.
   // Both run over `motionBackend` and take `?path=` (default `/home`);
-  // `?call=off` leaves this device out of the fixture's live call.
+  // `?call=off` leaves this device out of the fixture's live call;
+  // `?motion=system|reduced|off` stores and applies a motion preference.
   const { motionBackend } = await import('./motionBackend')
+  const motion = params.get('motion')
   const initialPath = params.get('path') ?? '/home'
   const callKind = initialPath.startsWith('/interview-call/') ? 'interview_candidate'
     : initialPath.startsWith('/panel/') ? 'interview_panel'
@@ -143,6 +145,7 @@ if (screen === 'motion') {
     theme: params.get('theme') === 'dark' ? 'dark' : 'light',
     locale: isAppLocale(requestedLocale) ? requestedLocale : 'en',
     instructor: params.get('mode') === 'instructor',
+    motion: motion === 'system' || motion === 'reduced' || motion === 'off' ? motion : undefined,
   })
   // Backend events: listeners are kept by event name, so the spec can emit.
   const callbacks = new Map<number, (message: unknown) => void>()
@@ -185,6 +188,7 @@ if (screen === 'motion') {
   const { getProfileSessionToken } = await import('@/composables/profileSession')
   await useProfiles().initialize()
   await Promise.all([useSettings().initialize(), useAccountStatus().refreshAccountStatus(), useNotifications().init()])
+  if (motion) (await import('@/composables/useMotion')).initMotion()
   const page = { render: () => h('p', 'Fixture page') }
   // Route names match the app router's: the shell keys its layout rules on them.
   const history = screen === 'app-layout' ? createWebHashHistory() : createMemoryHistory()
