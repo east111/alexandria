@@ -13,7 +13,8 @@ use tokio::sync::oneshot;
 use super::audio_state::{self, AudioState};
 use super::events::RecordedEvents;
 use super::interview_signal::InterviewSignal;
-use super::manager::{apply_audio_announcement, CallManager, TutoringPeer};
+use super::interview_consent::{ConsentChoices, ConsentMessage, ConsentSubject};
+use super::manager::{apply_audio_announcement, apply_interview_consent, CallManager, TutoringPeer};
 use super::media::synthetic::SyntheticMedia;
 
 type Manager = CallManager<SyntheticMedia>;
@@ -984,4 +985,50 @@ async fn lobby_can_join_without_publishing_either_input_then_unmute() {
     assert!(!status.audio_enabled && !status.video_enabled);
     assert!(manager.toggle_audio(true).await.expect("unmute"));
     manager.leave_room(&records).await.expect("leave");
+}
+
+fn answer(sender: &str, timestamp: u64, transcript: bool) -> ConsentMessage {
+    ConsentMessage {
+        sender: sender.into(),
+        sender_name: None,
+        subject: ConsentSubject::Candidate,
+        choices: ConsentChoices {
+            transcript,
+            integrity: false,
+            camera: false,
+            voice: false,
+        },
+        timestamp,
+    }
+}
+
+#[test]
+fn a_repeated_or_older_answer_changes_nothing_and_a_newer_one_replaces_it() {
+    let mut consents = HashMap::new();
+    assert!(apply_interview_consent(
+        &mut consents,
+        &answer("node-a", 10, true)
+    ));
+    // The re-announcement of the same answer, and a stale one, are not news.
+    assert!(!apply_interview_consent(
+        &mut consents,
+        &answer("node-a", 10, true)
+    ));
+    assert!(!apply_interview_consent(
+        &mut consents,
+        &answer("node-a", 9, false)
+    ));
+    assert!(consents["node-a"].choices.transcript);
+    // Another node's answer is kept apart.
+    assert!(apply_interview_consent(
+        &mut consents,
+        &answer("node-b", 1, false)
+    ));
+    // A withdrawal sent later replaces the answer.
+    assert!(apply_interview_consent(
+        &mut consents,
+        &answer("node-a", 11, false)
+    ));
+    assert!(!consents["node-a"].choices.transcript);
+    assert!(!consents["node-b"].choices.transcript);
 }

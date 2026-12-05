@@ -20,6 +20,7 @@
 mod audio_state;
 pub(crate) mod call_kind;
 pub mod events;
+pub mod interview_consent;
 pub mod interview_signal;
 pub mod manager;
 pub mod media;

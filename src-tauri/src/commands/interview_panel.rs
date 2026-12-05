@@ -228,6 +228,8 @@ pub fn attach_session(
         display_name: interview.me.name.clone(),
         role: "interviewer".into(),
         peer_id: None,
+        member_id: Some(interview.me.id.clone()),
+        this_device: true,
     }];
     participants.extend(
         interview
@@ -238,12 +240,16 @@ pub fn attach_session(
                 display_name: p.name.clone(),
                 role: "interviewer".into(),
                 peer_id: None,
+                member_id: Some(p.id.clone()),
+                this_device: false,
             }),
     );
     participants.push(CreateInterviewParticipant {
         display_name: candidate.clone(),
         role: "candidate".into(),
         peer_id: None,
+        member_id: None,
+        this_device: false,
     });
     let bundle: InterviewBundle = create_interview_impl(
         conn,
@@ -847,11 +853,15 @@ mod tests {
                         display_name: "Me".into(),
                         role: "interviewer".into(),
                         peer_id: None,
+                        member_id: None,
+                        this_device: false,
                     },
                     CreateInterviewParticipant {
                         display_name: "Candidate".into(),
                         role: "candidate".into(),
                         peer_id: None,
+                        member_id: None,
+                        this_device: false,
                     },
                 ],
                 criteria: vec!["Communication".to_string().into()],

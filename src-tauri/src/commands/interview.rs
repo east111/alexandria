@@ -50,8 +50,19 @@ pub struct InterviewParticipant {
     pub consent_video_recording: bool,
     pub consent_sentinel: bool,
     pub consent_camera: bool,
+    /// Voice checks in the participant's integrity check.
+    pub consent_voice: bool,
     pub consented_at: Option<String>,
     pub revoked_at: Option<String>,
+    /// Where the recorded choices were given: `own_device` or `hand_over`
+    /// (on the interviewer's device, for someone with no device in the
+    /// call). `None` until they answer.
+    pub consent_source: Option<String>,
+    /// The organisation's id for a panel member, shared by every device on
+    /// the panel; `None` for the candidate and in a local interview.
+    pub member_id: Option<String>,
+    /// The participant this device answers for itself.
+    pub this_device: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -121,6 +132,12 @@ pub struct CreateInterviewParticipant {
     pub role: String,
     #[serde(default)]
     pub peer_id: Option<String>,
+    #[serde(default)]
+    pub member_id: Option<String>,
+    /// This device's own seat. When no participant is marked, the first
+    /// interviewer is.
+    #[serde(default)]
+    pub this_device: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -219,6 +236,8 @@ pub struct InterviewConsentRequest {
     pub consent_video_recording: bool,
     pub consent_sentinel: bool,
     pub consent_camera: bool,
+    #[serde(default)]
+    pub consent_voice: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -357,13 +376,22 @@ pub fn create_interview_impl(
     )
     .map_err(|e| e.to_string())?;
 
+    let own_seat = req
+        .participants
+        .iter()
+        .position(|participant| participant.this_device)
+        .or_else(|| {
+            req.participants
+                .iter()
+                .position(|participant| participant.role == "interviewer")
+        });
     for (index, participant) in req.participants.iter().enumerate() {
         let participant_id = entity_id(&[&id, &participant.role, &index.to_string()]);
         let pseudonym = format!("Participant {}", index + 1);
         tx.execute(
             "INSERT INTO interview_participants
-             (id, session_id, peer_id, display_name, role, pseudonym, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+             (id, session_id, peer_id, display_name, role, pseudonym, created_at, member_id, this_device)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 participant_id,
                 id,
@@ -372,6 +400,8 @@ pub fn create_interview_impl(
                 participant.role,
                 pseudonym,
                 created_at,
+                participant.member_id,
+                own_seat == Some(index),
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -396,36 +426,56 @@ pub fn create_interview_impl(
     get_interview_impl(conn, &id)?.ok_or_else(|| "failed to create interview".into())
 }
 
+const PARTICIPANT_COLUMNS: &str = "id, session_id, peer_id, display_name, role, pseudonym,
+     consent_transcription, consent_audio_recording, consent_video_recording,
+     consent_sentinel, consent_camera, consent_voice, consented_at, revoked_at,
+     consent_source, member_id, this_device";
+
+fn map_participant(row: &Row<'_>) -> rusqlite::Result<InterviewParticipant> {
+    Ok(InterviewParticipant {
+        id: row.get(0)?,
+        session_id: row.get(1)?,
+        peer_id: row.get(2)?,
+        display_name: row.get(3)?,
+        role: row.get(4)?,
+        pseudonym: row.get(5)?,
+        consent_transcription: bool_col(row, 6)?,
+        consent_audio_recording: bool_col(row, 7)?,
+        consent_video_recording: bool_col(row, 8)?,
+        consent_sentinel: bool_col(row, 9)?,
+        consent_camera: bool_col(row, 10)?,
+        consent_voice: bool_col(row, 11)?,
+        consented_at: row.get(12)?,
+        revoked_at: row.get(13)?,
+        consent_source: row.get(14)?,
+        member_id: row.get(15)?,
+        this_device: bool_col(row, 16)?,
+    })
+}
+
+fn participant(conn: &Connection, id: &str) -> Result<InterviewParticipant, String> {
+    conn.query_row(
+        &format!("SELECT {PARTICIPANT_COLUMNS} FROM interview_participants WHERE id = ?1"),
+        params![id],
+        map_participant,
+    )
+    .optional()
+    .map_err(|e| e.to_string())?
+    .ok_or_else(|| "interview participant not found".into())
+}
+
 fn list_participants(
     conn: &Connection,
     session_id: &str,
 ) -> Result<Vec<InterviewParticipant>, String> {
     let mut stmt = conn
-        .prepare(
-            "SELECT id, session_id, peer_id, display_name, role, pseudonym,
-             consent_transcription, consent_audio_recording, consent_video_recording,
-             consent_sentinel, consent_camera, consented_at, revoked_at
-             FROM interview_participants WHERE session_id = ?1 ORDER BY created_at, id",
-        )
+        .prepare(&format!(
+            "SELECT {PARTICIPANT_COLUMNS} FROM interview_participants
+             WHERE session_id = ?1 ORDER BY created_at, id"
+        ))
         .map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map(params![session_id], |row| {
-            Ok(InterviewParticipant {
-                id: row.get(0)?,
-                session_id: row.get(1)?,
-                peer_id: row.get(2)?,
-                display_name: row.get(3)?,
-                role: row.get(4)?,
-                pseudonym: row.get(5)?,
-                consent_transcription: bool_col(row, 6)?,
-                consent_audio_recording: bool_col(row, 7)?,
-                consent_video_recording: bool_col(row, 8)?,
-                consent_sentinel: bool_col(row, 9)?,
-                consent_camera: bool_col(row, 10)?,
-                consented_at: row.get(11)?,
-                revoked_at: row.get(12)?,
-            })
-        })
+        .query_map(params![session_id], map_participant)
         .map_err(|e| e.to_string())?;
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())
@@ -1040,23 +1090,123 @@ pub async fn interview_record_consent(
     .await
 }
 
+/// This device records choices for its own seat, and for someone with no
+/// device in the call on a hand-over step. A participant who answers on
+/// their own device (anyone else on an organisation's panel, or someone whose
+/// device already answered) is recorded only from that device's message.
 fn record_consent_impl(
     conn: &Connection,
     participant_id: &str,
     consent: &InterviewConsentRequest,
     timestamp: &str,
 ) -> Result<InterviewParticipant, String> {
+    let target = participant(conn, participant_id)?;
+    let panel_seat: bool = conn
+        .query_row(
+            "SELECT cloud_interview_id IS NOT NULL FROM interview_sessions WHERE id = ?1",
+            params![target.session_id],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if !target.this_device && (panel_seat || target.peer_id.is_some()) {
+        return Err(format!(
+            "{} gives their choices on their own device",
+            target.display_name
+        ));
+    }
+    let source = if target.this_device {
+        "own_device"
+    } else {
+        "hand_over"
+    };
+    store_consent(conn, &target.id, consent, source, None, timestamp)?;
+    participant(conn, &target.id)
+}
+
+/// Record the choices a participant's own device announced in the call.
+///
+/// The message names whose choices they are; `sender` is the node whose key
+/// signed it. The first answer for a participant binds them to that node.
+/// After that, an answer for them from any other node is refused, as is an
+/// answer from their node for anyone else, or for this device's own seat.
+pub fn record_remote_consent_impl(
+    conn: &Connection,
+    session_id: &str,
+    message: &crate::tutoring::interview_consent::ConsentMessage,
+    timestamp: &str,
+) -> Result<InterviewParticipant, String> {
+    use crate::tutoring::interview_consent::ConsentSubject;
+    message.choices.validate()?;
+    let people = list_participants(conn, session_id)?;
+    let mut named = people.iter().filter(|p| match &message.subject {
+        ConsentSubject::Candidate => p.role == "candidate",
+        ConsentSubject::Panelist { member_id } => p.member_id.as_deref() == Some(member_id),
+    });
+    let target = match (named.next(), named.next()) {
+        (Some(target), None) => target,
+        (None, _) => return Err("no participant in this interview matches those choices".into()),
+        (Some(_), Some(_)) => return Err("those choices match more than one participant".into()),
+    };
+    if target.this_device {
+        return Err("this device gives its own seat's choices".into());
+    }
+    if target
+        .peer_id
+        .as_deref()
+        .is_some_and(|bound| bound != message.sender)
+    {
+        return Err(format!(
+            "{}'s choices come from another device",
+            target.display_name
+        ));
+    }
+    if people
+        .iter()
+        .any(|p| p.id != target.id && p.peer_id.as_deref() == Some(message.sender.as_str()))
+    {
+        return Err("that device answers for another participant".into());
+    }
+    let choices = message.choices;
+    let consent = InterviewConsentRequest {
+        consent_transcription: choices.transcript,
+        consent_audio_recording: false,
+        consent_video_recording: false,
+        consent_sentinel: choices.integrity,
+        consent_camera: choices.camera,
+        consent_voice: choices.voice,
+    };
+    store_consent(
+        conn,
+        &target.id,
+        &consent,
+        "own_device",
+        Some(&message.sender),
+        timestamp,
+    )?;
+    participant(conn, &target.id)
+}
+
+fn store_consent(
+    conn: &Connection,
+    participant_id: &str,
+    consent: &InterviewConsentRequest,
+    source: &str,
+    peer_id: Option<&str>,
+    timestamp: &str,
+) -> Result<(), String> {
     let all_revoked = !consent.consent_transcription
         && !consent.consent_audio_recording
         && !consent.consent_video_recording
         && !consent.consent_sentinel
-        && !consent.consent_camera;
+        && !consent.consent_camera
+        && !consent.consent_voice;
     conn.execute(
         "UPDATE interview_participants SET
              consent_transcription = ?2, consent_audio_recording = ?3,
              consent_video_recording = ?4, consent_sentinel = ?5, consent_camera = ?6,
-             consented_at = ?8,
-             revoked_at = CASE WHEN ?7 = 1 THEN ?8 ELSE NULL END
+             consent_voice = ?7, consented_at = ?9, consent_source = ?10,
+             peer_id = COALESCE(?11, peer_id),
+             revoked_at = CASE WHEN ?8 = 1 THEN ?9 ELSE NULL END
              WHERE id = ?1",
         params![
             participant_id,
@@ -1065,36 +1215,50 @@ fn record_consent_impl(
             consent.consent_video_recording,
             consent.consent_sentinel,
             consent.consent_camera,
+            consent.consent_voice,
             all_revoked,
             timestamp,
+            source,
+            peer_id,
         ],
     )
     .map_err(|e| e.to_string())?;
-    conn.query_row(
-        "SELECT id, session_id, peer_id, display_name, role, pseudonym,
-             consent_transcription, consent_audio_recording, consent_video_recording,
-             consent_sentinel, consent_camera, consented_at, revoked_at
-             FROM interview_participants WHERE id = ?1",
-        params![participant_id],
-        |row| {
-            Ok(InterviewParticipant {
-                id: row.get(0)?,
-                session_id: row.get(1)?,
-                peer_id: row.get(2)?,
-                display_name: row.get(3)?,
-                role: row.get(4)?,
-                pseudonym: row.get(5)?,
-                consent_transcription: bool_col(row, 6)?,
-                consent_audio_recording: bool_col(row, 7)?,
-                consent_video_recording: bool_col(row, 8)?,
-                consent_sentinel: bool_col(row, 9)?,
-                consent_camera: bool_col(row, 10)?,
-                consented_at: row.get(11)?,
-                revoked_at: row.get(12)?,
-            })
-        },
-    )
-    .map_err(|e| e.to_string())
+    Ok(())
+}
+
+/// Record the choices a participant's own device announced in the current
+/// call, as this device's call manager verified and kept them.
+#[tauri::command]
+pub async fn interview_receive_consent(
+    state: State<'_, AppState>,
+    session_id: String,
+    sender: String,
+) -> Result<InterviewParticipant, String> {
+    let message = state
+        .tutoring
+        .interview_consent_from(&sender)
+        .await
+        .ok_or("no choices from that device in this call")?;
+    let room = state
+        .tutoring
+        .status()
+        .await
+        .map(|status| status.session_id)
+        .ok_or("not in a call")?;
+    run_interview_job(&state, "interview.receive-consent", move |conn| {
+        let current: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM interview_sessions WHERE id = ?1 AND tutoring_session_id = ?2)",
+                params![session_id, room],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if !current {
+            return Err("these choices belong to a different interview's call".into());
+        }
+        record_remote_consent_impl(conn, &session_id, &message, &now())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1330,6 +1494,8 @@ mod tests {
                 display_name: "Candidate A".into(),
                 role: "candidate".into(),
                 peer_id: None,
+                member_id: None,
+                this_device: false,
             }],
             criteria: vec!["System design".into(), "Communication".into()],
         }
@@ -1597,5 +1763,213 @@ mod tests {
         assert!(generic.reason.contains("looked down"));
 
         assert!(followups_for_signal_impl(db.conn(), session, None, "telepathy", NOW).is_err());
+    }
+
+    // ── Each person's choices on their own device ─────────────────────
+
+    use crate::tutoring::interview_consent::{ConsentChoices, ConsentMessage, ConsentSubject};
+
+    const CANDIDATE_NODE: &str = "aa11";
+    const OTHER_NODE: &str = "bb22";
+
+    fn person(name: &str, role: &str, member: Option<&str>, this_device: bool) -> CreateInterviewParticipant {
+        CreateInterviewParticipant {
+            display_name: name.into(),
+            role: role.into(),
+            peer_id: None,
+            member_id: member.map(Into::into),
+            this_device,
+        }
+    }
+
+    /// A panel seat as this device holds it: its own panelist, a second
+    /// panelist and the candidate, each on their own device.
+    fn panel_seat_interview(db: &Database) -> InterviewBundle {
+        let bundle = create_interview_impl(
+            db.conn(),
+            &CreateInterviewRequest {
+                title: "Backend panel".into(),
+                sentinel_enabled: false,
+                participants: vec![
+                    person("Priya", "interviewer", Some("panelist-1"), true),
+                    person("Amara", "interviewer", Some("panelist-2"), false),
+                    person("Jordan", "candidate", None, false),
+                ],
+                ..request()
+            },
+            NOW,
+        )
+        .unwrap();
+        db.conn()
+            .execute(
+                "UPDATE interview_sessions SET cloud_interview_id = 'cloud-1', cloud_panelist_id = 'panelist-1' WHERE id = ?1",
+                params![bundle.session.id],
+            )
+            .unwrap();
+        bundle
+    }
+
+    fn answer(sender: &str, subject: ConsentSubject, transcript: bool, timestamp: u64) -> ConsentMessage {
+        ConsentMessage {
+            sender: sender.into(),
+            sender_name: None,
+            subject,
+            choices: ConsentChoices { transcript, integrity: true, camera: false, voice: true },
+            timestamp,
+        }
+    }
+
+    fn by_role<'a>(bundle: &'a InterviewBundle, name: &str) -> &'a InterviewParticipant {
+        bundle.participants.iter().find(|p| p.display_name == name).unwrap()
+    }
+
+    fn said(bundle: &InterviewBundle, speaker: &InterviewParticipant) -> AppendTranscriptRequest {
+        AppendTranscriptRequest {
+            session_id: bundle.session.id.clone(),
+            participant_id: speaker.id.clone(),
+            speaker_label: speaker.display_name.clone(),
+            text: "I would measure first.".into(),
+            start_ms: 0,
+            end_ms: 1_000,
+            is_final: true,
+            confidence: None,
+            source: "remote_stt".into(),
+        }
+    }
+
+    #[test]
+    fn a_remote_choice_is_recorded_only_for_the_participant_whose_device_sent_it() {
+        let db = setup();
+        let bundle = panel_seat_interview(&db);
+        let session = &bundle.session.id;
+
+        let recorded = record_remote_consent_impl(
+            db.conn(),
+            session,
+            &answer(CANDIDATE_NODE, ConsentSubject::Candidate, true, 1),
+            NOW,
+        )
+        .unwrap();
+        assert_eq!(recorded.display_name, "Jordan");
+        assert_eq!(recorded.peer_id.as_deref(), Some(CANDIDATE_NODE));
+        assert!(recorded.consent_transcription && recorded.consent_sentinel && recorded.consent_voice);
+        assert!(!recorded.consent_camera);
+
+        // Another device answering for the candidate is refused.
+        let error = record_remote_consent_impl(
+            db.conn(),
+            session,
+            &answer(OTHER_NODE, ConsentSubject::Candidate, false, 2),
+            NOW,
+        )
+        .unwrap_err();
+        assert!(error.contains("another device"), "{error}");
+        // The candidate's device answering for a panelist is refused.
+        let panelist = ConsentSubject::Panelist { member_id: "panelist-2".into() };
+        let error = record_remote_consent_impl(db.conn(), session, &answer(CANDIDATE_NODE, panelist.clone(), false, 3), NOW)
+            .unwrap_err();
+        assert!(error.contains("another participant"), "{error}");
+        // Nobody answers for this device's own seat over the channel.
+        let mine = ConsentSubject::Panelist { member_id: "panelist-1".into() };
+        assert!(record_remote_consent_impl(db.conn(), session, &answer(OTHER_NODE, mine, true, 4), NOW).is_err());
+        // The second panelist's own device answers for them.
+        let amara = record_remote_consent_impl(db.conn(), session, &answer(OTHER_NODE, panelist, true, 5), NOW).unwrap();
+        assert_eq!(amara.display_name, "Amara");
+
+        let after = get_interview_impl(db.conn(), session).unwrap().unwrap();
+        let jordan = by_role(&after, "Jordan");
+        assert!(jordan.consent_transcription, "the refused answer changed nothing");
+        assert!(by_role(&after, "Priya").consented_at.is_none());
+    }
+
+    #[test]
+    fn a_capability_stays_off_until_that_participants_choice_exists() {
+        let db = setup();
+        let bundle = panel_seat_interview(&db);
+        let jordan = by_role(&bundle, "Jordan");
+        assert!(jordan.consented_at.is_none() && !jordan.consent_voice);
+        let error = append_transcript_impl(db.conn(), &said(&bundle, jordan), NOW).unwrap_err();
+        assert!(error.contains("has not consented"));
+
+        record_remote_consent_impl(
+            db.conn(),
+            &bundle.session.id,
+            &answer(CANDIDATE_NODE, ConsentSubject::Candidate, true, 1),
+            NOW,
+        )
+        .unwrap();
+        append_transcript_impl(db.conn(), &said(&bundle, jordan), NOW).unwrap();
+    }
+
+    #[test]
+    fn a_withdrawn_choice_stops_further_capture() {
+        let db = setup();
+        let bundle = panel_seat_interview(&db);
+        let session = &bundle.session.id;
+        let jordan = by_role(&bundle, "Jordan");
+        record_remote_consent_impl(db.conn(), session, &answer(CANDIDATE_NODE, ConsentSubject::Candidate, true, 1), NOW).unwrap();
+        append_transcript_impl(db.conn(), &said(&bundle, jordan), NOW).unwrap();
+
+        let withdrawn = ConsentMessage {
+            choices: ConsentChoices { transcript: false, integrity: false, camera: false, voice: false },
+            ..answer(CANDIDATE_NODE, ConsentSubject::Candidate, false, 2)
+        };
+        let after = record_remote_consent_impl(db.conn(), session, &withdrawn, NOW).unwrap();
+        assert!(!after.consent_voice && !after.consent_sentinel);
+        let error = append_transcript_impl(db.conn(), &said(&bundle, jordan), NOW).unwrap_err();
+        assert!(error.contains("has not consented"));
+        // The host cannot answer for them instead.
+        let error = record_consent_impl(db.conn(), &jordan.id, &all_on(), NOW).unwrap_err();
+        assert!(error.contains("own device"), "{error}");
+    }
+
+    fn all_on() -> InterviewConsentRequest {
+        InterviewConsentRequest {
+            consent_transcription: true,
+            consent_audio_recording: false,
+            consent_video_recording: false,
+            consent_sentinel: true,
+            consent_camera: true,
+            consent_voice: false,
+        }
+    }
+
+    #[test]
+    fn provenance_is_stored_for_own_device_and_hand_over_answers() {
+        let db = setup();
+        // In person: the interviewer's device is the only one in the room.
+        let local = create_interview_impl(
+            db.conn(),
+            &CreateInterviewRequest {
+                participants: vec![
+                    person("Priya", "interviewer", None, false),
+                    person("Jordan", "candidate", None, false),
+                ],
+                ..request()
+            },
+            NOW,
+        )
+        .unwrap();
+        assert!(by_role(&local, "Priya").this_device, "the first interviewer is this device");
+        let own = record_consent_impl(db.conn(), &by_role(&local, "Priya").id, &all_on(), NOW).unwrap();
+        assert_eq!(own.consent_source.as_deref(), Some("own_device"));
+        let handed = record_consent_impl(db.conn(), &by_role(&local, "Jordan").id, &all_on(), NOW).unwrap();
+        assert_eq!(handed.consent_source.as_deref(), Some("hand_over"));
+
+        // On a panel seat everyone else has a device: no hand-over, and the
+        // remote answer is stored as given on its own device.
+        let seat = panel_seat_interview(&db);
+        let error = record_consent_impl(db.conn(), &by_role(&seat, "Jordan").id, &all_on(), NOW).unwrap_err();
+        assert!(error.contains("own device"), "{error}");
+        let mine = record_consent_impl(db.conn(), &by_role(&seat, "Priya").id, &all_on(), NOW).unwrap();
+        assert_eq!(mine.consent_source.as_deref(), Some("own_device"));
+        let remote = record_remote_consent_impl(
+            db.conn(),
+            &seat.session.id,
+            &answer(CANDIDATE_NODE, ConsentSubject::Candidate, true, 1),
+            NOW,
+        )
+        .unwrap();
+        assert_eq!(remote.consent_source.as_deref(), Some("own_device"));
     }
 }

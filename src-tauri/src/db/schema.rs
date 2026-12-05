@@ -213,7 +213,23 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
         "interview_panel_sent_scorecard",
         MIGRATION_057_INTERVIEW_PANEL_SENT_SCORECARD,
     ),
+    // Each interview participant answers their own choices on their own
+    // device: voice checks join the recorded choices, with where they were
+    // given (own device or a hand-over on the interviewer's), the panel
+    // member id devices share, and which participant is this device.
+    (
+        60,
+        "interview_consent_provenance",
+        MIGRATION_060_INTERVIEW_CONSENT_PROVENANCE,
+    ),
 ];
+
+const MIGRATION_060_INTERVIEW_CONSENT_PROVENANCE: &str = r#"
+ALTER TABLE interview_participants ADD COLUMN consent_voice INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE interview_participants ADD COLUMN consent_source TEXT CHECK (consent_source IS NULL OR consent_source IN ('own_device', 'hand_over'));
+ALTER TABLE interview_participants ADD COLUMN member_id TEXT;
+ALTER TABLE interview_participants ADD COLUMN this_device INTEGER NOT NULL DEFAULT 0;
+"#;
 
 const MIGRATION_057_INTERVIEW_PANEL_SENT_SCORECARD: &str = r#"
 ALTER TABLE interview_sessions ADD COLUMN sent_scorecard_json TEXT CHECK (sent_scorecard_json IS NULL OR json_valid(sent_scorecard_json));

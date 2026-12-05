@@ -47,6 +47,7 @@ use tokio::sync::{broadcast, mpsc, Mutex};
 use super::audio_state::{self, AudioState};
 use super::call_kind::{self, CallKind};
 use super::events::{emit, CallEvents};
+use super::interview_consent::{self, ConsentChoices, ConsentMessage, ConsentSubject};
 use super::interview_signal::{self, InterviewSignal};
 pub use super::media::DeviceCheckResult;
 #[cfg(not(tutoring_video))]
@@ -68,6 +69,8 @@ const CHAT_MAX_LENGTH: usize = 2000;
 /// Minimum interval between chat messages from the local user (ms).
 const CHAT_RATE_LIMIT_MS: u64 = 200;
 const TRANSCRIPT_PREFIX: &[u8] = b"ALXTR1";
+/// How often a device announces its own interview choices again.
+const CONSENT_REANNOUNCE: Duration = Duration::from_secs(3);
 /// Interval for re-broadcasting our display name (seconds).
 const NAME_BROADCAST_INTERVAL_SECS: u64 = 15;
 /// Name used for our broadcast in every room.
@@ -383,6 +386,11 @@ pub(super) struct ActiveSession<M: MediaDevices> {
     /// segment id: the signing panelist's node id and display name. The
     /// candidate's check records only these.
     live_segments: HashMap<String, (String, Option<String>)>,
+    /// This device's own interview choices, signed and ready to announce
+    /// again for anyone who joins later. See [`interview_consent`].
+    own_consent: Option<Vec<u8>>,
+    /// The latest verified interview choices from each other node.
+    consents: HashMap<String, ConsentMessage>,
 }
 
 impl<M: MediaDevices> ActiveSession<M> {
@@ -667,6 +675,12 @@ impl<M: MediaDevices> CallManager<M> {
             // device's copy names itself as the bootstrap peer.
             let topic_seed = handle.ticket().topic_id.as_bytes().to_vec();
             let announce_audio = !matches!(kind, CallKind::Classroom | CallKind::Plugin);
+            let interview = matches!(
+                kind,
+                CallKind::InterviewPanel
+                    | CallKind::InterviewCandidate
+                    | CallKind::InterviewAssistant
+            );
             let chat_sender = core
                 .setup_chat(
                     &network.gossip,
@@ -674,6 +688,7 @@ impl<M: MediaDevices> CallManager<M> {
                     &our_node_id,
                     panel,
                     announce_audio,
+                    interview,
                 )
                 .await;
             let (names_sender, names_task) = match core
@@ -693,6 +708,11 @@ impl<M: MediaDevices> CallManager<M> {
             };
             let mut session_tasks = vec![event_task];
             session_tasks.extend(names_task);
+            if interview {
+                if let Some(sender) = chat_sender.clone() {
+                    session_tasks.push(core.start_consent_announcements(sender));
+                }
+            }
             if announce_audio {
                 if let Some(sender) = chat_sender.clone() {
                     session_tasks.push(core.start_audio_announcements(
@@ -747,6 +767,8 @@ impl<M: MediaDevices> CallManager<M> {
                 _subscribed_audio_keys: HashSet::new(),
                 _subscribed_video_keys: HashSet::new(),
                 live_segments: HashMap::new(),
+                own_consent: None,
+                consents: HashMap::new(),
             });
 
             // Tasks that read the stored session start after it is stored.
@@ -1291,6 +1313,43 @@ impl<M: MediaDevices> CallManager<M> {
             .broadcast(Bytes::from(encoded))
             .await
             .map_err(|e| format!("failed to send interview signal: {e}"))
+    }
+
+    /// Announce this device's own interview choices to everyone in the
+    /// call, now and again while the call runs, so a device that joins later
+    /// learns them too. A later call replaces the earlier answer.
+    pub async fn send_interview_consent(
+        &self,
+        subject: ConsentSubject,
+        choices: ConsentChoices,
+    ) -> Result<(), String> {
+        let mut inner = self.core.inner.lock().await;
+        let session = inner.as_mut().ok_or("not in a tutoring session")?;
+        let sender = session
+            .chat_sender
+            .clone()
+            .ok_or("chat not available")?;
+        let encoded = interview_consent::encode(
+            subject,
+            choices,
+            Some(session.our_display_name.clone()),
+            Self::now_millis(),
+            &session.signal_key,
+            session.handle.ticket().topic_id.as_bytes(),
+        )?;
+        session.own_consent = Some(encoded.clone());
+        drop(inner);
+        sender
+            .broadcast(Bytes::from(encoded))
+            .await
+            .map_err(|e| format!("failed to send interview choices: {e}"))
+    }
+
+    /// The latest verified interview choices node `sender` announced in the
+    /// current call, if any.
+    pub async fn interview_consent_from(&self, sender: &str) -> Option<ConsentMessage> {
+        let inner = self.core.inner.lock().await;
+        inner.as_ref()?.consents.get(sender).cloned()
     }
 
     /// Who marked live segment `segment_id` done in the current call: the
@@ -1909,6 +1968,29 @@ impl<M: MediaDevices> Core<M> {
 
     // ── Audio levels ───────────────────────────────────────────────
 
+    /// Announce this device's stored interview choices again every few
+    /// seconds, for devices that join after they were first sent.
+    fn start_consent_announcements(&self, sender: iroh_gossip::api::GossipSender) -> TaskHandle {
+        let core = self.clone();
+        self.tasks.spawn(async move {
+            let mut ticks = tokio::time::interval(CONSENT_REANNOUNCE);
+            ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                ticks.tick().await;
+                let bytes = {
+                    let guard = core.inner.lock().await;
+                    let Some(session) = guard.as_ref() else { break };
+                    session.own_consent.clone()
+                };
+                if let Some(bytes) = bytes {
+                    if sender.broadcast(bytes.into()).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        })
+    }
+
     fn start_audio_announcements(
         &self,
         sender: iroh_gossip::api::GossipSender,
@@ -2165,6 +2247,16 @@ impl<M: MediaDevices> Core<M> {
         }
     }
 
+    async fn receive_interview_consent(&self, message: ConsentMessage) {
+        let mut guard = self.inner.lock().await;
+        let Some(session) = guard.as_mut() else {
+            return;
+        };
+        if apply_interview_consent(&mut session.consents, &message) {
+            self.emit("tutoring:interview-consent", message);
+        }
+    }
+
     async fn receive_audio_announcement(&self, bytes: &[u8], topic: &[u8]) {
         let mut guard = self.inner.lock().await;
         let Some(session) = guard.as_mut() else {
@@ -2184,6 +2276,7 @@ impl<M: MediaDevices> Core<M> {
         our_node_id: &str,
         panel: interview_signal::Panel,
         announce_audio: bool,
+        interview: bool,
     ) -> Option<iroh_gossip::api::GossipSender> {
         let topic_id = derived_topic(topic_seed, b"/chat");
         let room_topic = topic_seed.to_vec();
@@ -2207,6 +2300,16 @@ impl<M: MediaDevices> Core<M> {
                     if announce_audio {
                         core.receive_audio_announcement(&msg.content, &room_topic)
                             .await;
+                    }
+                    continue;
+                }
+                if let Some(decoded) = interview_consent::receive(&msg.content, &room_topic) {
+                    match decoded {
+                        Ok(message) if interview && message.sender != our_id => {
+                            core.receive_interview_consent(message).await
+                        }
+                        Ok(_) => {}
+                        Err(e) => log::warn!("tutoring: refused interview choices: {e}"),
                     }
                     continue;
                 }
@@ -2660,6 +2763,22 @@ pub(super) fn apply_audio_announcement(
     peer.mic_on = Some(state != AudioState::Muted);
     peer.speaking = Some(state == AudioState::Speaking);
     Some((id, state))
+}
+
+/// Keep one node's verified interview choices when they are newer than the
+/// last ones accepted from it. Returns whether they changed anything.
+pub(super) fn apply_interview_consent(
+    consents: &mut HashMap<String, ConsentMessage>,
+    message: &ConsentMessage,
+) -> bool {
+    if consents
+        .get(&message.sender)
+        .is_some_and(|previous| message.timestamp <= previous.timestamp)
+    {
+        return false;
+    }
+    consents.insert(message.sender.clone(), message.clone());
+    true
 }
 
 /// A gossip topic derived from the room's by a suffix.
