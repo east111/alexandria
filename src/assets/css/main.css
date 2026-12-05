@@ -283,11 +283,26 @@ pre,
    control keeps its own position. A control inside an element that makes its
    own stacking context (transform, opacity, backdrop filter, z-index) cannot
    rise above the strip: keep such elements out of these screens' controls, or
-   lift the element itself. */
+   lift the element itself.
+
+   A field drawn with a decoration beside it (a `relative` box holding the
+   control and an `absolute` prefix, suffix or icon, as in `AppInput`) is
+   lifted as one box instead, so the decoration keeps painting over its
+   control. Such a box makes its own stacking context: a menu opened inside it
+   stacks within the box. */
 @layer base {
   :where(.window-drag-strip ~ *) :where(a, button, input, select, textarea, label, summary, [contenteditable]:not([contenteditable="false"]), [tabindex]:not([tabindex="-1"]), [role="button"], [role="link"], [role="menuitem"], [role="tab"], [role="checkbox"], [role="radio"], [role="switch"], [role="option"]) {
     position: relative;
     z-index: 2;
+  }
+
+  :where(.window-drag-strip ~ *) :where(.relative:has(> .absolute):has(> :is(a, button, input, select, textarea, label, summary, [contenteditable]:not([contenteditable="false"]), [tabindex]:not([tabindex="-1"]), [role="button"], [role="link"], [role="menuitem"], [role="tab"], [role="checkbox"], [role="radio"], [role="switch"], [role="option"]))) {
+    z-index: 2;
+  }
+
+  :where(.window-drag-strip ~ *) :where(.relative:has(> .absolute)) > :where(a, button, input, select, textarea, label, summary, [contenteditable]:not([contenteditable="false"]), [tabindex]:not([tabindex="-1"]), [role="button"], [role="link"], [role="menuitem"], [role="tab"], [role="checkbox"], [role="radio"], [role="switch"], [role="option"]) {
+    position: static;
+    z-index: auto;
   }
 }
 

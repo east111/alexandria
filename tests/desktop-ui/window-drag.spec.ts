@@ -3,6 +3,10 @@ import { expect, test, type Page } from '@playwright/test'
 /** What Tauri's drag script treats as a drag region (`"false"` opts out). */
 const DRAG_REGION = '[data-tauri-drag-region]:not([data-tauri-drag-region="false"])'
 
+// Draw scrollbars as the app does (headless Chromium hides them by default),
+// so the strip is checked beside them.
+test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } })
+
 /** The screens with no top bar, each with something that shows it rendered. */
 const SCREENS = [
   { name: 'onboarding', query: 'screen=onboarding', ready: (page: Page) => page.getByRole('button', { name: 'Create account', exact: true }) },
@@ -66,7 +70,12 @@ for (const screen of SCREENS) {
       await open(page, screen, `&theme=${theme}`)
       const regions = page.locator(DRAG_REGION)
       await expect(regions).toHaveCount(1)
-      const width = page.viewportSize()?.width
+      // Full width, less the scrollbar of a screen root that scrolls.
+      const width = await regions.evaluate((strip) => {
+        const root = strip.parentElement
+        return root && getComputedStyle(root).overflowY === 'auto' ? root.clientWidth : innerWidth
+      })
+      expect(width).toBeGreaterThan((page.viewportSize()?.width ?? 0) - 20)
       expect(await regions.boundingBox()).toEqual({ x: 0, y: 0, width, height: 48 })
       const paint = await regions.evaluate((strip) => {
         const style = getComputedStyle(strip)
@@ -75,11 +84,11 @@ for (const screen of SCREENS) {
       expect(paint).toEqual({ color: 'rgba(0, 0, 0, 0)', image: 'none', shadow: 'none', border: '0px' })
       // Across the band a press lands on the strip, or on a control above it.
       await settle(page)
-      const hits = await page.evaluate(() => Array.from({ length: 11 }, (_, step) => {
-        const hit = document.elementFromPoint(Math.min(innerWidth - 1, (innerWidth * step) / 10), 24)
+      const hits = await page.evaluate((stripWidth) => Array.from({ length: 11 }, (_, step) => {
+        const hit = document.elementFromPoint(Math.min(stripWidth - 1, (stripWidth * step) / 10), 24)
         if (hit?.matches('[data-tauri-drag-region]')) return 'strip'
         return hit?.closest('a, button, input, select, textarea, label, summary, [tabindex]:not([tabindex="-1"]), [role]') ? 'control' : hit?.outerHTML.slice(0, 80)
-      }))
+      }), width)
       expect(hits.filter((hit) => hit !== 'strip' && hit !== 'control')).toEqual([])
       expect(hits).toContain('strip')
     })
@@ -141,3 +150,81 @@ for (const platform of ['ios', 'android']) {
     })
   }
 }
+
+/** Walks onboarding from the welcome step to the account (password) step. */
+async function openAccountStep(page: Page) {
+  await open(page, SCREENS[0])
+  await page.getByRole('button', { name: 'Create account', exact: true }).click()
+  await page.getByRole('button', { name: 'Continue', exact: true }).click()
+  await page.getByRole('combobox', { name: 'Day', exact: true }).selectOption('15')
+  await page.getByRole('combobox', { name: 'Month', exact: true }).selectOption({ index: 3 })
+  await page.getByRole('combobox', { name: 'Year', exact: true }).selectOption('1990')
+  await page.getByRole('button', { name: 'Continue', exact: true }).click()
+  await expect(page.getByPlaceholder(/username/i).or(page.locator('input[maxlength="32"]')).first()).toBeVisible()
+  await settle(page)
+}
+
+/** Whether `element` is what a press at its centre lands on (it paints on top). */
+function paintsOnTop(element: Element) {
+  const bounds = element.getBoundingClientRect()
+  const hit = document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2)
+  return Boolean(hit && (hit === element || element.contains(hit)))
+}
+
+test('onboarding: the "@" before the username field shows, below and under the strip', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 360 })
+  await openAccountStep(page)
+  const at = page.getByText('@', { exact: true })
+  const field = page.locator('input[maxlength="32"]')
+  expect(await at.evaluate(paintsOnTop)).toBe(true)
+  // Scroll the field into the strip: the "@" still shows and the field still
+  // takes a press beside it.
+  await field.evaluate((input) => {
+    for (let node = input.parentElement; node; node = node.parentElement) {
+      const { overflowY } = getComputedStyle(node)
+      if ((overflowY === 'auto' || overflowY === 'scroll') && node.scrollHeight > node.clientHeight) {
+        node.scrollTop += input.getBoundingClientRect().top - 8
+        return
+      }
+    }
+  })
+  const bounds = await field.boundingBox()
+  expect((bounds?.y ?? 99) + (bounds?.height ?? 0) / 2).toBeLessThan(48)
+  expect(await at.evaluate(paintsOnTop)).toBe(true)
+  await page.mouse.click((bounds?.x ?? 0) + (bounds?.width ?? 0) / 2, (bounds?.y ?? 0) + (bounds?.height ?? 0) / 2)
+  await expect(field).toBeFocused()
+})
+
+test('onboarding: pressing the scrollbar beside the strip never lands on the strip', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 360 })
+  await open(page, SCREENS[0])
+  const result = await page.locator(DRAG_REGION).evaluate((strip) => {
+    let scroller = strip.parentElement
+    while (scroller && getComputedStyle(scroller).overflowY !== 'auto') scroller = scroller.parentElement
+    if (!scroller) return null
+    const box = scroller.getBoundingClientRect()
+    const gutter = scroller.offsetWidth - scroller.clientWidth
+    const contentLeft = box.left + scroller.clientLeft
+    const contentRight = contentLeft + scroller.clientWidth
+    const stripBox = strip.getBoundingClientRect()
+    // A point in the middle of the scrollbar, whichever side it is on.
+    const x = contentRight < box.right - 1 ? (contentRight + box.right) / 2 : (box.left + contentLeft) / 2
+    const hit = document.elementFromPoint(x, 24)
+    return {
+      scrolls: scroller.scrollHeight > scroller.clientHeight,
+      gutter,
+      onStrip: Boolean(hit && strip.contains(hit)),
+      stripLeft: stripBox.left,
+      stripRight: stripBox.right,
+      contentLeft,
+      contentRight,
+    }
+  })
+  expect(result).not.toBeNull()
+  expect(result?.scrolls).toBe(true)
+  // The app styles its scrollbars, so engines draw them with a width.
+  expect(result?.gutter).toBeGreaterThan(0)
+  expect(result?.onStrip).toBe(false)
+  expect(result?.stripLeft).toBeCloseTo(result?.contentLeft ?? -1, 0)
+  expect(result?.stripRight).toBeCloseTo(result?.contentRight ?? -1, 0)
+})
