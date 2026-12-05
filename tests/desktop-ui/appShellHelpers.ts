@@ -16,6 +16,8 @@ export interface ShellOptions {
   viewport?: { width: number, height: number }
   /** Whether this device is in the fixture's live tutoring call (default: only on call routes). */
   call?: boolean
+  /** A stored motion preference; omitted, the shell starts no motion setting. */
+  motion?: 'system' | 'reduced' | 'off'
 }
 
 async function expectShellPath(page: Page, path: string) {
@@ -29,11 +31,11 @@ async function expectShellPath(page: Page, path: string) {
 }
 
 /** Open `path` in the shell at `viewport`, in `theme`, and wait for the route to render. */
-export async function openShell(page: Page, path: string, { theme = 'light', locale = 'en', viewport, instructor = false, call = /^\/(tutoring|interview-call)\//.test(path) }: ShellOptions = {}) {
+export async function openShell(page: Page, path: string, { theme = 'light', locale = 'en', viewport, instructor = false, motion, call = /^\/(tutoring|interview-call)\//.test(path) }: ShellOptions = {}) {
   if (viewport) await page.setViewportSize(viewport)
   // The shell's default theme follows the OS when the profile mounts.
   await page.emulateMedia({ colorScheme: theme })
-  await page.goto(`/tests/desktop-ui/?screen=app-layout&locale=${locale}&theme=${theme}&mode=${instructor ? 'instructor' : 'learner'}${call ? '' : '&call=off'}&path=${encodeURIComponent(path)}`)
+  await page.goto(`/tests/desktop-ui/?screen=app-layout&locale=${locale}&theme=${theme}&mode=${instructor ? 'instructor' : 'learner'}${call ? '' : '&call=off'}${motion ? `&motion=${motion}` : ''}&path=${encodeURIComponent(path)}`)
   await expectShellPath(page, path)
   await expect(page.getByRole('main').first()).toBeVisible()
   await expect.poll(() => page.locator('html').evaluate(el => el.classList.contains('dark'))).toBe(theme === 'dark')

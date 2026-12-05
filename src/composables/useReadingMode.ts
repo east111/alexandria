@@ -1,3 +1,5 @@
+import { computed, onScopeDispose, readonly, ref, watch, type Ref } from 'vue'
+
 /** Downward scroll, in px, before the player's bars leave a text lesson. */
 export const READING_HIDE_THRESHOLD = 24
 
@@ -28,4 +30,123 @@ export function readingChromeShown(input: ReadingChromeInput): boolean {
   if (input.scroll?.direction === 'up') return true
   if (input.scroll?.direction === 'down' && input.scroll.distance > READING_HIDE_THRESHOLD) return false
   return input.shown
+}
+
+const CONTROLS = 'a, button, input, textarea, select, label, summary, video, audio, iframe, [role="button"], [role="link"], [tabindex], [contenteditable]'
+const TEXT_INPUT_TYPES = new Set(['', 'text', 'search', 'email', 'url', 'tel', 'password', 'number', 'date', 'datetime-local', 'month', 'time', 'week'])
+
+/** Whether `el` takes typed text, so the keyboard may be up for it. */
+export function isTextField(el: Element | null): boolean {
+  if (!el) return false
+  if (el instanceof HTMLTextAreaElement) return !el.readOnly && !el.disabled
+  if (el instanceof HTMLInputElement) return TEXT_INPUT_TYPES.has(el.type) && !el.readOnly && !el.disabled
+  return el instanceof HTMLElement && el.isContentEditable
+}
+
+export interface ReadingModeOptions {
+  /** The lesson's own scroller. A new element per lesson is fine. */
+  scroller: Ref<HTMLElement | null>
+  /** The bars that reading mode hides. */
+  header: Ref<HTMLElement | null>
+  footer: Ref<HTMLElement | null>
+  lessonType: Ref<string | null | undefined>
+  phone: Ref<boolean>
+  /** Changes on entry to every lesson. */
+  lessonKey: Ref<string | null | undefined>
+}
+
+/**
+ * Reading mode for the lesson player: whether its header and footer are
+ * shown, from one animation-frame-throttled listener on the lesson's
+ * scroller plus taps, focus and lesson entry (`readingChromeShown`).
+ * `active` is false wherever chrome stays static.
+ */
+export function useReadingMode({ scroller, header, footer, lessonType, phone, lessonKey }: ReadingModeOptions) {
+  const shown = ref(true)
+  // The bars' heights, so the lesson can pad its own ends while they overlay it.
+  const insets = ref({ top: 0, bottom: 0 })
+  const bars = [header, footer]
+  const active = computed(() => phone.value && lessonType.value === 'text')
+  let lastTop = 0
+  let direction: 'up' | 'down' | null = null
+  let travel = 0
+  let frame = 0
+
+  const inBars = (target: EventTarget | null) => target instanceof Node && bars.some(bar => bar.value?.contains(target))
+  const editing = () => isTextField(document.activeElement) || document.documentElement.classList.contains('keyboard-open')
+  const atEnd = (el: HTMLElement) => el.scrollTop + el.clientHeight >= el.scrollHeight - 2
+
+  function update(event: Partial<ReadingChromeInput>) {
+    shown.value = readingChromeShown({
+      shown: shown.value, lessonType: lessonType.value, phone: phone.value,
+      entering: false, editing: editing(), focusInBars: false, atEnd: false, ...event,
+    })
+  }
+
+  function onFrame() {
+    frame = 0
+    const el = scroller.value
+    if (!el) return
+    const top = el.scrollTop
+    const delta = top - lastTop
+    lastTop = top
+    if (delta === 0) return
+    const next = delta > 0 ? 'down' : 'up'
+    if (next !== direction) travel = 0
+    direction = next
+    travel += Math.abs(delta)
+    update({ scroll: { direction: next, distance: travel }, atEnd: atEnd(el) })
+  }
+  function onScroll() {
+    if (!frame) frame = requestAnimationFrame(onFrame)
+  }
+  function onClick(event: MouseEvent) {
+    const target = event.target
+    if (target instanceof Element && target.closest(CONTROLS)) return
+    if (window.getSelection()?.isCollapsed === false) return
+    update({ tapped: true })
+  }
+  function onFocusIn(event: FocusEvent) {
+    if (inBars(event.target)) update({ focusInBars: true })
+    else if (isTextField(event.target as Element | null)) update({})
+  }
+
+  watch(scroller, (el, previous) => {
+    previous?.removeEventListener('scroll', onScroll)
+    previous?.removeEventListener('click', onClick)
+    el?.addEventListener('scroll', onScroll, { passive: true })
+    el?.addEventListener('click', onClick)
+    lastTop = el?.scrollTop ?? 0
+  }, { immediate: true, flush: 'post' })
+  watch(lessonKey, () => {
+    direction = null
+    travel = 0
+    update({ entering: true })
+  })
+  watch(active, (on) => { if (!on) shown.value = true })
+  const measure = () => {
+    insets.value = { top: header.value?.offsetHeight ?? 0, bottom: footer.value?.offsetHeight ?? 0 }
+  }
+  const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+  watch(bars, (elements) => {
+    resize?.disconnect()
+    for (const el of elements) if (el) resize?.observe(el)
+    measure()
+  }, { immediate: true, flush: 'post' })
+  document.addEventListener('focusin', onFocusIn)
+  onScopeDispose(() => {
+    resize?.disconnect()
+    document.removeEventListener('focusin', onFocusIn)
+    scroller.value?.removeEventListener('scroll', onScroll)
+    scroller.value?.removeEventListener('click', onClick)
+    if (frame) cancelAnimationFrame(frame)
+  })
+
+  return {
+    active,
+    shown: readonly(shown),
+    insets: readonly(insets),
+    /** Show the bars (the progress rail's action). */
+    reveal: () => { shown.value = true },
+  }
 }

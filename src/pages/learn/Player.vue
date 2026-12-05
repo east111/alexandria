@@ -11,6 +11,7 @@ import InfoTip from '@/components/ui/InfoTip.vue'
 import LearnerTutor from '@/components/course/LearnerTutor.vue'
 import CourseNotesSection from '@/components/course/CourseNotesSection.vue'
 import { usePhoneLayout } from '@/composables/usePhoneLayout'
+import { useReadingMode } from '@/composables/useReadingMode'
 import { useChat } from '@/composables/useChat'
 import { useChatAvailability } from '@/composables/useChatAvailability'
 import { useChatOffer, useChatRestriction } from '@/composables/useChatOffers'
@@ -280,6 +281,24 @@ watch(activeElement, async (next, previous) => {
   const offset = (to > from ? 16 : -16) * inline
   animateMotion(body, [{ opacity: 0, transform: `translateX(${offset}px)` }, { opacity: 1, transform: 'none' }], 'base')
 })
+
+// Reading mode: in a text lesson on a phone the header and footer overlay the
+// lesson and leave while the learner reads down; a 4 px rail stays.
+const playerHeader = ref<HTMLElement | null>(null)
+const playerFooter = ref<HTMLElement | null>(null)
+const reading = useReadingMode({
+  scroller: lessonBody,
+  header: playerHeader,
+  footer: playerFooter,
+  lessonType: computed(() => currentElement.value?.element_type),
+  phone,
+  lessonKey: computed(() => currentElement.value?.id),
+})
+const readingActive = reading.active
+const chromeHidden = computed(() => reading.active.value && !reading.shown.value)
+const readingInsets = computed(() => readingActive.value
+  ? { '--reading-top': `${reading.insets.value.top}px`, '--reading-bottom': `${reading.insets.value.bottom}px` }
+  : undefined)
 
 const activeFlatIndex = computed(() => {
   if (!activeElement.value) return -1
@@ -1052,11 +1071,34 @@ const elementHostContext = computed<ElementHostContext | null>(() => {
     </div>
 
     <!-- Main Player Layout -->
-    <div v-else class="flex flex-col lg:flex-row gap-0 flex-1 min-h-0">
+    <div v-else class="flex flex-col lg:flex-row gap-0 flex-1 min-h-0" :class="{ 'reading-frame': readingActive }" :style="readingInsets">
+      <!-- Reading mode's progress rail: course progress, and the way to bring the bars back. -->
+      <button
+        v-if="readingActive"
+        type="button"
+        data-reading-rail
+        class="reading-rail"
+        :tabindex="chromeHidden ? 0 : -1"
+        :aria-label="t('learn.player.showControls')"
+        @click="reading.reveal()"
+      >
+        <span
+          class="progress-fill block h-full"
+          :class="progressPercent === 100 ? 'bg-emerald-500' : 'bg-primary'"
+          :style="{ width: `${progressPercent}%` }"
+          aria-hidden="true"
+        />
+      </button>
       <!-- ======================================= -->
       <!-- NARROW: Compact chapter/element header (below lg, so a narrow desktop window does not squeeze the lesson between two sidebars) -->
       <!-- ======================================= -->
-      <div v-if="phone || !isTutorial" class="lg:hidden shrink-0 border-b border-border bg-card/70 backdrop-blur">
+      <div
+        v-if="phone || !isTutorial"
+        ref="playerHeader"
+        data-player-header
+        class="lg:hidden shrink-0 border-b border-border bg-card/70 backdrop-blur"
+        :class="readingActive && ['reading-bar', 'reading-bar-top', { 'reading-bar-hidden': chromeHidden }]"
+      >
         <div class="flex min-h-[55px] items-center gap-2 px-3 md:min-h-0 md:py-2">
           <button
             class="grid size-11 shrink-0 place-items-center rounded-md text-muted-foreground active:bg-muted md:size-auto md:p-1"
@@ -1354,7 +1396,7 @@ const elementHostContext = computed<ElementHostContext | null>(() => {
       <!-- ============================== -->
       <!-- MAIN CONTENT AREA              -->
       <!-- ============================== -->
-      <div class="flex-1 flex flex-col overflow-hidden">
+      <div class="flex-1 flex flex-col overflow-hidden" :class="{ 'reading-clip': readingActive }">
         <div v-if="monitoringError" role="alert" class="m-3 shrink-0 space-y-2 rounded-lg border border-error/40 bg-error/5 p-3 text-sm text-error">
           <p>{{ monitoringError }}</p>
           <AppButton variant="outline" :loading="monitoringPending" @click="monitoringRetry++">{{ $t('common.actions.retry') }}</AppButton>
@@ -1499,7 +1541,13 @@ const elementHostContext = computed<ElementHostContext | null>(() => {
         <!-- ============================== -->
         <!-- NAVIGATION FOOTER              -->
         <!-- ============================== -->
-        <div v-if="currentElement" class="flex-shrink-0 border-t border-border bg-card/60 px-1 pt-0.5 pb-[calc(0.125rem+var(--sab,env(safe-area-inset-bottom)))] md:px-6 md:py-3 md:pb-3">
+        <div
+          v-if="currentElement"
+          ref="playerFooter"
+          data-player-footer
+          class="flex-shrink-0 border-t border-border bg-card/60 px-1 pt-0.5 pb-[calc(0.125rem+var(--sab,env(safe-area-inset-bottom)))] md:px-6 md:py-3 md:pb-3"
+          :class="readingActive && ['reading-bar', 'reading-bar-bottom', 'bg-card/80', 'backdrop-blur', { 'reading-bar-hidden': chromeHidden }]"
+        >
           <p v-if="claimError" class="mx-auto mb-2 max-w-4xl text-xs text-destructive">
             {{ $t('learn.player.finishError', { error: claimError }) }}
           </p>
@@ -1772,6 +1820,53 @@ const elementHostContext = computed<ElementHostContext | null>(() => {
 
 .progress-fill {
   transition: width var(--duration-emphasis) var(--ease-settle);
+}
+
+/* Reading mode (phone text lessons): the bars overlay the lesson, which pads
+   its ends by their heights, and leave by a transform so they stay in the
+   accessibility tree and the tab order. Clipping, not hiding: an overflow
+   clip is no scroll container, so focusing a hidden bar cannot scroll it in. */
+.reading-frame,
+.reading-clip {
+  position: relative;
+  /* A clip is no scroll container, so it no longer zeroes the flex minimum. */
+  min-height: 0;
+  overflow: hidden;
+  overflow: clip;
+}
+.reading-frame .lesson-body {
+  padding-top: var(--reading-top);
+  padding-bottom: var(--reading-bottom);
+  scroll-padding-top: var(--reading-top);
+  scroll-padding-bottom: var(--reading-bottom);
+}
+.reading-bar {
+  position: absolute;
+  inset-inline: 0;
+  z-index: 20;
+  transition: transform var(--transition-base);
+}
+.reading-bar-top { top: 0; }
+.reading-bar-bottom { bottom: 0; }
+.reading-bar-top.reading-bar-hidden { transform: translateY(-100%); }
+.reading-bar-bottom.reading-bar-hidden { transform: translateY(100%); }
+.reading-rail {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  z-index: 10;
+  height: 4px;
+  background: var(--color-muted);
+}
+.reading-rail:focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 0;
+}
+/* A larger touch target than the 4 px it draws. */
+.reading-rail::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 -16px;
 }
 
 </style>
