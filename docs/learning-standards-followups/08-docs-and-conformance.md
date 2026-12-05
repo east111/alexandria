@@ -1,6 +1,6 @@
 # 08 Docs, the parent spec and the conformance statement
 
-Triage: needs-info
+Triage: done
 Type: task
 Repos: alexandria, alexandria-cloud
 Part of: alexandria/docs/learning-standards-followups-spec.md
@@ -28,7 +28,7 @@ Then list under Notes, for the owner's go-ahead, the remaining edits, each with 
 
 ## Acceptance criteria
 
-- [ ] The Decision 1 edits are made; the remaining list is under Notes, and the approved edits are made.
+- [x] The Decision 1 edits are made; the remaining list is under Notes, and the approved edits are made.
 - [x] `scripts/check-docs.sh` passes in both repositories.
 
 ## Pointers
@@ -52,3 +52,9 @@ Proposed, not made (for the owner's go-ahead). This reconciles with item 3 of th
 4. alexandria-cloud `docs/organisations.md`: the learner's access log has three kinds of entry (console view, record store read, copy forwarded to the organisation's own store). A share's state and agent profile documents are deleted on revoke, narrowing and end of enrolment, and writes under a revoked share's identifier are refused with 403.
 5. `docs/database-schema.md` (generated) is current at 54 migrations; nothing to propose.
 
+### Approved documentation updates
+
+The guardian link protocol, architecture and glossary describe approval,
+cancellation and withdrawal. The companion Cloud change covers the three
+learner access log kinds and the lifetime of a share’s state and agent
+profile documents. [Cloud documentation change](https://github.com/ifftu-dev/alexandria-cloud/pull/37).

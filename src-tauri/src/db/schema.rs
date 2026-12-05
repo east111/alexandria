@@ -202,6 +202,10 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
     // The per-recipient outbox for statements cmi5 units write on their own,
     // which are not learning records. See `crate::record_sending::outbox`.
     (55, "unit_statement_outbox", include_str!("unit_statement_outbox.sql")),
+    // A status list keeps the issuer's signed document in place of the old
+    // bare signature, and says whether this device issues it or holds a copy
+    // received by gossip or fetch. See `crate::credentials::status_list`.
+    (56, "status_list_documents", include_str!("status_list_documents.sql")),
     // Whether a chat thread's title is the placeholder from its first
     // message, a name asked of the model after the first exchange, or one
     // the person typed. A typed title is never replaced. See
@@ -680,12 +684,11 @@ CREATE TABLE credential_anchors (
 CREATE TABLE credential_status_lists (
     list_id TEXT PRIMARY KEY,                            -- issuer's list identifier
     issuer_did TEXT NOT NULL,
-    version INTEGER NOT NULL DEFAULT 1,                  -- local change counter for lists issued here
+    version INTEGER NOT NULL DEFAULT 1,                  -- monotonic; older versions ignored
     status_purpose TEXT NOT NULL DEFAULT 'revocation',
     bits BLOB NOT NULL,                                  -- Bitstring Status List bitmap, most significant bit first
     bit_length INTEGER NOT NULL DEFAULT 0,
-    document TEXT,                                       -- the issuer's signed BitstringStatusListCredential for these bits; NULL until signed or received
-    issued_here INTEGER NOT NULL DEFAULT 1 CHECK (issued_here IN (0, 1)), -- 0 for a list received by gossip or fetch
+    signature TEXT,                                      -- issuer signature over (list_id, version, bits)
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 

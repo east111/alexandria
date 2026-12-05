@@ -41,4 +41,4 @@ Proposed doc edits, not made here:
 
 - The bootstrap was injected after the first `<head` match anywhere in the page, so script before the head, a commented head or `<head` in a string kept it from running first. It now goes at the document start: after only a byte-order mark and, when a doctype follows leading whitespace, comments or an XML prolog, after that doctype (the page keeps its rendering mode). Test: `the_bootstrap_starts_the_document_whatever_comes_before_the_head`.
 - The content policy is built from directive parts; a cmi5 launch's endpoint is added by rebuilding it, not by editing the header text.
-- Known deviation, as ticket 03 records: a launch waits for the whole archive to be extracted.
+- Ticket 30 implemented launch-file-first extraction. The first lesson can open while later files are still being written.

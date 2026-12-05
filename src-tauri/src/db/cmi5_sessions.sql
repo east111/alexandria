@@ -19,7 +19,7 @@ CREATE INDEX idx_cmi5_sessions_attempt ON cmi5_sessions(attempt_id, status);
 
 -- Every statement the endpoint accepted or the launching system wrote, as
 -- the unit sees it: its actor is the pseudonymous identifier the unit was
--- given. Never sent anywhere; learning records carry what leaves the device.
+-- given. Sending rewrites statements for each recipient after the session closes.
 CREATE TABLE cmi5_statements (
     seq INTEGER PRIMARY KEY,                                                        -- the order statements were stored in
     id TEXT NOT NULL UNIQUE,                                                        -- the statement id (UUID)

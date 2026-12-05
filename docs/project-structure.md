@@ -1,7 +1,7 @@
 # Project Structure
 
 Status: live
-Updated: 2026-12-02
+Updated: 2026-12-04
 
 ## Top Level
 
@@ -25,6 +25,20 @@ Pages use [composables](../src/composables/) for shared state and call the
 backend through [useLocalApi](../src/composables/useLocalApi.ts).
 See the [frontend conventions](../src/AGENTS.md) for profile state, settings
 and shared controls.
+
+## Learning standards (SCORM, cmi5, xAPI)
+
+Parsing, attempt rules and the statement builder are in the studio crate's
+[package](../crates/alexandria-studio/src/package/) and
+[xapi](../crates/alexandria-studio/src/xapi/) modules. The app adds
+[packages](../src-tauri/src/packages/) (storage, attempts, previews, cmi5
+sessions), [package_serving](../src-tauri/src/package_serving/) (the `package`
+scheme), [learning_records](../src-tauri/src/learning_records/) and
+[record_sending](../src-tauri/src/record_sending/), with commands in
+`commands/package_*.rs`, `packages.rs`, `learning_records.rs` and
+`record_destinations.rs`. The vendored run-time library is in
+[resources/scorm-again](../src-tauri/resources/scorm-again/) and the player in
+[components/course/package](../src/components/course/package/).
 
 ## Developer CLI (`cli/`)
 

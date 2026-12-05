@@ -9,7 +9,7 @@ Status: live
 > it with `--check` to see whether this file is stale.
 
 **Engine**: SQLCipher (rusqlite, `bundled-sqlcipher`) — each profile is its own encrypted database, opened with `PRAGMA key`.
-**Schema**: 55 migrations from a baseline, family `alexandria.profile`, epoch 1.
+**Schema**: 57 migrations from a baseline, family `alexandria.profile`, epoch 1.
 **Objects**: 159 tables, 141 indexes, 1 view, 10 triggers.
 
 ---
@@ -78,6 +78,8 @@ and requires a database's history to be an exact prefix of this list:
 53. `guardian_approvals`
 54. `guardian_approval_subjects`
 55. `unit_statement_outbox`
+56. `status_list_documents`
+62. `chat_title_origin`
 
 A database is stamped with its schema family before any normal query runs:
 
@@ -131,6 +133,8 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - **Singleton identity per profile**: `local_identity` has `CHECK (id = 1)`. Each profile is its own database file, so the singleton is per profile, not per device.
 - **No server tables**: the app is profile-based and local-first.
 - **External content**: course content, published profiles and evidence bundles live in the iroh content store as BLAKE3-addressed blobs; SQLite holds metadata, references and caches.
+- **Standards packages**: a package archive lives in the content store, or as a draft in the profile's `packages/` directory, and its extracted files in `packagecache/`; SQLite holds package descriptions and attempt state.
+- **Package results never reach grading**: the four `package_element_*` triggers refuse a submission, a skill tag, a plugin or a plugin configuration on a package element, because a package's result is a self-report from untrusted script.
 - **Text timestamps**: ISO-8601 `TEXT`, for portability and inspection.
 - **Canonical source**: exact DDL, defaults, `CHECK` constraints and indexes are in `src-tauri/src/db/schema.rs`. This document is a rendering of it.
 
@@ -736,15 +740,15 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 
 - `list_id` TEXT PK — issuer's list identifier
 - `issuer_did` TEXT NOT NULL
-- `version` INTEGER NOT NULL default `1` — local change counter for lists issued here
+- `version` INTEGER NOT NULL default `1` — monotonic; older versions ignored
 - `status_purpose` TEXT NOT NULL default `'revocation'`
 - `bits` BLOB NOT NULL — Bitstring Status List bitmap, most significant bit first
 - `bit_length` INTEGER NOT NULL default `0`
-- `document` TEXT — the issuer's signed BitstringStatusListCredential for these bits; NULL until signed or received
-- `issued_here` INTEGER NOT NULL default `1` — 0 for a list received by gossip or fetch
 - `updated_at` TEXT NOT NULL default `datetime('now')`
 - `published_version` INTEGER NOT NULL default `0`
 - `valid_from` INTEGER
+- `document` TEXT
+- `issued_here` INTEGER NOT NULL default `1`
 
 #### `credentials`
 
@@ -1768,6 +1772,7 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `reviewed_scope` TEXT
 - `created_at` TEXT NOT NULL
 - `updated_at` TEXT NOT NULL
+- `title_origin` TEXT NOT NULL default `'placeholder'`
 
 #### `learning_memory`
 
@@ -1973,7 +1978,7 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 
 - `id` TEXT PK — the recipient id in learning_record_outbox
 - `kind` TEXT NOT NULL — destination: a store the learner named; share: a record share through the hosted service
-- `label` TEXT NOT NULL — every identifier the recipient sees is derived from this label; never changes
+- `label` TEXT NOT NULL — every identifier the recipient sees is derived from this label (a destination's statement and registration identifiers from it and this row's id); never changes
 - `identifier` TEXT NOT NULL — the actor the recipient sees: one made for it, the learner's DID, or an account it proposed
 - `proposed_home_page` TEXT — the proposed account, when identifier = proposed
 - `proposed_name` TEXT

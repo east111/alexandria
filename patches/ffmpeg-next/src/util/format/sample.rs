@@ -86,6 +86,11 @@ impl From<AVSampleFormat> for Sample {
             AV_SAMPLE_FMT_DBLP => Sample::F64(Type::Planar),
 
             AV_SAMPLE_FMT_NB => Sample::None,
+            // FFmpeg 9.1: 1-bit DSD (Direct Stream Digital). It has no place in
+            // the packed/planar integer and float model `Sample` describes, and
+            // nothing here decodes it, so it reads as unsupported.
+            #[cfg(feature = "ffmpeg_9_1")]
+            AV_SAMPLE_FMT_DSD => Sample::None,
 
             #[cfg(feature = "non-exhaustive-enums")]
             _ => unimplemented!(),
