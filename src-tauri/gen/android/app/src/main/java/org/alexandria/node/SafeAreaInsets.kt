@@ -1,5 +1,6 @@
 package org.alexandria.node
 
+import android.os.Build
 import android.view.View
 import android.webkit.WebView
 import androidx.core.view.ViewCompat
@@ -53,9 +54,14 @@ internal class SafeAreaInjector(private val webView: WebView) {
     // Observe the activity's content view so the WebView retains its own
     // listener for CSS env() and keyboard viewport updates on all API levels.
     ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
-      val bars = insets.getInsets(
-        WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
-      )
+      // Before API 30 the compat status-bar inset can include its stable
+      // height even in fullscreen. Only the cutout covers the top there.
+      val barTypes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        WindowInsetsCompat.Type.systemBars()
+      } else {
+        WindowInsetsCompat.Type.navigationBars()
+      }
+      val bars = insets.getInsets(barTypes or WindowInsetsCompat.Type.displayCutout())
       val css = SafeAreaInsets(bars.top, bars.bottom, bars.left, bars.right)
         .cssValues(view.resources.displayMetrics.density)
       if (latest != css) {
