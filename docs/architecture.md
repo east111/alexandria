@@ -203,6 +203,12 @@ validated — it re-inserts `learner` whatever a caller sends. Roles shape
 the navigation and tools and drive a visual accent on the shell (amber for
 instructor mode, teal when the parent role is present).
 
+A supervised profile needs guardian approval for a remote model connection, a
+record destination and each organisation grant, including a skills-only grant.
+A guardian can withdraw approval. Narrowing a share, stopping sync and
+revoking access take effect immediately. Approval queues stay on the devices
+that exchanged the request.
+
 - **Role vs. mode.** An account with the instructor role gets a
   Learner↔Instructor **mode** switch (`active_mode` per-profile setting;
   `useMode` composable; `Cmd/Ctrl+Shift+M`). Parent is a **role, not a mode**:
