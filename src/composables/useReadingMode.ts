@@ -100,15 +100,27 @@ export function useReadingMode({ scroller, header, footer, lessonType, phone, le
   function onScroll() {
     if (!frame) frame = requestAnimationFrame(onFrame)
   }
+  /**
+   * Bars brought back by anything but a scroll need a fresh scroll down to
+   * leave: scrolling up to now (a tap can land mid-fling) counts for nothing.
+   */
+  function revealBy(event: Partial<ReadingChromeInput>) {
+    if (frame) cancelAnimationFrame(frame)
+    frame = 0
+    lastTop = scroller.value?.scrollTop ?? 0
+    direction = null
+    travel = 0
+    update(event)
+  }
   function onClick(event: MouseEvent) {
     const target = event.target
     if (target instanceof Element && target.closest(CONTROLS)) return
     if (window.getSelection()?.isCollapsed === false) return
-    update({ tapped: true })
+    revealBy({ tapped: true })
   }
   function onFocusIn(event: FocusEvent) {
-    if (inBars(event.target)) update({ focusInBars: true })
-    else if (isTextField(event.target as Element | null)) update({})
+    if (inBars(event.target)) revealBy({ focusInBars: true })
+    else if (isTextField(event.target as Element | null)) revealBy({})
   }
 
   watch(scroller, (el, previous) => {
@@ -118,11 +130,7 @@ export function useReadingMode({ scroller, header, footer, lessonType, phone, le
     el?.addEventListener('click', onClick)
     lastTop = el?.scrollTop ?? 0
   }, { immediate: true, flush: 'post' })
-  watch(lessonKey, () => {
-    direction = null
-    travel = 0
-    update({ entering: true })
-  })
+  watch(lessonKey, () => revealBy({ entering: true }))
   watch(active, (on) => { if (!on) shown.value = true })
   const measure = () => {
     insets.value = { top: header.value?.offsetHeight ?? 0, bottom: footer.value?.offsetHeight ?? 0 }
@@ -147,6 +155,6 @@ export function useReadingMode({ scroller, header, footer, lessonType, phone, le
     shown: readonly(shown),
     insets: readonly(insets),
     /** Show the bars (the progress rail's action). */
-    reveal: () => { shown.value = true },
+    reveal: () => revealBy({ tapped: true }),
   }
 }

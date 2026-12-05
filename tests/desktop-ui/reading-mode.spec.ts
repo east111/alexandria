@@ -143,3 +143,83 @@ test('a focused text field or open keyboard keeps the bars while the lesson scro
   await scrollLesson(page, body, 300)
   await expectHidden(page)
 })
+
+test('hidden bars keep their controls by role and Tab, and the rail shows them', async ({ page }) => {
+  await openShell(page, '/learn/course-sorting', { viewport: PHONES[1], theme: 'dark' })
+  const body = lessonBody(page)
+  await expect(body.getByText(/Bubble sort, step 1:/)).toBeVisible()
+  await scrollLesson(page, body, 400)
+  await expectHidden(page)
+  for (const name of ['Back to course', 'Feedback', 'Mark complete', 'Open chat', 'Next']) {
+    await expect(page.getByRole('button', { name, exact: true })).toHaveCount(1)
+  }
+  await expect(page.getByRole('progressbar', { name: 'Course progress' })).toHaveCount(1)
+  // The rail is the first stop, then the header's controls.
+  const rail = page.getByRole('button', { name: 'Show lesson controls' })
+  await expect(rail).toHaveCount(1)
+  expect((await rail.boundingBox())!.height).toBeLessThanOrEqual(4)
+  await rail.focus()
+  await expect(rail).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(page.getByRole('button', { name: 'Back to course' })).toBeFocused()
+  await expectShown(page)
+  // Activating the rail brings the bars back.
+  await body.click({ position: { x: 20, y: 300 } })
+  await scrollLesson(page, body, 400)
+  await expectHidden(page)
+  await rail.focus()
+  await page.keyboard.press('Enter')
+  await expectShown(page)
+})
+
+/** Scroll the lesson by `dy` in the page and report the most bar motion over the next twenty frames. */
+async function barMotionAfterScroll(page: Page, dy: number) {
+  return lessonBody(page).evaluate((el, dy) => new Promise<number>(resolve => {
+    const bars = [...document.querySelectorAll('[data-player-header], [data-player-footer]')]
+    el.scrollBy({ top: dy })
+    let most = 0, frames = 0
+    const sample = () => {
+      most = Math.max(most, bars.flatMap(bar => bar.getAnimations())
+        .filter(a => a.playState === 'running' && Number(a.effect?.getComputedTiming().duration) > 1).length)
+      if (++frames < 20) requestAnimationFrame(sample)
+      else resolve(most)
+    }
+    requestAnimationFrame(sample)
+  }), dy)
+}
+
+for (const motion of ['system', 'reduced', 'off'] as const) {
+  test(`bars ${motion === 'system' ? 'slide' : 'snap'} under ${motion} motion`, async ({ page }) => {
+    await openShell(page, '/learn/course-sorting', { viewport: PHONES[0], motion })
+    await expect(page.locator('html')).toHaveAttribute('data-motion', motion === 'system' ? 'full' : motion)
+    await expect(lessonBody(page).getByText(/Bubble sort, step 1:/)).toBeVisible()
+    const hiding = await barMotionAfterScroll(page, 400)
+    await expectHidden(page)
+    const showing = await barMotionAfterScroll(page, -40)
+    await expectShown(page)
+    if (motion === 'system') {
+      expect(hiding).toBeGreaterThan(0)
+      expect(showing).toBeGreaterThan(0)
+    } else {
+      expect(hiding).toBe(0)
+      expect(showing).toBe(0)
+    }
+  })
+}
+
+test('a landscape phone reads the same', async ({ page }) => {
+  const viewport = { width: 740, height: 360 }
+  await openShell(page, '/learn/course-sorting', { viewport })
+  const body = lessonBody(page)
+  await expect(body.getByText(/Bubble sort, step 1:/)).toBeVisible()
+  await expectShown(page)
+  await scrollLesson(page, body, 300)
+  await expectHidden(page)
+  await scrollLesson(page, body, -40)
+  await expectShown(page)
+  await body.evaluate(el => el.scrollTo({ top: 0 }))
+  await scrollLesson(page, body, 300)
+  await expectHidden(page)
+  await body.getByText(/Bubble sort, step 6:/).click()
+  await expectShown(page)
+})
