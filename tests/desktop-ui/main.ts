@@ -320,6 +320,38 @@ if (screen === 'motion') {
     notEndedByPlayer: backend.notEndedByPlayer,
     navigate: (path: string) => router.push(path),
   } })
+} else if (screen === 'interview-review') {
+  const { interviewReviewBackend } = await import('./interviewReviewBackend')
+  const mode = params.get('mode') === 'own' ? 'own' : 'panel'
+  const backend = interviewReviewBackend({
+    mode,
+    offline: params.get('offline') === '1',
+    notFound: params.get('notfound') === '1',
+  })
+  Object.defineProperty(window, '__TAURI_EVENT_PLUGIN_INTERNALS__', { value: { unregisterListener: () => {} } })
+  Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: {
+    invoke: (command: string, args?: Record<string, unknown>) => backend.invoke(command, args),
+    transformCallback: () => 1,
+    unregisterCallback: () => {},
+  } })
+  const Review = (await import('@/pages/interviews/Review.vue')).default
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/panel/:id/review', component: Review },
+    { path: '/interviews/:id/review', component: Review },
+    { path: '/interviews', component: { render: () => h('p', 'Interviews list') } },
+    { path: '/:pathMatch(.*)*', component: { render: () => h('p', 'Elsewhere') } },
+  ] })
+  await router.push(mode === 'own' ? `/interviews/${backend.sessionId}/review` : `/panel/${backend.sessionId}/review`)
+  const MobileTabBar = (await import('@/components/layout/MobileTabBar.vue')).default
+  createApp({ render: () => h('div', { class: 'flex h-full flex-col overflow-hidden bg-background' }, [
+    h('main', { class: 'mobile-content-padding min-h-0 flex-1 overflow-y-auto' }, [
+      h('div', { class: 'px-4 pt-6 pb-8 sm:px-6 lg:px-8' }, [h(RouterView)]),
+    ]),
+    h(MobileTabBar),
+  ]) })
+    .use(i18n)
+    .use(router)
+    .mount('#app')
 } else if (screen === 'confirm-dialog') {
   const { default: ConfirmDialogFixture } = await import('./ConfirmDialogFixture.vue')
   createApp(ConfirmDialogFixture).use(i18n).mount('#app')
