@@ -368,7 +368,7 @@
     "cameraChecksHint": "Checks that a face is in view and where you are looking. Frames are checked on this device and never kept.",
     "endedTitle": "The interview has ended",
     "endedBody": "The call is closed on this device. Thank you for your time.",
-    "sharedNothing": "No integrity check ran, so nothing was shared from this device.",
+    "sharedNothing": "Nothing was shared with the organisation from this device.",
     "answerWhere": "When {organisation} replies, their answer appears in Settings under Organisations.",
     "answerWhereGeneric": "When the organisation replies, their answer appears in Settings under Organisations.",
     "openOrganisations": "Open Organisations",

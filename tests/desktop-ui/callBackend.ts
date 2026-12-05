@@ -181,7 +181,13 @@ export function callBackend(scenario: CallScenario) {
     get_active_profile_id: 'profile-call', get_profile_session_token: 'session-call',
     get_account_status: { roles: ['learner', 'instructor'], activation_state: 'active', is_minor: false },
     p2p_status: { is_running: false, peer_id: null, listening_addresses: [], connected_peers: 0, subscribed_topics: [], nat_status: 'unknown', relay_addresses: [] },
-    hiring_interview_room: { ticket: null, openedAt: null }, hiring_interview_integrity_sent: [],
+    hiring_interview_room: { ticket: null, openedAt: null },
+    // What the candidate's check sent, once it has run.
+    hiring_interview_integrity_sent: scenario.checks && scenario.seat === 'candidate'
+      ? [{ integrity_session_id: 'integrity-fixture', interview_id: cloudInterviewId, organization: 'Fixture Labs', sent_at: created,
+          report: { outcome: 'clear', score: 96, started_at: startedAt / 1000, ended_at: startedAt / 1000 + 1800, snapshots: 60, camera: false,
+            camera_coverage: 0, flags: [], assurance_level: 'local', verification_rung: 'none' } }]
+      : [],
     tutoring_list_devices: { audio_inputs: [], audio_outputs: [], cameras: [], selected_audio_input: null, selected_audio_output: null },
     interview_set_criterion: null, tutoring_send_chat: null, tutoring_send_transcript: null, tutoring_send_interview_signal: null,
     tutoring_diagnostics: null, interview_recommend_followups: [], interview_followups_for_signal: [],

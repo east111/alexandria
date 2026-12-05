@@ -130,13 +130,22 @@ for (const how of ['the panel ends the room', 'the candidate leaves'] as const) 
     const card = page.getByRole('main').getByRole('heading', { name: 'The interview has ended' })
     await expect(card).toBeVisible()
     await expect(stage(page)).toHaveCount(0)
-    await expect(page.getByText('No integrity check ran, so nothing was shared from this device.')).toBeVisible()
+    await expect(page.getByText('Nothing was shared with the organisation from this device.')).toBeVisible()
     await expect(page.getByText('When Fixture Labs replies, their answer appears in Settings under Organisations.')).toBeVisible()
     // It stays here rather than returning to the waiting room.
     await expect(page.getByText('Waiting for the panel to open the room')).toHaveCount(0)
     for (const words of TUTORING_WORDS) await expect(page.getByRole('main').getByText(words)).toHaveCount(0)
   })
 }
+
+test('after the integrity check the closing card shows what was shared', async ({ page }) => {
+  await openCall(page, { seat: 'candidate', checks: true })
+  await page.evaluate(() => (window as unknown as { callFixture: { endRoom: () => void } }).callFixture.endRoom())
+  const shared = page.getByTestId('integrity-shared')
+  await expect(shared.getByRole('heading', { name: 'What you shared with Fixture Labs' })).toBeVisible()
+  await expect(shared.getByText('Clear · 96 / 100')).toBeVisible()
+  await expect(page.getByText('Nothing was shared with the organisation from this device.')).toHaveCount(0)
+})
 
 /** Press a control from the keyboard (WebKit does not focus a clicked button). */
 async function press(control: Locator) {
