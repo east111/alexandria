@@ -31,9 +31,10 @@ opens the profile manager or activates a user profile.
 |---|---|---|
 | `schema_version` | Parser compatibility version | `1` |
 | `network_id` | Immutable application-network identity | `preprod` |
-| `profile_revision` | Revision of this network's configuration | `5` |
+| `profile_revision` | Revision of this network's configuration | See the bundled profile |
 | `cardano_network` / `cardano_network_magic` | Ledger selection | Cardano preprod / `1` |
 | `relays` | Relay PeerId, DNS name, port, fallback IPs, and registry HTTPS origin | Singapore and Frankfurt Fly.io relays |
+| `relays[].transports` | Required list of distinct transport names. Every entry includes `tcp` and may include `quic`. Bootstrap dials QUIC on the relay’s DNS name and fallback IPs only when listed. | See each relay entry in the bundled profile |
 | `receipt_issuer_keys` | Relay PeerIds trusted to sign username receipts | Both configured relays |
 | `stake_registry_founder_keys` | Named Ed25519 keys that verify the bootstrap registry | Three founder public keys |
 | `signed_bootstrap_registry_identity` | Expected schema and SHA-256 of the bundled signed registry | Bound to `bootstrap_registry.json` |
