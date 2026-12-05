@@ -166,3 +166,44 @@ test('the narrow Guide drawer leaves all control-bar buttons reachable', async (
   expect(drawer.x).toBeLessThan(video.x + video.width)
   expect(drawer.y + drawer.height).toBeLessThanOrEqual((await bar.boundingBox())!.y + 1)
 })
+
+for (const theme of ['light', 'dark'] as const) {
+  for (const viewport of [VIEWPORTS.phone, VIEWPORTS['small phone'], VIEWPORTS.desktop]) {
+    test(`the stage shows each device's audio state at ${viewport.width} in ${theme}`, async ({ page }) => {
+      await openCall(page, { people: 4, theme, viewport })
+      const tiles = stage(page).getByRole('article')
+      const tile = (name: string) => tiles.filter({ hasText: name })
+      await expect(tile('Amara Okafor').getByRole('img', { name: 'Mic Off', exact: true })).toBeVisible()
+      await expect(tiles.getByRole('img', { name: 'Mic Off', exact: true })).toHaveCount(1)
+      const speaker = tile('Kenji Watanabe')
+      await expect(speaker).toHaveCSS('outline-style', 'solid')
+      await expect(speaker).toHaveCSS('outline-width', '2px')
+      for (const name of ['Jordan Ellis', 'Amara Okafor', 'Priya Raman']) {
+        await expect(tile(name)).toHaveCSS('outline-style', 'none')
+        if (viewport.width < 400) {
+          expect((await speaker.boundingBox())!.height).toBeGreaterThan(2 * (await tile(name).boundingBox())!.height)
+        }
+      }
+    })
+  }
+}
+
+test('a phone follows a change of speaker and returns to the first remote in silence', async ({ page }) => {
+  await openCall(page, { people: 4, viewport: VIEWPORTS.phone })
+  const tiles = stage(page).getByRole('article')
+  const local = tiles.filter({ hasText: 'Priya Raman' })
+  const remote = tiles.filter({ hasText: 'Jordan Ellis' })
+  const setAudio = (id: string, micOn: boolean, speaking: boolean) =>
+    page.evaluate(([id, micOn, speaking]) => {
+      const fixture = (window as unknown as { callFixture: { setAudio(id: string, micOn: boolean, speaking: boolean): void } }).callFixture
+      fixture.setAudio(id, micOn, speaking)
+    }, [id, micOn, speaking] as const)
+  await setAudio('node-4', true, false)
+  await setAudio('self', true, true)
+  await expect(local).toHaveCSS('outline-style', 'solid')
+  expect((await local.boundingBox())!.height).toBeGreaterThan(2 * (await remote.boundingBox())!.height)
+  await setAudio('self', false, false)
+  await expect(local.getByRole('img', { name: 'Mic Off', exact: true })).toBeVisible()
+  await expect(local).toHaveCSS('outline-style', 'none')
+  expect((await remote.boundingBox())!.height).toBeGreaterThan(2 * (await local.boundingBox())!.height)
+})

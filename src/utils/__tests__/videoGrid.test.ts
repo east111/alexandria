@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bestGrid, stageLayout } from '../videoGrid'
+import { bestGrid, stageLayout, primarySpeakerIndex } from '../videoGrid'
 
 describe('video grid', () => {
   it('gives one participant the whole stage', () => {
@@ -36,4 +36,13 @@ it.each([
   [4, false, 'grid'], [4, true, 'speaker-strip'],
 ] as const)('arranges %i people (phone %s) as %s', (count, phone, mode) => {
   expect(stageLayout(count, phone)).toBe(mode)
+})
+
+it.each([
+  [[undefined, false, true, false], 2],
+  [[false, false, false, true], 3],
+  [[false, false, false, false], 0],
+  [[null, undefined, null, false], 0],
+] as const)('features the speaker or first remote tile for %j', (speaking, primary) => {
+  expect(primarySpeakerIndex(speaking)).toBe(primary)
 })

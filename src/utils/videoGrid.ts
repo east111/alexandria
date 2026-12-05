@@ -41,3 +41,8 @@ export function stageLayout(count: number, phone: boolean) {
   if (count === 2) return 'inset'
   return phone ? 'speaker-strip' : 'grid'
 }
+
+/** Tiles are in room order with the first remote first and self last. */
+export function primarySpeakerIndex(speaking: readonly (boolean | null | undefined)[]) {
+  return Math.max(0, speaking.indexOf(true))
+}

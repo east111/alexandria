@@ -1981,6 +1981,8 @@ export interface TutoringPeer {
   display_name: string | null
   broadcasts: string[]
   connected: boolean
+  mic_on?: boolean | null
+  speaking?: boolean | null
 }
 
 export interface TutoringSessionStatus {
@@ -1990,6 +1992,7 @@ export interface TutoringSessionStatus {
   peers: TutoringPeer[]
   video_enabled: boolean
   audio_enabled: boolean
+  self_speaking?: boolean
   screen_sharing: boolean
   /** The camera peers see, by the system's name for it; null when the camera is off or the screen is shared. */
   camera_name?: string | null

@@ -391,6 +391,7 @@ if (screen === 'motion') {
     media,
     emit: backend.room.emit,
     showVideo: backend.room.showVideo,
+    setAudio: backend.room.setAudio,
     navigate: (path: string) => router.push(path),
   } })
 } else if (screen === 'confirm-dialog') {

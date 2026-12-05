@@ -24,6 +24,15 @@ fn manager() -> (Manager, Arc<RecordedEvents>) {
     )
 }
 
+#[test]
+fn a_discovered_peer_without_an_announcement_has_unknown_audio_state() {
+    let peer: super::manager::TutoringPeer = serde_json::from_value(serde_json::json!({
+        "node_id": "fixture-peer", "display_name": null, "broadcasts": ["main"], "connected": true,
+    }))
+    .unwrap();
+    assert_eq!((peer.mic_on, peer.speaking), (None, None));
+}
+
 // ── Lifecycle without a room ───────────────────────────────────────
 
 #[tokio::test]
@@ -346,6 +355,30 @@ async fn chat_transcript_and_names_reach_the_other_device_and_never_echo() {
             .iter()
             .all(|p| p["text"] != "a caption"),
         "a transcript is never shown as chat"
+    );
+
+    guest
+        .toggle_audio(false)
+        .await
+        .expect("mute guest microphone");
+    let guest_id = guest_node.endpoint.id().to_string();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if host.peers().await.iter().any(|peer| {
+                peer.node_id == guest_id
+                    && peer.mic_on == Some(false)
+                    && peer.speaking == Some(false)
+            }) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("guest mute reaches host peer record");
+    assert!(
+        host.status().await.unwrap().audio_enabled,
+        "the guest only mutes itself"
     );
 
     // The panel marks a question; the candidate's app answers with timing.
