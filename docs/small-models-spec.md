@@ -203,3 +203,28 @@ Also out:
 - The terms "tier", "pack" and "machine-made" are used here in the plain senses given above. If they stay, they belong in the glossary.
 - Search history, and what the palette records, is a separate spec. This one changes how results are found, not what is remembered.
 - The monitoring service vendors the decisions crate as well, so its copy moves with the Jev pin.
+
+## Tickets
+
+| Ticket | Repos | Title |
+|---|---|---|
+| [01](small-models/01-tier-and-task-table.md) | alexandria | Tier names and the task table |
+| [02](small-models/02-jev-pin-1-14.md) | all three | Move the decision-tier pin from 1.13 to 1.14 |
+| [03](small-models/03-search-model-spike.md) | alexandria | Spike: which on-device search model, if any |
+| [04](small-models/04-search-pack.md) | alexandria | One pack registry for speech and search, and the search pack |
+| [05](small-models/05-keyword-search-layer.md) | alexandria | Ranked keyword search in the palette |
+| [06](small-models/06-meaning-search-layer.md) | alexandria | Meaning search on the device |
+| [07](small-models/07-palette-meaning-results.md) | alexandria | The palette shows meaning results |
+| [08](small-models/08-search-device-check.md) | alexandria | Device check for on-device search |
+| [09](small-models/09-cloud-reader-stub-deadlines-results.md) | alexandria-cloud | Job-description reading: stub model server, deadlines and defined results |
+| [10](small-models/10-cloud-reader-meter-allowance.md) | alexandria-cloud | Job-description reading: meter and monthly allowance |
+| [11](small-models/11-cloud-reader-model-setting-cache.md) | alexandria-cloud | Job-description reading: the model as a setting, and a cached catalogue |
+| [12](small-models/12-cloud-reader-labelled-set.md) | alexandria-cloud | Draft the labelled job-description set and its margins |
+| [13](small-models/13-cloud-reader-set-review.md) | alexandria-cloud | Owner review of the labelled set and margins |
+| [14](small-models/14-cloud-reader-small-model-default.md) | alexandria-cloud | Evaluate the small model and make it the default |
+| [15](small-models/15-tutor-chat-prompt-caching.md) | alexandria | Cached lesson and instructions for the tutor and chat |
+| [16](small-models/16-suggested-small-model.md) | alexandria | Suggest a small model at connection setup |
+| [17](small-models/17-automatic-thread-titles.md) | alexandria | Chat threads name themselves |
+| [18](small-models/18-studio-draft-summary.md) | alexandria | Studio drafts, first kind: summary with key terms |
+| [19](small-models/19-studio-draft-quiz-hints-flashcards.md) | alexandria | Studio drafts: quiz, hint ladder and flashcards |
+| [20](small-models/20-studio-draft-image-descriptions.md) | alexandria | Studio drafts: image descriptions |

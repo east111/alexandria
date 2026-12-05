@@ -107,3 +107,7 @@ Older readers ignore the field; newer readers treat a missing field as both tran
 
 - 2026-12-04: ticket written with the spec. Record each step's result here with its date.
 - 2026-12-04: Runbook written after tickets 01–03 were built. Nothing deployed, tagged or changed on Fly.
+- 2026-12-05: Step 1a done. Relay `v0.5.0-rc.1` showed the new `--network-profile` and `--quic` help text. `v0.5.0` deployed Frankfurt then Singapore. Each probe matched the profile's PeerId and passed TCP, with no transports line. Both `/health`: `ok`, `0.5.0`, `bootstrap_status` `disabled`.
+- 2026-12-05: Step 1b done. The monitoring code and revision-5 copy were already merged. `v0.4.0` deployed; `/health` reported `profile_revision` 5.
+- 2026-12-05: Step 2 done. The app merge put revision 6 on the default branch, with `transports: ["tcp"]` on both relays. Before it, new wasmtime and vue-i18n advisories failed Security Audit on every branch; a separate patch-bump pull request fixed that first.
+- 2026-12-05: Step 3 done the same day. Monitoring merged the revision-6 copy and tagged `v0.4.1`; `/health` reports `profile_revision` 6. The manual production relay run probed each relay: `Transports listed in the network profile: tcp`, `PASS  tcp`, no `FAIL`. The dashboard's relay cards and the `/api/relay-metrics` `transports` field are behind the login and not yet checked. Next: step 4 (app release) after the owner's yes, then step 5.

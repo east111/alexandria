@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.10.0 (unreleased)
+## 0.10.0 (2026-12-05)
 
 A pass mark per role, and a check for the places a role's policy is saved.
 

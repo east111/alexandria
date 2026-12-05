@@ -188,7 +188,10 @@ endorsement import consumes the same endorsement bytes. The attestation
 (`tests/vectors/issuance-policy/`) sets have their own Rust runners, as do the
 bundle vectors (`tests/vectors/bundles/`, run by `tests/bundle_vectors.rs`):
 whole bundles, including forged and stripped ones, with the result expected
-for each credential. If you are writing your own verifier in another language, start there:
+for each credential. Access grants with record scopes
+(`tests/vectors/access/`, run by `tests/access_vectors.rs`) and signed record
+exports (`tests/vectors/record-export/`, run by `tests/record_export.rs`) have
+theirs too. If you are writing your own verifier in another language, start there:
 the vectors are the contract, and this crate is one implementation of it.
 
 Presentations (`vc::presentation`) are W3C Verifiable Presentations with a
