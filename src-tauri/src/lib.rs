@@ -872,6 +872,11 @@ pub fn run() {
             }
         }));
 
+    // Haptics exist on phones only (a success tap on lesson completion and a
+    // selection tick on tab change; `src/composables/useHaptics.ts`).
+    #[cfg(mobile)]
+    let builder = builder.plugin(tauri_plugin_haptics::init());
+
     // macOS uses the system menu bar. Windows and Linux use the in-app
     // navigation without adding a native menu strip to the window.
     #[cfg(target_os = "macos")]

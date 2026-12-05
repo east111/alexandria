@@ -224,6 +224,8 @@ block2 = "0.6"
 [target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
 # Image encoding (JPEG) for bridging video frames to the webview on mobile.
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
+# Haptics (lesson completion, tab change). Held on 2.3: 2.4 requires tauri 2.12.
+tauri-plugin-haptics = "~2.3.3"
 
 # ── Android JNI context bootstrap ────────────────────────────────────
 # Tauri's Android entry (TauriActivity → wry) never initializes `ndk_context`,
