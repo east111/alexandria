@@ -7,7 +7,7 @@ import { useInterviewCheck } from '@/composables/useInterviewCheck'
 import { useSentinel } from '@/composables/useSentinel'
 import { useLocalSpeechRecognition } from '@/composables/useLocalSpeechRecognition'
 import { usePlatform } from '@/composables/usePlatform'
-import { LiveDiagnosticsModal, VideoGrid } from '@/components/live'
+import { CallLeaveConfirmation, LiveDiagnosticsModal, VideoGrid } from '@/components/live'
 import QrCodeDisplay from '@/components/tutoring/QrCodeDisplay.vue'
 import type { DeviceList } from '@/types'
 import type { SentinelFrame } from '@/utils/sentinel/frame'
@@ -1360,38 +1360,7 @@ function peerInitials(nodeId: string): string {
       </Transition>
     </Teleport>
 
-    <!-- Leave confirmation modal -->
-    <Teleport to="body">
-      <Transition
-        enter-active-class="transition-all duration-(--duration-base)"
-        enter-from-class="opacity-0"
-        enter-to-class="opacity-100"
-        leave-active-class="transition-all duration-(--duration-fast)"
-        leave-from-class="opacity-100"
-        leave-to-class="opacity-0"
-      >
-        <div v-if="showLeaveConfirm" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm" @click.self="showLeaveConfirm = false">
-          <div class="w-full max-w-sm rounded-xl border border-border bg-card p-6 shadow-xl mx-4">
-            <h2 class="text-lg font-semibold text-foreground">{{ $t('tutoring.leave.title') }}</h2>
-            <p class="mt-2 text-sm text-muted-foreground">{{ $t('tutoring.leave.desc') }}</p>
-            <div class="mt-6 flex justify-end gap-2">
-              <button
-                class="rounded-lg border border-border px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted"
-                @click="showLeaveConfirm = false"
-              >
-                {{ $t('tutoring.leave.stay') }}
-              </button>
-              <button
-                class="rounded-lg bg-destructive px-4 py-2 text-sm font-medium text-destructive-foreground transition-colors hover:bg-destructive/90"
-                @click="handleLeave"
-              >
-                {{ $t('tutoring.leave.confirm') }}
-              </button>
-            </div>
-          </div>
-        </div>
-      </Transition>
-    </Teleport>
+    <CallLeaveConfirmation v-model:open="showLeaveConfirm" :active="isActive" @confirm="handleLeave" />
 
     <!-- Ticket fallback modal (when clipboard API fails) -->
     <Teleport to="body">

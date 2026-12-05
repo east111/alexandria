@@ -47,3 +47,27 @@ test('Back closes only the open lesson sheet and releases the native listener', 
   await closeOutline.click()
   await expect.poll(() => listenerCount(page)).toBe(0)
 })
+
+for (const [role, path, title] of [
+  ['tutor', '/tutoring/session-fixture', 'Leave the call?'],
+  ['candidate', '/interview-call/session-fixture', 'Leave the call?'],
+  ['interviewer', '/interviews/interview-fixture', 'End the interview?'],
+  ['panelist', '/panel/interview-fixture', 'End the interview?'],
+] as const) {
+  test(`Back lets the ${role} stay in the call`, async ({ page }) => {
+    await openShell(page, path, { viewport: PHONES[0], call: true })
+    const address = page.url()
+    const leave = page.getByRole('button', { name: /^(Leave|End interview)$/ }).last()
+    await expect(leave).toBeVisible()
+    await expect.poll(() => listenerCount(page)).toBe(1)
+    await pressBack(page)
+    const heading = page.getByRole('heading', { name: title, exact: true })
+    await expect(heading).toBeVisible()
+    await page.getByRole('button', { name: 'Stay', exact: true }).click()
+    await expect(heading).toBeHidden()
+    await expect(page).toHaveURL(address)
+    await expect(leave).toBeVisible()
+    await leave.click()
+    await expect(heading).toBeVisible()
+  })
+}

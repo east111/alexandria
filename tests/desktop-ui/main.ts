@@ -133,7 +133,12 @@ if (screen === 'motion') {
   // Both run over `motionBackend` and take `?path=` (default `/home`);
   // `?call=off` leaves this device out of the fixture's live call.
   const { motionBackend } = await import('./motionBackend')
+  const initialPath = params.get('path') ?? '/home'
+  const callKind = initialPath.startsWith('/interview-call/') ? 'interview_candidate'
+    : initialPath.startsWith('/panel/') ? 'interview_panel'
+    : initialPath.startsWith('/interviews/') ? 'interview_assistant' : 'tutoring'
   const backend = motionBackend({
+    callKind,
     inCall: params.get('call') !== 'off',
     theme: params.get('theme') === 'dark' ? 'dark' : 'light',
     locale: isAppLocale(requestedLocale) ? requestedLocale : 'en',
@@ -209,7 +214,7 @@ if (screen === 'motion') {
     { path: '/notifications', component: () => import('@/pages/Notifications.vue') },
     { path: '/:pathMatch(.*)*', component: page },
   ] })
-  await router.push(params.get('path') ?? '/home')
+  await router.push(initialPath)
   if (screen === 'app-layout') {
     const { default: AppLayout } = await import('@/layouts/AppLayout.vue')
     createApp({ render: () => h(AppLayout, null, { default: () => h(RouterView) }) }).use(i18n).use(router).mount('#app')

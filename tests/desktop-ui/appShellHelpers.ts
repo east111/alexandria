@@ -35,7 +35,7 @@ export async function openShell(page: Page, path: string, { theme = 'light', loc
   await page.emulateMedia({ colorScheme: theme })
   await page.goto(`/tests/desktop-ui/?screen=app-layout&locale=${locale}&theme=${theme}&mode=${instructor ? 'instructor' : 'learner'}${call ? '' : '&call=off'}&path=${encodeURIComponent(path)}`)
   await expectShellPath(page, path)
-  await expect(page.getByRole('main')).toBeVisible()
+  await expect(page.getByRole('main').first()).toBeVisible()
   await expect.poll(() => page.locator('html').evaluate(el => el.classList.contains('dark'))).toBe(theme === 'dark')
 }
 
