@@ -165,7 +165,6 @@ async function retrySend() {
 }
 
 onMounted(async () => {
-  void callDevices.refresh().catch(() => undefined)
   void invoke<HiringRecord[]>('hiring_history').then(rows => { invitations.value = rows }).catch(() => undefined)
   await Promise.all([check(), loadShared()])
   if (active && !ticket.value && !timer) timer = window.setInterval(() => void check(), POLL_MS)
@@ -179,7 +178,7 @@ onUnmounted(() => {
 
 <template>
   <div class="mx-auto w-full overflow-y-auto max-w-[1200px] space-y-5 p-4 pb-28 sm:p-6">
-    <InterviewLobby ref="lobby" v-model:media="media" :devices="callDevices.devices.value" :choice="deviceChoice" :busy="joining"
+    <InterviewLobby ref="lobby" v-model:media="media" :devices="callDevices.devices.value" :choice="deviceChoice" :refresh-devices="callDevices.refresh" :busy="joining"
       @device-change="value => Object.assign(deviceChoice, value)" @audio-only="join()">
       <template #details>
         <h1 class="text-xl font-semibold text-foreground">

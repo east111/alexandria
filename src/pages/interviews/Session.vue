@@ -198,7 +198,6 @@ onMounted(async () => {
     initialLoad.value = false
     return
   }
-  if (bundle.session.status !== 'live') void callDevices.refresh().catch(() => undefined)
   selectedSpeakerId.value = bundle.participants.find(item => item.role === 'candidate')?.id
     ?? bundle.participants[0]?.id
     ?? ''
@@ -635,7 +634,7 @@ function formatTime(ms: number) {
 
     <main v-if="!isLive" class="mx-auto w-full max-w-[1200px] space-y-4 p-4 pb-28 sm:p-6">
       <AppButton variant="ghost" class="min-h-11" @click="goBack">{{ $t('common.actions.back') }}</AppButton>
-      <InterviewLobby ref="lobby" v-model:media="media" :devices="callDevices.devices.value" :choice="deviceChoice" :busy="starting"
+      <InterviewLobby ref="lobby" v-model:media="media" :devices="callDevices.devices.value" :choice="deviceChoice" :refresh-devices="callDevices.refresh" :busy="starting"
         @device-change="value => Object.assign(deviceChoice, value)" @audio-only="startInterview">
         <template #details>
           <h1 class="text-xl font-semibold">{{ session?.title }}</h1>

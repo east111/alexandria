@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { useLobbyPreview, type LobbyMedia } from '@/composables/useLobbyPreview'
+import { isMobilePlatform } from '@/composables/usePlatform'
 import { useLocalApi } from '@/composables/useLocalApi'
 import CallDevicePicker from '@/components/live/CallDevicePicker.vue'
 import type { CallDeviceChoice } from '@/composables/useCallDevices'
 import type { DeviceList } from '@/types'
 import { AppButton, AppModal } from '@/components/ui'
 
-const props = defineProps<{ devices: DeviceList | null; choice: CallDeviceChoice; busy?: boolean }>()
+const props = defineProps<{ devices: DeviceList | null; choice: CallDeviceChoice; refreshDevices: () => Promise<void>; busy?: boolean }>()
 const media = defineModel<LobbyMedia>('media', { required: true })
 const emit = defineEmits<{ deviceChange: [CallDeviceChoice]; audioOnly: [] }>()
 const sheet = ref(false)
@@ -16,10 +17,29 @@ const { invoke } = useLocalApi()
 const actionError = ref<'soundError' | 'settingsError' | null>(null)
 const testing = ref(false)
 let previewRequested = false
+let request = 0
+let refreshing: Promise<void> | null = null
 
-function preview() {
+function loadDevices() {
+  if (!refreshing) refreshing = props.refreshDevices().finally(() => { refreshing = null })
+  return refreshing
+}
+onMounted(() => {
+  // Listing iOS audio routes activates AVAudioSession. Leave the phone
+  // untouched until its owner opens the sheet or asks for a preview.
+  if (!isMobilePlatform) void loadDevices().catch(() => undefined)
+})
+function openDevices() {
+  sheet.value = true
+  void loadDevices().catch(() => undefined)
+}
+
+async function preview() {
   if (props.busy) return
+  const current = ++request
   previewRequested = true
+  if (!props.devices) await loadDevices().catch(() => undefined)
+  if (current !== request || props.busy) return
   void start(media.value, props.choice, props.devices)
 }
 function toggle(input: keyof LobbyMedia) {
@@ -30,6 +50,7 @@ watch(() => [props.choice.camera, props.choice.mic], () => {
   if (previewRequested && !props.busy) preview()
 })
 function release() {
+  request++
   previewRequested = false
   stop()
 }
@@ -52,6 +73,7 @@ async function settings() {
   try { await invoke('tutoring_open_media_settings', { camera: media.value.camera }) }
   catch { actionError.value = 'settingsError' }
 }
+onUnmounted(() => { request++ })
 defineExpose({ stop: release })
 </script>
 
@@ -84,7 +106,7 @@ defineExpose({ stop: release })
         <AppButton class="min-h-11" variant="ghost" :loading="testing" @click="testSound">{{ $t('tutoring.lobby.testSound') }}</AppButton>
         <p v-if="actionError" role="alert" class="text-sm">{{ $t('tutoring.lobby.' + actionError) }}</p>
       </div>
-      <AppButton class="min-h-11 w-full md:hidden" variant="outline" @click="sheet = true">{{ $t('tutoring.device.devices') }}</AppButton>
+      <AppButton class="min-h-11 w-full md:hidden" variant="outline" @click="openDevices">{{ $t('tutoring.device.devices') }}</AppButton>
       <p v-if="actionError && !sheet" role="alert" class="text-sm md:hidden">{{ $t('tutoring.lobby.' + actionError) }}</p>
       <AppModal :open="sheet" phone-sheet :title="$t('tutoring.device.devices')" @close="sheet = false">
         <CallDevicePicker :devices="devices" :disabled="busy" :model-value="choice" @update:model-value="emit('deviceChange', $event)" />

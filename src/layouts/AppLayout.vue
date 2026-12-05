@@ -60,7 +60,7 @@ const inInterviewCall = computed(() => {
 })
 const inInterviewLobby = computed(() => route.name === 'interview-room'
   || ((route.name === 'interview-session' || route.name === 'panel-session')
-    && (activeInterview.value?.session.id !== route.params.id || activeInterview.value.session.status !== 'live')))
+    && (activeInterview.value?.session.id !== route.params.id || activeInterview.value?.session.status !== 'live')))
 const callSidebarOverride = ref<boolean | null>(null)
 watch(inInterviewCall, () => { callSidebarOverride.value = null })
 const sidebarCollapsed = computed({
