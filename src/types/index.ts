@@ -804,6 +804,14 @@ export interface Enrollment {
   completed_at: string | null
   status: string
   updated_at: string
+  /** The lesson last opened in this enrolment, on any of the learner's devices. */
+  last_element_id: string | null
+}
+
+/** Where the player opens a course (`resume_lesson`). */
+export interface ResumeLesson {
+  chapter_id: string
+  element_id: string
 }
 
 export interface ElementProgress {

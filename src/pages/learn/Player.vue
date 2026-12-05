@@ -27,6 +27,7 @@ import type {
   ElementSkillTag,
   Enrollment,
   QuizResult,
+  ResumeLesson,
   UpdateProgressRequest,
 } from '@/types'
 
@@ -263,6 +264,15 @@ watch(activeElement, element => {
   }
 })
 
+// Every lesson opened becomes the enrolment's last lesson, so the course
+// reopens there on any of the learner's devices.
+watch(activeElement, elementId => {
+  const enrollmentId = enrollment.value?.id
+  if (!elementId || !enrollmentId) return
+  invoke('record_last_lesson', { enrollmentId, elementId })
+    .catch(e => console.warn('Failed to record the last lesson:', e))
+})
+
 // Moving between lessons keeps the learner's place in the course: the next
 // lesson arrives from the end of the reading direction, the previous one from
 // its start. Decorative only: the lesson is rendered and usable at once, and
@@ -473,21 +483,17 @@ onMounted(async () => {
       await refreshCompletionStatus()
     }
 
-    // Select resume point: first incomplete element, fallback to first element
-    const flattened: FlatCourseElement[] = []
-    for (const ch of chs) {
-      for (const el of elements.value[ch.id] ?? []) {
-        flattened.push({ chapterId: ch.id, chapterTitle: ch.title, element: el })
-      }
-    }
-
-    const firstIncomplete = flattened.find(item => (progress.value[item.element.id]?.status ?? 'not_started') !== 'completed')
-    // A chat citation links to a specific lesson.
-    const requested = flattened.find(item => item.element.id === route.query?.element)
-    const firstItem = requested ?? firstIncomplete ?? flattened[0]
-    if (firstItem) {
-      activeChapter.value = firstItem.chapterId
-      activeElement.value = firstItem.element.id
+    // The backend owns the resume order: the lesson the URL names (a chat
+    // citation, a shared link), the last lesson opened, the first incomplete
+    // lesson, the first lesson.
+    const requested = route.query?.element
+    const resume = await invoke<ResumeLesson | null>('resume_lesson', {
+      courseId,
+      elementId: typeof requested === 'string' ? requested : null,
+    })
+    if (resume) {
+      activeChapter.value = resume.chapter_id
+      activeElement.value = resume.element_id
     }
   } catch (e) {
     console.error('Failed to load course:', e)

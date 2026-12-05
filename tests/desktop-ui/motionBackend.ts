@@ -32,7 +32,8 @@ export function motionBackend({ inCall = true, theme = 'light', locale = 'en', i
     course('tutorial-recursion', 'Recursion in ten minutes', 'tutorial'),
   ]
   const enrollments: Enrollment[] = [{ id: 'enrollment-sorting', course_id: 'course-sorting', course_document_cid: null, course_document_version: null,
-    completion_policy_json: null, enrolled_at: '2026-11-01', completed_at: null, status: 'active', updated_at: '2026-11-01' }]
+    completion_policy_json: null, enrolled_at: '2026-11-01', completed_at: null, status: 'active', updated_at: '2026-11-01',
+    last_element_id: null }]
   const chapters: Chapter[] = [{ id: 'chapter-sorting', course_id: 'course-sorting', title: 'Comparison sorts', description: null, position: 0 }]
   const elements: Element[] = ['Bubble sort', 'Insertion sort', 'Merge sort'].map((title, position) => ({
     id: `reading-${position + 1}`, chapter_id: 'chapter-sorting', title, element_type: 'text',
@@ -170,6 +171,20 @@ export function motionBackend({ inCall = true, theme = 'light', locale = 'en', i
       case 'get_course': return courses.find(item => item.id === args?.courseId) ?? null
       case 'list_chapters': return chapters.filter(item => item.course_id === args?.courseId)
       case 'list_elements': return elements.filter(item => item.chapter_id === args?.chapterId)
+      // The resume order the backend owns, over lessons with no progress: the
+      // lesson the URL names, the last lesson opened, the first lesson.
+      case 'resume_lesson': {
+        const lessons = chapters.filter(chapter => chapter.course_id === args?.courseId)
+          .flatMap(chapter => elements.filter(item => item.chapter_id === chapter.id))
+        const last = enrollments.find(item => item.course_id === args?.courseId)?.last_element_id
+        const lesson = lessons.find(item => item.id === args?.elementId) ?? lessons.find(item => item.id === last) ?? lessons[0]
+        return lesson ? { chapter_id: lesson.chapter_id, element_id: lesson.id } : null
+      }
+      case 'record_last_lesson': {
+        const found = enrollments.find(item => item.id === args?.enrollmentId)
+        if (found) found.last_element_id = String(args?.elementId)
+        return null
+      }
       case 'create_element': {
         const req = args?.req as { title: string, element_type: string }
         const created: Element = { id: `element-${elements.length + 1}`, chapter_id: String(args?.chapterId), title: req.title,
