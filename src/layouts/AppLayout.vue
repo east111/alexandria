@@ -2,6 +2,8 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import { useTutoringRoom } from '@/composables/useTutoringRoom'
+import { useInterviews } from '@/composables/useInterviews'
 import { usePlatform } from '@/composables/usePlatform'
 import { useMode } from '@/composables/useMode'
 import { useAccountStatus } from '@/composables/useAccountStatus'
@@ -47,10 +49,21 @@ watch(() => route.path, () => {
 // (`ui.sidebar_collapsed`, scope=sync) so it propagates to the
 // user's other devices.
 const collapsedSetting = useSetting<boolean>('ui.sidebar_collapsed')
+const { activeInterview } = useInterviews()
+const { sessionStatus } = useTutoringRoom()
+const inInterviewCall = computed(() => {
+  const session = activeInterview.value?.session
+  if (session?.status !== 'live') return false
+  const onCallPage = (route.name === 'interview-session' || route.name === 'panel-session') && session.id === route.params.id
+  return onCallPage || (!!sessionStatus.value && sessionStatus.value.session_id === session.tutoring_session_id)
+})
+const callSidebarOverride = ref<boolean | null>(null)
+watch(inInterviewCall, () => { callSidebarOverride.value = null })
 const sidebarCollapsed = computed({
-  get: () => collapsedSetting.ref.value ?? false,
+  get: () => inInterviewCall.value ? callSidebarOverride.value ?? true : collapsedSetting.ref.value ?? false,
   set: (v: boolean) => {
-    void collapsedSetting.set(v)
+    if (inInterviewCall.value) callSidebarOverride.value = v
+    else void collapsedSetting.set(v)
   },
 })
 const { isMobilePlatform } = usePlatform()

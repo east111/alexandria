@@ -62,3 +62,22 @@ export function callHome(call: CallRecord | null | undefined, cloud?: string | n
       return '/tutoring'
   }
 }
+
+export type ShellKind = Extract<CallKind, 'interview_assistant' | 'interview_panel' | 'interview_candidate' | 'tutoring'>
+export type CallPanel = 'guide' | 'transcript' | 'notes' | 'chat' | 'people' | 'signals' | 'invite'
+export type CallControl = 'microphone' | 'camera' | 'share' | 'captions' | 'chat' | 'guide' | 'end' | 'leave'
+
+export function callSurface(kind: ShellKind, voiceChecks: boolean): {
+  panels: CallPanel[], desktop: CallControl[], phone: CallControl[]
+} {
+  const host = kind === 'interview_assistant' || kind === 'interview_panel'
+  const panels: CallPanel[] = host ? ['guide', 'transcript', 'notes', 'chat', 'people'] : ['chat', 'people']
+  if (kind === 'interview_panel' && voiceChecks) panels.push('signals')
+  if (sharesInvites(kind)) panels.push('invite')
+  return {
+    panels,
+    desktop: host ? ['microphone', 'camera', 'share', 'captions', 'chat', 'guide', 'end']
+      : ['microphone', 'camera', 'share', 'captions', 'chat', 'leave'],
+    phone: host ? ['microphone', 'camera', 'guide', 'chat', 'end'] : ['microphone', 'camera', 'captions', 'chat', 'leave'],
+  }
+}

@@ -285,5 +285,49 @@
     },
     "secondVoice": "Another voice was heard",
     "seconds": "{value} s"
+  },
+  "shell": {
+    "panels": "Call panels",
+    "panel": {
+      "guide": "Guide",
+      "transcript": "Transcript",
+      "notes": "Notes",
+      "chat": "Chat",
+      "people": "People",
+      "signals": "Signals",
+      "invite": "Invite"
+    },
+    "resize": "Resize call panel",
+    "more": "More",
+    "connection": "Connection details",
+    "good": "Good",
+    "unstable": "Unstable",
+    "reconnecting": "Reconnecting",
+    "chatAudience": "Everyone in this call",
+    "end": "End interview",
+    "confirmEnd": "End this interview?",
+    "confirmMessage": "The call will close and the interview review will open.",
+    "remote": "Remote participant",
+    "local": "This device",
+    "interviewer": "Interviewer",
+    "cameraOff": "Turn camera off",
+    "cameraOn": "Turn camera on",
+    "stopShare": "Stop sharing",
+    "coverage": {
+      "not_covered": "Not covered",
+      "partial": "Partly covered",
+      "covered": "Covered"
+    },
+    "source": {
+      "local_stt": "On-device captions",
+      "remote_stt": "Remote captions",
+      "manual": "Manual entry"
+    },
+    "general": "Other suggestions",
+    "role": {
+      "candidate": "Candidate",
+      "interviewer": "Interviewer",
+      "observer": "Observer"
+    }
   }
 }
