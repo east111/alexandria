@@ -202,26 +202,7 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
     // The per-recipient outbox for statements cmi5 units write on their own,
     // which are not learning records. See `crate::record_sending::outbox`.
     (55, "unit_statement_outbox", include_str!("unit_statement_outbox.sql")),
-    // The last scorecard a panelist sent to Cloud for this seat, and when it
-    // arrived, so the review keeps showing it across reloads and offline.
-    (
-        56,
-        "interview_panel_sent_scorecard",
-        MIGRATION_056_INTERVIEW_PANEL_SENT_SCORECARD,
-    ),
-    // What the search palette remembers, on this device only. See
-    // `crate::search_history`.
-    (57, "search_history", include_str!("search_history.sql")),
-    // The lesson the learner last opened in each enrolment, so the player
-    // reopens it on any of their devices: the column travels with the
-    // enrolment rows device sync already sends. No new synced table.
-    (58, "enrollment_last_lesson", "ALTER TABLE enrollments ADD COLUMN last_element_id TEXT;"),
 ];
-
-const MIGRATION_056_INTERVIEW_PANEL_SENT_SCORECARD: &str = r#"
-ALTER TABLE interview_sessions ADD COLUMN sent_scorecard_json TEXT CHECK (sent_scorecard_json IS NULL OR json_valid(sent_scorecard_json));
-ALTER TABLE interview_sessions ADD COLUMN sent_scorecard_at TEXT;
-"#;
 
 pub(crate) const MIGRATION_018_CALL_KINDS: &str = r#"
 ALTER TABLE tutoring_sessions ADD COLUMN kind TEXT NOT NULL DEFAULT 'tutoring'
