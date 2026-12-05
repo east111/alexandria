@@ -80,3 +80,5 @@ Bloom levels
 Cloud fast-forwarded to `f0c7cc4`. The implementer ran the full suite on fresh PostgreSQL 18 and 19 databases at this commit. Each run completed 68 suites with 733 tests passed, 0 failed and 2 ignored. The test that had failed intermittently on PostgreSQL 18 passed on the fresh run.
 
 On the integrated Cloud head, all 14 corpus unit tests and both `corpus_set` tests passed. Formatting, all-target Clippy and the Cloud docs check passed. Offline `corpus stats` reproduced both outputs above. No model inference was run on either split.
+
+The owner approved the English splits, labels, coverage and margins as submitted. [Ticket 13](13-cloud-reader-set-review.md) records the decision in app commit `2d9c622c`.
