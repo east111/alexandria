@@ -233,6 +233,8 @@ The learner's local, readable collection of learning records, with a visible siz
 **Signed export**:
 The activity log exported as a file of xAPI statements with a detached signature by the learner's key over its exact bytes (format `alexandria-record-export/1`).
 
+**Guardian approval** — A guardian’s decision on a supervised learner’s request for a model connection, record destination or organisation grant. The decision binds to the endpoint or exact payload the guardian saw. A guardian may withdraw approval later.
+
 **Record destination**:
 An xAPI store the learner has named and authorised to receive records directly from the device.
 

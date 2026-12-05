@@ -471,8 +471,18 @@ Flow:
    guardian merges them into `guardian_activity_rows` and can `ActivityPull` on
    dashboard open.
 
-Requests: `GuardianRequest::{Link, ActivityPush, ActivityPull, Revoke}`.
-Responses: `GuardianResponse::{Linked, Merged { rows }, Sealed, Unauthorized, Error}`.
+The wire requests are `Link`, `ActivityPush`, `ActivityPull`, `Revoke`,
+`ApprovalRequest`, `ApprovalUpdate` and `ApprovalAnswer`. Each approval is
+sealed for its guardian link. A model connection (`ai_connection`) binds to
+its endpoint. A `record_destination` or `org_grant` binds to a digest of
+the exact request. A grant carries its expiry. Scopes allow up to 64 courses,
+grants up to 64 skills, and titles up to 200 characters.
+
+The ward sends the request to every active guardian link. The first answer
+matching a pending, unexpired request and its binding settles it. The ward
+notifies the other guardians and can cancel a pending request. Any linked
+guardian can withdraw an approval. The response variants are `Linked`,
+`Merged`, `Sealed`, `Acknowledged`, `Unauthorized` and `Error`.
 The handler is the pure fn `handle_guardian_request(conn, peer_id, req)`
 (unit-tested in `tests/guardian_e2e.rs` with real wallets and VC signing).
 
@@ -1362,6 +1372,7 @@ The `integrityPolicy` (`IssuancePolicy`, snake_case fields) bounds are each opti
 | Bound | Refuses issuance when | Code |
 |---|---|---|
 | `required_answer_custody` | The credited answer custody is below it (`device` < `issuer`). `issuer` is credited only on a role credential from a hosted attempt, an assertion stating `issuer` beside a `HostedAttemptEvidence` entry that says the issuer held the answers and graded (`evaluate_hosted`); `evaluate` and `evaluate_assessed` credit `device` whatever the assertion states, since anyone, a candidate with a second key among them, can sign an assertion stating `issuer` | `custody_below_required` |
+| `pass_mark` | The assessed score is below the minimum fraction in [0,1] (default 0.7 when omitted), or the score is missing or invalid. The evaluator reads the skill claim, hosted attempt or assessed credential evidence for the corresponding issuance path. | `score_below_pass`, `no_score` |
 | `require_clean` | The status is not `completed` | `not_clean` |
 | `min_integrity` | The composite score is below it, or absent | `integrity_below_minimum`, `no_integrity_score` |
 | `max_critical`, `max_warning` | A flag count exceeds it | `too_many_critical`, `too_many_warnings` |
