@@ -15,7 +15,7 @@ export function useAndroidBack(active: WatchSource<boolean>, handleBack: () => v
     handlers.push(handleBack)
     if (!registration) {
       const pending = onBackButtonPress(() => {
-        if (registration === pending) handlers.at(-1)?.()
+        if (registration === pending) handlers[handlers.length - 1]?.()
       })
       registration = pending
       void pending.catch(error => {
