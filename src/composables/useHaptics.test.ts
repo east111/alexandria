@@ -41,7 +41,7 @@ test('a completed lesson sends a success notification and a tab change a selecti
 })
 
 test('the switch turned off keeps the phone still', async () => {
-  const { haptics } = await hapticsOn('android', false)
+  const { haptics } = await hapticsOn('ios', false)
   expect(haptics.enabled.value).toBe(false)
   await haptics.lessonCompleted()
   await haptics.tabChanged()
@@ -49,8 +49,10 @@ test('the switch turned off keeps the phone still', async () => {
   expect(selectionFeedback).not.toHaveBeenCalled()
 })
 
-test('desktop has no haptics and no switch, whatever the setting says', async () => {
-  const { haptics } = await hapticsOn('macos', true)
+// Android plays the plugin's success pattern even with Touch feedback off, so
+// it gets no haptics (and no switch) until that is fixed upstream.
+for (const platform of ['macos', 'windows', 'linux', 'android']) test(`${platform} has no haptics and no switch, whatever the setting says`, async () => {
+  const { haptics } = await hapticsOn(platform, true)
   expect(haptics.available).toBe(false)
   expect(haptics.enabled.value).toBe(false)
   await haptics.lessonCompleted()

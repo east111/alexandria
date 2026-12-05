@@ -1,8 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
 import { navigateShell, openShell, PHONES, tabBar } from './appShellHelpers'
 
-// Haptics exist on phones only. The switch sits under Motion in
-// Personalization; the tab bar ticks through the haptics plugin.
+// Haptics run on iOS only (Android's plugin ignores the system Touch feedback
+// setting). The switch sits under Motion in Personalization; the tab bar ticks
+// through the haptics plugin.
 
 function onPlatform(page: Page, platform: string) {
   return page.addInitScript(value => {
@@ -24,7 +25,17 @@ for (const platform of ['macos', 'windows', 'linux']) {
   })
 }
 
-test('on a phone the switch shows under Motion and silences the tab tick', async ({ page }) => {
+test('the haptics switch is absent from the Motion settings on Android, and tabs stay still', async ({ page }) => {
+  await onPlatform(page, 'android')
+  await openShell(page, '/settings/personalization', { viewport: PHONES[1] })
+  await expect(page.getByRole('group', { name: 'Motion' })).toBeVisible()
+  await expect(page.getByRole('switch', { name: 'Haptics' })).toHaveCount(0)
+  await tabBar(page).getByRole('button', { name: 'Home', exact: true }).click()
+  await expect(page.getByRole('group', { name: 'Motion' })).toHaveCount(0)
+  expect(await hapticsCalls(page)).toEqual([])
+})
+
+test('on iOS the switch shows under Motion and silences the tab tick', async ({ page }) => {
   await onPlatform(page, 'ios')
   await openShell(page, '/settings/personalization', { viewport: PHONES[0], theme: 'dark' })
   const motion = page.getByRole('group', { name: 'Motion' })

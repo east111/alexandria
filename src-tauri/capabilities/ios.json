@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/mobile-schema.json",
-  "identifier": "mobile",
-  "description": "Permissions for plugins that exist on iOS and Android only",
-  "platforms": ["iOS", "android"],
+  "identifier": "ios",
+  "description": "Permissions for plugins that run on iOS only",
+  "platforms": ["iOS"],
   "windows": [
     "main"
   ],

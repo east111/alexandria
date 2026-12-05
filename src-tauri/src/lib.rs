@@ -872,9 +872,11 @@ pub fn run() {
             }
         }));
 
-    // Haptics exist on phones only (a success tap on lesson completion and a
-    // selection tick on tab change; `src/composables/useHaptics.ts`).
-    #[cfg(mobile)]
+    // Haptics run on iOS only (a success tap on lesson completion and a
+    // selection tick on tab change; `src/composables/useHaptics.ts`). The
+    // plugin's Android success pattern ignores the system Touch feedback
+    // setting, so Android does not load it.
+    #[cfg(target_os = "ios")]
     let builder = builder.plugin(tauri_plugin_haptics::init());
 
     // macOS uses the system menu bar. Windows and Linux use the in-app

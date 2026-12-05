@@ -3,12 +3,14 @@ import { notificationFeedback, selectionFeedback } from '@tauri-apps/plugin-hapt
 import { currentPlatform } from './usePlatform'
 import { useSetting } from './useSettings'
 
-// Haptics run through the official Tauri plugin, which exists on phones only.
-// They answer to their own device-scoped switch, never to the motion level:
-// Reduced motion does not silence them. The phone's own system haptics
-// setting still decides whether anything is felt.
+// Haptics run through the official Tauri plugin, on iOS only. They answer to
+// their own device-scoped switch, never to the motion level: Reduced motion
+// does not silence them. The phone's own system haptics setting still decides
+// whether anything is felt. Android is left out because the plugin's success
+// pattern still plays there with the system Touch feedback setting off
+// (docs/phone-chrome/10-haptics.md).
 const SETTING_KEY = 'ui.haptics'
-const HAPTICS_PLATFORMS: readonly string[] = ['ios', 'android']
+const HAPTICS_PLATFORMS: readonly string[] = ['ios']
 
 // Made on first use, in a detached scope, so the first caller does not own it.
 let setting: ReturnType<typeof useSetting<boolean>> | undefined
@@ -33,7 +35,7 @@ async function play(feedback: () => Promise<unknown>): Promise<void> {
  */
 export function useHaptics() {
   return {
-    /** True on platforms with haptics; the Motion settings show the switch only here. */
+    /** True where haptics run (iOS); the Motion settings show the switch only here. */
     available,
     enabled,
     setEnabled: (value: boolean): Promise<void> => hapticsSetting().set(value),

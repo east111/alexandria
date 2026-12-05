@@ -4,7 +4,7 @@ import AppSwitch from './AppSwitch.vue'
 import { useHaptics } from '@/composables/useHaptics'
 import { useMotion } from '@/composables/useMotion'
 const { preference, setPreference } = useMotion()
-// The haptics switch exists only where haptics do (phones); desktop never shows it.
+// The haptics switch exists only where haptics do (iOS); desktop and Android never show it.
 const haptics = useHaptics()
 const id = useId()
 </script>
