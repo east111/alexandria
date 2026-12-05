@@ -185,7 +185,26 @@ pub fn interview_room_route(id: &str) -> String {
     format!("/interview-room/{id}")
 }
 
-/// English generic copy and destination for a Cloud-originated kind.
+/// The candidate's Interviews page, opened at one invitation (`invite`) or
+/// offer (`offer`). Matches `CANDIDATE_INTERVIEWS_PATH` in the frontend.
+pub fn candidate_interviews_route(param: &str, id: &str) -> String {
+    let id: String = url::form_urlencoded::byte_serialize(id.as_bytes()).collect();
+    format!("/my-interviews?{param}={id}")
+}
+
+/// Where a Cloud-originated notification leads in the app. Cloud names the
+/// organisations settings for invitations and offers, and pushes are held to
+/// the route Cloud names ([`cloud_copy`]); the app answers both on the
+/// candidate's Interviews page, so the recorded row and a tap lead there.
+pub fn cloud_destination(kind: NotificationKind, wire_route: String, id: &str) -> String {
+    match kind {
+        NotificationKind::InterviewInvited => candidate_interviews_route("invite", id),
+        NotificationKind::OfferSent => candidate_interviews_route("offer", id),
+        _ => wire_route,
+    }
+}
+
+/// English generic copy and the route Cloud names for a Cloud-originated kind.
 /// `None` for a kind Cloud does not send. Recording selects the profile locale
 /// from the shared webview catalogs; contract fixtures check Cloud agreement.
 pub fn cloud_copy(
@@ -231,6 +250,7 @@ impl CloudEvent<'_> {
     /// kind Cloud does not send.
     pub fn notification(&self) -> Option<NewNotification> {
         let (title, body, route) = cloud_copy(self.kind, self.id)?;
+        let route = cloud_destination(self.kind, route, self.id);
         let mut payload = serde_json::Map::new();
         payload.insert("id".into(), self.id.into());
         payload.insert("event_id".into(), self.event_id.into());
@@ -1099,6 +1119,31 @@ mod tests {
             "/settings/organisations"
         );
         assert!(cloud_copy(NotificationKind::ClassroomCallStarted, "x").is_none());
+    }
+
+    #[test]
+    fn invitations_and_offers_open_on_the_candidate_interviews_page() {
+        use NotificationKind as K;
+        let event = |kind, id| CloudEvent {
+            kind,
+            id,
+            event_id: "e",
+            cloud_origin: None,
+            role_label: None,
+        };
+        let route = |kind, id| event(kind, id).notification().unwrap().route.unwrap();
+        assert_eq!(
+            route(K::InterviewInvited, "abc"),
+            "/my-interviews?invite=abc"
+        );
+        assert_eq!(route(K::OfferSent, "x"), "/my-interviews?offer=x");
+        assert_eq!(route(K::InterviewRoomOpened, "abc"), "/interview-room/abc");
+        assert_eq!(route(K::AccessRequested, "x"), "/settings/organisations");
+        // Cloud still names its own route on the wire, and pushes are held to it.
+        assert_eq!(
+            cloud_copy(K::InterviewInvited, "abc").unwrap().2,
+            "/settings/organisations"
+        );
     }
 
     #[test]

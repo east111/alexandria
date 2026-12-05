@@ -1,5 +1,92 @@
 {
   "navLabel": "Interviews",
+  "candidate": {
+    "title": "Interviews",
+    "subtitle": "Invitations, upcoming interviews, offers and your panel seats, in one place.",
+    "refresh": "Check now",
+    "checking": "Checking…",
+    "loading": "Loading your interviews",
+    "empty": {
+      "title": "Nothing here yet",
+      "description": "When an organisation invites you to an interview or sends you an offer, it appears here."
+    },
+    "next": {
+      "label": "Next interview",
+      "join": "Join interview",
+      "openNow": "Open now",
+      "opensInMinutes": "Opens in {count} min",
+      "opensInHours": "Opens in {count} h",
+      "opensInDays": "Opens in {count} d",
+      "meetingLink": "Open meeting link",
+      "more": "Also coming up"
+    },
+    "sections": {
+      "invitations": "Invitations",
+      "offers": "Offers",
+      "seats": "Panel seats",
+      "history": "History"
+    },
+    "mode": {
+      "video": "Video call",
+      "call": "Phone call",
+      "inPerson": "In person",
+      "alexandria": "In Alexandria"
+    },
+    "invitation": {
+      "where": "Where",
+      "toBeArranged": "To be arranged by the organisation",
+      "followsRun": "Follows your assessment",
+      "integrityAsked": "They ask you to run Alexandria's integrity check during the call. You decide when you join, and you can say no.",
+      "times": "Proposed times",
+      "note": "Note to the organisation (optional)",
+      "accept": "Accept",
+      "noneWork": "None of these work",
+      "decline": "Decline",
+      "otherTimesNote": "Which times would work for you?",
+      "otherTimesHint": "The organisation sees this note and can send you a new invitation.",
+      "otherTimesRequired": "Say which times would work, so they can offer new ones.",
+      "send": "Ask for other times",
+      "cancel": "Cancel",
+      "sending": "Sending…",
+      "expires": "Answer by {when}"
+    },
+    "offer": {
+      "starts": "Starts {date}",
+      "note": "Note to the organisation (optional)",
+      "accept": "Accept offer",
+      "decline": "Decline offer",
+      "expires": "Answer by {when}"
+    },
+    "answered": {
+      "accepted": "You accepted {when}",
+        "acceptedPlain": "You accepted",
+      "otherTimes": "You asked for other times",
+      "declined": "You declined",
+      "offerAccepted": "You accepted the offer",
+      "offerDeclined": "You declined the offer",
+      "answeredOn": "Answered {when}"
+    },
+    "kind": {
+      "interview": "Interview",
+      "offer": "Offer"
+    },
+    "seat": {
+      "open": "Open seat",
+      "status": {
+        "draft": "Not started",
+        "ready": "Ready",
+        "live": "In progress",
+        "completed": "Finished"
+      },
+      "scorecardSent": "Scorecard sent {when}"
+    },
+    "home": {
+      "title": "Your interviews",
+      "invitations": "No invitations | 1 invitation waiting | {count} invitations waiting",
+      "open": "Open Interviews"
+    },
+    "problems": "Some organisations could not be reached"
+  },
   "common": {
     "cancel": "Cancel",
     "apply": "Apply",
