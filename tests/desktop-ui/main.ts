@@ -1,5 +1,5 @@
 import { createApp, h } from 'vue'
-import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
+import { createMemoryHistory, createWebHashHistory, createRouter, RouterView } from 'vue-router'
 import { i18n, setActiveLocale } from '@/i18n'
 import { loadLocaleMessages } from '@/i18n/loadLocale'
 import { directionOf, isAppLocale } from '@/locales/meta'
@@ -132,7 +132,12 @@ if (screen === 'motion') {
   // Both run over `motionBackend` and take `?path=` (default `/home`);
   // `?call=off` leaves this device out of the fixture's live call.
   const { motionBackend } = await import('./motionBackend')
-  const backend = motionBackend({ inCall: params.get('call') !== 'off' })
+  const backend = motionBackend({
+    inCall: params.get('call') !== 'off',
+    theme: params.get('theme') === 'dark' ? 'dark' : 'light',
+    locale: isAppLocale(requestedLocale) ? requestedLocale : 'en',
+    instructor: params.get('mode') === 'instructor',
+  })
   // Backend events: listeners are kept by event name, so the spec can emit.
   const callbacks = new Map<number, (message: unknown) => void>()
   const listeners = new Map<string, number[]>()
@@ -164,7 +169,8 @@ if (screen === 'motion') {
   await Promise.all([useSettings().initialize(), useAccountStatus().refreshAccountStatus(), useNotifications().init()])
   const page = { render: () => h('p', 'Fixture page') }
   // Route names match the app router's: the shell keys its layout rules on them.
-  const router = createRouter({ history: createMemoryHistory(), routes: [
+  const history = screen === 'app-layout' ? createWebHashHistory() : createMemoryHistory()
+  const router = createRouter({ history, routes: [
     { path: '/home', name: 'home', component: () => import('@/pages/Home.vue') },
     { path: '/goals', component: () => import('@/pages/goals/Index.vue') },
     { path: '/courses', name: 'courses', component: () => import('@/pages/courses/Index.vue') },

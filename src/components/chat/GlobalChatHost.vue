@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
+import { usePhoneLayout } from '@/composables/usePhoneLayout'
 import { useChat } from '@/composables/useChat'
 import { useChatAvailability } from '@/composables/useChatAvailability'
 import { useKeyboardShortcuts } from '@/composables/useKeyboardShortcuts'
@@ -36,13 +37,7 @@ registerAction('toggle-chat', () => {
   if (!restricted.value) chat.toggle()
 })
 
-// One panel instance at a time: docked or expanded on wide windows, a sheet
-// on narrow ones. Matches Tailwind's `md` breakpoint.
-const wideQuery = window.matchMedia('(min-width: 768px)')
-const wide = ref(wideQuery.matches)
-const onWide = (event: MediaQueryListEvent) => (wide.value = event.matches)
-wideQuery.addEventListener('change', onWide)
-onBeforeUnmount(() => wideQuery.removeEventListener('change', onWide))
+const phone = usePhoneLayout()
 
 // Page changes can start an assessment elsewhere in the app; check again.
 watch(
@@ -52,10 +47,7 @@ watch(
   },
 )
 
-// Where the button floats on narrow windows: above the player's footer, a
-// call's control bar or a classroom's composer, else just above the tab bar.
 const fabPlacement = computed(() => {
-  if (route.name === 'learn') return 'chat-fab--player'
   if (isFullScreenTaskRoute(route.name)) return 'chat-fab--call'
   if (route.name === 'classroom') return 'chat-fab--composer'
   return 'chat-fab'
@@ -95,7 +87,7 @@ function resizeByKey(event: KeyboardEvent) {
   <template v-if="!restricted">
     <!-- Docked, desktop -->
     <aside
-      v-if="wide && chat.panelOpen.value && !chat.expanded.value"
+      v-if="!phone && chat.panelOpen.value && !chat.expanded.value"
       class="relative flex h-full flex-none border-s border-border"
       :style="{ width: `${width}px` }"
     >
@@ -117,7 +109,7 @@ function resizeByKey(event: KeyboardEvent) {
 
     <!-- Expanded workspace, desktop -->
     <div
-      v-if="wide && chat.panelOpen.value && chat.expanded.value"
+      v-if="!phone && chat.panelOpen.value && chat.expanded.value"
       class="fixed inset-x-0 bottom-0 top-12 z-30 flex justify-center bg-background"
     >
       <ChatPanel class="w-full" variant="expanded" @close="chat.setOpen(false)" />
@@ -125,7 +117,7 @@ function resizeByKey(event: KeyboardEvent) {
 
     <!-- Narrow windows and phones -->
     <button
-      v-if="!wide && !chat.panelOpen.value"
+      v-if="phone && route.name !== 'learn' && !chat.panelOpen.value"
       type="button"
       class="fixed end-4 z-40 grid h-12 w-12 place-items-center rounded-full bg-primary text-primary-foreground shadow-lg"
       :class="['hide-with-keyboard', fabPlacement]"
@@ -134,7 +126,7 @@ function resizeByKey(event: KeyboardEvent) {
     >
       <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 5h16v11H8l-4 4z" /></svg>
     </button>
-    <div v-if="!wide && chat.panelOpen.value" class="fixed inset-0 z-50 flex flex-col justify-end bg-black/40" @click.self="chat.setOpen(false)">
+    <div v-if="phone && chat.panelOpen.value" class="fixed inset-0 z-50 flex flex-col justify-end bg-black/40" @click.self="chat.setOpen(false)">
       <div class="flex h-[94%] flex-col overflow-hidden rounded-t-[1.75rem] bg-background shadow-2xl">
         <div class="mx-auto mt-2 h-1.5 w-10 flex-none rounded-full bg-border" aria-hidden="true" />
         <ChatPanel class="min-h-0 flex-1" variant="sheet" @close="chat.setOpen(false)" />
@@ -144,11 +136,7 @@ function resizeByKey(event: KeyboardEvent) {
 </template>
 
 <style scoped>
-/* Just above the mobile tab bar (47 px). Full-screen tasks have no tab bar:
-   in the player the button clears the prev/next footer, in a call the
-   control bar. In a classroom it clears the message composer. */
 .chat-fab { bottom: calc(4.25rem + var(--sab, env(safe-area-inset-bottom))); }
-.chat-fab--player { bottom: calc(7rem + var(--sab, env(safe-area-inset-bottom))); }
 .chat-fab--call { bottom: calc(5.25rem + var(--sab, env(safe-area-inset-bottom))); }
 .chat-fab--composer { bottom: calc(8.5rem + var(--sab, env(safe-area-inset-bottom))); }
 </style>

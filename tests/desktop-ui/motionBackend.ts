@@ -14,7 +14,12 @@ import type { SettingEntry } from '@/composables/useSettings'
  * answered with an empty list (`list_*`, `*_list`) or null.
  * `inCall: false` leaves this device out of the live tutoring call.
  */
-export function motionBackend({ inCall = true }: { inCall?: boolean } = {}) {
+export function motionBackend({ inCall = true, theme = 'light', locale = 'en', instructor = false }: {
+  inCall?: boolean
+  theme?: 'light' | 'dark'
+  locale?: string
+  instructor?: boolean
+} = {}) {
   const course = (id: string, title: string, kind: 'course' | 'tutorial'): Course => ({
     id, title, kind, description: 'Fixture learning content', author_address: 'stake-instructor', author_name: 'Fixture instructor',
     content_cid: null, thumbnail_cid: null, thumbnail_svg: null, tags: null, skill_ids: ['skill-sorting'],
@@ -32,6 +37,9 @@ export function motionBackend({ inCall = true }: { inCall?: boolean } = {}) {
     id: `reading-${position + 1}`, chapter_id: 'chapter-sorting', title, element_type: 'text',
     content_inline: `${title} compares neighbouring items and moves the larger one along.`, content_cid: null, position, duration_seconds: null,
   }))
+  chapters.push({ id: 'chapter-recursion', course_id: 'tutorial-recursion', title: 'Recursion', description: null, position: 0 })
+  elements.push({ id: 'video-recursion', chapter_id: 'chapter-recursion', title: 'The base case', element_type: 'video',
+    content_inline: null, content_cid: null, position: 0, duration_seconds: null })
   const skills: SkillInfo[] = ['Sorting', 'Searching', 'Recursion'].map(name => ({
     id: `skill-${name.toLowerCase()}`, name, description: null, subject_id: null, subject_name: 'Computer Science',
     subject_field_id: null, subject_field_name: null, bloom_level: 'apply', prerequisite_count: 0, dependent_count: 0, created_at: null,
@@ -46,7 +54,9 @@ export function motionBackend({ inCall = true }: { inCall?: boolean } = {}) {
   })
   const settings: SettingEntry[] = [
     entry('learner.targets', 'sync', 'json', JSON.stringify(goals)),
-    entry('ui.active_mode', 'device', 'string', 'learner'),
+    entry('ui.active_mode', 'device', 'string', instructor ? 'instructor' : 'learner'),
+    entry('ui.theme', 'sync', 'string', theme),
+    entry('user.language', 'sync', 'string', locale),
     entry('ui.sidebar_sections', 'sync', 'json', '{}'),
     entry('notifications.enabled', 'sync', 'bool', 'true'),
   ]
@@ -157,6 +167,11 @@ export function motionBackend({ inCall = true }: { inCall?: boolean } = {}) {
         return structuredClone(created)
       }
       case 'resolve_goal': return { label: 'Data engineer', goal_skill_ids: ['skill-searching'], suggestions: [], resolution_provenance: 'template', taxonomy_version: 'fixture' }
+      case 'studio_get_tutor_policy': return { enabled: args?.courseId === 'course-sorting', guidance: 'socratic', initial_prompt: '' }
+      case 'studio_get_tutor_thread': return { provider_location: 'local', thread: {
+        id: 'lesson-thread', course_id: args?.courseId, element_id: args?.elementId, connection_id: connection.id, messages: [],
+      } }
+      case 'list_element_skill_tags': return args?.elementId === 'reading-1' ? [{ skill_id: 'skill-sorting', skill_name: 'Sorting' }] : []
       case 'studio_list_connections': return [connection]
       case 'chat_create_thread': return thread
       case 'chat_list_threads': return [thread]

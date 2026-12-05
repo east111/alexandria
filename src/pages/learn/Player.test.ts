@@ -97,6 +97,7 @@ function cameraStream() {
 }
 
 beforeEach(() => {
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: true }))
   vi.useFakeTimers()
   vi.clearAllMocks()
   mocks.active.value = false
@@ -127,6 +128,7 @@ afterEach(async () => {
   await flushPromises()
   vi.clearAllTimers()
   vi.useRealTimers()
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
   if (mediaDescriptor) Object.defineProperty(navigator, 'mediaDevices', mediaDescriptor)
   else Reflect.deleteProperty(navigator, 'mediaDevices')
