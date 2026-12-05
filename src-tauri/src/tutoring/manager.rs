@@ -185,7 +185,7 @@ pub struct TutoringPeer {
     pub mic_on: Option<bool>,
     pub speaking: Option<bool>,
     #[serde(skip)]
-    last_audio: Option<(u64, Instant)>,
+    pub(super) last_audio: Option<(u64, Instant)>,
 }
 
 impl TutoringPeer {
@@ -2121,28 +2121,14 @@ impl<M: MediaDevices> Core<M> {
     }
 
     async fn receive_audio_announcement(&self, bytes: &[u8], topic: &[u8]) {
-        let Some((signer, time, state)) = audio_state::decode(bytes, topic) else {
-            return;
-        };
-        let id = signer.to_string();
         let mut guard = self.inner.lock().await;
         let Some(session) = guard.as_mut() else {
             return;
         };
-        let Some(peer) = session.peers.get_mut(&id) else {
-            return;
-        };
-        if peer
-            .last_audio
-            .is_some_and(|(previous, _)| time <= previous)
-        {
-            return;
+        if let Some((id, state)) = apply_audio_announcement(&mut session.peers, bytes, topic) {
+            let event = ParticipantAudio::new(&session.session_id, &id, state);
+            self.emit("tutoring:participant-audio", event);
         }
-        let event = ParticipantAudio::new(&session.session_id, &id, state);
-        peer.last_audio = Some((time, Instant::now()));
-        peer.mic_on = Some(event.mic_on);
-        peer.speaking = Some(event.speaking);
-        self.emit("tutoring:participant-audio", event);
     }
 
     /// Set up a chat channel on a gossip topic derived from the room.
@@ -2604,6 +2590,31 @@ async fn within<F: std::future::Future>(
         Some(limit) => tokio::time::timeout(limit, work).await.map_err(|_| limit),
         None => Ok(work.await),
     }
+}
+
+/// Apply one room-channel audio announcement to the peer records.
+///
+/// Only the verified signer's record changes, and only when that node is
+/// already a known peer and the announcement is newer than its last one.
+/// Returns the updated node ID and state, or `None` when nothing changed.
+pub(super) fn apply_audio_announcement(
+    peers: &mut HashMap<String, TutoringPeer>,
+    bytes: &[u8],
+    topic: &[u8],
+) -> Option<(String, AudioState)> {
+    let (signer, time, state) = audio_state::decode(bytes, topic)?;
+    let id = signer.to_string();
+    let peer = peers.get_mut(&id)?;
+    if peer
+        .last_audio
+        .is_some_and(|(previous, _)| time <= previous)
+    {
+        return None;
+    }
+    peer.last_audio = Some((time, Instant::now()));
+    peer.mic_on = Some(state != AudioState::Muted);
+    peer.speaking = Some(state == AudioState::Speaking);
+    Some((id, state))
 }
 
 /// A gossip topic derived from the room's by a suffix.

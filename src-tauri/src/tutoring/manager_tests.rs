@@ -4,14 +4,16 @@
 //! shutdown without a room; room tests bind iroh endpoints on this machine
 //! and never leave it (no relay, no address lookup beyond memory).
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::oneshot;
 
+use super::audio_state::{self, AudioState};
 use super::events::RecordedEvents;
 use super::interview_signal::InterviewSignal;
-use super::manager::CallManager;
+use super::manager::{apply_audio_announcement, CallManager, TutoringPeer};
 use super::media::synthetic::SyntheticMedia;
 
 type Manager = CallManager<SyntheticMedia>;
@@ -26,11 +28,81 @@ fn manager() -> (Manager, Arc<RecordedEvents>) {
 
 #[test]
 fn a_discovered_peer_without_an_announcement_has_unknown_audio_state() {
-    let peer: super::manager::TutoringPeer = serde_json::from_value(serde_json::json!({
+    let peer: TutoringPeer = serde_json::from_value(serde_json::json!({
         "node_id": "fixture-peer", "display_name": null, "broadcasts": ["main"], "connected": true,
     }))
     .unwrap();
     assert_eq!((peer.mic_on, peer.speaking), (None, None));
+}
+
+fn audio_of(
+    peers: &HashMap<String, TutoringPeer>,
+    key: &iroh::SecretKey,
+) -> (Option<bool>, Option<bool>) {
+    let peer = &peers[&key.public().to_string()];
+    (peer.mic_on, peer.speaking)
+}
+
+#[test]
+fn an_announcement_changes_only_the_record_of_the_node_that_signed_it() {
+    let room = [5; 32];
+    let amara = iroh::SecretKey::from_bytes(&[21; 32]);
+    let kenji = iroh::SecretKey::from_bytes(&[22; 32]);
+    let stranger = iroh::SecretKey::from_bytes(&[23; 32]);
+    let mut peers: HashMap<String, TutoringPeer> = [&amara, &kenji]
+        .into_iter()
+        .map(|key| {
+            let node_id = key.public().to_string();
+            (
+                node_id.clone(),
+                TutoringPeer {
+                    node_id,
+                    ..Default::default()
+                },
+            )
+        })
+        .collect();
+
+    let muted = audio_state::encode(&amara, &room, 10, AudioState::Muted);
+    let applied = apply_audio_announcement(&mut peers, &muted, &room);
+    assert_eq!(
+        applied,
+        Some((amara.public().to_string(), AudioState::Muted))
+    );
+    assert_eq!(audio_of(&peers, &amara), (Some(false), Some(false)));
+    assert_eq!(
+        audio_of(&peers, &kenji),
+        (None, None),
+        "Kenji never announced"
+    );
+
+    let speaking = audio_state::encode(&kenji, &room, 3, AudioState::Speaking);
+    apply_audio_announcement(&mut peers, &speaking, &room).expect("Kenji's own announcement");
+    assert_eq!(audio_of(&peers, &kenji), (Some(true), Some(true)));
+    assert_eq!(audio_of(&peers, &amara), (Some(false), Some(false)));
+
+    let replay = audio_state::encode(&amara, &room, 9, AudioState::Speaking);
+    assert!(apply_audio_announcement(&mut peers, &replay, &room).is_none());
+    assert_eq!(
+        audio_of(&peers, &amara),
+        (Some(false), Some(false)),
+        "an older announcement is ignored"
+    );
+
+    let unknown = audio_state::encode(&stranger, &room, 11, AudioState::Speaking);
+    assert!(apply_audio_announcement(&mut peers, &unknown, &room).is_none());
+    assert_eq!(peers.len(), 2, "an announcement never adds a peer");
+
+    let other_room = audio_state::encode(&kenji, &[6; 32], 12, AudioState::Muted);
+    let oversized = [
+        audio_state::encode(&kenji, &room, 13, AudioState::Muted),
+        vec![0; 4096],
+    ]
+    .concat();
+    for bytes in [other_room, oversized, audio_state::PREFIX.to_vec()] {
+        assert!(apply_audio_announcement(&mut peers, &bytes, &room).is_none());
+    }
+    assert_eq!(audio_of(&peers, &kenji), (Some(true), Some(true)));
 }
 
 // ── Lifecycle without a room ───────────────────────────────────────
