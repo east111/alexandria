@@ -202,6 +202,9 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
     // The per-recipient outbox for statements cmi5 units write on their own,
     // which are not learning records. See `crate::record_sending::outbox`.
     (55, "unit_statement_outbox", include_str!("unit_statement_outbox.sql")),
+    // What the search palette remembers, on this device only. See
+    // `crate::search_history`.
+    (56, "search_history", include_str!("search_history.sql")),
 ];
 
 pub(crate) const MIGRATION_018_CALL_KINDS: &str = r#"

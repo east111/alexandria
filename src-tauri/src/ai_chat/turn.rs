@@ -1104,6 +1104,35 @@ mod tests {
     use crate::db::Database;
 
     #[test]
+    fn search_history_never_reaches_chat_context() {
+        let conn = db();
+        thread(&conn);
+        goal(&conn);
+        attach_goal(&conn, "t", "g1").unwrap();
+        attach(&conn, "t", "course", "lesson").unwrap();
+        let item = crate::search_history::OpenedItem {
+            id: "skill:private".into(),
+            kind: "skill".into(),
+            title: "Private palette title".into(),
+            route: "/skills/private".into(),
+            icon: None,
+            subtitle: None,
+        };
+        crate::search_history::record(
+            &conn,
+            Some("Private palette query"),
+            &item,
+            chrono::Utc::now().timestamp_millis(),
+        )
+        .unwrap();
+        let prepared = prepare(&conn, "Help with probability").unwrap();
+        let started = start(&conn, &prepared, "q1").unwrap();
+        for message in started.request.messages {
+            assert!(!message.content.contains("Private palette"));
+        }
+    }
+
+    #[test]
     fn an_attached_goal_sends_its_current_path_and_disappears_with_the_goal() {
         let conn = db();
         goal(&conn);
