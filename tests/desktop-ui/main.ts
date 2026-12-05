@@ -4,6 +4,7 @@ import { i18n, setActiveLocale } from '@/i18n'
 import { loadLocaleMessages } from '@/i18n/loadLocale'
 import { directionOf, isAppLocale } from '@/locales/meta'
 import '@/assets/css/main.css'
+import type { Channel } from '@tauri-apps/api/core'
 import type { AppNotification, GoalTemplate, P2PStatus, PackageDescription, PersonhoodLabStatus } from '@/types'
 
 const templates: GoalTemplate[] = [{
@@ -141,6 +142,7 @@ if (screen === 'motion') {
   // Backend events: listeners are kept by event name, so the spec can emit.
   const callbacks = new Map<number, (message: unknown) => void>()
   const listeners = new Map<string, number[]>()
+  const backListeners = new Map<number, Channel<{ canGoBack: boolean }>>()
   let nextCallback = 1
   const emit = (event: string, payload: unknown) => {
     for (const id of listeners.get(event) ?? []) callbacks.get(id)?.({ event, id, payload })
@@ -148,6 +150,17 @@ if (screen === 'motion') {
   Object.defineProperty(window, '__TAURI_EVENT_PLUGIN_INTERNALS__', { value: { unregisterListener: () => {} } })
   Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: {
     invoke: async (command: string, args?: Record<string, unknown>) => {
+      if (args?.event === 'back-button') {
+        if (command === 'plugin:app|register_listener') {
+          const channel = args.handler as Channel<{ canGoBack: boolean }>
+          backListeners.set(channel.id, channel)
+          return
+        }
+        if (command === 'plugin:app|remove_listener') {
+          backListeners.delete(Number(args.channelId))
+          return
+        }
+      }
       if (command !== 'plugin:event|listen') return backend.invoke(command, args)
       const { event, handler } = args as { event: string, handler: number }
       listeners.set(event, [...(listeners.get(event) ?? []), handler])
@@ -207,6 +220,10 @@ if (screen === 'motion') {
   const session = getProfileSessionToken()
   const fixture = {
     unexpected: backend.unexpected,
+    backListenerCount: () => backListeners.size,
+    pressBack: () => {
+      for (const channel of backListeners.values()) channel.onmessage({ canGoBack: true })
+    },
     path: () => router.currentRoute.value.fullPath,
     navigate: (path: string) => router.push(path),
     notify: (kind: AppNotification['kind']) => emit('notifications:new', { session, row: backend.notify(kind) }),

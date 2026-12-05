@@ -2,6 +2,7 @@
 import { ref, onMounted, onUnmounted, computed, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { useAndroidBack } from '@/composables/useAndroidBack'
 import { useLocalApi } from '@/composables/useLocalApi'
 import { useSentinel } from '@/composables/useSentinel'
 import { animateMotion } from '@/composables/useMotion'
@@ -36,7 +37,7 @@ const router = useRouter()
 const courseCompletion = useCourseCompletion()
 
 const phone = usePhoneLayout()
-const { setOpen: setChatOpen } = useChat()
+const { panelOpen: chatOpen, setOpen: setChatOpen } = useChat()
 const { restricted: chatRestricted } = useChatAvailability()
 const sentinel = useSentinel()
 
@@ -644,6 +645,9 @@ function openNoteLesson(elementId: string) {
 
 // --- Mobile chapter navigator (bottom sheet) ---
 const mobileNavOpen = ref(false)
+useAndroidBack(mobileNavOpen, () => { mobileNavOpen.value = false })
+useAndroidBack(() => phone.value && !chatRestricted.value && chatOpen.value, () => setChatOpen(false))
+
 const expandedChapters = ref<Set<string>>(new Set())
 
 function openMobileNav() {
