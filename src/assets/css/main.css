@@ -276,6 +276,17 @@ pre,
    Mobile / iOS — Touch handling & Safe Areas
    ============================================ */
 
+/* Android also supplies native insets on landscape phones and tablets wider
+   than the phone breakpoint. Keep these defaults below component utilities. */
+@layer base {
+  .safe-area-top { padding-top: var(--sat); }
+  .safe-area-bottom { padding-bottom: var(--sab); }
+  .safe-area-lr {
+    padding-left: var(--sal);
+    padding-right: var(--sar);
+  }
+}
+
 @media (max-width: 767px) {
   body {
     -webkit-touch-callout: none;
@@ -287,12 +298,8 @@ pre,
     touch-action: manipulation;
   }
 
-  /* Safe area utility classes.
-     On iOS, env(safe-area-inset-*) works natively.
-     On Android, the WebView doesn't populate env() values, so
-     MainActivity.kt injects --sat/--sab/--sal/--sar as CSS custom
-     properties from the real WindowInsets.  var() with env() fallback
-     ensures both platforms work. */
+  /* The Android shell supplies the custom properties. Other phone WebViews
+     use their CSS environment values. */
   .safe-area-top {
     padding-top: var(--sat, env(safe-area-inset-top));
   }
