@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from '@playwright/test'
+import type { AppLocale } from '../../src/locales/meta'
 
 // Shared by the phone chrome specs: open a route inside the real AppLayout
 // (`?screen=app-layout`, over `motionBackend`) and measure the app's own
@@ -9,7 +10,7 @@ export const THEMES = ['light', 'dark'] as const
 export type Theme = typeof THEMES[number]
 
 export interface ShellOptions {
-  locale?: string
+  locale?: AppLocale
   instructor?: boolean
   theme?: Theme
   viewport?: { width: number, height: number }
@@ -18,11 +19,14 @@ export interface ShellOptions {
 }
 
 /** Open `path` in the shell at `viewport`, in `theme`, and wait for the route to render. */
-export async function openShell(page: Page, path: string, { theme = 'light', viewport, locale = 'en', instructor = false, call = /^\/(tutoring|interview-call)\//.test(path) }: ShellOptions = {}) {
+export async function openShell(page: Page, path: string, { theme = 'light', locale = 'en', viewport, instructor = false, call = /^\/(tutoring|interview-call)\//.test(path) }: ShellOptions = {}) {
   if (viewport) await page.setViewportSize(viewport)
-  await page.goto(`/tests/desktop-ui/?screen=app-layout&theme=${theme}&locale=${locale}&mode=${instructor ? 'instructor' : 'learner'}${call ? '' : '&call=off'}&path=${encodeURIComponent(path)}`)
+  // The shell's default theme follows the OS when the profile mounts.
+  await page.emulateMedia({ colorScheme: theme })
+  await page.goto(`/tests/desktop-ui/?screen=app-layout&locale=${locale}&theme=${theme}&mode=${instructor ? 'instructor' : 'learner'}${call ? '' : '&call=off'}&path=${encodeURIComponent(path)}`)
   await expect.poll(() => page.evaluate(() => (window as unknown as { appLayoutFixture?: { path: () => string } }).appLayoutFixture?.path()), { timeout: 25000 }).toBe(path)
   await expect(page.getByRole('main')).toBeVisible()
+  await expect.poll(() => page.locator('html').evaluate(el => el.classList.contains('dark'))).toBe(theme === 'dark')
 }
 
 /** Navigate inside the open shell, as a router push. */

@@ -12,8 +12,8 @@ const nestedOpen = ref(false)
 </script>
 
 <template>
-  <div class="flex h-full flex-col">
-    <main class="fixture w-full min-h-0 flex-1 overflow-y-auto">
+  <div class="fixture-shell">
+    <main class="fixture">
       <h1>Desktop UI regression fixture</h1>
       <section aria-label="Goal picker">
         <h2>What are you working toward?</h2>
@@ -44,7 +44,8 @@ const nestedOpen = ref(false)
 
 <style scoped>
 :global(body) { overflow: auto; }
-.fixture { max-width: 60rem; margin: 0 auto; padding: 1.5rem; }
+.fixture-shell { display: flex; flex-direction: column; height: 100dvh; }
+.fixture { flex: 1; min-height: 0; overflow-y: auto; width: 100%; max-width: 60rem; margin: 0 auto; padding: 1.5rem; }
 h1 { font-size: 1.5rem; margin-bottom: 1.5rem; }
 h2 { font-size: 1.125rem; margin-bottom: 1rem; }
 section { display: grid; gap: 1rem; margin-bottom: 2rem; }
