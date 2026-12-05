@@ -387,6 +387,8 @@ if (screen === 'motion') {
     seat: params.get('seat') === 'panel' ? 'panel' : 'own',
     people: Number(params.get('people') ?? 2),
     transcript: Number(params.get('transcript') ?? 0),
+    collapsed: params.get('collapsed') === 'true',
+    voiceChecks: params.get('voiceChecks') === 'true',
   })
   const media: string[] = []
   const refuse = (name: string) => async () => {

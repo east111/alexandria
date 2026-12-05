@@ -99,9 +99,11 @@ it('asks a suggested follow-up through the call and turns a live signal on its a
   })
   const wrapper = shallowMount(Session, { global: {
     plugins: [createI18n({ legacy: false, locale: 'en', messages: { en: {} }, missingWarn: false, fallbackWarn: false })],
-    stubs: { AppButton: false },
+    stubs: { AppButton: false, CallShell: false, LiveSessionControls: false },
   } })
   await flushPromises()
+  const guide = wrapper.findAll('button').find(button => button.text() === 'interviews.shell.panel.guide')
+  await guide!.trigger('click')
   const ask = wrapper.findAllComponents(AppButton).find(button => button.text() === 'interviews.session.askNow')
   expect(ask).toBeDefined()
   await ask!.trigger('click'); await flushPromises()
