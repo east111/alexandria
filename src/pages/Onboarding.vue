@@ -486,7 +486,7 @@ function enterApp() {
       <Starfield />
     </div>
 
-    <div class="relative z-10 flex flex-1 flex-col">
+    <div class="relative flex flex-1 flex-col">
       <div class="onb-frame grid flex-1 lg:grid-cols-[300px_minmax(0,1fr)]" :class="{ 'onb-frame--macos': isMac }">
         <aside class="onb-rail hidden lg:flex lg:flex-col">
           <div class="onb-glyph">

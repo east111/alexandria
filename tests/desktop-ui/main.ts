@@ -1,3 +1,4 @@
+import './platformStub'
 import { createApp, h } from 'vue'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { i18n, setActiveLocale } from '@/i18n'
@@ -323,6 +324,16 @@ if (screen === 'motion') {
 } else if (screen === 'confirm-dialog') {
   const { default: ConfirmDialogFixture } = await import('./ConfirmDialogFixture.vue')
   createApp(ConfirmDialogFixture).use(i18n).mount('#app')
+} else if (screen === 'lock') {
+  // The lock screen App.vue shows while a profile locks; `?lock=failed` the
+  // state after cleanup failed, with its retry button.
+  const { default: AppLockScreen } = await import('@/components/auth/AppLockScreen.vue')
+  const state = params.get('lock') === 'failed' ? 'failed' : 'locking'
+  createApp({ render: () => h(AppLockScreen, { state }) }).use(i18n).mount('#app')
+} else if (screen === 'startup') {
+  // The startup screen App.vue shows until the boot route is resolved.
+  const { default: AppStartupStatus } = await import('@/components/auth/AppStartupStatus.vue')
+  createApp(AppStartupStatus).use(i18n).mount('#app')
 } else if (screen === 'skill-atlas') {
   // Keep the props-only fixture free of unrelated page lifecycle and global CSS.
   const { default: SkillAtlasFixture } = await import('./SkillAtlasFixture.vue')
