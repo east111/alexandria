@@ -1,6 +1,6 @@
 # The top bar is the strip in the main app
 
-Triage: ready-for-agent
+Triage: done
 Type: task
 Repos: alexandria
 Part of: docs/window-drag-regions-spec.md
@@ -20,13 +20,24 @@ Spec: Solution; Implementation Decisions → One shared drag strip (top bar), Th
 
 ## Acceptance criteria
 
-- [ ] Desktop UI suite, Chromium and WebKit: in the main app the strip is the top bar, 48 pixels tall and full width, on an ordinary route and on the lesson player.
-- [ ] On both routes no element outside the strip is a drag region: no page body, sidebar, chat panel, scrim or dialog carries the attribute.
-- [ ] Every control in the bar, including the mode switch, resolves as excluded from the region under Tauri's rule and responds to a click; every surface opened from the bar is marked out of the region and its rows respond to a click.
-- [ ] Text in a lesson body, including part of a code block, can be selected with the pointer.
-- [ ] A press on a dialog's scrim dismisses the dialog.
-- [ ] In a 420-pixel tiled window some non-control part of the strip remains.
-- [ ] The bar's drag strip adds no Tab stop and no accessible name; the bar's controls keep their Tab order.
-- [ ] With the fixture's platform stubbed as Windows the bar carries the `app-region` drag rule and its controls the no-drag rule; with any other platform it does not.
-- [ ] Checks where the strip is visible run in light and dark.
-- [ ] `vue-tsc -b --noEmit`, `npm test`, `npm run test:desktop-ui` and `npm run check:tauri-commands` pass.
+- [x] Desktop UI suite, Chromium and WebKit: in the main app the strip is the top bar, 48 pixels tall and full width, on an ordinary route and on the lesson player.
+- [x] On both routes no element outside the strip is a drag region: no page body, sidebar, chat panel, scrim or dialog carries the attribute.
+- [x] Every control in the bar, including the mode switch, resolves as excluded from the region under Tauri's rule and responds to a click; every surface opened from the bar is marked out of the region and its rows respond to a click.
+- [x] Text in a lesson body, including part of a code block, can be selected with the pointer.
+- [x] A press on a dialog's scrim dismisses the dialog.
+- [x] In a 420-pixel tiled window some non-control part of the strip remains.
+- [x] The bar's drag strip adds no Tab stop and no accessible name; the bar's controls keep their Tab order.
+- [x] With the fixture's platform stubbed as Windows the bar carries the `app-region` drag rule and its controls the no-drag rule; with any other platform it does not.
+- [x] Checks where the strip is visible run in light and dark.
+- [x] `vue-tsc -b --noEmit`, `npm test`, `npm run test:desktop-ui` and `npm run check:tauri-commands` pass.
+
+## Notes
+
+- 2026-12-05 — Implementation `16ae34cb` binds the shared desktop region to the production top bar. Both mouse drag listeners are gone. Windows caption hit testing excludes controls rendered by children, disabled navigation buttons, and the spaces between menu rows.
+- Browser evidence: the tests first failed on the missing deep region, unmarked menus, the mode switch inheriting the Windows drag rule, and disabled history buttons passing presses through to the bar. All 24 new cases passed in targeted Chromium and WebKit runs. The fixture uses a real Home page and lesson player, an unlocked profile, and browser history for Back and Forward. It checks pointer selection of prose and code, clicks on menu and result rows, scrim dismissal, keyboard order, and the tiled bar. Light and dark screenshots were inspected at 1280×800, 390×844 and 360×800.
+- The notification bell opens the inbox page and search opens a teleported dialog. Their result lists explicitly opt out, as do the two dropdowns inside the bar.
+- Verification: `npx vue-tsc -b --noEmit`, `npm run check:tauri-commands`, `npm run i18n:parity`, `npm run i18n:no-raw-text` and `bash scripts/check-docs.sh` passed. The initial `npm test` failed in the skill-atlas tests under machine load. All 1,220 unit tests passed with `npm test -- --maxWorkers=2 --testTimeout=30000`.
+- The full `npm run test:desktop-ui -- --workers=3 --retries=1 --output=test-results/full` exited successfully. Of 944 cases, 937 passed on the first attempt, three existing cases passed on retry (RTL lesson motion, fresh package attempt and SCORM CM-07f), and four were skipped by the suite. All 24 main-app drag cases passed on the first attempt.
+- Proposed validation-guide edit, pending approval: list the automated main-app drag coverage and add the per-OS native checklist from the spec. The frontend agent notes have no drag-listener guidance to revise. Packaged native validation belongs to ticket 03.
+- 2026-12-05 — Review fixes. `ca0c9c0c`: a field drawn as a `relative` box with an `absolute` prefix or suffix is lifted above the strip as one box, so the "@" before the onboarding username and `AppInput` suffixes paint over their control; in `BlankLayout` the strip sticks inside the scroll container's content box, beside its scrollbar instead of over it. `b92e7bc4`: the `data-tauri-drag-region="false"` markers on the inbox list and search results are removed (no drag region contains them, so they did nothing); this supersedes the "notifications, search results" part of What to build, and the validation guide no longer says those rows depend on markers. `88905591`: layers teleported out of the app and modal layers, with their contents, carry `app-region: no-drag`, so on Windows a scrim, the search field or a dialog close button over the top bar is not title bar; the native Windows checklist gains a matching item.
+- Review-fix evidence: the "@" test and the scrollbar test failed first in Chromium and WebKit (the field painted over the "@"; a press on the scrollbar at the top landed on the strip), as did the Windows dialog test in Chromium (the bar's drag rule was the topmost caption region under the open search dialog). WebKit skips that test because it does not compute `app-region`. The drag specs now draw scrollbars in Chromium too. `window-drag.spec.ts`, `top-bar-drag.spec.ts`, `controls.spec.ts` and `motion.spec.ts`: 126 passed, 2 skipped. Light and dark screenshots of the account step were checked at 900×500 and 390×844.

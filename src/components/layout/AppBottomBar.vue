@@ -128,8 +128,6 @@ const networkIconClass = computed(() => {
   text-decoration: none;
   font-weight: 500;
   transition: opacity var(--duration-fast);
-  -webkit-app-region: no-drag;
-  app-region: no-drag;
 }
 .bottom-bar__link:hover {
   opacity: 0.8;

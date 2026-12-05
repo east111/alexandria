@@ -40,8 +40,10 @@ function quit() {
   <div class="min-h-full bg-background relative overflow-y-auto flex items-center justify-center p-4 sm:p-6 lg:p-8">
     <Starfield />
 
-    <div class="w-full max-w-xl relative z-10">
-      <div class="rounded-2xl border border-border/70 bg-card/80 backdrop-blur px-6 py-8 text-center">
+    <div class="w-full max-w-xl relative">
+      <!-- Its backdrop blur is a stacking context its buttons cannot leave, so
+           the card itself sits above the window drag strip. -->
+      <div class="relative z-2 rounded-2xl border border-border/70 bg-card/80 backdrop-blur px-6 py-8 text-center">
         <div v-if="movedTo" class="w-16 h-16 rounded-full bg-success/10 flex items-center justify-center mx-auto mb-4">
           <svg class="w-8 h-8 text-success" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
             <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />

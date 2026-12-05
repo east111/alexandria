@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { useSlowNotice } from '@/composables/useSlowNotice'
+import WindowDragStrip from '@/components/layout/WindowDragStrip.vue'
 
 const slow = useSlowNotice(() => true)
 </script>
 
 <template>
   <div class="flex items-center justify-center h-full bg-background safe-area-top" role="status">
+    <WindowDragStrip />
     <div class="text-center">
       <div class="w-24 h-24 mx-auto mb-4" aria-hidden="true" />
       <p class="text-sm text-muted-foreground">{{ $t('common.app.initializing') }}</p>
