@@ -1,7 +1,7 @@
 # Alexandria Protocol Specification
 
 Status: live
-Updated: 2026-12-03
+Updated: 2026-12-05
 Category: Standards Track
 
 ---
@@ -834,6 +834,29 @@ The user's 24-word BIP-39 mnemonic IS their identity. Key derivation follows CIP
 ### 11.5 Selective Disclosure
 
 Learners MUST retain full control over which credentials and reputation data are disclosed to third parties. No query result SHALL include data from credentials or proofs that the learner has not explicitly chosen to disclose.
+
+### 11.6 Standards Packages and Learning Records
+
+Spec: [`learning-standards-spec.md`](learning-standards-spec.md).
+
+**Package elements.** A course document element with `element_type` `package` carries one SCORM 1.2, SCORM 2004 or cmi5 package. Its content hash is the BLAKE3 hash of the archive's bytes, so every device computes the same hash. The course document format version is unchanged; a node that does not know the type shows the unknown-element notice. A package element carries no plugin, no plugin configuration and no grading data.
+
+**Activity identifiers.** xAPI activity identifiers are DID URLs under the DID fixed in the course's identity, so they survive a change of owner, staff or visibility. Every segment after the DID is percent-encoded except the RFC 3986 unreserved characters:
+
+```
+course       = <creator DID> "/courses/" <course id>
+element      = course "/elements/" <element id>
+pkg activity = element "/packages/" <package hash> "/activities/" <activity id>
+interaction  = pkg activity "/interactions/" <interaction id>
+```
+
+Identifiers are capped at 2083 characters; a longer package or interaction identifier falls back to a digest form. Actors are xAPI accounts under a fixed `urn:uuid` home page (`ACCOUNT_HOME_PAGE` in `alexandria_studio::xapi`), with names of at most 50 characters.
+
+**Record scope.** `AccessRequest` and `GrantStatement` (`alexandria-verify` 0.9.0) carry an optional `records` scope: `course_ids` (1 to 64), `kinds` (`completion`, always included, and optionally `interaction`) and `account` (`home_page`, `name`). In a request the account is the organisation's proposal and may be absent; in a grant it is required and is the account the records carry. A grant names skills, records or both. An update MAY narrow the scope and MUST NOT widen it or change the account. The field is omitted when absent, so older statements keep their bytes. Shared vectors: `crates/alexandria-verify/tests/vectors/access/`.
+
+**Record batches.** Under a record share the learner's app sends signed batches of statements to the organisation's hosted service at `POST /api/grants/{id}/records`. A request is `{batch, signature}`. The batch carries `format` `alexandria-record-batch/1`, the grant id, the learner's DID as `subject_did`, a fresh `batch_id`, `created` and the statements. The signature is Ed25519 by the learner's key over the ASCII format tag, one zero byte, then the JCS form of the batch, as for grant statements, and `created` must be within the clock skew grant statements allow. The service checks the batch against the grant: the grant is in force and shares records, every statement's actor is the grant's account, and every statement is inside the scope.
+
+**Record export.** The activity log exports as two files: a JSON array of xAPI statements, and a signature file `{format, signer, sha256, signature}` with `format` `alexandria-record-export/1`, the learner's `did:key` as `signer`, the statement file's SHA-256, and a base64url Ed25519 signature over the ASCII format tag, one zero byte, then the statement file's exact bytes. `alexandria_verify::record_export::verify` checks it. Shared vectors: `crates/alexandria-verify/tests/vectors/record-export/`.
 
 ---
 

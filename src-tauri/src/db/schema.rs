@@ -607,7 +607,7 @@ CREATE TABLE course_elements (
     id TEXT PRIMARY KEY,
     chapter_id TEXT NOT NULL REFERENCES course_chapters(id) ON DELETE CASCADE,
     title TEXT NOT NULL,
-    element_type TEXT NOT NULL,                                                 -- video|text|quiz|interactive|assessment
+    element_type TEXT NOT NULL,                                                 -- renderer key: video|text|pdf|quiz|assessment|interactive|plugin|package|…; full list in src/components/course/elementRegistry.ts
     content_cid TEXT,                                                           -- content ID (BLAKE3 hash) of element content
     position INTEGER NOT NULL DEFAULT 0,
     duration_seconds INTEGER,

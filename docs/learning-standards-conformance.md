@@ -103,7 +103,7 @@ The 45 sequencing failures are in the vendored library. They are to be fixed ups
 - Statements that break the session rules are refused with 403, which the specification permits for the unit's credentials, rather than voided. Nothing is ever voided.
 - No grace period after `terminated`: the session takes nothing more at once. After a session ends the endpoint is gone, so a late request fails to connect rather than receiving 401 or 403.
 - Launch mode is always Normal: no Browse or Review offer (the rules for those modes pass in the session tests). Nothing is ever waived.
-- `initialized` is accepted before the learner preferences document is read (requirement 11.0.0.0-3, derived test). Refusing it could break units that never read it; owner decision pending.
+- `initialized` is accepted before the learner preferences document is read (requirement 11.0.0.0-3, derived test). Refusing it could break units that never read it, so it stays accepted (owner decision).
 - The unit may write the learner preferences document; only `LMS.LaunchData` is refused to it.
 - Course structure element order is not checked against the schema; vendor extensions are ignored rather than validated.
 - On mobile, a unit that asks for its own window plays in the package frame with focus mode forced on. Tauri mobile has one webview, and redirecting it would run the unit in the window that holds the app's capabilities. A unit that refuses to run in a frame will not work on mobile. On desktop it gets its own window, which has no commands and cannot navigate outside its launch.

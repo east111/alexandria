@@ -43,3 +43,7 @@ Proposed doc edits, not made here:
 - Isolation checks no longer sleep a fixed second: each waits until the hostile lesson reports its attempt (or its own frame was replaced by a refused navigation), then allows 200 ms for a navigation or window the browser let through to reach the harness. The network lesson reports done only after its worker says it tried.
 - New hostile-clear checks («a launch does not start when storage clearing fails: …») cover a failed, nonce-less, wrong-nonce and wrong-sender answer, through `openPlayer({ reservedFiles })`.
 - `openPlayer({ commitIntervalMs })` serves `wrapper.js` with a short default interval; the after-finish checks wait three intervals instead of 2.5 s.
+
+### 2026-12-04
+
+- Why the command-bridge fixture matters: Tauri classifies any URL on a registered custom scheme as a local origin for its IPC permission check, so package content is kept from the command bridge by the bootstrap and the frame rules, not by that check (found in ticket 23).
