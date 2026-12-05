@@ -205,7 +205,7 @@ function formatSentTime(iso: string) {
   return new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(date)
 }
 
-function displayedCoverage(criterion: InterviewCriterion) {
+function displayedCoverage(criterion: Pick<InterviewCriterion, 'label' | 'status'>) {
   if (scorecardLocked.value) {
     return sentScorecard.value?.ratings.find(item => item.criterion === criterion.label)?.coverage ?? criterion.status
   }
