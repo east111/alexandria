@@ -24,6 +24,7 @@ export interface CallParticipant {
 }
 
 export interface CallScenario {
+  lobby?: boolean
   seat: CallSeat
   /** People in the call, this device included. */
   people: number
@@ -90,7 +91,7 @@ export function callBackend(scenario: CallScenario) {
   const bundle: InterviewBundle = {
     session: {
       id: sessionId, title: scenario.seat === 'panel' ? 'Backend engineer panel' : 'Backend engineer interview',
-      objective: 'Structured interview', role_assessment_id: null, tutoring_session_id: roomId, status: 'live',
+      objective: 'Structured interview', role_assessment_id: null, tutoring_session_id: scenario.lobby ? null : roomId, status: scenario.lobby ? 'draft' : 'live',
       duration_minutes: 45, retention_days: 30, record_audio: false, record_video: false, sentinel_enabled: false,
       integrity_session_id: null, summary: null, conclusion: null, created_at: created,
       started_at: new Date(startedAt).toISOString(), ended_at: null, expires_at: '2027-01-04T09:00:00Z',
@@ -112,7 +113,7 @@ export function callBackend(scenario: CallScenario) {
   const peers = (): TutoringPeer[] => people.slice(1).map(person => ({
     node_id: person.nodeId, display_name: person.name, broadcasts: person.video ? ['video', 'audio'] : ['audio'], connected: true,
   }))
-  let inRoom = true
+  let inRoom = !scenario.lobby
   const self = people[0]!
   // The camera is published but has no system name, so the page keeps the
   // room's self frame and never opens a camera preview of its own.
@@ -155,8 +156,15 @@ export function callBackend(scenario: CallScenario) {
     get_active_profile_id: 'profile-call', get_profile_session_token: 'session-call',
     get_account_status: { roles: ['learner', 'instructor'], activation_state: 'active', is_minor: false },
     p2p_status: { is_running: false, peer_id: null, listening_addresses: [], connected_peers: 0, subscribed_topics: [], nat_status: 'unknown', relay_addresses: [] },
-    tutoring_list_devices: { audio_inputs: [], audio_outputs: [], cameras: [], selected_audio_input: null, selected_audio_output: null },
-    tutoring_list_sessions: [room], tutoring_send_chat: null, tutoring_send_transcript: null, tutoring_send_interview_signal: null,
+    tutoring_list_devices: {
+      audio_inputs: [{ id: 'mic-1', name: 'Fixture microphone', is_default: true }],
+      audio_outputs: [{ id: 'out-1', name: 'Fixture speaker', is_default: true }],
+      cameras: [{ index: 'front', name: 'Fixture camera' }], selected_audio_input: null, selected_audio_output: null },
+    hiring_history: [{ id: 'fixture', directory_url: 'https://fixture.example', kind: 'interview', decision: 'accept',
+      organization: 'Fixture Labs', role_label: 'Backend engineer', chosen_slot: startedAt / 1000 }],
+    hiring_interview_room: { directoryUrl: 'https://fixture.example', ticket: null, openedAt: null, integrityCheck: true },
+    hiring_interview_integrity_sent: [], tutoring_test_speaker: null, tutoring_open_media_settings: null,
+    tutoring_list_sessions: scenario.lobby ? [] : [room], tutoring_send_chat: null, tutoring_send_transcript: null, tutoring_send_interview_signal: null,
     tutoring_diagnostics: null, interview_recommend_followups: [], interview_followups_for_signal: [],
     hydrate_catalog_courses: 0, notifications_unread_count: 0,
   }

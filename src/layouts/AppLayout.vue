@@ -28,6 +28,7 @@ const isImmersiveRoute = computed(() =>
   || route.name === 'settings'
   || route.name === 'classroom'
   || route.name === 'tutoring-session'
+  || route.name === 'interview-room'
   || route.name === 'interview-call'
   || route.name === 'interview-session'
   || route.name === 'panel-session',
@@ -57,6 +58,9 @@ const inInterviewCall = computed(() => {
   const onCallPage = (route.name === 'interview-session' || route.name === 'panel-session') && session.id === route.params.id
   return onCallPage || (!!sessionStatus.value && sessionStatus.value.session_id === session.tutoring_session_id)
 })
+const inInterviewLobby = computed(() => route.name === 'interview-room'
+  || ((route.name === 'interview-session' || route.name === 'panel-session')
+    && (activeInterview.value?.session.id !== route.params.id || activeInterview.value.session.status !== 'live')))
 const callSidebarOverride = ref<boolean | null>(null)
 watch(inInterviewCall, () => { callSidebarOverride.value = null })
 const sidebarCollapsed = computed({
@@ -150,7 +154,7 @@ function toggleSidebar() {
       </div>
 
       <!-- Content area -->
-      <main class="flex-1 min-w-0 min-h-0" :class="[isImmersiveRoute ? 'overflow-hidden' : 'overflow-y-auto', { 'mobile-content-padding': !isPlayerRoute }]">
+      <main class="flex-1 min-w-0 min-h-0" :class="[isImmersiveRoute ? 'overflow-hidden' : 'overflow-y-auto', { 'mobile-content-padding': !isPlayerRoute && !inInterviewLobby }]">
         <div ref="routeContent" :class="isImmersiveRoute ? 'h-full min-h-0 flex flex-col' : 'px-4 pt-6 pb-8 sm:px-6 lg:px-8'">
           <slot />
         </div>
@@ -166,7 +170,7 @@ function toggleSidebar() {
     <TutoringPiP />
 
     <!-- Bottom tab bar — visible only on mobile -->
-    <MobileTabBar />
+    <MobileTabBar v-if="!inInterviewLobby" />
 
     <!-- Global omni search palette (Cmd+K / Ctrl+K / "/") -->
     <OmniSearch />
