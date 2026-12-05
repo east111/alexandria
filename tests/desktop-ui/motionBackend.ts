@@ -14,7 +14,12 @@ import type { SettingEntry } from '@/composables/useSettings'
  * answered with an empty list (`list_*`, `*_list`) or null.
  * `inCall: false` leaves this device out of the live tutoring call.
  */
-export function motionBackend({ inCall = true }: { inCall?: boolean } = {}) {
+export function motionBackend({ inCall = true, theme = 'light', locale = 'en', instructor = false }: {
+  inCall?: boolean
+  theme?: 'light' | 'dark'
+  locale?: string
+  instructor?: boolean
+} = {}) {
   const course = (id: string, title: string, kind: 'course' | 'tutorial'): Course => ({
     id, title, kind, description: 'Fixture learning content', author_address: 'stake-instructor', author_name: 'Fixture instructor',
     content_cid: null, thumbnail_cid: null, thumbnail_svg: null, tags: null, skill_ids: ['skill-sorting'],
@@ -46,7 +51,9 @@ export function motionBackend({ inCall = true }: { inCall?: boolean } = {}) {
   })
   const settings: SettingEntry[] = [
     entry('learner.targets', 'sync', 'json', JSON.stringify(goals)),
-    entry('ui.active_mode', 'device', 'string', 'learner'),
+    entry('ui.active_mode', 'device', 'string', instructor ? 'instructor' : 'learner'),
+    entry('ui.theme', 'sync', 'string', theme),
+    entry('user.language', 'sync', 'string', locale),
     entry('ui.sidebar_sections', 'sync', 'json', '{}'),
     entry('notifications.enabled', 'sync', 'bool', 'true'),
   ]

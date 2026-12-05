@@ -9,6 +9,8 @@ export const THEMES = ['light', 'dark'] as const
 export type Theme = typeof THEMES[number]
 
 export interface ShellOptions {
+  locale?: string
+  instructor?: boolean
   theme?: Theme
   viewport?: { width: number, height: number }
   /** Whether this device is in the fixture's live tutoring call (default: only on call routes). */
@@ -16,9 +18,9 @@ export interface ShellOptions {
 }
 
 /** Open `path` in the shell at `viewport`, in `theme`, and wait for the route to render. */
-export async function openShell(page: Page, path: string, { theme = 'light', viewport, call = /^\/(tutoring|interview-call)\//.test(path) }: ShellOptions = {}) {
+export async function openShell(page: Page, path: string, { theme = 'light', viewport, locale = 'en', instructor = false, call = /^\/(tutoring|interview-call)\//.test(path) }: ShellOptions = {}) {
   if (viewport) await page.setViewportSize(viewport)
-  await page.goto(`/tests/desktop-ui/?screen=app-layout&theme=${theme}${call ? '' : '&call=off'}&path=${encodeURIComponent(path)}`)
+  await page.goto(`/tests/desktop-ui/?screen=app-layout&theme=${theme}&locale=${locale}&mode=${instructor ? 'instructor' : 'learner'}${call ? '' : '&call=off'}&path=${encodeURIComponent(path)}`)
   await expect.poll(() => page.evaluate(() => (window as unknown as { appLayoutFixture?: { path: () => string } }).appLayoutFixture?.path()), { timeout: 25000 }).toBe(path)
   await expect(page.getByRole('main')).toBeVisible()
 }

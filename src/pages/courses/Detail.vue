@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { listen } from '@tauri-apps/api/event'
 import type { UnlistenFn } from '@tauri-apps/api/event'
+import { usePhoneTopBar } from '@/composables/usePhoneTopBar'
 import { useLocalApi } from '@/composables/useLocalApi'
 import { useProfiles } from '@/composables/useProfiles'
 import { AppButton, StatusBadge, EmptyState, ProvenanceBadge } from '@/components/ui'
@@ -26,6 +27,9 @@ const { metered, refresh: refreshNetwork } = useNetwork()
 const { deferUntilWifi } = useCourseDownloads()
 
 const course = ref<Course | null>(null)
+usePhoneTopBar(() => ({
+  title: course.value && course.value.id === route.params.id ? course.value.title : t('courses.index.title'),
+}))
 const chapters = ref<Chapter[]>([])
 const elements = ref<Record<string, Element[]>>({})
 const enrollment = ref<Enrollment | null>(null)
