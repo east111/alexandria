@@ -264,3 +264,40 @@ it('releases a preview granted after the candidate has left the lobby', async ()
     else Reflect.deleteProperty(navigator, 'mediaDevices')
   }
 })
+
+it('sends the candidate’s own choices from the lobby once in the call', async () => {
+  mocks.invoke.mockResolvedValue({ ticket: 'ticket-abc', integrityCheck: true })
+  const wrapper = mountRoom()
+  await flushPromises()
+  // The transcript choice is the candidate's too, off until they tick it.
+  const transcript = wrapper.get('[data-testid=choice-transcript]')
+  expect((transcript.element as HTMLInputElement).checked).toBe(false)
+  await transcript.setValue(true)
+  await wrapper.get('[data-testid=check-run]').setValue(true)
+  await wrapper.get('[data-testid=check-microphone]').setValue(true)
+  await wrapper.get('[data-testid=join-interview]').trigger('click'); await flushPromises()
+  expect(mocks.invoke).toHaveBeenCalledWith('tutoring_send_interview_consent', {
+    subject: 'candidate', choices: { transcript: true, integrity: true, camera: false, voice: true },
+  })
+  const sent = mocks.invoke.mock.calls.findIndex(([cmd]) => cmd === 'tutoring_send_interview_consent')
+  expect(mocks.joinRoom.mock.invocationCallOrder[0]!).toBeLessThan(mocks.invoke.mock.invocationCallOrder[sent]!)
+  wrapper.unmount()
+})
+
+it('auto-joins only once the candidate’s choices are answered, and sends those choices', async () => {
+  mocks.invoke.mockResolvedValue({ ticket: null, integrityCheck: true })
+  const wrapper = mountRoom()
+  await flushPromises()
+  await wrapper.get('[data-testid=auto-join]').setValue(true)
+  mocks.invoke.mockResolvedValue({ ticket: 'opened', integrityCheck: true })
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(mocks.joinRoom).not.toHaveBeenCalled()
+  expect(mocks.invoke).not.toHaveBeenCalledWith('tutoring_send_interview_consent', expect.anything())
+  await wrapper.get('[data-testid=check-skip]').setValue(true)
+  await flushPromises()
+  expect(mocks.joinRoom).toHaveBeenCalledOnce()
+  expect(mocks.invoke).toHaveBeenCalledWith('tutoring_send_interview_consent', {
+    subject: 'candidate', choices: { transcript: false, integrity: false, camera: false, voice: false },
+  })
+  wrapper.unmount()
+})

@@ -276,6 +276,21 @@ pub async fn tutoring_send_interview_signal(
     state.tutoring.send_interview_signal(signal).await
 }
 
+/// Announce this device's own interview choices to the call, now and again
+/// while it runs. Each host records them against the participant they name,
+/// and only from this device.
+#[tauri::command]
+pub async fn tutoring_send_interview_consent(
+    subject: crate::tutoring::interview_consent::ConsentSubject,
+    choices: crate::tutoring::interview_consent::ConsentChoices,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state
+        .tutoring
+        .send_interview_consent(subject, choices)
+        .await
+}
+
 /// Turn on voice checks for the candidate's interview integrity check: the
 /// call's microphone stream is listened to for voice onsets, never recorded
 /// or transcribed. Refused unless the check is an interview's, still running,

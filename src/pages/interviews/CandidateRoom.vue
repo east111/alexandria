@@ -3,9 +3,11 @@
 // the room; until then this waits, asking Cloud (with the learner's own proof)
 // every few seconds. Joining hands off to the ordinary live room.
 //
-// When the organisation asked for the integrity check, the candidate chooses
-// here, before joining, whether to run it. After the call they come back here
-// and see exactly what was shared.
+// The candidate makes their own choices here, before joining: whether the
+// panel may keep a transcript of what they say and, when the organisation
+// asked for it, whether to run the integrity check. Once in the call this
+// device sends those choices to the panel; nobody else answers for them.
+// After the call they come back here and see exactly what was shared.
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useLocalApi } from '@/composables/useLocalApi'
@@ -15,6 +17,7 @@ import { useTutoringRoom } from '@/composables/useTutoringRoom'
 import { useCallDevices } from '@/composables/useCallDevices'
 import InterviewLobby from '@/components/interviews/InterviewLobby.vue'
 import { useInterviewCheck, type SentIntegrityReport } from '@/composables/useInterviewCheck'
+import { useCandidateChoices } from '@/composables/useCandidateChoices'
 import { AppAlert, AppButton } from '@/components/ui'
 import { errorMessage } from '@/utils/errorMessage'
 
@@ -34,6 +37,7 @@ let checking = false
 const callDevices = useCallDevices()
 const deviceChoice = callDevices.choice
 const interviewCheck = useInterviewCheck()
+const candidateChoices = useCandidateChoices()
 
 const interviewId = computed(() => String(route.params.id))
 const cloud = ref(String(route.query.cloud ?? ''))
@@ -45,6 +49,8 @@ const joining = ref(false)
 const checkChoice = ref<'run' | 'skip' | null>(null)
 const checkCamera = ref(false)
 const checkMicrophone = ref(false)
+/** May the panel keep a transcript of what the candidate says. Off until ticked. */
+const allowTranscript = ref(false)
 const shared = ref<SentIntegrityReport[]>([])
 const retrying = ref(false)
 let timer: number | null = null
@@ -139,6 +145,14 @@ async function join(automatic = false) {
       if (runCheck) await interviewCheck.abandon()
       return
     }
+    // The panel records the candidate's choices only from this device.
+    await candidateChoices.announce({
+      transcript: allowTranscript.value,
+      integrity: runCheck,
+      camera: runCheck && checkCamera.value,
+      voice: runCheck && checkMicrophone.value,
+    }).catch(cause => console.warn('[interview] choices not sent', errorMessage(cause)))
+    if (!active) return
     // Voice checks listen to the call's own microphone stream, so they start
     // once the call is up.
     if (runCheck) await interviewCheck.listen()
@@ -187,6 +201,16 @@ onUnmounted(() => {
         <p v-if="invitation?.chosen_slot" class="text-sm">{{ new Date(invitation.chosen_slot * 1000).toLocaleString() }}</p>
         <p role="status" class="font-medium">{{ ticket ? $t('tutoring.interviewRoom.ready') : $t('tutoring.interviewRoom.waiting') }}</p>
         <p class="mt-2 text-sm leading-relaxed text-muted-foreground">{{ $t('tutoring.interviewRoom.explain') }}</p>
+        <section class="mt-3 rounded-xl border border-border bg-muted/40 p-4" data-testid="transcript-consent">
+          <h2 class="text-sm font-semibold text-foreground">{{ $t('interviews.consent.yourChoices') }}</h2>
+          <label class="mt-2 flex min-h-11 items-start gap-2 text-sm text-foreground">
+            <input v-model="allowTranscript" :disabled="joining" type="checkbox" class="mt-0.5" data-testid="choice-transcript">
+            <span>
+              {{ $t('interviews.consent.candidateTranscript') }}
+              <span class="block text-xs text-muted-foreground">{{ $t('interviews.consent.candidateTranscriptHint') }}</span>
+            </span>
+          </label>
+        </section>
         <section
           v-if="checkAsked"
           class="mt-3 rounded-xl border border-border bg-muted/40 p-4"

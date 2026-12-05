@@ -1772,7 +1772,12 @@ mod tests {
     const CANDIDATE_NODE: &str = "aa11";
     const OTHER_NODE: &str = "bb22";
 
-    fn person(name: &str, role: &str, member: Option<&str>, this_device: bool) -> CreateInterviewParticipant {
+    fn person(
+        name: &str,
+        role: &str,
+        member: Option<&str>,
+        this_device: bool,
+    ) -> CreateInterviewParticipant {
         CreateInterviewParticipant {
             display_name: name.into(),
             role: role.into(),
@@ -1809,18 +1814,32 @@ mod tests {
         bundle
     }
 
-    fn answer(sender: &str, subject: ConsentSubject, transcript: bool, timestamp: u64) -> ConsentMessage {
+    fn answer(
+        sender: &str,
+        subject: ConsentSubject,
+        transcript: bool,
+        timestamp: u64,
+    ) -> ConsentMessage {
         ConsentMessage {
             sender: sender.into(),
             sender_name: None,
             subject,
-            choices: ConsentChoices { transcript, integrity: true, camera: false, voice: true },
+            choices: ConsentChoices {
+                transcript,
+                integrity: true,
+                camera: false,
+                voice: true,
+            },
             timestamp,
         }
     }
 
     fn by_role<'a>(bundle: &'a InterviewBundle, name: &str) -> &'a InterviewParticipant {
-        bundle.participants.iter().find(|p| p.display_name == name).unwrap()
+        bundle
+            .participants
+            .iter()
+            .find(|p| p.display_name == name)
+            .unwrap()
     }
 
     fn said(bundle: &InterviewBundle, speaker: &InterviewParticipant) -> AppendTranscriptRequest {
@@ -1852,7 +1871,9 @@ mod tests {
         .unwrap();
         assert_eq!(recorded.display_name, "Jordan");
         assert_eq!(recorded.peer_id.as_deref(), Some(CANDIDATE_NODE));
-        assert!(recorded.consent_transcription && recorded.consent_sentinel && recorded.consent_voice);
+        assert!(
+            recorded.consent_transcription && recorded.consent_sentinel && recorded.consent_voice
+        );
         assert!(!recorded.consent_camera);
 
         // Another device answering for the candidate is refused.
@@ -1865,20 +1886,44 @@ mod tests {
         .unwrap_err();
         assert!(error.contains("another device"), "{error}");
         // The candidate's device answering for a panelist is refused.
-        let panelist = ConsentSubject::Panelist { member_id: "panelist-2".into() };
-        let error = record_remote_consent_impl(db.conn(), session, &answer(CANDIDATE_NODE, panelist.clone(), false, 3), NOW)
-            .unwrap_err();
+        let panelist = ConsentSubject::Panelist {
+            member_id: "panelist-2".into(),
+        };
+        let error = record_remote_consent_impl(
+            db.conn(),
+            session,
+            &answer(CANDIDATE_NODE, panelist.clone(), false, 3),
+            NOW,
+        )
+        .unwrap_err();
         assert!(error.contains("another participant"), "{error}");
         // Nobody answers for this device's own seat over the channel.
-        let mine = ConsentSubject::Panelist { member_id: "panelist-1".into() };
-        assert!(record_remote_consent_impl(db.conn(), session, &answer(OTHER_NODE, mine, true, 4), NOW).is_err());
+        let mine = ConsentSubject::Panelist {
+            member_id: "panelist-1".into(),
+        };
+        assert!(record_remote_consent_impl(
+            db.conn(),
+            session,
+            &answer(OTHER_NODE, mine, true, 4),
+            NOW
+        )
+        .is_err());
         // The second panelist's own device answers for them.
-        let amara = record_remote_consent_impl(db.conn(), session, &answer(OTHER_NODE, panelist, true, 5), NOW).unwrap();
+        let amara = record_remote_consent_impl(
+            db.conn(),
+            session,
+            &answer(OTHER_NODE, panelist, true, 5),
+            NOW,
+        )
+        .unwrap();
         assert_eq!(amara.display_name, "Amara");
 
         let after = get_interview_impl(db.conn(), session).unwrap().unwrap();
         let jordan = by_role(&after, "Jordan");
-        assert!(jordan.consent_transcription, "the refused answer changed nothing");
+        assert!(
+            jordan.consent_transcription,
+            "the refused answer changed nothing"
+        );
         assert!(by_role(&after, "Priya").consented_at.is_none());
     }
 
@@ -1907,11 +1952,22 @@ mod tests {
         let bundle = panel_seat_interview(&db);
         let session = &bundle.session.id;
         let jordan = by_role(&bundle, "Jordan");
-        record_remote_consent_impl(db.conn(), session, &answer(CANDIDATE_NODE, ConsentSubject::Candidate, true, 1), NOW).unwrap();
+        record_remote_consent_impl(
+            db.conn(),
+            session,
+            &answer(CANDIDATE_NODE, ConsentSubject::Candidate, true, 1),
+            NOW,
+        )
+        .unwrap();
         append_transcript_impl(db.conn(), &said(&bundle, jordan), NOW).unwrap();
 
         let withdrawn = ConsentMessage {
-            choices: ConsentChoices { transcript: false, integrity: false, camera: false, voice: false },
+            choices: ConsentChoices {
+                transcript: false,
+                integrity: false,
+                camera: false,
+                voice: false,
+            },
             ..answer(CANDIDATE_NODE, ConsentSubject::Candidate, false, 2)
         };
         let after = record_remote_consent_impl(db.conn(), session, &withdrawn, NOW).unwrap();
@@ -1950,18 +2006,25 @@ mod tests {
             NOW,
         )
         .unwrap();
-        assert!(by_role(&local, "Priya").this_device, "the first interviewer is this device");
-        let own = record_consent_impl(db.conn(), &by_role(&local, "Priya").id, &all_on(), NOW).unwrap();
+        assert!(
+            by_role(&local, "Priya").this_device,
+            "the first interviewer is this device"
+        );
+        let own =
+            record_consent_impl(db.conn(), &by_role(&local, "Priya").id, &all_on(), NOW).unwrap();
         assert_eq!(own.consent_source.as_deref(), Some("own_device"));
-        let handed = record_consent_impl(db.conn(), &by_role(&local, "Jordan").id, &all_on(), NOW).unwrap();
+        let handed =
+            record_consent_impl(db.conn(), &by_role(&local, "Jordan").id, &all_on(), NOW).unwrap();
         assert_eq!(handed.consent_source.as_deref(), Some("hand_over"));
 
         // On a panel seat everyone else has a device: no hand-over, and the
         // remote answer is stored as given on its own device.
         let seat = panel_seat_interview(&db);
-        let error = record_consent_impl(db.conn(), &by_role(&seat, "Jordan").id, &all_on(), NOW).unwrap_err();
+        let error = record_consent_impl(db.conn(), &by_role(&seat, "Jordan").id, &all_on(), NOW)
+            .unwrap_err();
         assert!(error.contains("own device"), "{error}");
-        let mine = record_consent_impl(db.conn(), &by_role(&seat, "Priya").id, &all_on(), NOW).unwrap();
+        let mine =
+            record_consent_impl(db.conn(), &by_role(&seat, "Priya").id, &all_on(), NOW).unwrap();
         assert_eq!(mine.consent_source.as_deref(), Some("own_device"));
         let remote = record_remote_consent_impl(
             db.conn(),

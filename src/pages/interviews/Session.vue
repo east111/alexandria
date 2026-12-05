@@ -11,6 +11,8 @@ import { useTutoringRoom } from '@/composables/useTutoringRoom'
 import { useCallDevices } from '@/composables/useCallDevices'
 import { openCameraPreview } from '@/utils/callCamera'
 import InterviewLobby from '@/components/interviews/InterviewLobby.vue'
+import InterviewConsentRows from '@/components/interviews/InterviewConsentRows.vue'
+import { recordedChoices } from '@/utils/interviewConsent'
 import CallDevicePicker from '@/components/live/CallDevicePicker.vue'
 import SentinelLiveIndicator from '@/components/integrity/SentinelLiveIndicator.vue'
 import InterviewSignalFeed, { type SignalFeedEntry } from '@/components/integrity/InterviewSignalFeed.vue'
@@ -22,7 +24,7 @@ import CallStage from '@/components/live/shell/CallStage.vue'
 import CallStatusStrip from '@/components/live/shell/CallStatusStrip.vue'
 import { callSurface } from '@/utils/callKinds'
 import PanelIntegrity from '@/components/organisations/PanelIntegrity.vue'
-import { AppAlert, AppBadge, AppButton, AppModal, AppTextarea, ConfirmDialog } from '@/components/ui'
+import { AppAlert, AppButton, AppModal, AppTextarea, ConfirmDialog } from '@/components/ui'
 import type {
   DeviceList,
   InterviewConsentRequest,
@@ -30,6 +32,7 @@ import type {
   InterviewCriterionStatus,
   InterviewFollowup,
   InterviewParticipant,
+  InterviewConsentMessage,
   InterviewSignalMessage,
   TutoringTranscriptMessage,
 } from '@/types'
@@ -65,6 +68,7 @@ const {
   getInterview,
   setStatus,
   recordConsent,
+  receiveConsent,
   appendTranscript,
   recommendFollowups,
   followupsForSignal,
@@ -80,6 +84,7 @@ const signalEntries = ref<SignalFeedEntry[]>([])
 /** The criterion each question marked on this device was about. */
 const questionCriteria = new Map<string, string | null>()
 let stopSignals: (() => void) | null = null
+let stopConsent: (() => void) | null = null
 const followupDrafts = ref<Record<string, string>>({})
 const SIGNAL_ENTRIES = 20
 type AuthoredCriterion = Pick<Readonly<InterviewCriterion>, 'id'> & { follow_ups: readonly string[] }
@@ -93,12 +98,15 @@ const { isMobilePlatform, isIOS } = usePlatform()
 
 const showConsent = ref(false)
 const consentParticipant = ref<InterviewParticipant | null>(null)
+/** `own` for this device's seat; `handOver` for someone answering on this device. */
+const consentMode = ref<'own' | 'handOver'>('own')
 const consentDraft = ref<InterviewConsentRequest>({
   consent_transcription: false,
   consent_audio_recording: false,
   consent_video_recording: false,
   consent_sentinel: false,
   consent_camera: false,
+  consent_voice: false,
 })
 const confirmEnd = ref(false)
 const showDiagnostics = ref(false)
@@ -137,9 +145,17 @@ const speakingTiles = computed(() => [...peers.value.map(peer => peer.speaking),
 const transcript = computed(() => activeInterview.value?.transcript ?? [])
 const suggestions = computed(() => activeInterview.value?.followups.filter(item => item.status === 'suggested') ?? [])
 const criteria = computed(() => activeInterview.value?.criteria ?? [])
-const allRequestedConsentsReady = computed(() => participants.value.every(
-  participant => participant.consented_at !== null,
-))
+// Each person answers their own choices on their own device; this device
+// answers only for its own seat (and, in person, on a hand-over step).
+const isPanelSeat = computed(() => callContext.value.kind === 'interview_panel')
+const ownSeat = computed(() => participants.value.find(item => item.this_device) ?? null)
+// Start follows the interviewer's own choices. Without an own seat on the
+// record, every participant's choices are needed.
+const ownReady = computed(() => ownSeat.value
+  ? ownSeat.value.consented_at !== null
+  : participants.value.every(participant => participant.consented_at !== null))
+/** Everyone else whose choices have not arrived; their capabilities stay off. */
+const outstanding = computed(() => participants.value.filter(item => item.id !== ownSeat.value?.id && !item.consented_at))
 // A panel seat's room can only be handed to the candidate once they have
 // accepted; Cloud refuses it before then, so the call would run for nobody.
 const awaitingCandidate = computed(() => !!panel.value && panel.value.status !== 'accepted' && !panel.value.room.ticket)
@@ -159,11 +175,11 @@ watch(awaitingCandidate, (waiting) => {
     panelRefresh = null
   }
 })
-// Ticket 07 supplies the candidate's own voice choice. Older bundles omit
-// it. Recording, camera consent and arriving signals are separate facts.
+// The candidate's own voice choice, as their device sent it. Recording,
+// camera consent and arriving signals are separate facts.
 const candidateAllowsVoice = computed(() => {
   const person = candidate.value
-  return !!person?.consented_at && !person.revoked_at && 'consent_voice' in person && person.consent_voice === true
+  return !!person?.consented_at && !person.revoked_at && person.consent_voice === true
 })
 const canCaption = computed(() => speech.listening.value || (!!selectedSpeaker.value?.consent_transcription
   && !selectedSpeaker.value.revoked_at && speech.locallyAvailable.value))
@@ -232,6 +248,12 @@ onMounted(async () => {
     return
   }
   stopSignals = unsubscribe
+  const unsubscribeConsent = await signals.onConsent(onConsentArrived)
+  if (!mounted) {
+    unsubscribeConsent()
+    return
+  }
+  stopConsent = unsubscribeConsent
   await tutoring.refreshStatus()
   if (!mounted) return
   if (bundle.session.status === 'live') {
@@ -247,6 +269,8 @@ onUnmounted(() => {
   mounted = false
   stopSignals?.()
   stopSignals = null
+  stopConsent?.()
+  stopConsent = null
   if (panelRefresh) clearInterval(panelRefresh)
   speech.stop()
   stopSelfPreview()
@@ -292,22 +316,42 @@ function startElapsedTimer() {
   elapsedTimer = window.setInterval(update, 1000)
 }
 
-function openConsent(participant: InterviewParticipant) {
+function openConsent(participant: InterviewParticipant, mode: 'own' | 'handOver') {
   consentParticipant.value = participant
+  consentMode.value = mode
   consentDraft.value = {
     consent_transcription: participant.consent_transcription,
     consent_audio_recording: participant.consent_audio_recording,
     consent_video_recording: participant.consent_video_recording,
     consent_sentinel: participant.consent_sentinel,
     consent_camera: participant.consent_camera,
+    consent_voice: participant.consent_voice,
   }
   showConsent.value = true
 }
 
 async function saveConsent() {
   if (!consentParticipant.value) return
+  const own = consentParticipant.value.id === ownSeat.value?.id
   await recordConsent(consentParticipant.value.id, consentDraft.value)
   showConsent.value = false
+  if (own && tutoringActive.value) await announceOwnChoices()
+}
+
+/** Tell the rest of the panel this seat's own choices, once in the call. */
+async function announceOwnChoices() {
+  const seat = ownSeat.value
+  if (!isPanelSeat.value || !seat?.member_id || !seat.consented_at) return
+  await signals.sendConsent({ panelist: { member_id: seat.member_id } }, recordedChoices(seat))
+    .catch(cause => console.warn('[interview] own choices not sent', errorMessage(cause)))
+}
+
+/** Choices a participant's own device sent: record them against that participant. */
+function onConsentArrived(message: InterviewConsentMessage) {
+  const id = session.value?.id
+  if (!id) return
+  receiveConsent(id, message.sender)
+    .catch(cause => console.warn('[interview] choices not recorded', errorMessage(cause)))
 }
 
 /** Join the panel's room if a panelist already opened it, else open it and
@@ -357,7 +401,7 @@ async function enterPanelRoom(title: string, name: string) {
 }
 
 async function startInterview() {
-  if (!session.value || starting.value || !allRequestedConsentsReady.value || awaitingCandidate.value) return
+  if (!session.value || starting.value || !ownReady.value || awaitingCandidate.value) return
   starting.value = true
   lobby.value?.stop()
   const title = `Interview · ${session.value.title}`
@@ -372,6 +416,7 @@ async function startInterview() {
       await sentinel.start(null, monitorParticipant.consent_camera, 'interview')
     }
     await setStatus(session.value.id, 'live', room.id, sentinel.getSessionId() ?? undefined)
+    await announceOwnChoices()
     sessionStartedAt.value = Date.now()
     startElapsedTimer()
     tutoring.startPolling(2000)
@@ -658,33 +703,23 @@ function formatTime(ms: number) {
             {{ panel?.chosenSlot ? new Date(panel.chosenSlot * 1000).toLocaleString() : $t('tutoring.lobby.unscheduled') }} ·
             {{ $t('interviews.index.minutes', { count: session?.duration_minutes }) }}
           </p>
-          <h2 class="text-sm font-semibold">{{ $t('interviews.session.consentTitle') }}</h2>
-          <div class="mt-3 divide-y divide-border">
-            <article v-for="participant in participants" :key="participant.id" class="py-2">
-              <div class="flex items-start gap-3">
-                <div class="grid h-10 w-10 place-items-center rounded-full bg-primary/10 text-sm font-semibold text-primary">{{ participantInitials(participant.display_name) }}</div>
-                <div class="min-w-0 flex-1">
-                  <p class="truncate text-sm font-semibold text-foreground">{{ participant.display_name }}</p>
-                  <p class="text-xs text-muted-foreground">{{ $t('interviews.shell.role.' + participant.role) }} · {{ $t('interviews.session.storedAs', { pseudonym: participant.pseudonym }) }}</p>
-                </div>
-                <AppBadge :variant="participant.consented_at ? 'success' : 'warning'">{{ $t(participant.consented_at ? 'interviews.session.choiceRecorded' : 'interviews.session.choiceNeeded') }}</AppBadge>
-              </div>
-              <div class="mt-1 flex flex-wrap gap-1.5 text-[0.68rem]">
-                <span class="rounded-full bg-muted px-2 py-1" :class="participant.consent_transcription ? 'text-success' : 'text-muted-foreground'">{{ $t('interviews.session.transcriptState', { state: $t(participant.consent_transcription ? 'interviews.session.on' : 'interviews.session.off') }) }}</span>
-                <span v-if="session?.sentinel_enabled" class="rounded-full bg-muted px-2 py-1" :class="participant.consent_sentinel ? 'text-success' : 'text-muted-foreground'">{{ $t('interviews.session.sentinelState', { state: $t(participant.consent_sentinel ? 'interviews.session.on' : 'interviews.session.off') }) }}</span>
-                <span class="rounded-full bg-muted px-2 py-1 text-muted-foreground">{{ $t('interviews.session.cameraState', { state: $t(participant.consent_camera ? 'interviews.session.on' : 'interviews.session.off') }) }}</span>
-              </div>
-              <AppButton class="mt-1 min-h-11" variant="outline" size="sm" @click="openConsent(participant)">{{ $t('interviews.session.reviewParticipant') }}</AppButton>
-            </article>
-          </div>
+          <h2 class="mt-2 text-sm font-semibold">{{ $t('interviews.consent.title') }}</h2>
+          <p class="text-xs text-muted-foreground">{{ $t(isPanelSeat ? 'interviews.consent.ownDeviceNote' : 'interviews.consent.handOverNote') }}</p>
+          <InterviewConsentRows class="mt-1" :participants="participants" :panel-seat="isPanelSeat" :sentinel-enabled="!!session?.sentinel_enabled"
+            :own-id="ownSeat?.id ?? null" @own="person => openConsent(person, 'own')" @hand-over="person => openConsent(person, 'handOver')" />
         </template>
         <template #action>
-          <p v-if="!allRequestedConsentsReady || awaitingCandidate" id="start-reason" class="mb-1 text-sm text-muted-foreground">
-            {{ $t(awaitingCandidate ? 'interviews.panel.notAccepted' : candidate && !candidate.consented_at ? 'tutoring.lobby.waitingChoices' : 'interviews.session.recordChoicesFirst') }}
+          <p v-if="awaitingCandidate || !ownReady || outstanding.length" id="start-reason" class="mb-1 space-y-0.5 text-sm text-muted-foreground">
+            <span v-if="awaitingCandidate" class="block">{{ $t('interviews.panel.notAccepted') }}</span>
+            <template v-else>
+              <span v-if="ownSeat && !ownReady" class="block">{{ $t('interviews.consent.ownFirst') }}</span>
+              <span v-if="candidate && !candidate.consented_at" class="block">{{ $t('tutoring.lobby.waitingChoices') }}</span>
+              <span v-if="outstanding.length" class="block">{{ $t('interviews.consent.outstanding') }} {{ outstanding.map(person => person.display_name).join(', ') }}</span>
+            </template>
           </p>
           <AppButton class="min-h-11 w-full" data-testid="start-interview" :loading="loading || starting"
-            :aria-describedby="!allRequestedConsentsReady || awaitingCandidate ? 'start-reason' : undefined"
-            :disabled="!allRequestedConsentsReady || awaitingCandidate" @click="startInterview">{{ $t('interviews.session.start') }}</AppButton>
+            :aria-describedby="awaitingCandidate || !ownReady || outstanding.length ? 'start-reason' : undefined"
+            :disabled="!ownReady || awaitingCandidate" @click="startInterview">{{ $t('interviews.session.start') }}</AppButton>
         </template>
         <template #privacy>
           <p class="text-xs text-muted-foreground">{{ $t('interviews.session.localRecord') }} {{ $t('interviews.session.notGossiped') }}
@@ -757,6 +792,7 @@ function formatTime(ms: number) {
           <template #more>
             <button v-if="phone && surface.desktop.includes('captions') && !surface.phone.includes('captions')" class="more-item"
               :aria-pressed="speech.listening.value" :disabled="!canCaption" @click="toggleTranscription">{{ $t('tutoring.captions.button') }}</button>
+            <button v-if="ownSeat" class="more-item" data-testid="call-own-choices" @click="openConsent(ownSeat, 'own')">{{ $t('interviews.consent.yourChoices') }}</button>
             <button class="more-item" data-testid="call-devices" @click="isIOS ? openAudioDevices() : openCallDevices()">{{ $t('tutoring.device.devices') }}</button>
             <button class="more-item" @click="openDebug">{{ $t('interviews.shell.connection') }}</button>
             <button class="more-item" @click="showSentinelDebug = true">{{ $t('interviews.session.sentinelDebugTitle') }}</button>
@@ -941,10 +977,8 @@ function formatTime(ms: number) {
         <form class="flex shrink-0 gap-2 border-t border-border p-3" @submit.prevent="sendChat"><input v-model="chatInput" class="input min-w-0 flex-1" :placeholder="$t('interviews.session.chatPlaceholder')" /><AppButton type="submit" size="sm" :disabled="!chatInput.trim()">{{ $t('interviews.common.send') }}</AppButton></form>
       </template>
       <template #people>
-        <ul class="divide-y divide-border px-3 text-sm">
-          <li class="py-3">{{ interviewer?.display_name || $t('interviews.shell.interviewer') }} · {{ $t('interviews.live.you') }}</li>
-          <li v-for="peer in peers" :key="peer.node_id" class="py-3">{{ peer.display_name || peer.node_id.slice(0, 8) }}</li>
-        </ul>
+        <InterviewConsentRows class="px-3" :participants="participants" :panel-seat="isPanelSeat" :sentinel-enabled="!!session?.sentinel_enabled"
+          :own-id="ownSeat?.id ?? null" @own="person => openConsent(person, 'own')" @hand-over="person => openConsent(person, 'handOver')" />
       </template>
       <template #signals>
         <InterviewSignalFeed class="p-3" :entries="signalEntries" live :live-marked-at="liveMarkedAt" @mark="markQuestion" @live="markLiveSegment" />
@@ -953,8 +987,8 @@ function formatTime(ms: number) {
 
     <ConfirmDialog :open="confirmEnd" :title="$t('interviews.shell.confirmEnd')" :message="$t('interviews.shell.confirmMessage')"
       :confirm-label="$t('interviews.shell.end')" confirm-variant="danger" @cancel="confirmEnd = false" @confirm="confirmEnd = false; endInterview()" />
-    <AppModal :open="showConsent" :title="`Consent · ${consentParticipant?.display_name ?? ''}`" max-width="34rem" @close="showConsent = false">
-      <p class="text-sm leading-relaxed text-muted-foreground">{{ $t('interviews.session.consentIntro') }}</p>
+    <AppModal :open="showConsent" :title="consentMode === 'own' ? $t('interviews.consent.yourChoices') : $t('interviews.consent.handOverTitle', { name: consentParticipant?.display_name ?? '' })" max-width="34rem" @close="showConsent = false">
+      <p class="text-sm leading-relaxed text-muted-foreground">{{ consentMode === 'own' ? $t('interviews.consent.ownIntro') : $t('interviews.consent.handOverIntro', { name: consentParticipant?.display_name ?? '' }) }}</p>
       <div class="mt-5 space-y-3">
         <label class="consent-row"><input v-model="consentDraft.consent_transcription" type="checkbox" class="accent-primary" /><span><strong>{{ $t('interviews.session.attributedTranscript') }}</strong><small>{{ $t('interviews.session.attributedTranscriptHelp') }}</small></span></label>
         <label v-if="session?.record_audio" class="consent-row"><input v-model="consentDraft.consent_audio_recording" type="checkbox" class="accent-primary" /><span><strong>{{ $t('interviews.session.audioRecording') }}</strong><small>{{ $t('interviews.session.recordingHelp') }}</small></span></label>
@@ -962,7 +996,7 @@ function formatTime(ms: number) {
         <label v-if="session?.sentinel_enabled" class="consent-row"><input v-model="consentDraft.consent_sentinel" type="checkbox" class="accent-primary" /><span><strong>{{ $t('interviews.session.sentinelSignals') }}</strong><small>{{ $t('interviews.session.sentinelHelp') }}</small></span></label>
         <label v-if="session?.sentinel_enabled" class="consent-row"><input v-model="consentDraft.consent_camera" type="checkbox" class="accent-primary" /><span><strong>{{ $t('interviews.session.cameraSentinel') }}</strong><small>{{ $t('interviews.session.cameraSentinelHelp') }}</small></span></label>
       </div>
-      <template #footer><div class="flex justify-end gap-2"><AppButton variant="outline" @click="showConsent = false">{{ $t('interviews.common.cancel') }}</AppButton><AppButton @click="saveConsent">{{ $t('interviews.session.recordChoices') }}</AppButton></div></template>
+      <template #footer><div class="flex justify-end gap-2"><AppButton variant="outline" @click="showConsent = false">{{ $t('interviews.common.cancel') }}</AppButton><AppButton data-testid="consent-save" @click="saveConsent">{{ $t('interviews.session.recordChoices') }}</AppButton></div></template>
     </AppModal>
 
     <AppModal :open="showAudioDevices" :title="$t('interviews.session.audioTitle')" max-width="30rem" @close="showAudioDevices = false">

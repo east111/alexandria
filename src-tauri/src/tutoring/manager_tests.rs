@@ -12,9 +12,11 @@ use tokio::sync::oneshot;
 
 use super::audio_state::{self, AudioState};
 use super::events::RecordedEvents;
-use super::interview_signal::InterviewSignal;
 use super::interview_consent::{ConsentChoices, ConsentMessage, ConsentSubject};
-use super::manager::{apply_audio_announcement, apply_interview_consent, CallManager, TutoringPeer};
+use super::interview_signal::InterviewSignal;
+use super::manager::{
+    apply_audio_announcement, apply_interview_consent, CallManager, TutoringPeer,
+};
 use super::media::synthetic::SyntheticMedia;
 
 type Manager = CallManager<SyntheticMedia>;

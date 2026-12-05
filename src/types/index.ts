@@ -2053,6 +2053,26 @@ export type InterviewSignal =
   | { live_segment: { segment_id: string } }
 
 /** `tutoring:interview-signal`: a signal from another participant in the call. */
+/** Whose interview choices a room-channel message carries. */
+export type InterviewConsentSubject = 'candidate' | { panelist: { member_id: string } }
+
+/** One participant's interview choices. Camera and voice checks are part of the integrity check. */
+export interface InterviewConsentChoices {
+  transcript: boolean
+  integrity: boolean
+  camera: boolean
+  voice: boolean
+}
+
+/** A participant's choices as their own device announced them; `sender` is the signing node. */
+export interface InterviewConsentMessage {
+  sender: string
+  sender_name: string | null
+  subject: InterviewConsentSubject
+  choices: InterviewConsentChoices
+  timestamp: number
+}
+
 export interface InterviewSignalMessage {
   sender: string
   sender_name: string | null
@@ -2132,9 +2152,19 @@ export interface InterviewParticipant {
   consent_video_recording: boolean
   consent_sentinel: boolean
   consent_camera: boolean
+  /** Voice checks in the participant's integrity check. */
+  consent_voice: boolean
   consented_at: string | null
   revoked_at: string | null
+  /** Where the recorded choices were given; null until they answer. */
+  consent_source: InterviewConsentSource | null
+  /** The organisation's id for a panel member, shared by the panel's devices. */
+  member_id: string | null
+  /** The participant this device answers for itself. */
+  this_device: boolean
 }
+
+export type InterviewConsentSource = 'own_device' | 'hand_over'
 
 export interface InterviewCriterion {
   id: string
@@ -2249,6 +2279,7 @@ export interface InterviewConsentRequest {
   consent_video_recording: boolean
   consent_sentinel: boolean
   consent_camera: boolean
+  consent_voice: boolean
 }
 
 export interface AppendInterviewTranscriptRequest {

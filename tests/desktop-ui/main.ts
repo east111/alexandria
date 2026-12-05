@@ -406,7 +406,8 @@ if (screen === 'motion') {
   // A live interview call inside the real app layout, over a fake host (see
   // `callBackend.ts`). `?seat=own|panel|candidate|tutoring` picks the
   // interviewer's own interview, a panel seat, the candidate's side or open
-  // tutoring; `?checks=true` starts the candidate's integrity check; `?people=<n>` the people in the call (this
+  // tutoring; `?checks=true` starts the candidate's integrity check; `?choicesPending=true` leaves
+  // everyone but this device without choices until `callFixture.consent` delivers them; `?people=<n>` the people in the call (this
   // device included, default 2), `?transcript=<n>` the segments already said.
   // Nothing here opens a camera, a microphone, a room or the network:
   // `callFixture.forbidden` and `callFixture.media` record any attempt.
@@ -422,6 +423,7 @@ if (screen === 'motion') {
     collapsed: params.get('collapsed') === 'true',
     voiceChecks: params.get('voiceChecks') === 'true',
     checks: params.get('checks') === 'true',
+    choicesPending: params.get('choicesPending') === 'true',
   })
   const media: string[] = []
   const refuse = (name: string) => async () => {
@@ -498,6 +500,8 @@ if (screen === 'motion') {
     emit: backend.room.emit,
     showVideo: backend.room.showVideo,
     setAudio: backend.room.setAudio,
+    consent: backend.room.consent,
+    sentConsent: backend.sentConsent,
     endRoom: backend.room.end,
     navigate: (path: string) => router.push(path),
   } })

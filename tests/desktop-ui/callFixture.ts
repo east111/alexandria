@@ -15,6 +15,8 @@ export interface CallOptions {
   voiceChecks?: boolean
   /** The candidate is running the integrity check. */
   checks?: boolean
+  /** Everyone but this device has yet to send their choices. */
+  choicesPending?: boolean
   theme?: 'light' | 'dark'
   viewport?: { width: number, height: number }
 }
@@ -43,7 +45,7 @@ export async function openCall(page: Page, options: CallOptions = {}) {
   const requests: string[] = []
   page.on('request', request => requests.push(request.url()))
   await page.setViewportSize(viewport)
-  await page.goto(`/tests/desktop-ui/?screen=call&seat=${seat}&people=${people}&transcript=${transcript}&theme=${theme}&collapsed=${!!options.collapsed}&voiceChecks=${!!options.voiceChecks}&checks=${!!options.checks}&locale=${options.locale ?? 'en'}`)
+  await page.goto(`/tests/desktop-ui/?screen=call&seat=${seat}&people=${people}&transcript=${transcript}&theme=${theme}&collapsed=${!!options.collapsed}&voiceChecks=${!!options.voiceChecks}&checks=${!!options.checks}&choicesPending=${!!options.choicesPending}&locale=${options.locale ?? 'en'}`)
   await expect(stage(page).getByRole('article')).toHaveCount(people, { timeout: 15_000 })
   // Send the frames until every tile shows one: the page may still be
   // installing its listeners when the tiles first appear. Match by name so

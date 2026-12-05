@@ -44,8 +44,12 @@ function makeBundle(
         consent_video_recording: false,
         consent_sentinel: false,
         consent_camera: false,
+        consent_voice: false,
         consented_at: null,
         revoked_at: null,
+        consent_source: null,
+        member_id: null,
+        this_device: false,
       },
     ],
     criteria: Array.from({ length: total }, (_, index) => ({

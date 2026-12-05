@@ -91,6 +91,19 @@ export function useInterviews() {
     return participant
   }
 
+  /**
+   * Record the choices a participant's own device announced in this call.
+   * The backend reads the signed message it verified, not the page's copy.
+   */
+  async function receiveConsent(sessionId: string, sender: string): Promise<InterviewParticipant> {
+    const participant = await invoke<InterviewParticipant>('interview_receive_consent', { sessionId, sender })
+    if (activeInterview.value?.session.id === sessionId) {
+      const index = activeInterview.value.participants.findIndex(item => item.id === participant.id)
+      if (index >= 0) activeInterview.value.participants[index] = participant
+    }
+    return participant
+  }
+
   async function appendTranscript(
     req: AppendInterviewTranscriptRequest,
   ): Promise<InterviewTranscriptSegment> {
@@ -193,6 +206,7 @@ export function useInterviews() {
     createInterview,
     setStatus,
     recordConsent,
+    receiveConsent,
     appendTranscript,
     recommendFollowups,
     followupsForSignal,

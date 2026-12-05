@@ -1325,10 +1325,7 @@ impl<M: MediaDevices> CallManager<M> {
     ) -> Result<(), String> {
         let mut inner = self.core.inner.lock().await;
         let session = inner.as_mut().ok_or("not in a tutoring session")?;
-        let sender = session
-            .chat_sender
-            .clone()
-            .ok_or("chat not available")?;
+        let sender = session.chat_sender.clone().ok_or("chat not available")?;
         let encoded = interview_consent::encode(
             subject,
             choices,

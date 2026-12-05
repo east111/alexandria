@@ -1,5 +1,5 @@
 import type {
-  HiringRecord, InterviewBundle, InterviewCriterion, InterviewParticipant, InterviewParticipantRole, InterviewTranscriptSegment,
+  HiringRecord, InterviewBundle, InterviewConsentChoices, InterviewCriterion, InterviewParticipant, InterviewParticipantRole, InterviewTranscriptSegment,
   TutoringPeer, TutoringSessionInfo, TutoringSessionStatus,
 } from '@/types'
 import type { PanelInterview } from '@/composables/usePanel'
@@ -38,6 +38,8 @@ export interface CallScenario {
   voiceChecks?: boolean
   /** The candidate is running the integrity check. */
   checks?: boolean
+  /** Everyone but this device has yet to send their choices. */
+  choicesPending?: boolean
 }
 
 const NAMES = ['Priya Raman', 'Jordan Ellis', 'Amara Okafor', 'Kenji Watanabe', 'Lucía Romero', 'Tomas Novak']
@@ -80,13 +82,24 @@ export function callBackend(scenario: CallScenario) {
   const created = '2026-12-05T09:00:00Z'
   const startedAt = Date.parse('2026-12-05T09:30:00Z')
 
-  const participants: InterviewParticipant[] = people.map(person => ({
-    id: person.id, session_id: sessionId, peer_id: person.nodeId === 'self' ? null : person.nodeId,
-    display_name: person.name, role: person.role, pseudonym: `P${person.id.slice(-1)}`,
-    consent_transcription: true, consent_audio_recording: false, consent_video_recording: false,
-    ...(person.role === 'candidate' && scenario.voiceChecks ? { consent_voice: true } : {}),
-    consent_sentinel: false, consent_camera: false, consented_at: created, revoked_at: null,
-  }))
+  // Each person's choices as their own device sent them; this device's own
+  // seat chose here. With `choicesPending`, nobody else has answered yet.
+  const participants: InterviewParticipant[] = people.map((person, index) => {
+    const pending = !!scenario.choicesPending && person.nodeId !== 'self'
+    const voice = person.role === 'candidate' && !!scenario.voiceChecks
+    return {
+      id: person.id, session_id: sessionId, peer_id: person.nodeId === 'self' || pending ? null : person.nodeId,
+      display_name: person.name, role: person.role, pseudonym: `P${person.id.slice(-1)}`,
+      consent_transcription: !pending, consent_audio_recording: false, consent_video_recording: false,
+      consent_sentinel: voice, consent_camera: false, consent_voice: voice,
+      consented_at: pending ? null : created, revoked_at: null,
+      consent_source: pending ? null : 'own_device',
+      member_id: scenario.seat === 'panel' && person.role !== 'candidate' ? `panelist-${index + 1}` : null,
+      this_device: person.nodeId === 'self',
+    }
+  })
+  /** The latest choices each node's device announced, as the host verified them. */
+  const announced = new Map<string, { subject: unknown, choices: InterviewConsentChoices }>()
   const criteria: InterviewCriterion[] = ['System design', 'Communication', 'Testing habits'].map((label, position) => ({
     id: `criterion-${position + 1}`, session_id: sessionId, label, position, status: 'not_covered', notes: null, follow_ups: [],
   }))
@@ -166,6 +179,30 @@ export function callBackend(scenario: CallScenario) {
     Object.assign(person, { announced: true, micOn, speaking })
     emit('tutoring:participant-audio', { session_id: roomId, node_id: nodeId, mic_on: micOn, speaking })
   }
+  /**
+   * A participant's own device announces their choices on the room channel.
+   * The host records them when the page asks, against the participant the
+   * message names, as the backend does.
+   */
+  function consent(nodeId: string, choices: InterviewConsentChoices) {
+    const person = people.find(item => item.nodeId === nodeId)
+    if (!person) throw new Error(`Unknown call participant ${nodeId}`)
+    const subject = person.role === 'candidate' ? 'candidate' : { panelist: { member_id: participants.find(item => item.id === person.id)?.member_id ?? '' } }
+    announced.set(nodeId, { subject, choices })
+    emit('tutoring:interview-consent', { sender: nodeId, sender_name: person.name, subject, choices, timestamp: Date.now() })
+  }
+  function receiveConsent(sender: string) {
+    const message = announced.get(sender)
+    if (!message) throw new Error('no choices from that device in this call')
+    const person = people.find(item => item.nodeId === sender)!
+    const row = participants.find(item => item.id === person.id)!
+    Object.assign(row, {
+      peer_id: sender, consent_transcription: message.choices.transcript, consent_sentinel: message.choices.integrity,
+      consent_camera: message.choices.camera, consent_voice: message.choices.voice, consented_at: new Date().toISOString(),
+      consent_source: 'own_device',
+    })
+    return structuredClone(row)
+  }
   /** Send every participant whose video is on their placeholder frame. */
   function showVideo() {
     for (const person of people) {
@@ -174,6 +211,8 @@ export function callBackend(scenario: CallScenario) {
   }
 
   const calls: string[] = []
+  /** What this device announced as its own choices. */
+  const sentConsent: { subject: unknown, choices: InterviewConsentChoices }[] = []
   const unexpected: string[] = []
   const forbidden: string[] = []
   /** Commands that would open a device, a room or the network. */
@@ -235,6 +274,12 @@ export function callBackend(scenario: CallScenario) {
         return null
       }
       case 'interview_get': return args?.id === sessionId ? structuredClone(bundle) : null
+      case 'interview_receive_consent':
+        if (args?.sessionId !== sessionId) throw new Error('these choices belong to a different interview')
+        return receiveConsent(String(args.sender))
+      case 'tutoring_send_interview_consent':
+        sentConsent.push(structuredClone(args) as { subject: unknown, choices: InterviewConsentChoices })
+        return null
       case 'interview_panel_status':
         if (!panel) throw new Error('not a panel interview')
         return structuredClone(panel)
@@ -280,6 +325,7 @@ export function callBackend(scenario: CallScenario) {
       emit,
       showVideo,
       setAudio,
+      consent,
       /** The panel ends the room: the call stops and its record reads ended. */
       end() {
         inRoom = false
@@ -288,6 +334,7 @@ export function callBackend(scenario: CallScenario) {
       },
     },
     calls,
+    sentConsent,
     unexpected,
     forbidden,
   }

@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { useTutoringRoom } from '@/composables/useTutoringRoom'
 import { useInterviewCheck } from '@/composables/useInterviewCheck'
+import { useCandidateChoices } from '@/composables/useCandidateChoices'
 import { useSentinel } from '@/composables/useSentinel'
 import { useLocalSpeechRecognition } from '@/composables/useLocalSpeechRecognition'
 import { usePlatform } from '@/composables/usePlatform'
@@ -17,9 +18,10 @@ import { AppAlert, AppButton, AppModal } from '@/components/ui'
 import { useLocalApi } from '@/composables/useLocalApi'
 import { useProfiles } from '@/composables/useProfiles'
 import type { SentIntegrityReport } from '@/composables/useInterviewCheck'
-import type { DeviceList, HiringRecord } from '@/types'
+import type { DeviceList, HiringRecord, InterviewConsentChoices } from '@/types'
 import type { SentinelFrame } from '@/utils/sentinel/frame'
 import { openCameraPreview } from '@/utils/callCamera'
+import { errorMessage } from '@/utils/errorMessage'
 import { callHome, callSurface, callWording, sharesInvites } from '@/utils/callKinds'
 import { useCallDevices } from '@/composables/useCallDevices'
 import CallDevicePicker from '@/components/live/CallDevicePicker.vue'
@@ -71,6 +73,13 @@ const speech = useLocalSpeechRecognition()
 const interviewCheck = useInterviewCheck()
 const sentinel = useSentinel()
 const checkRunning = computed(() => interviewCheck.running.value !== null)
+// The candidate's own choices, sent to the panel from the lobby. They change
+// or withdraw them here; each change is sent the same way, and a withdrawn
+// check stops capturing on this device at once.
+const candidateChoices = useCandidateChoices()
+const choiceDraft = ref<InterviewConsentChoices>({ transcript: false, integrity: false, camera: false, voice: false })
+const savingChoices = ref(false)
+const choicesError = ref<string | null>(null)
 
 const sessionId = computed(() => route.params.id as string)
 const ticketCopied = ref(false)
@@ -407,12 +416,57 @@ async function copyTicket() {
   }
 }
 
+function openChoices() {
+  const current = candidateChoices.choices.value
+  choiceDraft.value = {
+    transcript: current?.transcript ?? false,
+    integrity: checkRunning.value,
+    camera: checkRunning.value && sentinel.cameraOptedIn.value,
+    voice: checkRunning.value && interviewCheck.voiceChecks.value,
+  }
+  choicesError.value = null
+  showChecks.value = true
+}
+
+async function applyChoices(next: InterviewConsentChoices) {
+  savingChoices.value = true
+  choicesError.value = null
+  try {
+    // Stop what was withdrawn before telling the panel.
+    if (!next.integrity && checkRunning.value) await interviewCheck.abandon()
+    if (!next.camera && sentinel.cameraOptedIn.value) sentinel.setCameraOptedIn(false)
+    if (!next.voice && interviewCheck.voiceChecks.value) await interviewCheck.stopVoiceChecks()
+    await candidateChoices.announce(next)
+    showChecks.value = false
+  } catch (cause) {
+    choicesError.value = errorMessage(cause)
+  } finally {
+    savingChoices.value = false
+  }
+}
+
+function saveChoices() {
+  const running = checkRunning.value
+  void applyChoices({
+    transcript: choiceDraft.value.transcript,
+    integrity: running,
+    camera: running && choiceDraft.value.camera,
+    voice: running && choiceDraft.value.voice,
+  })
+}
+
+/** Withdraw the integrity check: it stops now and nothing from it is sent. */
+function withdrawChecks() {
+  void applyChoices({ transcript: choiceDraft.value.transcript, integrity: false, camera: false, voice: false })
+}
+
 async function handleLeave() {
   showLeaveConfirm.value = false
   try {
     // The panel ending the room can finish the check first.
     const hadCheck = checkRunning.value
     await leaveRoom()
+    candidateChoices.clear()
     if (isCandidate.value) {
       left.value = true
       await finishCheck()
@@ -555,10 +609,11 @@ function peerInitials(nodeId: string): string {
         <CallStatusStrip :title="stripTitle" :elapsed="formattedDuration" :connection="connectionWord"
           :back-label="isCandidate ? $t('interviews.call.backToRoom') : isInterviewCall ? $t('common.actions.back') : $t('tutoring.session.backToLobby')" @back="router.push(homeRoute)">
           <template #chips>
-            <button v-if="checkRunning" class="strip-chip" data-testid="integrity-check-on" @click="showChecks = true">{{ $t('interviews.call.checksOn') }}</button>
+            <button v-if="checkRunning" class="strip-chip" data-testid="integrity-check-on" @click="openChoices">{{ $t('interviews.call.checksOn') }}</button>
             <button v-if="surface.panels.includes('invite') && sessionStatus?.ticket" class="strip-chip" @click="openPanel('invite')">{{ $t('interviews.shell.panel.invite') }}</button>
           </template>
-          <template v-if="isIOS || !isMobilePlatform || !isInterviewCall" #more>
+          <template v-if="isIOS || !isMobilePlatform || !isInterviewCall || isCandidate" #more>
+            <button v-if="isCandidate" class="more-item" data-testid="call-own-choices" @click="openChoices">{{ $t('interviews.consent.yourChoices') }}</button>
             <button v-if="isIOS || !isMobilePlatform" class="more-item" data-testid="call-devices" @click="isIOS ? openAudioDevices() : openCallDevices()">{{ $t('tutoring.device.devices') }}</button>
             <!-- Raw connection details are for tutors, never a candidate. -->
             <button v-if="!isInterviewCall" class="more-item" @click="handleShowDiagnostics">{{ $t('tutoring.session.diagnosticsTitle') }}</button>
@@ -737,21 +792,46 @@ function peerInitials(nodeId: string): string {
     </AppModal>
 
     <AppModal :open="showChecks" :title="$t('interviews.call.checksTitle')" max-width="30rem" @close="showChecks = false">
-      <p class="text-sm text-muted-foreground">{{ $t('interviews.call.checksIntro') }}</p>
-      <dl class="mt-4 space-y-3 text-sm">
-        <div>
-          <dt class="font-semibold text-foreground">{{ $t('tutoring.interviewRoom.check.running') }}</dt>
-          <dd class="mt-0.5 text-muted-foreground">{{ $t('tutoring.interviewRoom.check.runningHint') }}</dd>
+      <p class="text-sm text-muted-foreground">{{ $t('interviews.consent.changeIntro') }}</p>
+      <div class="mt-4 space-y-3 text-sm">
+        <label class="flex min-h-11 items-start gap-2 text-foreground">
+          <input v-model="choiceDraft.transcript" type="checkbox" class="mt-0.5" data-testid="choice-transcript">
+          <span>
+            {{ $t('interviews.consent.candidateTranscript') }}
+            <span class="block text-xs text-muted-foreground">{{ $t('interviews.consent.candidateTranscriptHint') }}</span>
+          </span>
+        </label>
+        <template v-if="checkRunning">
+          <div>
+            <p class="font-semibold text-foreground">{{ $t('tutoring.interviewRoom.check.running') }}</p>
+            <p class="mt-0.5 text-muted-foreground">{{ $t('tutoring.interviewRoom.check.runningHint') }}</p>
+          </div>
+          <label v-if="sentinel.cameraOptedIn.value" class="flex min-h-11 items-start gap-2 text-foreground">
+            <input v-model="choiceDraft.camera" type="checkbox" class="mt-0.5" data-testid="choice-camera">
+            <span>
+              {{ $t('interviews.call.cameraChecks') }}
+              <span class="block text-xs text-muted-foreground">{{ $t('interviews.call.cameraChecksHint') }}</span>
+            </span>
+          </label>
+          <label v-if="interviewCheck.voiceChecks.value" class="flex min-h-11 items-start gap-2 text-foreground">
+            <input v-model="choiceDraft.voice" type="checkbox" class="mt-0.5" data-testid="choice-voice">
+            <span>
+              {{ $t('tutoring.interviewRoom.check.voiceRunning') }}
+              <span class="block text-xs text-muted-foreground">{{ $t('tutoring.interviewRoom.check.voiceRunningHint') }}</span>
+            </span>
+          </label>
+          <p class="text-xs text-muted-foreground">{{ $t('interviews.consent.turnOnLater') }}</p>
+        </template>
+        <AppAlert v-if="choicesError" variant="error">{{ choicesError }}</AppAlert>
+      </div>
+      <template #footer>
+        <div class="flex flex-wrap justify-end gap-2">
+          <AppButton v-if="checkRunning" class="min-h-11" variant="outline" :disabled="savingChoices" data-testid="withdraw-checks" @click="withdrawChecks">
+            {{ $t('interviews.consent.withdraw') }}
+          </AppButton>
+          <AppButton class="min-h-11" :loading="savingChoices" data-testid="save-choices" @click="saveChoices">{{ $t('interviews.consent.save') }}</AppButton>
         </div>
-        <div v-if="sentinel.cameraOptedIn.value">
-          <dt class="font-semibold text-foreground">{{ $t('interviews.call.cameraChecks') }}</dt>
-          <dd class="mt-0.5 text-muted-foreground">{{ $t('interviews.call.cameraChecksHint') }}</dd>
-        </div>
-        <div v-if="interviewCheck.voiceChecks.value">
-          <dt class="font-semibold text-foreground">{{ $t('tutoring.interviewRoom.check.voiceRunning') }}</dt>
-          <dd class="mt-0.5 text-muted-foreground">{{ $t('tutoring.interviewRoom.check.voiceRunningHint') }}</dd>
-        </div>
-      </dl>
+      </template>
     </AppModal>
 
     <AppModal :open="showCallDevices" :title="$t('tutoring.device.devices')" max-width="28rem" @close="showCallDevices = false">
