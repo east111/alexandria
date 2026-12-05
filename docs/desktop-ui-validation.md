@@ -53,9 +53,11 @@ screenshots, and traces for 14 days. The suite checks:
   top bar. At 420 × 400, Home still has a place to grab clear of the controls.
 - Top-bar controls keep their Tab order and pointer targets, including the mode
   switch. The strip adds no Tab stop or accessible name. Theme and account menu
-  rows, notifications and search results respond to clicks, and the gaps between
-  rows are excluded from dragging. The Windows fixture checks the bar's CSS
-  drag rule and its buttons' no-drag rule in engines that support them.
+  rows respond to clicks, and those menus opt out of the strip, so the gaps
+  between rows are excluded from dragging. Notification and search results
+  respond to clicks and lie outside every drag region. The Windows fixture
+  checks the bar's CSS drag rule and its buttons' no-drag rule in engines that
+  support them.
 - A mouse drag selects individual words in lesson prose and code. A click on
   the search dialog's scrim over the strip dismisses the dialog.
 

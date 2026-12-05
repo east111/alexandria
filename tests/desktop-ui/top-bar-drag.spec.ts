@@ -56,8 +56,11 @@ for (const theme of ['light', 'dark']) {
     await expect(page).toHaveURL(/#\/profile$/)
 
     await bar.getByRole('button', { name: /Notifications/ }).click()
+    // The inbox and search results sit outside the strip: no drag region
+    // contains them, so they need no opt-out marker.
     const offer = page.getByRole('button', { name: /New offer/ })
-    await expect(page.locator('[data-tauri-drag-region="false"]').filter({ has: offer })).toBeVisible()
+    await expect(offer).toBeVisible()
+    await expect(page.locator(enabledRegions).filter({ has: offer })).toHaveCount(0)
     await offer.click()
     await expect(bar.getByRole('button', { name: 'Notifications', exact: true })).toBeVisible()
 
@@ -66,7 +69,8 @@ for (const theme of ['light', 'dark']) {
     const dialog = page.getByRole('dialog')
     await dialog.getByRole('textbox').fill('Sorting')
     const course = page.getByRole('button', { name: /Sorting algorithms/ })
-    await expect(dialog.locator('[data-tauri-drag-region="false"]').filter({ has: course })).toBeVisible()
+    await expect(course).toBeVisible()
+    await expect(page.locator(enabledRegions).filter({ has: course })).toHaveCount(0)
     await course.click()
     await expect(page).toHaveURL(/#\/courses\/course-sorting$/)
   })
