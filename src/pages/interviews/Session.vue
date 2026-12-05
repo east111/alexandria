@@ -603,8 +603,12 @@ function formatTime(ms: number) {
 </script>
 
 <template>
-  <div v-if="activeInterview" class="-m-4 flex min-h-[calc(100dvh-4rem)] flex-col bg-background sm:-m-6 lg:-m-8">
-    <header class="flex min-h-14 flex-wrap items-center gap-3 border-b border-border bg-card px-3 py-2 sm:px-5">
+  <div
+    v-if="activeInterview"
+    class="flex h-full min-h-0 flex-1 flex-col bg-background"
+    :class="isLive ? 'overflow-hidden' : 'overflow-y-auto'"
+  >
+    <header class="flex min-h-14 shrink-0 flex-wrap items-center gap-3 border-b border-border bg-card px-3 py-2 sm:px-5">
       <button class="rounded-lg p-2 text-muted-foreground hover:bg-muted hover:text-foreground" :title="$t('interviews.session.back')" @click="router.push(panel ? '/settings/organisations' : '/interviews')">
         <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" /></svg>
       </button>
@@ -747,14 +751,14 @@ function formatTime(ms: number) {
       </div>
     </main>
 
-    <main v-else class="grid min-h-0 flex-1 grid-cols-1 overflow-hidden lg:grid-cols-[minmax(20rem,1fr)_22rem_20rem]">
-      <section class="flex min-h-0 flex-col border-e border-border bg-muted/20">
+    <main v-else class="flex min-h-0 flex-1 flex-col overflow-hidden lg:grid lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,0.9fr)] xl:grid-cols-[minmax(20rem,1fr)_22rem_20rem]">
+      <section class="flex min-h-0 min-w-0 shrink-0 flex-col border-b border-border bg-muted/20 lg:border-b-0 lg:border-e" data-testid="call-column">
         <div class="flex min-h-0 flex-1 flex-col p-3">
           <div v-if="!tutoringActive" class="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/40 bg-warning/10 p-3" data-testid="rejoin-call">
             <p class="text-sm text-foreground">{{ $t('interviews.session.callLost') }}</p>
             <AppButton size="sm" :loading="loading" @click="startInterview">{{ $t('interviews.session.rejoin') }}</AppButton>
           </div>
-          <VideoGrid v-slot="{ tileStyle }" class="flex-1" :count="peers.length + 1">
+          <VideoGrid v-slot="{ tileStyle }" class="min-h-40 flex-1 lg:min-h-60" :count="peers.length + 1">
             <LiveParticipantTile
               v-for="peer in peers"
               :key="peer.node_id"
@@ -798,95 +802,97 @@ function formatTime(ms: number) {
         />
       </section>
 
-      <section class="flex min-h-0 flex-col border-e border-border bg-card">
-        <div class="border-b border-border p-3">
-          <div class="flex items-center justify-between gap-2">
-            <div>
-              <h2 class="text-sm font-semibold text-foreground">{{ $t('interviews.session.liveTranscript') }}</h2>
-              <p class="text-[0.68rem] text-muted-foreground">{{ $t('interviews.session.attributedLocal') }}</p>
-              <p v-if="unassignedRemoteCount" class="mt-1 text-[0.65rem] text-warning-text">{{ $t('interviews.session.unassignedRemote', { count: unassignedRemoteCount }) }}</p>
-            </div>
-            <button
-              class="rounded-full px-2.5 py-1 text-xs font-medium"
-              :class="speech.listening.value ? 'bg-destructive/10 text-destructive' : speech.locallyAvailable.value ? 'bg-success/10 text-success' : 'bg-muted text-muted-foreground'"
-              :disabled="!selectedSpeaker?.consent_transcription"
-              @click="toggleTranscription"
-            >
-              {{ speech.listening.value ? $t('interviews.session.stopListening') : speech.locallyAvailable.value ? $t('interviews.session.startStt') : $t('interviews.session.sttUnavailable') }}
-            </button>
-          </div>
-          <label class="mt-3 block text-[0.68rem] font-medium text-muted-foreground">{{ $t('interviews.session.speakerLabel') }}</label>
-          <select v-model="selectedSpeakerId" class="input mt-1 py-1.5 text-xs">
-            <option v-for="participant in participants" :key="participant.id" :value="participant.id">{{ participant.display_name }} · {{ participant.role }}</option>
-          </select>
-          <p v-if="speech.error.value" class="mt-2 text-xs text-warning-text">{{ speech.error.value }} {{ $t('interviews.session.manualFallback') }}</p>
-        </div>
-
-        <div class="flex-1 space-y-3 overflow-y-auto p-3">
-          <div v-if="transcript.length === 0" class="rounded-xl border border-dashed border-border p-5 text-center">
-            <p class="text-sm font-medium text-foreground">{{ $t('interviews.session.emptyTranscript') }}</p>
-            <p class="mt-1 text-xs leading-relaxed text-muted-foreground">{{ $t('interviews.session.emptyTranscriptHint') }}</p>
-          </div>
-          <article v-for="segment in transcript" :key="segment.id" class="rounded-xl border border-border bg-background p-3">
+      <div class="min-h-0 flex-1 overflow-y-auto lg:contents">
+        <section class="flex h-80 min-h-0 min-w-0 flex-col border-b border-border bg-card lg:h-auto lg:border-b-0 lg:border-e" data-testid="call-column">
+          <div class="shrink-0 border-b border-border p-3">
             <div class="flex items-center justify-between gap-2">
-              <p class="truncate text-xs font-semibold text-primary">{{ segment.speaker_label }}</p>
-              <span class="font-mono text-[0.65rem] text-muted-foreground">{{ formatTime(segment.start_ms) }}</span>
+              <div class="min-w-0">
+                <h2 class="text-sm font-semibold text-foreground">{{ $t('interviews.session.liveTranscript') }}</h2>
+                <p class="text-[0.68rem] text-muted-foreground">{{ $t('interviews.session.attributedLocal') }}</p>
+                <p v-if="unassignedRemoteCount" class="mt-1 text-[0.65rem] text-warning-text">{{ $t('interviews.session.unassignedRemote', { count: unassignedRemoteCount }) }}</p>
+              </div>
+              <button
+                class="shrink-0 rounded-full px-2.5 py-1 text-xs font-medium"
+                :class="speech.listening.value ? 'bg-destructive/10 text-destructive' : speech.locallyAvailable.value ? 'bg-success/10 text-success' : 'bg-muted text-muted-foreground'"
+                :disabled="!selectedSpeaker?.consent_transcription"
+                @click="toggleTranscription"
+              >
+                {{ speech.listening.value ? $t('interviews.session.stopListening') : speech.locallyAvailable.value ? $t('interviews.session.startStt') : $t('interviews.session.sttUnavailable') }}
+              </button>
             </div>
-            <p class="mt-1.5 text-sm leading-relaxed text-foreground">{{ segment.text }}</p>
-            <p class="mt-2 text-[0.62rem] uppercase tracking-wide text-muted-foreground">{{ segment.source.replace('_', ' ') }}</p>
-          </article>
-          <div v-if="speech.interimText.value" class="rounded-xl border border-primary/20 bg-primary/5 p-3 text-sm italic text-muted-foreground">{{ speech.interimText.value }}</div>
-        </div>
-
-        <form class="border-t border-border p-3" @submit.prevent="submitManualTranscript">
-          <textarea v-model="manualTranscript" rows="2" class="input resize-none text-sm" :placeholder="$t('interviews.session.manualPlaceholder')" />
-          <div class="mt-2 flex items-center justify-between gap-2">
-            <span class="text-[0.65rem] text-muted-foreground">{{ $t('interviews.session.requiresConsent', { name: selectedSpeaker?.display_name || $t('interviews.session.speaker') }) }}</span>
-            <AppButton type="submit" size="xs" :disabled="!manualTranscript.trim() || !selectedSpeaker?.consent_transcription">{{ $t('interviews.common.add') }}</AppButton>
+            <label class="mt-3 block text-[0.68rem] font-medium text-muted-foreground">{{ $t('interviews.session.speakerLabel') }}</label>
+            <select v-model="selectedSpeakerId" class="input mt-1 py-1.5 text-xs">
+              <option v-for="participant in participants" :key="participant.id" :value="participant.id">{{ participant.display_name }} · {{ participant.role }}</option>
+            </select>
+            <p v-if="speech.error.value" class="mt-2 text-xs text-warning-text">{{ speech.error.value }} {{ $t('interviews.session.manualFallback') }}</p>
           </div>
-        </form>
-      </section>
 
-      <aside class="flex min-h-0 flex-col bg-background">
-        <div class="border-b border-border p-3">
-          <h2 class="text-sm font-semibold text-foreground">{{ $t('interviews.session.assistant') }}</h2>
-          <p class="text-[0.68rem] text-muted-foreground">{{ $t('interviews.session.assistantHint') }}</p>
-        </div>
-        <div class="flex-1 space-y-5 overflow-y-auto p-3">
-          <InterviewSignalFeed :entries="signalEntries" :live="!!panel" :live-marked-at="liveMarkedAt" @mark="markQuestion" @live="markLiveSegment" />
-
-          <section>
-            <div class="mb-2 flex items-center justify-between"><h3 class="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{{ $t('interviews.session.followups') }}</h3><span class="text-[0.65rem] text-muted-foreground">{{ suggestions.length }}</span></div>
-            <div class="space-y-2">
-              <article v-for="suggestion in suggestions.slice(0, 4)" :key="suggestion.id" class="rounded-xl border border-primary/20 bg-primary/[0.035] p-3">
-                <p class="text-sm font-medium leading-snug text-foreground">{{ suggestion.question }}</p>
-                <p class="mt-1 text-xs leading-relaxed text-muted-foreground">{{ suggestion.reason }}</p>
-                <div class="mt-3 flex gap-2">
-                  <AppButton size="xs" @click="askFollowup(suggestion)">{{ $t('interviews.session.askNow') }}</AppButton>
-                  <AppButton size="xs" variant="outline" @click="setFollowupStatus(suggestion.id, 'asked')">{{ $t('interviews.session.markAsked') }}</AppButton>
-                  <AppButton size="xs" variant="ghost" @click="setFollowupStatus(suggestion.id, 'dismissed')">{{ $t('interviews.session.dismiss') }}</AppButton>
-                </div>
-              </article>
-              <p v-if="suggestions.length === 0" class="rounded-lg border border-dashed border-border p-3 text-xs leading-relaxed text-muted-foreground">{{ $t('interviews.session.suggestionsEmpty') }}</p>
+          <div class="min-h-0 flex-1 space-y-3 overflow-y-auto p-3" data-testid="call-transcript">
+            <div v-if="transcript.length === 0" class="rounded-xl border border-dashed border-border p-5 text-center">
+              <p class="text-sm font-medium text-foreground">{{ $t('interviews.session.emptyTranscript') }}</p>
+              <p class="mt-1 text-xs leading-relaxed text-muted-foreground">{{ $t('interviews.session.emptyTranscriptHint') }}</p>
             </div>
-          </section>
+            <article v-for="segment in transcript" :key="segment.id" class="rounded-xl border border-border bg-background p-3">
+              <div class="flex items-center justify-between gap-2">
+                <p class="truncate text-xs font-semibold text-primary">{{ segment.speaker_label }}</p>
+                <span class="font-mono text-[0.65rem] text-muted-foreground">{{ formatTime(segment.start_ms) }}</span>
+              </div>
+              <p class="mt-1.5 text-sm leading-relaxed text-foreground">{{ segment.text }}</p>
+              <p class="mt-2 text-[0.62rem] uppercase tracking-wide text-muted-foreground">{{ segment.source.replace('_', ' ') }}</p>
+            </article>
+            <div v-if="speech.interimText.value" class="rounded-xl border border-primary/20 bg-primary/5 p-3 text-sm italic text-muted-foreground">{{ speech.interimText.value }}</div>
+          </div>
 
-          <section>
-            <h3 class="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{{ $t('interviews.session.coverage') }}</h3>
-            <button v-for="criterion in criteria" :key="criterion.id" class="mb-1.5 flex w-full items-center gap-2 rounded-lg border border-border bg-card px-2.5 py-2 text-left hover:border-primary/40" @click="cycleCriterion(criterion.id, criterion.status)">
-              <span class="h-2 w-2 shrink-0 rounded-full" :class="criterion.status === 'covered' ? 'bg-success' : criterion.status === 'partial' ? 'bg-warning' : 'bg-border'" />
-              <span class="min-w-0 flex-1 truncate text-xs text-foreground">{{ criterion.label }}</span>
-              <span class="text-[0.62rem] capitalize text-muted-foreground">{{ criterion.status.replace('_', ' ') }}</span>
-            </button>
-          </section>
+          <form class="shrink-0 border-t border-border p-3" @submit.prevent="submitManualTranscript">
+            <textarea v-model="manualTranscript" rows="2" class="input resize-none text-sm" :placeholder="$t('interviews.session.manualPlaceholder')" />
+            <div class="mt-2 flex items-center justify-between gap-2">
+              <span class="text-[0.65rem] text-muted-foreground">{{ $t('interviews.session.requiresConsent', { name: selectedSpeaker?.display_name || $t('interviews.session.speaker') }) }}</span>
+              <AppButton type="submit" size="xs" :disabled="!manualTranscript.trim() || !selectedSpeaker?.consent_transcription">{{ $t('interviews.common.add') }}</AppButton>
+            </div>
+          </form>
+        </section>
 
-          <section>
-            <h3 class="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{{ $t('interviews.session.privateNotes') }}</h3>
-            <AppTextarea v-model="privateNote" :rows="5" :placeholder="$t('interviews.session.notesPlaceholder')" />
-            <AppButton class="mt-2" size="xs" variant="outline" :disabled="!privateNote.trim()" @click="savePrivateNote">{{ $t('interviews.session.saveNote') }}</AppButton>
-          </section>
-        </div>
-      </aside>
+        <aside class="flex h-80 min-h-0 min-w-0 flex-col bg-background lg:h-auto" data-testid="call-column">
+          <div class="border-b border-border p-3">
+            <h2 class="text-sm font-semibold text-foreground">{{ $t('interviews.session.assistant') }}</h2>
+            <p class="text-[0.68rem] text-muted-foreground">{{ $t('interviews.session.assistantHint') }}</p>
+          </div>
+          <div class="flex-1 space-y-5 overflow-y-auto p-3">
+            <InterviewSignalFeed :entries="signalEntries" :live="!!panel" :live-marked-at="liveMarkedAt" @mark="markQuestion" @live="markLiveSegment" />
+
+            <section>
+              <div class="mb-2 flex items-center justify-between"><h3 class="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{{ $t('interviews.session.followups') }}</h3><span class="text-[0.65rem] text-muted-foreground">{{ suggestions.length }}</span></div>
+              <div class="space-y-2">
+                <article v-for="suggestion in suggestions.slice(0, 4)" :key="suggestion.id" class="rounded-xl border border-primary/20 bg-primary/[0.035] p-3">
+                  <p class="text-sm font-medium leading-snug text-foreground">{{ suggestion.question }}</p>
+                  <p class="mt-1 text-xs leading-relaxed text-muted-foreground">{{ suggestion.reason }}</p>
+                  <div class="mt-3 flex flex-wrap gap-2">
+                    <AppButton size="xs" @click="askFollowup(suggestion)">{{ $t('interviews.session.askNow') }}</AppButton>
+                    <AppButton size="xs" variant="outline" @click="setFollowupStatus(suggestion.id, 'asked')">{{ $t('interviews.session.markAsked') }}</AppButton>
+                    <AppButton size="xs" variant="ghost" @click="setFollowupStatus(suggestion.id, 'dismissed')">{{ $t('interviews.session.dismiss') }}</AppButton>
+                  </div>
+                </article>
+                <p v-if="suggestions.length === 0" class="rounded-lg border border-dashed border-border p-3 text-xs leading-relaxed text-muted-foreground">{{ $t('interviews.session.suggestionsEmpty') }}</p>
+              </div>
+            </section>
+
+            <section>
+              <h3 class="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{{ $t('interviews.session.coverage') }}</h3>
+              <button v-for="criterion in criteria" :key="criterion.id" class="mb-1.5 flex w-full items-center gap-2 rounded-lg border border-border bg-card px-2.5 py-2 text-left hover:border-primary/40" @click="cycleCriterion(criterion.id, criterion.status)">
+                <span class="h-2 w-2 shrink-0 rounded-full" :class="criterion.status === 'covered' ? 'bg-success' : criterion.status === 'partial' ? 'bg-warning' : 'bg-border'" />
+                <span class="min-w-0 flex-1 truncate text-xs text-foreground">{{ criterion.label }}</span>
+                <span class="text-[0.62rem] capitalize text-muted-foreground">{{ criterion.status.replace('_', ' ') }}</span>
+              </button>
+            </section>
+
+            <section>
+              <h3 class="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{{ $t('interviews.session.privateNotes') }}</h3>
+              <AppTextarea v-model="privateNote" :rows="5" :placeholder="$t('interviews.session.notesPlaceholder')" />
+              <AppButton class="mt-2" size="xs" variant="outline" :disabled="!privateNote.trim()" @click="savePrivateNote">{{ $t('interviews.session.saveNote') }}</AppButton>
+            </section>
+          </div>
+        </aside>
+      </div>
     </main>
 
     <AppModal :open="showConsent" :title="`Consent · ${consentParticipant?.display_name ?? ''}`" max-width="34rem" @close="showConsent = false">
