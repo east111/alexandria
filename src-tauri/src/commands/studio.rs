@@ -96,8 +96,7 @@ async fn complete<G>(
     allowed: G,
     connection: &StudioConnection,
     stored: Option<String>,
-    system: &str,
-    context: &str,
+    request: &alexandria_ai::ChatRequest,
 ) -> Result<String, String>
 where
     G: Fn() -> Result<(), String> + Clone + Send + 'static,
@@ -118,10 +117,7 @@ where
     let adapter = resolved
         .connect(key.as_deref(), Limits::default())
         .map_err(ai)?;
-    let completion = adapter
-        .complete(&provider::request(connection, system, context))
-        .await
-        .map_err(ai)?;
+    let completion = adapter.complete(request).await.map_err(ai)?;
     bounded(&completion.text, 128_000, "Model output").map_err(studio)?;
     Ok(completion.text)
 }
@@ -141,10 +137,7 @@ pub async fn studio_ask_tutor(
     }
     let epoch = state.studio.epoch.load(Ordering::SeqCst);
     let context = with_db(&state, |db| {
-        no_attempt_in_progress(db, Surface::Tutor).map_err(run_error)?;
-        let context = store::tutor_context(db, &course_id, &element_id, &connection_id)?;
-        may_use(db, &context.connection).map_err(run_error)?;
-        Ok(context)
+        tutor_turn_context(db, &course_id, &element_id, &connection_id)
     })?;
     let expected_messages = context.thread.messages.len();
     let lesson = if let Some(inline) = &context.lesson_inline {
@@ -170,27 +163,20 @@ pub async fn studio_ask_tutor(
         return Err("This lesson has no text content for the tutor".into());
     };
     bounded(&lesson, 256_000, "Tutor lesson").map_err(|error| error.to_string())?;
-    let system = tutor_system_prompt(&context.policy);
-    let history: Vec<_> = context
-        .thread
-        .messages
-        .iter()
-        .map(|message| serde_json::json!({"role":message.role,"text":message.text}))
-        .collect();
-    let request = serde_json::to_string(&serde_json::json!({
-        "lesson_title": context.lesson_title,
-        "published_lesson": lesson,
-        "conversation": history,
-        "learner_question": question,
-    }))
-    .map_err(|error| error.to_string())?;
+    let request = tutor_request(
+        &context.connection,
+        &context.policy,
+        &context.lesson_title,
+        &lesson,
+        &context.thread.messages,
+        &question,
+    )?;
     let answer = complete(
         &state,
         &state.profile_lease(),
         profile_guard(app, epoch),
         &context.connection,
         context.secret.clone(),
-        &system,
         &request,
     )
     .await?;
@@ -208,6 +194,76 @@ pub async fn studio_ask_tutor(
         thread,
         provider_location: location,
     })
+}
+
+/// Everything a tutor turn checks before any model call, in order: no
+/// assessment attempt is running (asking during one is flagged), the
+/// learner may use the course's tutor and its lesson, and the age rules
+/// allow this connection now. A refusal here means nothing is sent.
+pub(crate) fn tutor_turn_context(
+    db: &rusqlite::Connection,
+    course_id: &str,
+    element_id: &str,
+    connection_id: &str,
+) -> alexandria_studio::Result<store::TutorContext> {
+    no_attempt_in_progress(db, Surface::Tutor).map_err(run_error)?;
+    let context = store::tutor_context(db, course_id, element_id, connection_id)?;
+    may_use(db, &context.connection).map_err(run_error)?;
+    Ok(context)
+}
+
+/// What may leave for a lesson-tutor turn, and the one way it is built: the
+/// tutor's instructions, the lesson's title and text, the saved
+/// conversation and the new question, for the connection's model.
+///
+/// Where the protocol takes a prompt-cache marker, the lesson is its own
+/// message after the instructions and the conversation follows it, so the
+/// instructions and lesson form a prefix that later turns repeat byte for
+/// byte and the provider can cache. Elsewhere the lesson, conversation and
+/// question travel together in one message, exactly as before.
+pub(crate) fn tutor_request(
+    connection: &StudioConnection,
+    policy: &TutorPolicy,
+    lesson_title: &str,
+    lesson: &str,
+    conversation: &[TutorMessage],
+    question: &str,
+) -> Result<alexandria_ai::ChatRequest, String> {
+    let json =
+        |value: serde_json::Value| serde_json::to_string(&value).map_err(|error| error.to_string());
+    let conversation: Vec<_> = conversation
+        .iter()
+        .map(|message| serde_json::json!({"role": message.role, "text": message.text}))
+        .collect();
+    let system = tutor_system_prompt(policy);
+    if !connection.protocol.marks_cache_prefix() {
+        return Ok(provider::request(
+            connection,
+            &system,
+            &json(serde_json::json!({
+                "lesson_title": lesson_title,
+                "published_lesson": lesson,
+                "conversation": conversation,
+                "learner_question": question,
+            }))?,
+        ));
+    }
+    let mut request = provider::request(
+        connection,
+        &system,
+        &json(serde_json::json!({
+            "lesson_title": lesson_title,
+            "published_lesson": lesson,
+        }))?,
+    );
+    request
+        .messages
+        .push(alexandria_ai::Message::user(json(serde_json::json!({
+            "conversation": conversation,
+            "learner_question": question,
+        }))?));
+    request.cache_prefix = 2;
+    Ok(request)
 }
 
 /// Saves a tutor exchange. An attempt that started while the answer was
@@ -482,8 +538,7 @@ async fn execute_run(
             profile_guard(app.clone(), epoch),
             &step.connection,
             key,
-            &step.effective_prompt,
-            &context,
+            &provider::request(&step.connection, &step.effective_prompt, &context),
         )
         .await;
         match output {
@@ -700,6 +755,167 @@ mod tests {
         let err = save_connection(&conn, &doc("oa2", "https://api.openai.com/v1"), Some("k"))
             .unwrap_err();
         assert!(err.starts_with("under_13"), "{err}");
+    }
+
+    fn tutor_connection(protocol: alexandria_ai::Protocol) -> StudioConnection {
+        StudioConnection {
+            id: "c1".into(),
+            name: "Mine".into(),
+            endpoint: "https://api.example.com/v1".into(),
+            model: "small-model".into(),
+            location: "cloud".into(),
+            capability: "text".into(),
+            enabled: true,
+            has_key: true,
+            context_tokens: None,
+            protocol,
+            auth: Default::default(),
+        }
+    }
+
+    fn tutor_turn(protocol: alexandria_ai::Protocol) -> alexandria_ai::ChatRequest {
+        let earlier = [
+            TutorMessage {
+                role: "learner".into(),
+                text: "Hi".into(),
+                created_at: "2026-12-06T00:00:00Z".into(),
+            },
+            TutorMessage {
+                role: "tutor".into(),
+                text: "Hello".into(),
+                created_at: "2026-12-06T00:00:01Z".into(),
+            },
+        ];
+        tutor_request(
+            &tutor_connection(protocol),
+            &TutorPolicy::default(),
+            "Bayes",
+            "Lesson body",
+            &earlier,
+            "Why?",
+        )
+        .unwrap()
+    }
+
+    /// What may leave for a tutor turn without a cache marker: the
+    /// instructions, then one message holding exactly the conversation, the
+    /// question, the lesson title and the lesson, as before caching existed.
+    #[test]
+    fn the_tutor_turn_payload_is_pinned_and_unchanged_without_a_cache_marker() {
+        use alexandria_ai::{Protocol, Role};
+        for protocol in [Protocol::Compatible, Protocol::Responses] {
+            let request = tutor_turn(protocol);
+            let sent = serde_json::to_value(&request).unwrap();
+            let fields: Vec<&str> = sent
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect();
+            assert_eq!(fields, ["max_output_tokens", "messages", "model"]);
+            assert_eq!(request.model, "small-model");
+            assert_eq!(request.max_output_tokens, 4096);
+            assert_eq!(request.cache_prefix, 0);
+            assert_eq!(request.messages.len(), 2);
+            assert_eq!(request.messages[0].role, Role::System);
+            assert_eq!(
+                request.messages[0].content,
+                tutor_system_prompt(&TutorPolicy::default())
+            );
+            assert_eq!(request.messages[1].role, Role::User);
+            assert_eq!(
+                request.messages[1].content,
+                r#"{"conversation":[{"role":"learner","text":"Hi"},{"role":"tutor","text":"Hello"}],"learner_question":"Why?","lesson_title":"Bayes","published_lesson":"Lesson body"}"#
+            );
+        }
+    }
+
+    /// With a cache marker the same data is split: instructions and lesson
+    /// first, as the cacheable prefix, then the conversation and question.
+    #[test]
+    fn the_tutor_turn_puts_instructions_and_lesson_first_where_a_cache_marker_exists() {
+        use alexandria_ai::{Protocol, Role};
+        let request = tutor_turn(Protocol::Anthropic);
+        let sent = serde_json::to_value(&request).unwrap();
+        let fields: Vec<&str> = sent
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            fields,
+            ["cache_prefix", "max_output_tokens", "messages", "model"]
+        );
+        assert_eq!(request.cache_prefix, 2);
+        let roles: Vec<Role> = request.messages.iter().map(|m| m.role).collect();
+        assert_eq!(roles, [Role::System, Role::User, Role::User]);
+        assert_eq!(
+            request.messages[0].content,
+            tutor_system_prompt(&TutorPolicy::default())
+        );
+        assert_eq!(
+            request.messages[1].content,
+            r#"{"lesson_title":"Bayes","published_lesson":"Lesson body"}"#
+        );
+        assert_eq!(
+            request.messages[2].content,
+            r#"{"conversation":[{"role":"learner","text":"Hi"},{"role":"tutor","text":"Hello"}],"learner_question":"Why?"}"#
+        );
+    }
+
+    /// A course with the tutor on, which the profile's holder takes: its
+    /// author turns the tutor on, then the learner enrols.
+    fn tutor_course(conn: &rusqlite::Connection) {
+        conn.execute("UPDATE local_identity SET stake_address = 'author'", [])
+            .unwrap();
+        let mut course = store::course(conn, "course").unwrap();
+        course.value.tutor = TutorPolicy {
+            enabled: true,
+            ..TutorPolicy::default()
+        };
+        store::save_course(conn, &course).unwrap();
+        conn.execute("UPDATE local_identity SET stake_address = 'learner'", [])
+            .unwrap();
+        conn.execute(
+            "INSERT INTO enrollments(id, course_id, status) VALUES ('e1', 'course', 'active')",
+            [],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_tutor_turn_follows_the_age_rules_and_the_attempt_gate_before_anything_is_sent() {
+        use crate::ai_chat::turn::fixtures::{
+            attempt, born_years_ago, connection, db, flagged, link_guardian,
+        };
+        let conn = db();
+        tutor_course(&conn);
+        let turn = || tutor_turn_context(&conn, "course", "lesson", "c1");
+        // A model on the device is allowed at any age.
+        born_years_ago(&conn, 11);
+        assert!(turn().is_ok());
+        // Under 13, a hosted model is refused whatever a guardian says.
+        let openai = "https://api.openai.com/v1";
+        connection(&conn, "c1", "cloud", openai, None);
+        let refused = turn().err().unwrap().to_string();
+        assert!(refused.contains("under 13"), "{refused}");
+        // 13 to 17: the guardian's approval for this endpoint decides.
+        born_years_ago(&conn, 15);
+        let refused = turn().err().unwrap().to_string();
+        assert!(refused.contains("guardian's approval"), "{refused}");
+        link_guardian(&conn);
+        conn.execute(
+            "INSERT INTO guardian_approval_requests (id, kind, subject, payload_json, binding, status, requested_at)
+             VALUES ('a', 'ai_connection', 'c1', json_object('kind', 'ai_connection', 'connection_name', 'Ollama', 'endpoint', ?1, 'model', 'm'), ?1, 'approved', '2026-12-06T00:00:00Z')",
+            [openai],
+        )
+        .unwrap();
+        assert!(turn().is_ok());
+        // During an attempt the turn is refused and flagged, as before.
+        attempt(&conn, "attempt");
+        assert!(matches!(turn(), Err(StudioError::AssessmentActive)));
+        assert!(flagged(&conn, "attempt"));
     }
 
     #[test]
