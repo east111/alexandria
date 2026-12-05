@@ -1,12 +1,15 @@
 import type {
-  InterviewBundle, InterviewCriterion, InterviewParticipant, InterviewParticipantRole, InterviewTranscriptSegment,
+  HiringRecord, InterviewBundle, InterviewCriterion, InterviewParticipant, InterviewParticipantRole, InterviewTranscriptSegment,
   TutoringPeer, TutoringSessionInfo, TutoringSessionStatus,
 } from '@/types'
 import type { PanelInterview } from '@/composables/usePanel'
 import type { SettingEntry } from '@/composables/useSettings'
 
-/** Whose call the fixture opens: the person's own interview, or a seat on an organisation's panel. */
-export type CallSeat = 'own' | 'panel'
+/**
+ * Whose call the fixture opens: the person's own interview, a seat on an
+ * organisation's panel, the candidate's side of an interview, or open tutoring.
+ */
+export type CallSeat = 'own' | 'panel' | 'candidate' | 'tutoring'
 
 /** One person in the fake call. The first is this device. */
 export interface CallParticipant {
@@ -25,6 +28,7 @@ export interface CallParticipant {
 }
 
 export interface CallScenario {
+  lobby?: boolean
   seat: CallSeat
   /** People in the call, this device included. */
   people: number
@@ -32,17 +36,23 @@ export interface CallScenario {
   transcript: number
   collapsed?: boolean
   voiceChecks?: boolean
+  /** The candidate is running the integrity check. */
+  checks?: boolean
 }
 
 const NAMES = ['Priya Raman', 'Jordan Ellis', 'Amara Okafor', 'Kenji Watanabe', 'Lucía Romero', 'Tomas Novak']
 
-/** The people in a scenario's call: this device's interviewer first, then the candidate, then observers. */
+/**
+ * The people in a scenario's call, this device first: the interviewer, then
+ * the candidate, then observers. On the candidate's seat the two swap.
+ */
 export function callParticipants(scenario: CallScenario): CallParticipant[] {
+  const roles: InterviewParticipantRole[] = scenario.seat === 'candidate' ? ['candidate', 'interviewer'] : ['interviewer', 'candidate']
   return Array.from({ length: Math.max(scenario.people, 1) }, (_, index) => ({
     id: `participant-${index + 1}`,
     nodeId: index === 0 ? 'self' : `node-${index + 1}`,
     name: NAMES[index % NAMES.length]!,
-    role: index === 0 ? 'interviewer' : index === 1 ? 'candidate' : 'observer',
+    role: roles[index] ?? 'observer',
     video: true,
     announced: index !== 1,
     micOn: index !== 2,
@@ -92,10 +102,10 @@ export function callBackend(scenario: CallScenario) {
   const bundle: InterviewBundle = {
     session: {
       id: sessionId, title: scenario.seat === 'panel' ? 'Backend engineer panel' : 'Backend engineer interview',
-      objective: 'Structured interview', role_assessment_id: null, tutoring_session_id: roomId, status: 'live',
+      objective: 'Structured interview', role_assessment_id: null, tutoring_session_id: scenario.lobby ? null : roomId, status: scenario.lobby ? 'ready' : 'live',
       duration_minutes: 45, retention_days: 30, record_audio: false, record_video: false, sentinel_enabled: false,
       integrity_session_id: null, summary: null, conclusion: null, created_at: created,
-      started_at: new Date(startedAt).toISOString(), ended_at: null, expires_at: '2027-01-04T09:00:00Z',
+      started_at: scenario.lobby ? null : new Date(startedAt).toISOString(), ended_at: null, expires_at: '2027-01-04T09:00:00Z',
     },
     participants, criteria, transcript, notes: [], followups: [],
   }
@@ -106,7 +116,10 @@ export function callBackend(scenario: CallScenario) {
         status: 'accepted', chosenSlot: startedAt / 1000, candidate: { did: 'did:key:candidate-fixture', displayName: people[1]?.name ?? null },
         criteria: criteria.map(item => item.label), me: { id: 'panelist-1', name: people[0]!.name },
         panel: people.filter(person => person.role !== 'candidate').map((person, index) => ({ id: `panelist-${index + 1}`, name: person.name })),
-        room: { ticket: 'ticket-fixture', openingId: 'opening-fixture', eventId: null, openedAt: created, expiresAt: null, live: true },
+        room: {
+          ticket: scenario.lobby ? null : 'ticket-fixture', openingId: scenario.lobby ? null : 'opening-fixture', eventId: null,
+          openedAt: scenario.lobby ? null : created, expiresAt: null, live: !scenario.lobby,
+        },
         candidateEvidence: [], integrity: null,
       }
     : null
@@ -115,16 +128,25 @@ export function callBackend(scenario: CallScenario) {
     node_id: person.nodeId, display_name: person.name, broadcasts: person.video ? ['video', 'audio'] : ['audio'], connected: true,
     mic_on: person.announced ? person.micOn : null, speaking: person.announced ? person.speaking : null,
   }))
-  let inRoom = true
+  let inRoom = !scenario.lobby
   const self = people[0]!
   // The camera is published but has no system name, so the page keeps the
   // room's self frame and never opens a camera preview of its own.
   const status = (): TutoringSessionStatus => ({
-    session_id: roomId, session_title: bundle.session.title, ticket: 'ticket-fixture', peers: peers(),
+    session_id: roomId, session_title: room.title, ticket: 'ticket-fixture', peers: peers(),
     video_enabled: self.video, audio_enabled: self.micOn, self_speaking: self.speaking, screen_sharing: false, camera_name: null, started_at: startedAt,
   })
-  const room: TutoringSessionInfo = { id: roomId, title: bundle.session.title, ticket: 'ticket-fixture', status: 'active',
-    created_at: created, ended_at: null, kind: scenario.seat === 'panel' ? 'interview_panel' : 'interview_assistant', context_id: sessionId }
+  const kinds = { own: 'interview_assistant', panel: 'interview_panel', candidate: 'interview_candidate', tutoring: 'tutoring' } as const
+  const cloudInterviewId = 'cloud-interview-fixture'
+  const cloud = 'https://cloud.fixture.example'
+  const room: TutoringSessionInfo = { id: roomId, title: scenario.seat === 'tutoring' ? 'Algebra study group' : bundle.session.title,
+    ticket: 'ticket-fixture', status: 'active', created_at: created, ended_at: null, kind: kinds[scenario.seat],
+    context_id: scenario.seat === 'candidate' ? cloudInterviewId : scenario.seat === 'tutoring' ? null : sessionId }
+  // The candidate's accepted invitation, which names the role and organisation.
+  const history: HiringRecord[] = scenario.seat === 'candidate'
+    ? [{ id: cloudInterviewId, kind: 'interview', directory_url: cloud, organization: 'Fixture Labs', role_label: 'Backend engineer',
+        decision: 'accept', chosen_slot: startedAt / 1000, meeting_url: null, responded_at: created, payload_json: '{}' }]
+    : []
 
   const entry = (key: string, kind: SettingEntry['kind'], value: string): SettingEntry => ({
     key, scope: 'sync', category: '', label: key, description: '', kind, default_value: value, current_value: value, is_default: true,
@@ -157,17 +179,36 @@ export function callBackend(scenario: CallScenario) {
   /** Commands that would open a device, a room or the network. */
   const FORBIDDEN = new Set([
     'tutoring_create_room', 'tutoring_join_room', 'tutoring_set_camera', 'tutoring_toggle_screen_share',
-    'tutoring_check_devices', 'interview_panel_open', 'interview_panel_set_room', 'p2p_start', 'integrity_start_session',
+    'tutoring_check_devices', 'interview_panel_open', 'interview_panel_set_room', 'p2p_start',
+    // Only the candidate's own integrity check starts a session, and only on their seat.
+    ...(scenario.checks && scenario.seat === 'candidate' ? [] : ['integrity_start_session']),
   ])
   const answers: Record<string, unknown> = {
-    get_incompatible_profile_data: null, get_profile_cleanup_required: false, list_profiles: [],
+    get_incompatible_profile_data: null, get_profile_cleanup_required: false,
+    list_profiles: [{ id: 'profile-call', network_id: 'fixture-network', display_name: people[0]!.name, avatar: { kind: 'identicon' },
+      color: '#2f5d50', created_at: created, last_unlocked_at: created }],
     get_active_profile_id: 'profile-call', get_profile_session_token: 'session-call',
     get_account_status: { roles: ['learner', 'instructor'], activation_state: 'active', is_minor: false },
     p2p_status: { is_running: false, peer_id: null, listening_addresses: [], connected_peers: 0, subscribed_topics: [], nat_status: 'unknown', relay_addresses: [] },
-    tutoring_list_devices: { audio_inputs: [], audio_outputs: [], cameras: [], selected_audio_input: null, selected_audio_output: null },
-    tutoring_list_sessions: [room], tutoring_send_chat: null, tutoring_send_transcript: null, tutoring_send_interview_signal: null,
+    tutoring_list_devices: {
+      audio_inputs: [{ id: 'mic-1', name: 'Fixture microphone', is_default: true }],
+      audio_outputs: [{ id: 'out-1', name: 'Fixture speaker', is_default: true }],
+      cameras: [{ index: 'front', name: 'Fixture camera' }], selected_audio_input: null, selected_audio_output: null },
+    hiring_interview_room: { directoryUrl: 'https://fixture.example', ticket: null, openedAt: null, integrityCheck: true },
+    // What the candidate's check sent, once it has run.
+    hiring_interview_integrity_sent: scenario.checks && scenario.seat === 'candidate'
+      ? [{ integrity_session_id: 'integrity-fixture', interview_id: cloudInterviewId, organization: 'Fixture Labs', sent_at: created,
+          report: { outcome: 'clear', score: 96, started_at: startedAt / 1000, ended_at: startedAt / 1000 + 1800, snapshots: 60, camera: false,
+            camera_coverage: 0, flags: [], assurance_level: 'local', verification_rung: 'none' } }]
+      : [],
+    tutoring_test_speaker: null, tutoring_open_media_settings: null,
+    interview_set_criterion: null, tutoring_send_chat: null, tutoring_send_transcript: null, tutoring_send_interview_signal: null,
     tutoring_diagnostics: null, interview_recommend_followups: [], interview_followups_for_signal: [],
     hydrate_catalog_courses: 0, notifications_unread_count: 0,
+    // The candidate's lobby (`/interview-room/fixture`) and their call both read the accepted invitation.
+    hiring_history: [...history, { id: 'fixture', directory_url: 'https://fixture.example', kind: 'interview', decision: 'accept',
+      organization: 'Fixture Labs', role_label: 'Backend engineer', chosen_slot: startedAt / 1000 }],
+    integrity_start_session: { session_id: 'integrity-fixture' },
   }
 
   async function invoke(command: string, args?: Record<string, unknown>): Promise<unknown> {
@@ -198,6 +239,7 @@ export function callBackend(scenario: CallScenario) {
         if (!panel) throw new Error('not a panel interview')
         return structuredClone(panel)
       case 'tutoring_status': return inRoom ? status() : null
+      case 'tutoring_list_sessions': return scenario.lobby ? [] : [structuredClone(room)]
       case 'tutoring_leave_room':
         inRoom = false
         return null
@@ -218,7 +260,11 @@ export function callBackend(scenario: CallScenario) {
   return {
     sessionId,
     /** The page this scenario's call is on. */
-    path: `${scenario.seat === 'panel' ? '/panel' : '/interviews'}/${sessionId}`,
+    path: scenario.seat === 'candidate' ? `/interview-call/${roomId}?cloud=${encodeURIComponent(cloud)}`
+      : scenario.seat === 'tutoring' ? `/tutoring/${roomId}`
+      : `${scenario.seat === 'panel' ? '/panel' : '/interviews'}/${sessionId}`,
+    cloudInterviewId,
+    cloud,
     people,
     invoke,
     transformCallback(callback?: (message: unknown) => void) {
@@ -230,7 +276,17 @@ export function callBackend(scenario: CallScenario) {
     unregisterListener: (event: string, id: number) => {
       listeners.set(event, (listeners.get(event) ?? []).filter(item => item !== id))
     },
-    room: { emit, showVideo, setAudio },
+    room: {
+      emit,
+      showVideo,
+      setAudio,
+      /** The panel ends the room: the call stops and its record reads ended. */
+      end() {
+        inRoom = false
+        room.status = 'ended'
+        room.ended_at = new Date(startedAt + 30 * 60_000).toISOString()
+      },
+    },
     calls,
     unexpected,
     forbidden,

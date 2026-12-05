@@ -36,7 +36,11 @@ for (const [who, seat] of Object.entries(SEATS)) {
 
       test(`the ${who}'s controls stay on screen with a long transcript (${size}, ${theme})`, async ({ page }) => {
         await openCall(page, { seat, transcript: 40, theme, viewport })
-        if (viewport.width < 1280) await controlBar(page).getByRole('button', { name: 'Guide', exact: true }).click()
+        if (viewport.width < 1280) {
+          await controlBar(page).getByRole('button', { name: 'Guide', exact: true }).click()
+          // Let the drawer come to rest before its tabs are clicked.
+          await page.getByRole('region', { name: 'Call panels' }).evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)))
+        }
         await page.getByRole('tab', { name: 'Transcript' }).click()
         await expect(transcriptList(page).getByRole('article')).toHaveCount(40)
         const bar = await controlBar(page).boundingBox()
@@ -161,6 +165,8 @@ test('the narrow Guide drawer leaves all control-bar buttons reachable', async (
   const bar = controlBar(page)
   await bar.getByRole('button', { name: 'Guide', exact: true }).click()
   const panel = page.getByRole('region', { name: 'Call panels' })
+  // The drawer slides in from its edge; measure where it comes to rest.
+  await panel.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)))
   const drawer = (await panel.boundingBox())!
   const video = (await stage(page).boundingBox())!
   expect(drawer.x).toBeLessThan(video.x + video.width)

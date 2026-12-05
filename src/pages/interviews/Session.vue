@@ -10,6 +10,7 @@ import { useSentinel } from '@/composables/useSentinel'
 import { useTutoringRoom } from '@/composables/useTutoringRoom'
 import { useCallDevices } from '@/composables/useCallDevices'
 import { openCameraPreview } from '@/utils/callCamera'
+import InterviewLobby from '@/components/interviews/InterviewLobby.vue'
 import CallDevicePicker from '@/components/live/CallDevicePicker.vue'
 import SentinelLiveIndicator from '@/components/integrity/SentinelLiveIndicator.vue'
 import InterviewSignalFeed, { type SignalFeedEntry } from '@/components/integrity/InterviewSignalFeed.vue'
@@ -43,9 +44,15 @@ const interviewId = computed(() => String(route.params.id))
 const basePath = computed(() => (route.path.startsWith('/panel') ? '/panel' : '/interviews'))
 // A panel seat and the in-person assistant are different kinds of call; both
 // belong to this interview, which is where the mini window brings you back.
+const lobby = ref<InstanceType<typeof InterviewLobby> | null>(null)
+const media = ref({ camera: true, microphone: true })
+const initialLoad = ref(true)
+const starting = ref(false)
+let mounted = true
 const callContext = computed(() => ({
   kind: route.path.startsWith('/panel') ? 'interview_panel' : 'interview_assistant',
   contextId: interviewId.value,
+  media: { ...media.value },
 } as const))
 const panelApi = usePanel()
 const panel = ref<PanelInterview | null>(null)
@@ -158,7 +165,19 @@ const candidateAllowsVoice = computed(() => {
   const person = candidate.value
   return !!person?.consented_at && !person.revoked_at && 'consent_voice' in person && person.consent_voice === true
 })
+const canCaption = computed(() => speech.listening.value || (!!selectedSpeaker.value?.consent_transcription
+  && !selectedSpeaker.value.revoked_at && speech.locallyAvailable.value))
 const surface = computed(() => callSurface(callContext.value.kind, candidateAllowsVoice.value))
+const currentCriterionId = ref<string>()
+const peekIndex = computed(() => Math.max(0, criteria.value.findIndex(item => item.id === currentCriterionId.value)))
+const peekCriterion = computed(() => criteria.value[peekIndex.value])
+function moveCriterion(step: number) {
+  currentCriterionId.value = criteria.value[peekIndex.value + step]?.id
+}
+const guideList = ref<HTMLElement>()
+watch(guideList, list => {
+  if (peekIndex.value > 0) list?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' })
+}, { flush: 'post' })
 const guideGroups = computed(() => {
   const groups = criteria.value.map(criterion => ({
     criterion, suggestions: suggestions.value.filter(item => item.criterion_id === criterion.id),
@@ -168,7 +187,7 @@ const guideGroups = computed(() => {
 })
 function goBack() {
   if (router.options.history.state.back) router.back()
-  else void router.push(basePath.value === '/panel' ? '/settings/organisations' : '/interviews')
+  else void router.push('/interviews')
 }
 const connectionQuality = computed(() => {
   if (!tutoringActive.value) return 'reconnecting'
@@ -187,22 +206,34 @@ const formattedDuration = computed(() => {
 })
 
 onMounted(async () => {
-  if (!isMobilePlatform) void callDevices.refresh().catch(() => undefined)
-  const bundle = await getInterview(interviewId.value)
-  if (!bundle) return
+  const bundle = await getInterview(interviewId.value).catch(() => null)
+  if (!mounted) return
+  if (!bundle) {
+    initialLoad.value = false
+    return
+  }
   selectedSpeakerId.value = bundle.participants.find(item => item.role === 'candidate')?.id
     ?? bundle.participants[0]?.id
     ?? ''
   if (bundle.notes[0]) privateNote.value = bundle.notes[0].text
   panel.value = await panelApi.status(bundle.session.id).catch(() => null)
+  if (!mounted) return
+  initialLoad.value = false
   // On a panel seat the candidate is on their own device, so this
   // microphone is the panelist's.
   if (panel.value) {
     selectedSpeakerId.value = bundle.participants.find(item => item.role === 'interviewer')?.id ?? selectedSpeakerId.value
   }
   await tutoring.setupEventListeners()
-  stopSignals = await signals.onSignal(onInterviewSignal)
+  if (!mounted) return
+  const unsubscribe = await signals.onSignal(onInterviewSignal)
+  if (!mounted) {
+    unsubscribe()
+    return
+  }
+  stopSignals = unsubscribe
   await tutoring.refreshStatus()
+  if (!mounted) return
   if (bundle.session.status === 'live') {
     tutoring.startPolling(2000)
     sessionStartedAt.value = bundle.session.started_at
@@ -213,6 +244,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  mounted = false
   stopSignals?.()
   stopSignals = null
   if (panelRefresh) clearInterval(panelRefresh)
@@ -228,7 +260,7 @@ onUnmounted(() => {
 watch(
   () => {
     const status = tutoring.sessionStatus.value
-    return status?.video_enabled && !status.screen_sharing ? (status.camera_name ?? null) : null
+    return isLive.value && tutoringActive.value && status?.video_enabled && !status.screen_sharing ? (status.camera_name ?? null) : null
   },
   (camera) => {
     stopSelfPreview()
@@ -325,29 +357,30 @@ async function enterPanelRoom(title: string, name: string) {
 }
 
 async function startInterview() {
-  if (!session.value || !allRequestedConsentsReady.value) return
+  if (!session.value || starting.value || !allRequestedConsentsReady.value || awaitingCandidate.value) return
+  starting.value = true
+  lobby.value?.stop()
   const title = `Interview · ${session.value.title}`
   const name = interviewer.value?.display_name ?? 'Interviewer'
-  let room
   try {
-    room = panel.value
+    const room = panel.value
       ? await enterPanelRoom(title, name)
       : await tutoring.createRoom(title, name, deviceChoice.camera, deviceChoice.mic, deviceChoice.speaker, callContext.value)
+    // Sentinel observes this conductor device. Prefer its interviewer.
+    const monitorParticipant = interviewer.value ?? candidate.value
+    if (session.value.sentinel_enabled && monitorParticipant?.consent_sentinel) {
+      await sentinel.start(null, monitorParticipant.consent_camera, 'interview')
+    }
+    await setStatus(session.value.id, 'live', room.id, sentinel.getSessionId() ?? undefined)
+    sessionStartedAt.value = Date.now()
+    startElapsedTimer()
+    tutoring.startPolling(2000)
+    if (tutoring.sessionStatus.value?.video_enabled) await startSelfPreview()
   } catch (cause) {
     panelError.value = errorMessage(cause)
-    return
+  } finally {
+    starting.value = false
   }
-  // Sentinel observes this conductor device. Prefer the interviewer attached
-  // to that device; a candidate-only interview falls back to its sole party.
-  const monitorParticipant = interviewer.value ?? candidate.value
-  if (session.value.sentinel_enabled && monitorParticipant?.consent_sentinel) {
-    await sentinel.start(null, monitorParticipant.consent_camera, 'interview')
-  }
-  await setStatus(session.value.id, 'live', room.id, sentinel.getSessionId() ?? undefined)
-  sessionStartedAt.value = Date.now()
-  startElapsedTimer()
-  tutoring.startPolling(2000)
-  if (tutoring.sessionStatus.value?.video_enabled) await startSelfPreview()
 }
 
 async function endInterview() {
@@ -371,7 +404,7 @@ async function startSelfPreview() {
   try {
     const stream = await openCameraPreview(cameraName)
     if (!stream) return
-    if (selfStream.value || tutoring.sessionStatus.value?.camera_name !== cameraName) {
+    if (!mounted || !isLive.value || selfStream.value || tutoring.sessionStatus.value?.camera_name !== cameraName) {
       for (const track of stream.getTracks()) track.stop()
       return
     }
@@ -553,6 +586,7 @@ async function removeAuthoredFollowup(criterion: AuthoredCriterion, index: numbe
 }
 
 async function cycleCriterion(id: string, current: InterviewCriterionStatus) {
+  currentCriterionId.value = id
   const next: InterviewCriterionStatus = current === 'not_covered'
     ? 'partial'
     : current === 'partial' ? 'covered' : 'not_covered'
@@ -607,141 +641,113 @@ function formatTime(ms: number) {
 
 <template>
   <div
-    v-if="activeInterview"
+    v-if="!initialLoad && session?.id === interviewId"
     class="flex h-full min-h-0 flex-1 flex-col bg-background"
     :class="isLive ? 'overflow-hidden' : 'overflow-y-auto'"
   >
-    <header v-if="!isLive" class="flex min-h-14 shrink-0 flex-wrap items-center gap-3 border-b border-border bg-card px-3 py-2 sm:px-5">
-      <button class="rounded-lg p-2 text-muted-foreground hover:bg-muted hover:text-foreground" :title="$t('interviews.session.back')" @click="goBack">
-        <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" /></svg>
-      </button>
-      <div class="min-w-0 flex-1">
-        <div class="flex items-center gap-2">
-          <AppBadge :variant="session?.status === 'completed' ? 'secondary' : 'warning'">{{ $t('interviews.index.status.' + session?.status) }}</AppBadge>
-          <h1 class="truncate text-sm font-semibold text-foreground">{{ session?.title }}</h1>
-        </div>
-        <p class="mt-0.5 hidden truncate text-xs text-muted-foreground sm:block">{{ session?.objective || $t('interviews.session.structuredInterview') }}</p>
-      </div>
-
-    </header>
-
     <AppAlert v-if="error || tutoring.lastError.value || panelError" variant="error" class="m-3">{{ error || tutoring.lastError.value || panelError }}</AppAlert>
 
-    <section v-if="panel && !isLive" class="mx-3 mt-3 rounded-xl border border-border bg-card p-4 sm:mx-6" data-testid="panel-brief">
-      <p class="text-xs font-semibold uppercase tracking-[0.14em] text-primary">{{ $t('interviews.panel.forOrg', { org: panel.organization }) }}</p>
-      <h2 class="mt-1 text-base font-semibold text-foreground">{{ panel.roleLabel }} · {{ panel.candidate.displayName || $t('interviews.panel.candidate') }}</h2>
-      <p class="mt-1 text-sm text-muted-foreground">
-        <span v-if="panel.chosenSlot">{{ new Date(panel.chosenSlot * 1000).toLocaleString() }} · </span>
-        {{ $t('interviews.panel.panelists', { names: panel.panel.map(member => member.name).join(', ') }) }}
-      </p>
-      <p class="mt-1 text-sm text-muted-foreground">
-        {{ panel.room.ticket ? $t('interviews.panel.roomOpen') : awaitingCandidate ? $t('interviews.panel.notAccepted') : $t('interviews.panel.roomClosed') }}
-      </p>
-      <!-- The scorecard is reached at the end of the call; this is the way to it
-           for a conversation the panel held some other way. -->
-      <AppButton class="mt-3" size="xs" variant="outline" data-testid="panel-scorecard" @click="router.push(`${basePath}/${interviewId}/review`)">
-        {{ $t('interviews.panel.writeScorecard') }}
-      </AppButton>
-      <PanelIntegrity v-if="panel.integrity" :integrity="panel.integrity" class="mt-3" />
-      <div v-if="panel.candidateEvidence.length" class="mt-3">
-        <p class="text-xs font-medium text-muted-foreground">{{ $t('interviews.panel.evidence') }}</p>
-        <ul class="mt-1 flex flex-wrap gap-2">
-          <li v-for="skill in panel.candidateEvidence" :key="skill.skillId" class="rounded-full border border-border px-2.5 py-0.5 text-xs text-foreground">
-            {{ skill.name }} · {{ $t('interviews.panel.score', { level: skill.level }) }}
-          </li>
-        </ul>
-      </div>
-    </section>
-
-    <main v-if="!isLive" class="flex-1 overflow-auto p-4 sm:p-6">
-      <div class="mx-auto grid max-w-6xl gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
-        <section class="space-y-5">
-          <div class="card p-5 sm:p-6">
-            <div class="flex items-start justify-between gap-4">
-              <div>
-                <p class="text-xs font-semibold uppercase tracking-[0.14em] text-primary">{{ $t('interviews.session.preparation') }}</p>
-                <h2 class="mt-2 text-xl font-semibold text-foreground">{{ $t('interviews.session.consentTitle') }}</h2>
-                <p class="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">{{ $t('interviews.session.consentDescription') }}</p>
-              </div>
-              <div class="rounded-lg bg-muted px-3 py-2 text-right">
-                <p class="text-[0.65rem] uppercase tracking-wide text-muted-foreground">{{ $t('interviews.session.retention') }}</p>
-                <p class="text-sm font-semibold text-foreground">{{ session?.retention_days }} {{ $t('interviews.common.days') }}</p>
-              </div>
-            </div>
-
-            <div class="mt-6 grid gap-3 sm:grid-cols-2">
-              <article v-for="participant in participants" :key="participant.id" class="rounded-xl border border-border bg-background p-4">
-                <div class="flex items-start gap-3">
-                  <div class="grid h-10 w-10 place-items-center rounded-full bg-primary/10 text-sm font-semibold text-primary">{{ participantInitials(participant.display_name) }}</div>
-                  <div class="min-w-0 flex-1">
-                    <p class="truncate text-sm font-semibold text-foreground">{{ participant.display_name }}</p>
-                    <p class="text-xs text-muted-foreground"><span class="capitalize">{{ participant.role }}</span> · {{ $t('interviews.session.storedAs', { pseudonym: participant.pseudonym }) }}</p>
-                  </div>
-                  <AppBadge :variant="participant.consented_at ? 'success' : 'warning'">{{ $t(participant.consented_at ? 'interviews.session.choiceRecorded' : 'interviews.session.choiceNeeded') }}</AppBadge>
+    <main v-if="!isLive" class="mx-auto w-full max-w-[1200px] space-y-4 p-4 pb-28 sm:p-6">
+      <AppButton variant="ghost" class="min-h-11" @click="goBack">{{ $t('common.actions.back') }}</AppButton>
+      <InterviewLobby ref="lobby" v-model:media="media" :devices="callDevices.devices.value" :choice="deviceChoice" :refresh-devices="callDevices.refresh" :busy="starting"
+        @device-change="value => Object.assign(deviceChoice, value)" @audio-only="startInterview">
+        <template #details>
+          <h1 class="text-xl font-semibold">{{ session?.title }}</h1>
+          <p class="text-sm">{{ participants.map(person => person.display_name).join(' · ') }}</p>
+          <p class="text-sm text-muted-foreground">
+            {{ panel?.chosenSlot ? new Date(panel.chosenSlot * 1000).toLocaleString() : $t('tutoring.lobby.unscheduled') }} ·
+            {{ $t('interviews.index.minutes', { count: session?.duration_minutes }) }}
+          </p>
+          <h2 class="text-sm font-semibold">{{ $t('interviews.session.consentTitle') }}</h2>
+          <div class="mt-3 divide-y divide-border">
+            <article v-for="participant in participants" :key="participant.id" class="py-2">
+              <div class="flex items-start gap-3">
+                <div class="grid h-10 w-10 place-items-center rounded-full bg-primary/10 text-sm font-semibold text-primary">{{ participantInitials(participant.display_name) }}</div>
+                <div class="min-w-0 flex-1">
+                  <p class="truncate text-sm font-semibold text-foreground">{{ participant.display_name }}</p>
+                  <p class="text-xs text-muted-foreground">{{ $t('interviews.shell.role.' + participant.role) }} · {{ $t('interviews.session.storedAs', { pseudonym: participant.pseudonym }) }}</p>
                 </div>
-                <div class="mt-4 flex flex-wrap gap-1.5 text-[0.68rem]">
-                  <span class="rounded-full bg-muted px-2 py-1" :class="participant.consent_transcription ? 'text-success' : 'text-muted-foreground'">{{ $t('interviews.session.transcriptState', { state: $t(participant.consent_transcription ? 'interviews.session.on' : 'interviews.session.off') }) }}</span>
-                  <span v-if="session?.sentinel_enabled" class="rounded-full bg-muted px-2 py-1" :class="participant.consent_sentinel ? 'text-success' : 'text-muted-foreground'">{{ $t('interviews.session.sentinelState', { state: $t(participant.consent_sentinel ? 'interviews.session.on' : 'interviews.session.off') }) }}</span>
-                  <span class="rounded-full bg-muted px-2 py-1 text-muted-foreground">{{ $t('interviews.session.cameraState', { state: $t(participant.consent_camera ? 'interviews.session.on' : 'interviews.session.off') }) }}</span>
-                </div>
-                <AppButton class="mt-4 w-full" variant="outline" size="sm" @click="openConsent(participant)">{{ $t('interviews.session.reviewParticipant') }}</AppButton>
-              </article>
-            </div>
+                <AppBadge :variant="participant.consented_at ? 'success' : 'warning'">{{ $t(participant.consented_at ? 'interviews.session.choiceRecorded' : 'interviews.session.choiceNeeded') }}</AppBadge>
+              </div>
+              <div class="mt-1 flex flex-wrap gap-1.5 text-[0.68rem]">
+                <span class="rounded-full bg-muted px-2 py-1" :class="participant.consent_transcription ? 'text-success' : 'text-muted-foreground'">{{ $t('interviews.session.transcriptState', { state: $t(participant.consent_transcription ? 'interviews.session.on' : 'interviews.session.off') }) }}</span>
+                <span v-if="session?.sentinel_enabled" class="rounded-full bg-muted px-2 py-1" :class="participant.consent_sentinel ? 'text-success' : 'text-muted-foreground'">{{ $t('interviews.session.sentinelState', { state: $t(participant.consent_sentinel ? 'interviews.session.on' : 'interviews.session.off') }) }}</span>
+                <span class="rounded-full bg-muted px-2 py-1 text-muted-foreground">{{ $t('interviews.session.cameraState', { state: $t(participant.consent_camera ? 'interviews.session.on' : 'interviews.session.off') }) }}</span>
+              </div>
+              <AppButton class="mt-1 min-h-11" variant="outline" size="sm" @click="openConsent(participant)">{{ $t('interviews.session.reviewParticipant') }}</AppButton>
+            </article>
           </div>
-
-          <div class="card p-5">
-            <div class="flex items-center justify-between">
-              <h2 class="text-sm font-semibold text-foreground">{{ $t('interviews.session.criteria') }}</h2>
-              <span class="text-xs text-muted-foreground">{{ $t('interviews.session.criteriaHint') }}</span>
-            </div>
-            <div class="mt-4 grid gap-2 sm:grid-cols-2">
-              <div v-for="(criterion, index) in criteria" :key="criterion.id" class="rounded-lg border border-border px-3 py-2.5">
-                <div class="flex items-center gap-3">
-                  <span class="font-mono text-xs text-muted-foreground">{{ String(index + 1).padStart(2, '0') }}</span>
-                  <span class="text-sm text-foreground">{{ criterion.label }}</span>
-                </div>
-                <p class="mt-2 text-[0.68rem] font-medium text-muted-foreground">{{ $t('interviews.session.authoredFollowups') }}</p>
-                <ul class="mt-1 space-y-1">
-                  <li v-for="(question, i) in criterion.follow_ups" :key="question" class="flex items-start justify-between gap-2 text-xs text-foreground">
-                    <span>{{ question }}</span>
-                    <button class="shrink-0 text-[0.65rem] text-muted-foreground hover:text-destructive" @click="removeAuthoredFollowup(criterion, i)">{{ $t('interviews.session.removeFollowup') }}</button>
-                  </li>
-                </ul>
-                <form class="mt-1.5 flex gap-1.5" @submit.prevent="addAuthoredFollowup(criterion)">
-                  <input v-model="followupDrafts[criterion.id]" class="input min-w-0 flex-1 py-1 text-xs" :placeholder="$t('interviews.session.followupPlaceholder')" maxlength="500">
-                  <AppButton type="submit" size="xs" variant="outline" :disabled="!followupDrafts[criterion.id]?.trim()">{{ $t('interviews.session.addFollowup') }}</AppButton>
-                </form>
-              </div>
-            </div>
+        </template>
+        <template #action>
+          <p v-if="!allRequestedConsentsReady || awaitingCandidate" id="start-reason" class="mb-1 text-sm text-muted-foreground">
+            {{ $t(awaitingCandidate ? 'interviews.panel.notAccepted' : candidate && !candidate.consented_at ? 'tutoring.lobby.waitingChoices' : 'interviews.session.recordChoicesFirst') }}
+          </p>
+          <AppButton class="min-h-11 w-full" data-testid="start-interview" :loading="loading || starting"
+            :aria-describedby="!allRequestedConsentsReady || awaitingCandidate ? 'start-reason' : undefined"
+            :disabled="!allRequestedConsentsReady || awaitingCandidate" @click="startInterview">{{ $t('interviews.session.start') }}</AppButton>
+        </template>
+        <template #privacy>
+          <p class="text-xs text-muted-foreground">{{ $t('interviews.session.localRecord') }} {{ $t('interviews.session.notGossiped') }}
+            {{ $t('interviews.session.expires', { date: new Date(session?.expires_at ?? '').toLocaleDateString() }) }}</p>
+        </template>
+      </InterviewLobby>
+      <section data-testid="prepare" class="space-y-3">
+        <h2 class="text-lg font-semibold">{{ $t('tutoring.lobby.prepare') }}</h2>
+        <section v-if="panel" class="card p-4" data-testid="panel-brief">
+          <p class="text-xs font-semibold uppercase tracking-[0.14em] text-primary">{{ $t('interviews.panel.forOrg', { org: panel.organization }) }}</p>
+          <h2 class="mt-1 text-base font-semibold text-foreground">{{ panel.roleLabel }} · {{ panel.candidate.displayName || $t('interviews.panel.candidate') }}</h2>
+          <p class="mt-1 text-sm text-muted-foreground">
+            <span v-if="panel.chosenSlot">{{ new Date(panel.chosenSlot * 1000).toLocaleString() }} · </span>
+            {{ $t('interviews.panel.panelists', { names: panel.panel.map(member => member.name).join(', ') }) }}
+          </p>
+          <p class="mt-1 text-sm text-muted-foreground">
+            {{ panel.room.ticket ? $t('interviews.panel.roomOpen') : awaitingCandidate ? $t('interviews.panel.notAccepted') : $t('interviews.panel.roomClosed') }}
+          </p>
+          <!-- The scorecard is reached at the end of the call; this is the way to it
+               for a conversation the panel held some other way. -->
+          <AppButton class="mt-3 min-h-11" variant="outline" data-testid="panel-scorecard" @click="router.push(`${basePath}/${interviewId}/review`)">
+            {{ $t('interviews.panel.writeScorecard') }}
+          </AppButton>
+          <PanelIntegrity v-if="panel.integrity" :integrity="panel.integrity" class="mt-3" />
+          <div v-if="panel.candidateEvidence.length" class="mt-3">
+            <p class="text-xs font-medium text-muted-foreground">{{ $t('interviews.panel.evidence') }}</p>
+            <ul class="mt-1 flex flex-wrap gap-2">
+              <li v-for="skill in panel.candidateEvidence" :key="skill.skillId" class="rounded-full border border-border px-2.5 py-0.5 text-xs text-foreground">
+                {{ skill.name }} · {{ $t('interviews.panel.score', { level: skill.level }) }}
+              </li>
+            </ul>
           </div>
         </section>
-
-        <aside class="space-y-4">
-          <div class="card border-primary/20 p-5">
-            <p class="text-xs font-semibold uppercase tracking-[0.13em] text-primary">{{ $t('interviews.session.readyCheck') }}</p>
-            <ul class="mt-4 space-y-3 text-sm">
-              <li class="flex items-start gap-2"><span class="mt-1 h-2 w-2 rounded-full" :class="allRequestedConsentsReady ? 'bg-success' : 'bg-warning'" /><span class="text-muted-foreground">{{ $t('interviews.session.consentReady', { state: $t(allRequestedConsentsReady ? 'interviews.session.recorded' : 'interviews.session.needed') }) }}</span></li>
-              <li class="flex items-start gap-2"><span class="mt-1 h-2 w-2 rounded-full bg-success" /><span class="text-muted-foreground">{{ $t('interviews.session.localRecord') }}</span></li>
-              <li class="flex items-start gap-2"><span class="mt-1 h-2 w-2 rounded-full bg-success" /><span class="text-muted-foreground">{{ $t('interviews.session.notGossiped') }}</span></li>
-              <li class="flex items-start gap-2"><span class="mt-1 h-2 w-2 rounded-full bg-success" /><span class="text-muted-foreground">{{ $t('interviews.session.expires', { date: new Date(session?.expires_at ?? '').toLocaleDateString() }) }}</span></li>
-            </ul>
-            <CallDevicePicker
-              v-if="!isMobilePlatform"
-              class="mt-5"
-              :model-value="deviceChoice"
-              :devices="callDevices.devices.value"
-              @update:model-value="value => Object.assign(deviceChoice, value)"
-            />
-            <AppButton class="mt-5 w-full" :loading="loading" :disabled="!allRequestedConsentsReady || awaitingCandidate" @click="startInterview">{{ $t('interviews.session.start') }}</AppButton>
-            <p v-if="!allRequestedConsentsReady" class="mt-2 text-center text-xs text-muted-foreground">{{ $t('interviews.session.recordChoicesFirst') }}</p>
-            <p v-else-if="awaitingCandidate" class="mt-2 text-center text-xs text-muted-foreground">{{ $t('interviews.panel.notAccepted') }}</p>
+        <div class="card p-5">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-semibold text-foreground">{{ $t('interviews.session.criteria') }}</h2>
+            <span class="text-xs text-muted-foreground">{{ $t('interviews.session.criteriaHint') }}</span>
           </div>
-        </aside>
-      </div>
+          <div class="mt-4 grid gap-2 sm:grid-cols-2">
+            <div v-for="(criterion, index) in criteria" :key="criterion.id" class="rounded-lg border border-border px-3 py-2.5">
+              <div class="flex items-center gap-3">
+                <span class="font-mono text-xs text-muted-foreground">{{ String(index + 1).padStart(2, '0') }}</span>
+                <span class="text-sm text-foreground">{{ criterion.label }}</span>
+              </div>
+              <p class="mt-2 text-[0.68rem] font-medium text-muted-foreground">{{ $t('interviews.session.authoredFollowups') }}</p>
+              <ul class="mt-1 space-y-1">
+                <li v-for="(question, i) in criterion.follow_ups" :key="question" class="flex items-start justify-between gap-2 text-xs text-foreground">
+                  <span>{{ question }}</span>
+                  <button class="min-h-11 shrink-0 text-[0.65rem] text-muted-foreground hover:text-destructive" @click="removeAuthoredFollowup(criterion, i)">{{ $t('interviews.session.removeFollowup') }}</button>
+                </li>
+              </ul>
+              <form class="mt-1.5 flex gap-1.5" @submit.prevent="addAuthoredFollowup(criterion)">
+                <input v-model="followupDrafts[criterion.id]" class="input min-w-0 flex-1 py-1 text-xs" :placeholder="$t('interviews.session.followupPlaceholder')" maxlength="500">
+                <AppButton type="submit" class="min-h-11" size="xs" variant="outline" :disabled="!followupDrafts[criterion.id]?.trim()">{{ $t('interviews.session.addFollowup') }}</AppButton>
+              </form>
+            </div>
+          </div>
+        </div>
+      </section>
     </main>
 
     <CallShell v-else :panels="surface.panels" @panel-change="panel => tutoring.setChatOpen(panel === 'chat')">
-      <template #status>
+      <template #status="{ phone }">
         <CallStatusStrip :title="session?.title ?? ''" :elapsed="formattedDuration" :planned="session?.duration_minutes"
           :connection="connectionQuality" @back="goBack">
           <template #chips>
@@ -749,6 +755,8 @@ function formatTime(ms: number) {
             <span v-if="sentinel.isActive.value" class="capture-chip">{{ $t('interviews.session.sentinelState', { state: $t('interviews.session.on') }) }}</span>
           </template>
           <template #more>
+            <button v-if="phone && surface.desktop.includes('captions') && !surface.phone.includes('captions')" class="more-item"
+              :aria-pressed="speech.listening.value" :disabled="!canCaption" @click="toggleTranscription">{{ $t('tutoring.captions.button') }}</button>
             <button class="more-item" data-testid="call-devices" @click="isIOS ? openAudioDevices() : openCallDevices()">{{ $t('tutoring.device.devices') }}</button>
             <button class="more-item" @click="openDebug">{{ $t('interviews.shell.connection') }}</button>
             <button class="more-item" @click="showSentinelDebug = true">{{ $t('interviews.session.sentinelDebugTitle') }}</button>
@@ -797,9 +805,10 @@ function formatTime(ms: number) {
       </template>
       <template #controls="{ openPanel, phone }">
         <LiveSessionControls
+          :compact="phone"
           :actions="phone ? surface.phone : surface.desktop"
           :captions-on="speech.listening.value"
-          :can-caption="speech.listening.value || (!!selectedSpeaker?.consent_transcription && !selectedSpeaker.revoked_at && speech.locallyAvailable.value)"
+          :can-caption="canCaption"
           :unread-chat="tutoring.unreadChatCount.value"
           @captions="toggleTranscription"
           @panel="openPanel"
@@ -829,7 +838,7 @@ function formatTime(ms: number) {
               <button
                 class="shrink-0 rounded-full px-2.5 py-1 text-xs font-medium"
                 :class="speech.listening.value ? 'bg-destructive/10 text-destructive' : speech.locallyAvailable.value ? 'bg-success/10 text-success' : 'bg-muted text-muted-foreground'"
-                :disabled="!speech.listening.value && (!selectedSpeaker?.consent_transcription || !!selectedSpeaker.revoked_at || !speech.locallyAvailable.value)"
+                :disabled="!canCaption"
                 @click="toggleTranscription"
               >
                 {{ speech.listening.value ? $t('interviews.session.stopListening') : speech.locallyAvailable.value ? $t('interviews.session.startStt') : $t('interviews.session.sttUnavailable') }}
@@ -868,11 +877,27 @@ function formatTime(ms: number) {
         </section>
 
       </template>
+      <template #peek="{ openPanel }">
+        <button class="peek-arrow" :aria-label="$t('learn.player.previous')" :disabled="peekIndex === 0" @click="moveCriterion(-1)">
+          <svg aria-hidden="true" class="size-5 rtl:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
+          </svg>
+        </button>
+        <button class="min-w-0 flex-1 truncate rounded-lg px-2 text-start text-sm font-semibold hover:bg-muted" @click="openPanel('guide')">
+          {{ peekCriterion?.label ?? $t('interviews.shell.panel.guide') }}
+        </button>
+        <button class="peek-arrow" :aria-label="$t('common.actions.next')" :disabled="peekIndex + 1 >= criteria.length" @click="moveCriterion(1)">
+          <svg aria-hidden="true" class="size-5 rtl:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+          </svg>
+        </button>
+      </template>
       <template #guide>
-        <div class="space-y-4 p-3">
+        <div ref="guideList" class="space-y-4 p-3">
           <section v-for="group in guideGroups" :key="group.criterion?.id ?? 'other'" class="space-y-2">
             <template v-if="group.criterion">
               <button class="flex min-h-11 w-full items-center justify-between gap-2 rounded-lg border border-border px-3 text-start text-sm"
+                :aria-current="group.criterion.id === peekCriterion?.id || undefined"
                 @click="cycleCriterion(group.criterion.id, group.criterion.status)">
                 <strong>{{ group.criterion.label }}</strong>
                 <span class="text-xs">{{ $t('interviews.shell.coverage.' + group.criterion.status) }}</span>
@@ -974,10 +999,20 @@ function formatTime(ms: number) {
 
     <SentinelLiveIndicator />
   </div>
-  <div v-else class="grid min-h-80 place-items-center"><p class="text-sm text-muted-foreground">{{ loading ? $t('interviews.common.loading') : $t('interviews.common.notFound') }}</p></div>
+  <div v-else-if="initialLoad" role="status" class="mx-auto grid w-full max-w-[1200px] gap-5 p-6 md:grid-cols-2">
+    <span class="sr-only">{{ $t('interviews.common.loading') }}</span>
+    <div class="aspect-video rounded-xl bg-muted" /><div class="h-20 rounded-xl bg-muted" />
+  </div>
+  <div v-else class="grid min-h-80 place-content-center gap-4 text-center">
+    <p role="status">{{ error || $t('interviews.common.notFound') }}</p>
+    <AppButton variant="outline" class="min-h-11" @click="goBack">{{ $t('common.actions.back') }}</AppButton>
+  </div>
 </template>
 
 <style scoped>
+.peek-arrow { display: grid; place-items: center; flex-shrink: 0; border-radius: var(--radius-lg); color: var(--app-foreground); }
+.peek-arrow:not(:disabled):hover { background: var(--app-muted); }
+.peek-arrow:disabled { opacity: .35; }
 .more-item { min-height: 44px; padding-inline: .75rem; text-align: start; }
 .more-item:hover, .more-item:focus-visible { background: var(--app-muted); }
 .capture-chip { border-radius: var(--radius-lg); background: var(--app-muted); padding: .25rem .5rem; font-size: .75rem; }
