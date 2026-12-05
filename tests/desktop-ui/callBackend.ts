@@ -29,6 +29,7 @@ export interface CallScenario {
   people: number
   /** Transcript segments already said. */
   transcript: number
+  lobby?: boolean
   collapsed?: boolean
   voiceChecks?: boolean
 }
@@ -90,10 +91,10 @@ export function callBackend(scenario: CallScenario) {
   const bundle: InterviewBundle = {
     session: {
       id: sessionId, title: scenario.seat === 'panel' ? 'Backend engineer panel' : 'Backend engineer interview',
-      objective: 'Structured interview', role_assessment_id: null, tutoring_session_id: roomId, status: 'live',
+      objective: 'Structured interview', role_assessment_id: null, tutoring_session_id: scenario.lobby ? null : roomId, status: scenario.lobby ? 'ready' : 'live',
       duration_minutes: 45, retention_days: 30, record_audio: false, record_video: false, sentinel_enabled: false,
       integrity_session_id: null, summary: null, conclusion: null, created_at: created,
-      started_at: new Date(startedAt).toISOString(), ended_at: null, expires_at: '2027-01-04T09:00:00Z',
+      started_at: scenario.lobby ? null : new Date(startedAt).toISOString(), ended_at: null, expires_at: '2027-01-04T09:00:00Z',
     },
     participants, criteria, transcript, notes: [], followups: [],
   }
@@ -104,7 +105,10 @@ export function callBackend(scenario: CallScenario) {
         status: 'accepted', chosenSlot: startedAt / 1000, candidate: { did: 'did:key:candidate-fixture', displayName: people[1]?.name ?? null },
         criteria: criteria.map(item => item.label), me: { id: 'panelist-1', name: people[0]!.name },
         panel: people.filter(person => person.role !== 'candidate').map((person, index) => ({ id: `panelist-${index + 1}`, name: person.name })),
-        room: { ticket: 'ticket-fixture', openingId: 'opening-fixture', eventId: null, openedAt: created, expiresAt: null, live: true },
+        room: {
+          ticket: scenario.lobby ? null : 'ticket-fixture', openingId: scenario.lobby ? null : 'opening-fixture', eventId: null,
+          openedAt: scenario.lobby ? null : created, expiresAt: null, live: !scenario.lobby,
+        },
         candidateEvidence: [], integrity: null,
       }
     : null
@@ -112,7 +116,7 @@ export function callBackend(scenario: CallScenario) {
   const peers = (): TutoringPeer[] => people.slice(1).map(person => ({
     node_id: person.nodeId, display_name: person.name, broadcasts: person.video ? ['video', 'audio'] : ['audio'], connected: true,
   }))
-  let inRoom = true
+  let inRoom = !scenario.lobby
   const self = people[0]!
   // The camera is published but has no system name, so the page keeps the
   // room's self frame and never opens a camera preview of its own.
@@ -155,8 +159,9 @@ export function callBackend(scenario: CallScenario) {
     get_active_profile_id: 'profile-call', get_profile_session_token: 'session-call',
     get_account_status: { roles: ['learner', 'instructor'], activation_state: 'active', is_minor: false },
     p2p_status: { is_running: false, peer_id: null, listening_addresses: [], connected_peers: 0, subscribed_topics: [], nat_status: 'unknown', relay_addresses: [] },
+    hiring_interview_room: { ticket: null, openedAt: null }, hiring_interview_integrity_sent: [],
     tutoring_list_devices: { audio_inputs: [], audio_outputs: [], cameras: [], selected_audio_input: null, selected_audio_output: null },
-    tutoring_list_sessions: [room], tutoring_send_chat: null, tutoring_send_transcript: null, tutoring_send_interview_signal: null,
+    interview_set_criterion: null, tutoring_list_sessions: [room], tutoring_send_chat: null, tutoring_send_transcript: null, tutoring_send_interview_signal: null,
     tutoring_diagnostics: null, interview_recommend_followups: [], interview_followups_for_signal: [],
     hydrate_catalog_courses: 0, notifications_unread_count: 0,
   }

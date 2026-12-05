@@ -2,6 +2,7 @@
 import type { CallControl } from '@/utils/callKinds'
 
 interface Props {
+  compact?: boolean
   actions?: CallControl[]
   captionsOn?: boolean
   canCaption?: boolean
@@ -38,7 +39,7 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div class="flex flex-wrap items-center justify-center gap-1 border-t border-border bg-card/95 px-1 py-2 backdrop-blur-sm" data-testid="call-controls">
+  <div :class="{ compact }" class="flex flex-wrap items-center justify-center gap-1 border-t border-border bg-card/95 px-1 py-2 backdrop-blur-sm" data-testid="call-controls">
     <button
       class="relative grid h-11 w-11 place-items-center rounded-full border pressable disabled:cursor-wait disabled:opacity-60"
       :class="audioEnabled ? 'border-border bg-muted text-foreground hover:bg-border/70' : 'border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/20'"
@@ -86,7 +87,7 @@ const emit = defineEmits<{
       </svg>
     </button>
 
-    <div v-if="incomingLevel > 0.02" class="flex h-10 items-center gap-1.5 rounded-full border border-border bg-muted px-3" :title="$t('interviews.live.incomingLevel')">
+    <div v-if="!compact && incomingLevel > 0.02" class="flex h-10 items-center gap-1.5 rounded-full border border-border bg-muted px-3" :title="$t('interviews.live.incomingLevel')">
       <svg class="h-4 w-4 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
         <path stroke-linecap="round" stroke-linejoin="round" d="M19.1 5.64a9 9 0 010 12.72M16.46 8.3a5.25 5.25 0 010 7.4M6.75 8.25l4.72-4.72a.75.75 0 011.28.53v15.88a.75.75 0 01-1.28.53l-4.72-4.72H4.5a2 2 0 01-1.93-1.35A9 9 0 012.25 12c0-.83.11-1.63.32-2.4A2 2 0 014.5 8.25h2.25z" />
       </svg>
@@ -109,6 +110,8 @@ const emit = defineEmits<{
 
 <style scoped>
 .call-action { min-width: 44px; min-height: 44px; padding-inline: .5rem; font-size: .75rem; border-radius: var(--radius-lg); }
+.compact { flex-wrap: nowrap; }
+.compact button { min-inline-size: 48px; min-block-size: 48px; }
 .call-action:hover, .call-action[aria-pressed=true] { background: var(--app-muted); }
 .call-action:disabled { opacity: .6; }
 </style>

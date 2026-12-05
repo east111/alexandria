@@ -156,7 +156,19 @@ const candidateAllowsVoice = computed(() => {
   const person = candidate.value
   return !!person?.consented_at && !person.revoked_at && 'consent_voice' in person && person.consent_voice === true
 })
+const canCaption = computed(() => speech.listening.value || (!!selectedSpeaker.value?.consent_transcription
+  && !selectedSpeaker.value.revoked_at && speech.locallyAvailable.value))
 const surface = computed(() => callSurface(callContext.value.kind, candidateAllowsVoice.value))
+const currentCriterionId = ref<string>()
+const peekIndex = computed(() => Math.max(0, criteria.value.findIndex(item => item.id === currentCriterionId.value)))
+const peekCriterion = computed(() => criteria.value[peekIndex.value])
+function moveCriterion(step: number) {
+  currentCriterionId.value = criteria.value[peekIndex.value + step]?.id
+}
+const guideList = ref<HTMLElement>()
+watch(guideList, list => {
+  if (peekIndex.value > 0) list?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' })
+}, { flush: 'post' })
 const guideGroups = computed(() => {
   const groups = criteria.value.map(criterion => ({
     criterion, suggestions: suggestions.value.filter(item => item.criterion_id === criterion.id),
@@ -551,6 +563,7 @@ async function removeAuthoredFollowup(criterion: AuthoredCriterion, index: numbe
 }
 
 async function cycleCriterion(id: string, current: InterviewCriterionStatus) {
+  currentCriterionId.value = id
   const next: InterviewCriterionStatus = current === 'not_covered'
     ? 'partial'
     : current === 'partial' ? 'covered' : 'not_covered'
@@ -739,7 +752,7 @@ function formatTime(ms: number) {
     </main>
 
     <CallShell v-else :panels="surface.panels" @panel-change="panel => tutoring.setChatOpen(panel === 'chat')">
-      <template #status>
+      <template #status="{ phone }">
         <CallStatusStrip :title="session?.title ?? ''" :elapsed="formattedDuration" :planned="session?.duration_minutes"
           :connection="connectionQuality" @back="goBack">
           <template #chips>
@@ -747,6 +760,8 @@ function formatTime(ms: number) {
             <span v-if="sentinel.isActive.value" class="capture-chip">{{ $t('interviews.session.sentinelState', { state: $t('interviews.session.on') }) }}</span>
           </template>
           <template #more>
+            <button v-if="phone && surface.desktop.includes('captions') && !surface.phone.includes('captions')" class="more-item"
+              :aria-pressed="speech.listening.value" :disabled="!canCaption" @click="toggleTranscription">{{ $t('tutoring.captions.button') }}</button>
             <button class="more-item" data-testid="call-devices" @click="isIOS ? openAudioDevices() : openCallDevices()">{{ $t('tutoring.device.devices') }}</button>
             <button class="more-item" @click="openDebug">{{ $t('interviews.shell.connection') }}</button>
             <button class="more-item" @click="showSentinelDebug = true">{{ $t('interviews.session.sentinelDebugTitle') }}</button>
@@ -790,9 +805,10 @@ function formatTime(ms: number) {
       </template>
       <template #controls="{ openPanel, phone }">
         <LiveSessionControls
+          :compact="phone"
           :actions="phone ? surface.phone : surface.desktop"
           :captions-on="speech.listening.value"
-          :can-caption="speech.listening.value || (!!selectedSpeaker?.consent_transcription && !selectedSpeaker.revoked_at && speech.locallyAvailable.value)"
+          :can-caption="canCaption"
           :unread-chat="tutoring.unreadChatCount.value"
           @captions="toggleTranscription"
           @panel="openPanel"
@@ -822,7 +838,7 @@ function formatTime(ms: number) {
               <button
                 class="shrink-0 rounded-full px-2.5 py-1 text-xs font-medium"
                 :class="speech.listening.value ? 'bg-destructive/10 text-destructive' : speech.locallyAvailable.value ? 'bg-success/10 text-success' : 'bg-muted text-muted-foreground'"
-                :disabled="!speech.listening.value && (!selectedSpeaker?.consent_transcription || !!selectedSpeaker.revoked_at || !speech.locallyAvailable.value)"
+                :disabled="!canCaption"
                 @click="toggleTranscription"
               >
                 {{ speech.listening.value ? $t('interviews.session.stopListening') : speech.locallyAvailable.value ? $t('interviews.session.startStt') : $t('interviews.session.sttUnavailable') }}
@@ -861,11 +877,23 @@ function formatTime(ms: number) {
         </section>
 
       </template>
+      <template #peek="{ openPanel }">
+        <button class="peek-arrow" :aria-label="$t('learn.player.previous')" :disabled="peekIndex === 0" @click="moveCriterion(-1)">
+          <span aria-hidden="true" class="inline-block rtl:rotate-180">‹</span>
+        </button>
+        <button class="min-w-0 flex-1 truncate text-start text-sm font-semibold" @click="openPanel('guide')">
+          {{ peekCriterion?.label ?? $t('interviews.shell.panel.guide') }}
+        </button>
+        <button class="peek-arrow" :aria-label="$t('common.actions.next')" :disabled="peekIndex + 1 >= criteria.length" @click="moveCriterion(1)">
+          <span aria-hidden="true" class="inline-block rtl:rotate-180">›</span>
+        </button>
+      </template>
       <template #guide>
-        <div class="space-y-4 p-3">
+        <div ref="guideList" class="space-y-4 p-3">
           <section v-for="group in guideGroups" :key="group.criterion?.id ?? 'other'" class="space-y-2">
             <template v-if="group.criterion">
               <button class="flex min-h-11 w-full items-center justify-between gap-2 rounded-lg border border-border px-3 text-start text-sm"
+                :aria-current="group.criterion.id === peekCriterion?.id || undefined"
                 @click="cycleCriterion(group.criterion.id, group.criterion.status)">
                 <strong>{{ group.criterion.label }}</strong>
                 <span class="text-xs">{{ $t('interviews.shell.coverage.' + group.criterion.status) }}</span>
@@ -971,6 +999,8 @@ function formatTime(ms: number) {
 </template>
 
 <style scoped>
+.peek-arrow { font-size: 1.5rem; }
+.peek-arrow:disabled { opacity: .4; }
 .more-item { min-height: 44px; padding-inline: .75rem; text-align: start; }
 .more-item:hover, .more-item:focus-visible { background: var(--app-muted); }
 .capture-chip { border-radius: var(--radius-lg); background: var(--app-muted); padding: .25rem .5rem; font-size: .75rem; }
