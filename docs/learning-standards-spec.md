@@ -209,7 +209,6 @@ Package script is untrusted. The content policy alone is not treated as sufficie
 - The scheme handler is asynchronous, honours byte-range requests and reads only the requested range from disk. It never loads a whole file to answer a ranged request. The existing practice of loading a whole media file into memory before playing it is not used for package content.
 - Whole-file responses are capped; a file above the cap is served only by range.
 - Extraction runs off the interface thread with progress shown, and the first lesson can start once its own files are extracted.
-- Known deviation: a launch waits until the whole archive is extracted.
 
 ### Runtime
 
@@ -271,7 +270,6 @@ Common to both ways of sending:
 - **Records from a private course do not name it by default.** They carry activity identifiers and omit the course's and its activities' names, unless the course's owner has allowed its title to be disclosed. The consent screen says the course is private. The switch is defined in the course access spec.
 - **Outbox.** Records are batched, queued while offline, retried with backoff, and failures are visible in the activity log.
 - Sends are written to the learner-readable access log.
-- As built: record destinations are refused for supervised profiles until a guardian approval step exists. Statements a cmi5 unit writes beyond the defined verbs are kept in the activity log but not sent.
 
 **Record destinations (direct, no hosted service).**
 

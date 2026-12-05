@@ -243,7 +243,7 @@ The text a recipient's identifiers are derived from: the store address and user 
 A learner-signed grant that lets an organisation receive learning records through the hosted service within a stated scope.
 
 **Recipient identifier**:
-The identifier a learner's records carry at one record destination or record share, derived for that recipient alone so that two recipients cannot match their records.
+The identifier a learner's records carry at one record destination or record share, derived for that recipient alone so that two recipients cannot match their records by identifier.
 
 **Record store**:
 The hosted service's xAPI learning record store, one per organisation.

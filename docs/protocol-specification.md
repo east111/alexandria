@@ -1,7 +1,7 @@
 # Alexandria Protocol Specification
 
 Status: live
-Updated: 2026-12-04
+Updated: 2026-12-05
 Category: Standards Track
 
 ---
@@ -854,7 +854,7 @@ Identifiers are capped at 2083 characters; a longer package or interaction ident
 
 **Record scope.** `AccessRequest` and `GrantStatement` (`alexandria-verify` 0.9.0) carry an optional `records` scope: `course_ids` (1 to 64), `kinds` (`completion`, always included, and optionally `interaction`) and `account` (`home_page`, `name`). In a request the account is the organisation's proposal and may be absent; in a grant it is required and is the account the records carry. A grant names skills, records or both. An update MAY narrow the scope and MUST NOT widen it or change the account. The field is omitted when absent, so older statements keep their bytes. Shared vectors: `crates/alexandria-verify/tests/vectors/access/`.
 
-**Record batches.** Under a record share the learner's app sends signed batches of statements to the organisation's hosted service at `POST /api/grants/{id}/records`. The service checks the batch against the grant: the grant is in force and shares records, every statement's actor is the grant's account, and every statement is inside the scope.
+**Record batches.** Under a record share the learner's app sends signed batches of statements to the organisation's hosted service at `POST /api/grants/{id}/records`. A request is `{batch, signature}`. The batch carries `format` `alexandria-record-batch/1`, the grant id, the learner's DID as `subject_did`, a fresh `batch_id`, `created` and the statements. The signature is Ed25519 by the learner's key over the ASCII format tag, one zero byte, then the JCS form of the batch, as for grant statements, and `created` must be within the clock skew grant statements allow. The service checks the batch against the grant: the grant is in force and shares records, every statement's actor is the grant's account, and every statement is inside the scope.
 
 **Record export.** The activity log exports as two files: a JSON array of xAPI statements, and a signature file `{format, signer, sha256, signature}` with `format` `alexandria-record-export/1`, the learner's `did:key` as `signer`, the statement file's SHA-256, and a base64url Ed25519 signature over the ASCII format tag, one zero byte, then the statement file's exact bytes. `alexandria_verify::record_export::verify` checks it. Shared vectors: `crates/alexandria-verify/tests/vectors/record-export/`.
 

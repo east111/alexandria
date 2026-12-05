@@ -1,7 +1,7 @@
 # Alexandria — Architecture
 
 Status: live
-Updated: 2026-12-04
+Updated: 2026-12-05
 
 > Offline-first, trustless, multi-platform.
 
@@ -798,7 +798,8 @@ Note: `tutoring` has platform-specific variants. Desktop and Android share the f
   learner's key and the package hash: stable across attempts at one package,
   unlinkable across packages. Learning records sent to a record destination or
   record share carry an identifier derived for that recipient alone, so two
-  recipients cannot match records by identifier (§14).
+  recipients cannot match records by identifier (§14). An organisation that
+  receives a record share still knows the records are the learner's.
 
 ---
 
@@ -941,7 +942,7 @@ SCORM 1.2, SCORM 2004 and cmi5 packages, xAPI learning records and sending them.
 - **Parsing in the shared crate.** Import, extraction limits, attempt rules and the xAPI statement builder are in `alexandria_studio::package` and `alexandria_studio::xapi`, free of Tauri ([ADR 0004](adr/0004-tauri-free-runtime-crate-boundary.md)). The app adds storage, serving and commands.
 - **Storage.** A package element's content hash is the archive's BLAKE3 hash. A draft's archive is a file in the profile's `packages/` directory, never in the served store; publishing moves it into the content store with a pin eviction never removes. A learner's device fetches a published archive by hash and pins it evictably. Extracted files live in the profile's `packagecache/`, one directory per hash, dropped on completion or after 14 days without a launch and rebuilt from the archive. The package cache survives a lock; the video cache does not.
 - **Serving.** Content is served under the `package` scheme (`package://localhost/<prefix>/<path>`, or `http://package.localhost/…` on Windows and Android) only under an open launch's unguessable prefix. A reserved segment under every prefix (`_alexandria/`) answers from files built into the app: the bootstrap, the storage-clearing page and the run-time library.
-- **Runtime.** The SCORM run-time API and sequencing engine are `scorm-again`, vendored unmodified in `src-tauri/resources/scorm-again/`; its README holds the update rule (fixes as listed patch files, never edits in place; rerun the conformance matrices). A wrapper page holds the API objects and coalesces commits.
+- **Runtime.** The SCORM run-time API and sequencing engine are `scorm-again`, vendored unmodified in `src-tauri/resources/scorm-again/`; its README holds the update rule (fixes as listed patch files, never edits in place; run the desktop UI suite). A wrapper page holds the API objects and coalesces commits.
 - **Attempts.** Package attempts are device-local; only element progress syncs. An author's preview holds its state in memory and writes nothing. A package result never reaches grading: database triggers refuse it.
 - **cmi5.** Each cmi5 session gets an HTTP listener on `127.0.0.1`, alive only while the session is open and admitted only in that launch's content policy.
 - **Learning records.** Records are stored as events naming the learner by DID and built into statements for whoever reads them. The account home page that names the identifier scheme is a fixed `urn:uuid` constant in the shared crate (`ACCOUNT_HOME_PAGE`), so identifiers depend on no web domain.
