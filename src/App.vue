@@ -18,6 +18,7 @@ import { getProfileSessionToken } from '@/composables/profileSession'
 import { useNotifications } from '@/composables/useNotifications'
 import AppOpening from '@/components/auth/AppOpening.vue'
 import AppStartupStatus from '@/components/auth/AppStartupStatus.vue'
+import AppLockScreen from '@/components/auth/AppLockScreen.vue'
 import SkillAtlasHost from '@/components/skills/SkillAtlasHost.vue'
 import AppLayout from '@/layouts/AppLayout.vue'
 import BlankLayout from '@/layouts/BlankLayout.vue'
@@ -261,20 +262,7 @@ onUnmounted(() => {
 <template>
   <SkillAtlasHost />
   <AppOpening :ready="ready || showLockScreen" />
-  <div v-if="showLockScreen" class="flex items-center justify-center h-full bg-background safe-area-top" role="status" aria-live="polite">
-    <div class="text-center max-w-sm p-6">
-      <template v-if="lockState === 'failed'">
-        <p class="text-sm text-muted-foreground">{{ $t('common.app.lockFailed') }}</p>
-        <button type="button" class="mt-4 rounded-lg bg-primary px-4 py-2 text-primary-foreground" @click="retryLock">
-          {{ $t('common.actions.retry') }}
-        </button>
-      </template>
-      <template v-else>
-        <div data-progress aria-hidden="true" class="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin mx-auto mb-3" />
-        <p class="text-sm text-muted-foreground">{{ $t('common.app.locking') }}</p>
-      </template>
-    </div>
-  </div>
+  <AppLockScreen v-if="showLockScreen" :state="lockState === 'failed' ? 'failed' : 'locking'" @retry="retryLock" />
   <AppStartupStatus v-else-if="!ready" />
   <component v-else :is="layout">
     <router-view />

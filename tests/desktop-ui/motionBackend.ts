@@ -13,7 +13,7 @@ import type { SettingEntry } from '@/composables/useSettings'
  * Unknown commands are recorded, then
  * answered with an empty list (`list_*`, `*_list`) or null.
  */
-export function motionBackend() {
+export function motionBackend(theme: 'light' | 'dark' = 'light') {
   const course = (id: string, title: string, kind: 'course' | 'tutorial'): Course => ({
     id, title, kind, description: 'Fixture learning content', author_address: 'stake-instructor', author_name: 'Fixture instructor',
     content_cid: null, thumbnail_cid: null, thumbnail_svg: null, tags: null, skill_ids: ['skill-sorting'],
@@ -29,7 +29,7 @@ export function motionBackend() {
   const chapters: Chapter[] = [{ id: 'chapter-sorting', course_id: 'course-sorting', title: 'Comparison sorts', description: null, position: 0 }]
   const elements: Element[] = ['Bubble sort', 'Insertion sort', 'Merge sort'].map((title, position) => ({
     id: `reading-${position + 1}`, chapter_id: 'chapter-sorting', title, element_type: 'text',
-    content_inline: `${title} compares neighbouring items and moves the larger one along.`, content_cid: null, position, duration_seconds: null,
+    content_inline: `<p>${title} compares neighbouring items and moves the larger one along.</p><pre><code>compare(left, right)</code></pre>`, content_cid: null, position, duration_seconds: null,
   }))
   const skills: SkillInfo[] = ['Sorting', 'Searching', 'Recursion'].map(name => ({
     id: `skill-${name.toLowerCase()}`, name, description: null, subject_id: null, subject_name: 'Computer Science',
@@ -45,6 +45,8 @@ export function motionBackend() {
   })
   const settings: SettingEntry[] = [
     entry('learner.targets', 'sync', 'json', JSON.stringify(goals)),
+    entry('ui.theme', 'sync', 'string', theme),
+    entry('ui.sidebar_collapsed', 'sync', 'bool', 'false'),
     entry('ui.active_mode', 'device', 'string', 'learner'),
     entry('ui.sidebar_sections', 'sync', 'json', '{}'),
     entry('notifications.enabled', 'sync', 'bool', 'true'),
@@ -124,7 +126,7 @@ export function motionBackend() {
     get_account_status: { roles: ['learner', 'instructor'], activation_state: 'active', is_minor: false },
     get_local_did: 'did:fixture:motion', 'plugin:event|listen': 1, hydrate_catalog_courses: 0,
     list_courses: courses, list_enrollments: enrollments, list_skills: skills, list_goal_templates: templates,
-    get_progress: [], get_course_completion_status: { ready: false, missing_elements: [], required_count: 0, preview: null },
+    get_reputation: [], get_progress: [], get_course_completion_status: { ready: false, missing_elements: [], required_count: 0, preview: null },
     search_history_list: { searches: [], items: [] }, search_history_record: null,
     assessment_plan_goal: { steps: [] }, instructor_inbox: [], search_catalog: [], decision_search: {},
     chat_status: { assessment_active: false }, chat_get_draft: '',
