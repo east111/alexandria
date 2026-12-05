@@ -2241,6 +2241,7 @@ pub fn run() {
             commands::interview_panel::interview_panel_check_link,
             commands::interview_panel::interview_panel_open,
             commands::interview_panel::interview_panel_status,
+            commands::interview_panel::interview_panel_seats,
             commands::interview_panel::interview_panel_set_room,
             commands::interview_panel::interview_panel_scorecard,
             commands::hiring::hiring_interview_room,

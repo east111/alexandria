@@ -187,6 +187,33 @@ if (screen === 'motion') {
     notify: (kind: AppNotification['kind']) => emit('notifications:new', { session, row: backend.notify(kind) }),
     removeNotification: (kind: AppNotification['kind']) => emit('notifications:changed', { session, unread: backend.removeNotification(kind) }),
   } })
+} else if (screen === 'candidate-interviews') {
+  // The candidate's Interviews page inside the app layout, over the fake host
+  // in `candidateInterviewsBackend.ts`. `?path=` is the first route (default
+  // the page); `?empty=1` holds nothing. No Cloud, room or device is touched.
+  const { candidateInterviewsBackend } = await import('./candidateInterviewsBackend')
+  const backend = candidateInterviewsBackend({ empty: params.get('empty') === '1', theme: params.get('theme') === 'dark' ? 'dark' : 'light' })
+  Object.defineProperty(window, '__TAURI_EVENT_PLUGIN_INTERNALS__', { value: { unregisterListener: backend.unregisterListener } })
+  Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: {
+    invoke: backend.invoke, transformCallback: backend.transformCallback, unregisterCallback: backend.unregisterCallback,
+  } })
+  const { useProfiles } = await import('@/composables/useProfiles')
+  await useProfiles().initialize()
+  const { default: AppLayout } = await import('@/layouts/AppLayout.vue')
+  const placeholder = (text: string) => ({ render: () => h('p', text) })
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/my-interviews', name: 'candidate-interviews', component: () => import('@/pages/interviews/Mine.vue') },
+    { path: '/home', component: placeholder('Home route') },
+    { path: '/interview-room/:id', component: placeholder('Interview lobby') },
+    { path: '/panel/:id', component: placeholder('Panel seat') },
+    { path: '/:pathMatch(.*)*', component: placeholder('Elsewhere') },
+  ] })
+  await router.push(params.get('path') ?? '/my-interviews')
+  createApp({ render: () => h(AppLayout, null, { default: () => h(RouterView) }) }).use(i18n).use(router).mount('#app')
+  Object.assign(window, { candidateInterviewsFixture: {
+    path: () => router.currentRoute.value.fullPath,
+    unexpected: backend.unexpected,
+  } })
 } else if (screen === 'interviewer-list') {
   const { interviewerListBackend } = await import('./interviewerListBackend')
   const backend = interviewerListBackend({

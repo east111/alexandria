@@ -156,6 +156,63 @@ pub(crate) fn panel_seat(
     }))
 }
 
+/// A panel seat held on this device, as the candidate's Interviews page lists
+/// it: enough to name it and open its lobby, read from the local session
+/// without contacting Cloud.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldPanelSeat {
+    pub session_id: String,
+    pub organization: String,
+    pub title: String,
+    pub status: String,
+    pub created_at: String,
+    pub ended_at: Option<String>,
+    pub scorecard_sent_at: Option<String>,
+}
+
+/// Every unexpired local session that carries a panel link, newest first.
+pub(crate) fn held_seats(conn: &Connection) -> Result<Vec<HeldPanelSeat>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, cloud_org, title, status, created_at, ended_at, sent_scorecard_at
+               FROM interview_sessions
+              WHERE cloud_interview_id IS NOT NULL
+                AND julianday(expires_at) > julianday('now')
+              ORDER BY created_at DESC",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok(HeldPanelSeat {
+                session_id: r.get(0)?,
+                organization: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                title: r.get(2)?,
+                status: r.get(3)?,
+                created_at: r.get(4)?,
+                ended_at: r.get(5)?,
+                scorecard_sent_at: r.get(6)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
+}
+
+/// The panel seats held on this device, for the candidate's Interviews page.
+#[tauri::command]
+pub async fn interview_panel_seats(
+    state: State<'_, AppState>,
+) -> Result<Vec<HeldPanelSeat>, String> {
+    state
+        .db_executor
+        .execute(
+            DatabaseWorkload::Instructor,
+            state.profile_lease(),
+            "interview.panel.seats",
+            move |db| held_seats(db.conn()),
+        )
+        .await
+}
+
 async fn fetch(link: &PanelLink) -> Result<PanelInterview, String> {
     let value = panel_request(link, reqwest::Method::GET, "", None).await?;
     let interview: PanelInterview = serde_json::from_value(value).map_err(|e| e.to_string())?;
@@ -830,6 +887,66 @@ mod tests {
             .await
             .is_err());
         assert_eq!(seat(&db, &id).sent_scorecard, None);
+    }
+
+    #[test]
+    fn held_panel_seats_are_listed_with_their_organisation_and_own_interviews_are_not() {
+        let db = Database::open_in_memory().unwrap();
+        db.run_migrations().unwrap();
+        create_interview_impl(
+            db.conn(),
+            &CreateInterviewRequest {
+                title: "Own".into(),
+                objective: None,
+                role_assessment_id: None,
+                tutoring_session_id: None,
+                duration_minutes: 30,
+                retention_days: 30,
+                record_audio: false,
+                record_video: false,
+                sentinel_enabled: false,
+                participants: vec![
+                    CreateInterviewParticipant {
+                        display_name: "Me".into(),
+                        role: "interviewer".into(),
+                        peer_id: None,
+                    },
+                    CreateInterviewParticipant {
+                        display_name: "Candidate".into(),
+                        role: "candidate".into(),
+                        peer_id: None,
+                    },
+                ],
+                criteria: vec!["Communication".to_string().into()],
+            },
+            &now_rfc3339(),
+        )
+        .unwrap();
+        let parsed = parse_panel_link(&link("https://cloud.example")).unwrap();
+        // Opened now, so the seat has not expired whenever the test runs.
+        let opened = now_rfc3339();
+        let id = attach_session(db.conn(), &parsed, &interview(), &opened).unwrap();
+        record_sent_scorecard(
+            db.conn(),
+            &id,
+            &serde_json::json!({"ratings": [], "recommendation": "yes", "notes": ""}),
+            "2026-12-05T14:02:00Z",
+        )
+        .unwrap();
+
+        let seats = held_seats(db.conn()).unwrap();
+        assert_eq!(
+            seats,
+            vec![HeldPanelSeat {
+                session_id: id,
+                organization: "IFFTU".into(),
+                title: "Engineering Manager · Demo Learner".into(),
+                status: "draft".into(),
+                created_at: opened,
+                ended_at: None,
+                scorecard_sent_at: Some("2026-12-05T14:02:00Z".into()),
+            }]
+        );
     }
 
     #[test]
