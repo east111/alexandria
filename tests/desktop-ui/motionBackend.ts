@@ -44,6 +44,7 @@ export function motionBackend() {
     key, scope, category: '', label: key, description: '', kind, default_value: value, current_value: value, is_default: true,
   })
   const settings: SettingEntry[] = [
+    entry('chat.auto_titles', 'sync', 'bool', 'true'),
     entry('learner.targets', 'sync', 'json', JSON.stringify(goals)),
     entry('ui.active_mode', 'device', 'string', 'learner'),
     entry('ui.sidebar_sections', 'sync', 'json', '{}'),

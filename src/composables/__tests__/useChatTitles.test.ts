@@ -54,7 +54,7 @@ function message(id: string, role: 'user' | 'assistant'): ChatMessage {
 
 /** A backend whose stored thread the test changes, as the run would. */
 function backend() {
-  const state = { thread: thread({ title: '' }) }
+  const state = { thread: thread({ title: '' }), waitForRead: Promise.resolve() }
   mocks.invoke.mockImplementation(async (command: string) => {
     switch (command) {
       case 'chat_create_thread':
@@ -64,10 +64,18 @@ function backend() {
         return { prepare_id: 'p', digest: 'd', requires_review: false, fits: true }
       case 'chat_start_run':
         return { run_id: 'r', thread_id: 't', user_message: message('u', 'user'), assistant_message: message('a', 'assistant'), existing: false }
-      case 'chat_get_thread':
-        return { thread: state.thread, messages: [], bindings: [], practice: [], memory_proposals: [], artifacts: [], active_run_id: null }
-      case 'chat_list_threads':
-        return [state.thread]
+      case 'chat_rename_thread':
+        return state.thread
+      case 'chat_get_thread': {
+        const snapshot = state.thread
+        await state.waitForRead
+        return { thread: snapshot, messages: [], bindings: [], practice: [], memory_proposals: [], artifacts: [], active_run_id: null }
+      }
+      case 'chat_list_threads': {
+        const snapshot = state.thread
+        await state.waitForRead
+        return [snapshot]
+      }
       default:
         return undefined
     }
@@ -99,6 +107,37 @@ describe('automatic chat titles', () => {
     await flush()
     expect(chat.threads.value.map((t) => [t.title, t.title_origin])).toEqual([['Bayes rule basics', 'automatic']])
     expect(chat.thread.value?.title).toBe('Bayes rule basics')
+  })
+
+  it('keeps the automatic title when earlier history reads finish last', async () => {
+    const state = backend()
+    const { useChat } = await import('../useChat')
+    const chat = useChat()
+    await chat.ask("What is Bayes' rule?")
+    let release = () => {}
+    state.waitForRead = new Promise<void>((resolve) => { release = resolve })
+    const channel = mocks.channels[0]!
+    channel.onmessage?.({ run_id: 'r', thread_id: 't', seq: 1, kind: 'run_completed', finish: 'stop' })
+    state.thread = thread({ title: 'Bayes rule basics', title_origin: 'automatic' })
+    state.waitForRead = Promise.resolve()
+    channel.onmessage?.({ run_id: 'r', thread_id: 't', seq: 2, kind: 'thread_titled', title: 'Bayes rule basics' })
+    await flush()
+    release()
+    await flush()
+    expect(chat.thread.value?.title).toBe('Bayes rule basics')
+    expect(chat.threads.value[0]?.title).toBe('Bayes rule basics')
+  })
+
+  it('keeps a typed name when a title event arrives late', async () => {
+    const state = backend()
+    const { useChat } = await import('../useChat')
+    const chat = useChat()
+    await chat.ask("What is Bayes' rule?")
+    state.thread = thread({ title: 'My notes', title_origin: 'typed' })
+    await chat.renameThread('t', 'My notes')
+    mocks.channels[0]!.onmessage?.({ run_id: 'r', thread_id: 't', seq: 2, kind: 'thread_titled', title: 'Bayes rule basics' })
+    expect(chat.thread.value?.title).toBe('My notes')
+    expect(chat.threads.value[0]?.title).toBe('My notes')
   })
 
   it('is on by default and the chat setting switches it off', async () => {
