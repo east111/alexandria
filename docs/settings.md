@@ -37,6 +37,10 @@ default for each profile on this device. Switching it off asks for confirmation
 if the profile has saved history. Confirming erases the saved searches and opened
 items. Turning it on again starts with an empty history.
 
+During an assessment or interview check, Alexandria hides saved history and
+pauses recording. Wait until the check ends to clear history or turn remembering
+off. The saved entries and your preference are preserved during the check.
+
 To empty the history and keep remembering future searches, choose **Clear search
 history** and confirm. This is permanent. For individual removal or a six-second
 Undo after clearing both groups, use the [search palette](user-guide.md#search-history).
