@@ -1,11 +1,12 @@
 //! Device-wide model downloads used for on-device search and speech.
+pub(crate) mod directory;
 pub mod download;
 pub mod registry;
 
 use registry::PackSpec;
 use serde::Serialize;
 use std::fs;
-use std::io::{self, ErrorKind};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tokio_util::sync::CancellationToken;
@@ -35,7 +36,7 @@ pub enum InstallOutcome {
 }
 
 pub struct SearchPackStore {
-    root: PathBuf,
+    directory: directory::PackDirectory,
     operation: tokio::sync::Mutex<()>,
     active: Mutex<Option<CancellationToken>>,
     pack: PackSpec<'static, 2>,
@@ -44,38 +45,14 @@ pub struct SearchPackStore {
 impl SearchPackStore {
     pub fn new(root: PathBuf, pack: PackSpec<'static, 2>) -> Self {
         Self {
-            root,
+            directory: directory::PackDirectory::new(&root, pack.id),
             pack,
             operation: Default::default(),
             active: Default::default(),
         }
     }
-    fn live(&self) -> PathBuf {
-        self.root.join(self.pack.id)
-    }
-
-    fn stage(&self) -> PathBuf {
-        self.root.join(".incoming")
-    }
-
-    fn previous(&self) -> PathBuf {
-        self.root.join(".previous")
-    }
-
-    // Called under the operation lock, including on the first status after a restart.
-    fn recover(&self) -> io::Result<()> {
-        discard(&self.stage())?;
-        let previous = self.previous();
-        if previous.try_exists()? && !self.live().try_exists()? {
-            fs::rename(previous, self.live())?;
-        } else {
-            discard(&previous)?;
-        }
-        Ok(())
-    }
-
     async fn disk_state(&self) -> io::Result<PackState> {
-        let dir = self.live();
+        let dir = self.directory.live.clone();
         let pack = self.pack;
         tokio::task::spawn_blocking(move || inspect(&dir, pack)).await?
     }
@@ -90,7 +67,7 @@ impl SearchPackStore {
             PackState::Downloading
         } else {
             let _operation = self.operation.lock().await;
-            self.recover()?;
+            self.directory.recover()?;
             self.disk_state().await?
         };
         Ok(PackStatus {
@@ -114,7 +91,7 @@ impl SearchPackStore {
         };
         let _operation = self.operation.lock().await;
         let _registration = registration;
-        self.recover()?;
+        self.directory.recover()?;
         if self.disk_state().await? == PackState::Ready {
             return Ok(InstallOutcome::Installed);
         }
@@ -124,31 +101,20 @@ impl SearchPackStore {
         if !allow_metered && is_metered() {
             return Ok(InstallOutcome::NeedsConsent);
         }
-        let stage = self.stage();
-        fs::create_dir_all(&stage)?;
-        let _cleanup = StagingDirectory(&stage);
+        let stage = self.directory.stage()?;
         for file in self.pack.files {
-            match download::download_file(client, file, &stage, &mut |_| {}, &cancel).await {
+            match download::download_file(client, file, stage.path(), &mut |_| {}, &cancel).await {
                 Ok(()) => {}
                 Err(download::Error::Cancelled) => return Ok(InstallOutcome::Cancelled),
                 Err(err) => return Err(err.into()),
             }
         }
-        fs::write(stage.join("revision"), self.pack.revision)?;
-        fs::write(stage.join("LICENSE"), include_bytes!("E5-LICENSE"))?;
+        fs::write(stage.path().join("revision"), self.pack.revision)?;
+        fs::write(stage.path().join("LICENSE"), include_bytes!("E5-LICENSE"))?;
         if cancel.is_cancelled() {
             return Ok(InstallOutcome::Cancelled);
         }
-        let live = self.live();
-        let previous = self.previous();
-        if live.try_exists()? {
-            fs::rename(&live, &previous)?;
-        }
-        if let Err(err) = fs::rename(&stage, &live) {
-            self.recover()?;
-            return Err(err.into());
-        }
-        discard(&previous)?;
+        stage.publish()?;
         Ok(InstallOutcome::Installed)
     }
 
@@ -171,20 +137,7 @@ impl SearchPackStore {
     pub async fn remove(&self) -> io::Result<()> {
         self.request_cancel();
         let _operation = self.operation.lock().await;
-        self.recover()?;
-        if self.live().try_exists()? {
-            fs::rename(self.live(), self.stage())?;
-            discard(&self.stage())?;
-        }
-        Ok(())
-    }
-}
-
-struct StagingDirectory<'a>(&'a Path);
-
-impl Drop for StagingDirectory<'_> {
-    fn drop(&mut self) {
-        let _ = discard(self.0);
+        self.directory.remove()
     }
 }
 
@@ -193,15 +146,6 @@ struct Transfer<'a>(&'a SearchPackStore);
 impl Drop for Transfer<'_> {
     fn drop(&mut self) {
         *self.0.active.lock().unwrap_or_else(|p| p.into_inner()) = None;
-    }
-}
-
-fn discard(path: &Path) -> io::Result<()> {
-    match fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_dir() => fs::remove_dir_all(path),
-        Ok(_) => fs::remove_file(path),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e),
     }
 }
 

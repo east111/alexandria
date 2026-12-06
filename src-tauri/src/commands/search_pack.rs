@@ -45,7 +45,7 @@ mod tests {
             .unwrap();
         let status = || search_pack_status(app.state());
         assert_eq!(status().await.unwrap().state, PackState::Absent);
-        assert!(search_pack_install(app.state(), false).await.is_err());
+        assert!(search_pack_install(app.state(), true).await.is_err());
         assert_eq!(root.path().read_dir().unwrap().count(), 0);
         let dir = root.path().join("test-pack");
         std::fs::create_dir(&dir).unwrap();

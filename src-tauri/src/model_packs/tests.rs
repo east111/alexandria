@@ -1,4 +1,6 @@
 use super::*;
+use registry::ModelFile;
+use std::future::Future;
 
 #[tokio::test]
 async fn absent_pack_reports_download_size_without_creating_files() {
@@ -10,7 +12,6 @@ async fn absent_pack_reports_download_size_without_creating_files() {
     assert_eq!(root.path().read_dir().unwrap().count(), 0);
 }
 
-use registry::ModelFile;
 const FILE: ModelFile = ModelFile {
     name: "graph",
     url: "http://127.0.0.1:9/graph",
@@ -55,6 +56,15 @@ async fn server() -> (tokio::net::TcpListener, PackSpec<'static, 2>) {
     (listener, pack)
 }
 
+// A rejected request or a lock regression should fail the fixture promptly.
+async fn exercise<T>(operation: impl Future<Output = T>, server: impl Future<Output = ()>) -> T {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(operation, server).0
+    })
+    .await
+    .expect("pack operation timed out")
+}
+
 async fn respond(listener: &tokio::net::TcpListener, body: &str) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let (mut conn, _) = listener.accept().await.unwrap();
@@ -74,10 +84,11 @@ async fn failed_second_file_leaves_no_pack_and_retry_installs_both_files() {
     let store = SearchPackStore::new(root.path().into(), pack);
     let client = reqwest::Client::new();
     for body in ["ab", "xyz", "abc"] {
-        let (result, ()) = tokio::join!(store.install(&client, true, || true), async {
+        let result = exercise(store.install(&client, true, || true), async {
             respond(&listener, "abc").await;
             respond(&listener, body).await;
-        });
+        })
+        .await;
         if body == "abc" {
             assert_eq!(result.unwrap(), InstallOutcome::Installed);
             assert_eq!(store.status().await.unwrap().state, PackState::Ready);
@@ -98,7 +109,7 @@ async fn cancel_or_remove_during_a_stalled_download_waits_for_cleanup() {
         let (listener, pack) = server().await;
         let store = SearchPackStore::new(root.path().into(), pack);
         let client = reqwest::Client::new();
-        let (result, ()) = tokio::join!(store.install(&client, false, || false), async {
+        let result = exercise(store.install(&client, false, || false), async {
             respond(&listener, "abc").await;
             let (_stalled, _) = listener.accept().await.unwrap();
             assert_eq!(store.status().await.unwrap().state, PackState::Downloading);
@@ -109,7 +120,8 @@ async fn cancel_or_remove_during_a_stalled_download_waits_for_cleanup() {
                 store.cancel().await;
             }
             assert_eq!(root.path().read_dir().unwrap().count(), 0);
-        });
+        })
+        .await;
         assert_eq!(result.unwrap(), InstallOutcome::Cancelled);
         assert_eq!(store.status().await.unwrap().state, PackState::Absent);
     }
@@ -120,10 +132,10 @@ async fn interrupted_replacement_restores_previous_pack_and_retry_failure_preser
     let root = tempfile::tempdir().unwrap();
     let (listener, pack) = server().await;
     let store = SearchPackStore::new(root.path().into(), pack);
-    let previous = root.path().join(".previous");
+    let previous = root.path().join(".test-pack.previous");
     std::fs::create_dir(&previous).unwrap();
     std::fs::write(previous.join("revision"), "old").unwrap();
-    let incoming = root.path().join(".incoming");
+    let incoming = root.path().join(".test-pack.incoming");
     std::fs::create_dir(&incoming).unwrap();
     std::fs::write(incoming.join("graph"), "partial").unwrap();
     assert_eq!(
@@ -131,10 +143,11 @@ async fn interrupted_replacement_restores_previous_pack_and_retry_failure_preser
         PackState::WrongRevision
     );
     let client = reqwest::Client::new();
-    let (result, ()) = tokio::join!(
+    let result = exercise(
         store.install(&client, false, || false),
-        respond(&listener, "bad")
-    );
+        respond(&listener, "bad"),
+    )
+    .await;
     assert!(result.is_err());
     assert_eq!(
         store.status().await.unwrap().state,

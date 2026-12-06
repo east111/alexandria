@@ -24,6 +24,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use crate::model_packs::directory::PackDirectory;
 #[cfg(test)]
 use crate::model_packs::download::verify;
 use crate::model_packs::download::{self, file_len, file_sha256};
@@ -198,6 +199,11 @@ pub fn service(app_data_dir: &Path) -> &'static SpeechService {
 
 impl SpeechService {
     pub fn new(root: PathBuf) -> Self {
+        for model in registry::MODELS {
+            if let Err(error) = PackDirectory::new(&root, model.id).recover() {
+                log::warn!("speech model {} recovery: {error}", model.id);
+            }
+        }
         Self {
             root,
             state_lock: Mutex::new(()),
@@ -310,19 +316,11 @@ impl SpeechService {
         let lock = self.model_lock(model);
         let _guard = lock.lock().await;
 
-        let dir = self.model_dir(model);
-        tokio::fs::create_dir_all(&dir).await?;
-        // Under the model lock, any partial download is left over from an
-        // interrupted run.
-        let mut entries = tokio::fs::read_dir(&dir).await?;
-        while let Some(entry) = entries.next_entry().await? {
-            if entry.file_name().to_string_lossy().ends_with(".part") {
-                let _ = tokio::fs::remove_file(entry.path()).await;
-            }
-        }
+        let directory = PackDirectory::new(&self.root, model.id);
+        directory.recover()?;
         let mut missing: Vec<&ModelFile> = Vec::new();
         for file in model.files() {
-            let path = dir.join(file.name);
+            let path = directory.live.join(file.name);
             let expected = file.sha256;
             let size = file.size;
             let valid = tokio::task::spawn_blocking(move || {
@@ -339,13 +337,25 @@ impl SpeechService {
         let total: u64 = missing.iter().map(|file| file.size).sum();
         let mut done = 0u64;
         progress(0, total);
-        for file in missing {
-            let before = done;
-            download_file(client, file, &dir, &mut |bytes| {
-                progress(before + bytes, total)
-            })
-            .await?;
-            done += file.size;
+        if !missing.is_empty() {
+            let stage = directory.stage()?;
+            for file in model.files() {
+                if missing.contains(&file) {
+                    download_file(client, file, stage.path(), &mut |bytes| {
+                        progress(done + bytes, total)
+                    })
+                    .await?;
+                    done += file.size;
+                } else {
+                    // Reuse verified files when repairing a shared speech model.
+                    let from = directory.live.join(file.name);
+                    let to = stage.path().join(file.name);
+                    if tokio::fs::hard_link(&from, &to).await.is_err() {
+                        tokio::fs::copy(from, to).await?;
+                    }
+                }
+            }
+            stage.publish()?;
         }
         progress(total, total);
 
@@ -375,11 +385,7 @@ impl SpeechService {
                 continue;
             };
             self.evict(model_id);
-            match tokio::fs::remove_dir_all(self.model_dir(model)).await {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error.into()),
-            }
+            PackDirectory::new(&self.root, model.id).remove()?;
         }
         Ok(())
     }
@@ -665,5 +671,28 @@ mod tests {
         assert!(matches!(error, SpeechError::UnknownLanguage(_)));
         let error = service.check("en", "hello", &[]).unwrap_err();
         assert!(matches!(error, SpeechError::InvalidAudio(_)));
+    }
+}
+
+#[cfg(test)]
+mod pack_download_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn failed_language_install_leaves_no_partial_model_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let service = SpeechService::new(root.path().into());
+        let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = reqwest::Client::builder()
+            .proxy(reqwest::Proxy::all(format!("http://{}", proxy.local_addr().unwrap())).unwrap())
+            .timeout(std::time::Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let reject = async {
+            let _ = proxy.accept().await.unwrap();
+        };
+        let (result, ()) = tokio::join!(service.install("en", &client, &|_, _| {}), reject);
+        assert!(result.is_err());
+        assert_eq!(root.path().read_dir().unwrap().count(), 0);
     }
 }
