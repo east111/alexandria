@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * The Web graph: every skill as a dot laid out by attraction and repulsion,
+ * The web graph (the Simple view): every skill as a dot laid out by attraction and repulsion,
  * prerequisite lines and dotted relation lines, names for what is lit, hover
  * and keyboard emphasis, one Tab stop with arrow-key roving, dot drag with a
  * live force run, wheel and pinch zoom and background pan. A double click or
@@ -24,12 +24,12 @@
  *   of lines and dots, one transparent button per dot (placed and sized by
  *   `useWebGraph`) and the names.
  * - The explorer (ticket 05) does not mount this component, because its node
- *   elements must stay the same DOM nodes across Web, Simple and Detailed so
+ *   elements must stay the same DOM nodes across Simple and Detailed so
  *   they can travel and keep focus. In Web its adapter (`useExplorerWeb`)
  *   calls `useWebGraph` with the explorer's map element as root and its
  *   canvas and names layer as layers; `useWebGraph` places and sizes the
  *   explorer's existing node elements as the dots' buttons. They render
- *   `WebGraphDot` in place of the Simple or Detailed skin, seen only while
+ *   `WebGraphDot` in place of the Detailed skin, seen only while
  *   nodes travel between views, and bind the same attributes and handlers as
  *   the template below (`data-skill`, `tabindex` from `roving`,
  *   `aria-pressed`, click, pointerenter and pointerleave on the node; key,
