@@ -40,7 +40,7 @@ DOMAINS = [
     ("Identity", r"^local_identity$"),
     ("Guardianship", r"^guardian_"),
     ("Taxonomy", r"^(subject_fields|subjects|skills|skill_prerequisites|skill_relations|taxonomy_versions)$"),
-    ("Courses and learning", r"^(courses|course_chapters|course_elements|element_skill_tags|enrollments|element_progress|course_notes|video_chapters|catalog)$"),
+    ("Courses and learning", r"^(courses|course_chapters|course_elements|element_skill_tags|enrollments|element_progress|course_notes|reading_positions|video_chapters|catalog)$"),
     ("Assessments", r"^(question_banks|assessment_items|assessment_item_skills|assessment_item_probes|assessment_attempts|assessment_probes|attempt_items|hosted_attempt_keys)$"),
     ("Goals", r"^goal_template"),
     ("Community plugins", r"^(plugin_|element_submissions$)"),

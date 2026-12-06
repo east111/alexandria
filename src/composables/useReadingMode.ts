@@ -53,6 +53,7 @@ export interface ReadingModeOptions {
   phone: Ref<boolean>
   /** Changes on entry to every lesson. */
   lessonKey: Ref<string | null | undefined>
+  onPositionChange: () => void
 }
 
 /**
@@ -61,7 +62,7 @@ export interface ReadingModeOptions {
  * scroller plus taps, focus and lesson entry (`readingChromeShown`).
  * `active` is false wherever chrome stays static.
  */
-export function useReadingMode({ scroller, header, footer, lessonType, phone, lessonKey }: ReadingModeOptions) {
+export function useReadingMode({ scroller, header, footer, lessonType, phone, lessonKey, onPositionChange }: ReadingModeOptions) {
   const shown = ref(true)
   // The bars' heights, so the lesson can pad its own ends while they overlay it.
   const insets = ref({ top: 0, bottom: 0 })
@@ -98,6 +99,7 @@ export function useReadingMode({ scroller, header, footer, lessonType, phone, le
     update({ scroll: { direction: next, distance: travel }, atEnd: atEnd(el) })
   }
   function onScroll() {
+    onPositionChange()
     if (!frame) frame = requestAnimationFrame(onFrame)
   }
   /**

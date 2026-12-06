@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed, watch, nextTick } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAndroidBack } from '@/composables/useAndroidBack'
 import { useLocalApi } from '@/composables/useLocalApi'
@@ -11,6 +11,7 @@ import InfoTip from '@/components/ui/InfoTip.vue'
 import LearnerTutor from '@/components/course/LearnerTutor.vue'
 import CourseNotesSection from '@/components/course/CourseNotesSection.vue'
 import { usePhoneLayout } from '@/composables/usePhoneLayout'
+import { useReadingPosition } from '@/composables/useReadingPosition'
 import { useReadingMode } from '@/composables/useReadingMode'
 import { useChat } from '@/composables/useChat'
 import { useChatAvailability } from '@/composables/useChatAvailability'
@@ -298,8 +299,21 @@ watch(activeElement, async (next, previous) => {
 // lesson and leave while the learner reads down; a 4 px rail stays.
 const playerHeader = ref<HTMLElement | null>(null)
 const playerFooter = ref<HTMLElement | null>(null)
+const lessonContent = ref<HTMLElement | null>(null)
+const lessonScroller = computed(() => phone.value ? lessonBody.value : lessonContent.value)
+const loadedText = ref<string | null>(null)
+watch(activeElement, () => { loadedText.value = null })
+const readyReading = computed(() => {
+  const id = loadedText.value
+  return id && id === activeElement.value && elementStatus(id) !== 'completed' ? id : null
+})
+const recordReadingScroll = useReadingPosition(courseId, readyReading, lessonScroller, () => reading.reveal())
+// Capture the final offset before navigation changes the scroller’s layout.
+onBeforeRouteLeave(() => { recordReadingScroll() })
+watch(activeElement, recordReadingScroll, { flush: 'pre' })
 const reading = useReadingMode({
-  scroller: lessonBody,
+  scroller: lessonScroller,
+  onPositionChange: recordReadingScroll,
   header: playerHeader,
   footer: playerFooter,
   lessonType: computed(() => currentElement.value?.element_type),
@@ -1017,6 +1031,7 @@ const elementHostContext = computed<ElementHostContext | null>(() => {
     enrollmentId: enrollment.value?.id ?? null,
     integritySessionId: sentinelStarted.value ? sentinel.getSessionId() : null,
     readOnly: courseCompleted.value,
+    onTextReady: () => { if (el.id === activeElement.value) loadedText.value = el.id },
     onDownload: onDownloadClick,
     onComplete: () => { void markComplete() },
     onScoredComplete: (score: number) => { void markComplete(score) },
@@ -1519,6 +1534,7 @@ const elementHostContext = computed<ElementHostContext | null>(() => {
             <!-- Dispatched via elementRegistry. Phase 0 of plugin system. -->
             <!-- ============================== -->
             <div
+              ref="lessonContent"
               class="lesson-content flex"
               :class="isFullBleedElement
                 ? 'flex-1 min-h-0 overflow-y-auto'

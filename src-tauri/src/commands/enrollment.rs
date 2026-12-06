@@ -201,6 +201,70 @@ pub async fn record_last_lesson(
         .await
 }
 
+/// Save how far down a text lesson the learner has read on this device.
+#[tauri::command]
+pub async fn save_reading_position(
+    state: State<'_, AppState>,
+    course_id: String,
+    element_id: String,
+    scroll_top: f64,
+) -> Result<(), String> {
+    state
+        .db_executor
+        .execute(
+            DatabaseWorkload::Learner,
+            state.profile_lease(),
+            "enrollment.save_reading_position",
+            move |db| {
+                enrollment::save_reading_position(db, &course_id, &element_id, scroll_top)
+                    .map_err(|e| e.to_string())
+            },
+        )
+        .await
+}
+
+/// Read the saved scroll offset for a text lesson on this device, if any.
+#[tauri::command]
+pub async fn get_reading_position(
+    state: State<'_, AppState>,
+    course_id: String,
+    element_id: String,
+) -> Result<Option<f64>, String> {
+    state
+        .db_executor
+        .execute(
+            DatabaseWorkload::Learner,
+            state.profile_lease(),
+            "enrollment.get_reading_position",
+            move |db| {
+                enrollment::get_reading_position(db, &course_id, &element_id)
+                    .map_err(|e| e.to_string())
+            },
+        )
+        .await
+}
+
+/// Clear the saved reading position for a text lesson on this device.
+#[tauri::command]
+pub async fn clear_reading_position(
+    state: State<'_, AppState>,
+    course_id: String,
+    element_id: String,
+) -> Result<(), String> {
+    state
+        .db_executor
+        .execute(
+            DatabaseWorkload::Learner,
+            state.profile_lease(),
+            "enrollment.clear_reading_position",
+            move |db| {
+                enrollment::clear_reading_position(db, &course_id, &element_id)
+                    .map_err(|e| e.to_string())
+            },
+        )
+        .await
+}
+
 /// Record a built-in assessment response. See
 /// [`enrollment::record_submission`].
 #[tauri::command]

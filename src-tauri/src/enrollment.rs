@@ -30,6 +30,10 @@ pub enum EnrollmentError {
     NotEnrolled,
     #[error("that lesson is not in this enrolment's course")]
     NotInCourse,
+    #[error("reading position is only recorded for text lessons")]
+    NotTextLesson,
+    #[error("reading position must be a finite non-negative offset")]
+    InvalidReadingPosition,
     #[error("only a completed or left course can be restarted")]
     NotFinished,
     #[error("verified course document CID must be canonical lowercase 32-byte hex")]
@@ -237,6 +241,10 @@ pub fn restart(
         params![current.course_id],
     )?;
     tx.execute(
+        "DELETE FROM reading_positions WHERE course_id = ?1",
+        params![current.course_id],
+    )?;
+    tx.execute(
         "UPDATE enrollments SET status = 'active', completed_at = NULL, last_element_id = NULL, \
              enrolled_at = datetime('now'), updated_at = datetime('now') WHERE id = ?1",
         params![enrollment_id],
@@ -346,6 +354,83 @@ pub fn record_last_lesson(
         "UPDATE enrollments SET last_element_id = ?2, updated_at = datetime('now') \
          WHERE id = ?1 AND last_element_id IS NOT ?2",
         params![enrollment_id, element_id],
+    )?;
+    Ok(())
+}
+
+/// Saves how far down a text lesson the learner has read on this device.
+/// Stored in a device-only, per-profile table outside `SYNCABLE_TABLES`,
+/// settings sync and the guardian snapshot. Refused for lessons outside the
+/// course, non-text lessons, and negative or non-finite offsets.
+pub fn save_reading_position(
+    db: &crate::db::Database,
+    course_id: &str,
+    element_id: &str,
+    scroll_top: f64,
+) -> Result<(), EnrollmentError> {
+    if !scroll_top.is_finite() || scroll_top < 0.0 {
+        return Err(EnrollmentError::InvalidReadingPosition);
+    }
+    let element_type: String = db
+        .conn()
+        .query_row(
+            "SELECT e.element_type FROM course_elements e \
+             JOIN course_chapters c ON c.id = e.chapter_id \
+             WHERE c.course_id = ?1 AND e.id = ?2",
+            params![course_id, element_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or(EnrollmentError::NotInCourse)?;
+    if element_type != "text" {
+        return Err(EnrollmentError::NotTextLesson);
+    }
+    db.conn().execute(
+        &format!(
+            "INSERT INTO reading_positions (course_id, element_id, scroll_top)
+             SELECT ?1, ?2, ?3 WHERE NOT EXISTS (
+                 SELECT 1 FROM element_progress
+                 WHERE element_id = ?2 AND status = 'completed' AND enrollment_id = (
+                     SELECT id FROM enrollments WHERE course_id = ?1
+                     ORDER BY {LAST_ACTIVITY} DESC LIMIT 1
+                 )
+             )
+             ON CONFLICT(course_id, element_id) DO UPDATE SET
+                 scroll_top = excluded.scroll_top, updated_at = datetime('now')"
+        ),
+        params![course_id, element_id, scroll_top],
+    )?;
+    Ok(())
+}
+
+/// Returns the saved scroll offset for a text lesson on this device, or `None`
+/// if none has been saved (or it was cleared on completion).
+pub fn get_reading_position(
+    db: &crate::db::Database,
+    course_id: &str,
+    element_id: &str,
+) -> Result<Option<f64>, EnrollmentError> {
+    Ok(db
+        .conn()
+        .query_row(
+            "SELECT scroll_top FROM reading_positions \
+             WHERE course_id = ?1 AND element_id = ?2",
+            params![course_id, element_id],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+/// Clears the saved reading position for a lesson on this device (for example
+/// once the learner completes it). Idempotent when nothing is saved.
+pub fn clear_reading_position(
+    db: &crate::db::Database,
+    course_id: &str,
+    element_id: &str,
+) -> Result<(), EnrollmentError> {
+    db.conn().execute(
+        "DELETE FROM reading_positions WHERE course_id = ?1 AND element_id = ?2",
+        params![course_id, element_id],
     )?;
     Ok(())
 }
@@ -620,9 +705,13 @@ pub fn latest_submission(
 
 #[cfg(test)]
 mod tests {
-    use super::{enroll, leave, list, record_last_lesson, restart, resume_lesson, EnrollmentError};
+    use super::{
+        clear_reading_position, enroll, get_reading_position, leave, list, record_last_lesson,
+        restart, resume_lesson, save_reading_position, update_progress, EnrollmentError,
+    };
     use crate::crypto::hash::entity_id;
     use crate::db::Database;
+    use crate::domain::enrollment::UpdateProgressRequest;
     use alexandria_verify::course::{
         AuthorizedAttestor, CourseCompletionPolicy, EvidenceRequirement,
         COMPLETION_POLICY_FORMAT_VERSION,
@@ -1139,10 +1228,80 @@ mod tests {
         let db = test_db();
         let enrollment_id = course_with_three_lessons(&db);
         record_last_lesson(&db, &enrollment_id, "l3").unwrap();
+        save_reading_position(&db, "c1", "l3", 420.5).unwrap();
         leave(&db, &enrollment_id).unwrap();
         let again = restart(&db, &enrollment_id).unwrap();
         assert_eq!(again.last_element_id, None);
         assert_eq!(resumed(&db, None), at("ch1", "l1"));
+        assert_eq!(get_reading_position(&db, "c1", "l3").unwrap(), None);
+    }
+
+    #[test]
+    fn reading_position_saves_updates_and_clears_for_text_lessons_only() {
+        let db = test_db();
+        let enrollment_id = course_with_three_lessons(&db);
+        db.conn()
+            .execute(
+                "INSERT INTO course_elements (id, chapter_id, title, element_type, position) \
+                 VALUES ('q1', 'ch1', 'Quiz', 'quiz', 2)",
+                [],
+            )
+            .unwrap();
+
+        assert_eq!(get_reading_position(&db, "c1", "l1").unwrap(), None);
+
+        save_reading_position(&db, "c1", "l1", 312.5).unwrap();
+        assert_eq!(get_reading_position(&db, "c1", "l1").unwrap(), Some(312.5));
+        assert_eq!(get_reading_position(&db, "c1", "l2").unwrap(), None);
+
+        // Overwriting replaces the stored offset.
+        save_reading_position(&db, "c1", "l1", 640.0).unwrap();
+        assert_eq!(get_reading_position(&db, "c1", "l1").unwrap(), Some(640.0));
+
+        // Clearing removes only that lesson's offset and is idempotent.
+        save_reading_position(&db, "c1", "l2", 180.0).unwrap();
+        clear_reading_position(&db, "c1", "l1").unwrap();
+        assert_eq!(get_reading_position(&db, "c1", "l1").unwrap(), None);
+        assert_eq!(get_reading_position(&db, "c1", "l2").unwrap(), Some(180.0));
+        clear_reading_position(&db, "c1", "l1").unwrap();
+
+        // Completing a text lesson clears its reading position too.
+        update_progress(
+            &db,
+            enrollment_id,
+            UpdateProgressRequest {
+                element_id: "l2".into(),
+                status: "completed".into(),
+                score: None,
+                time_spent: None,
+                integrity_score: None,
+                integrity_session_id: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(get_reading_position(&db, "c1", "l2").unwrap(), None);
+
+        // A scroll write queued before completion may reach the command afterwards.
+        save_reading_position(&db, "c1", "l2", 181.0).unwrap();
+        assert_eq!(get_reading_position(&db, "c1", "l2").unwrap(), None);
+
+        // Non-text lessons, lessons outside the course, and invalid offsets are refused.
+        assert!(matches!(
+            save_reading_position(&db, "c1", "q1", 100.0),
+            Err(EnrollmentError::NotTextLesson)
+        ));
+        assert!(matches!(
+            save_reading_position(&db, "c1", "elsewhere", 100.0),
+            Err(EnrollmentError::NotInCourse)
+        ));
+        assert!(matches!(
+            save_reading_position(&db, "c1", "l1", -1.0),
+            Err(EnrollmentError::InvalidReadingPosition)
+        ));
+        assert!(matches!(
+            save_reading_position(&db, "c1", "l1", f64::NAN),
+            Err(EnrollmentError::InvalidReadingPosition)
+        ));
     }
 
     #[test]

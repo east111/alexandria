@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('vue-router', () => ({
+  onBeforeRouteLeave: vi.fn(),
   useRoute: () => ({ params: { id: 'course-1' } }),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }))

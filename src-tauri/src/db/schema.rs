@@ -210,6 +210,10 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
     // reopens it on any of their devices: the column travels with the
     // enrolment rows device sync already sends. No new synced table.
     (59, "enrollment_last_lesson", "ALTER TABLE enrollments ADD COLUMN last_element_id TEXT;"),
+    // How far down a text lesson the learner has read on this device, per
+    // profile. Device-only: outside SYNCABLE_TABLES, settings sync and the
+    // guardian snapshot.
+    (63, "reading_positions", include_str!("reading_positions.sql")),
 ];
 
 pub(crate) const MIGRATION_018_CALL_KINDS: &str = r#"

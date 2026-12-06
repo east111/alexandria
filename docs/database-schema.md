@@ -9,8 +9,8 @@ Status: live
 > it with `--check` to see whether this file is stale.
 
 **Engine**: SQLCipher (rusqlite, `bundled-sqlcipher`) — each profile is its own encrypted database, opened with `PRAGMA key`.
-**Schema**: 57 migrations from a baseline, family `alexandria.profile`, epoch 1.
-**Objects**: 159 tables, 141 indexes, 1 view, 10 triggers.
+**Schema**: 58 migrations from a baseline, family `alexandria.profile`, epoch 1.
+**Objects**: 160 tables, 141 indexes, 1 view, 12 triggers.
 
 ---
 
@@ -80,6 +80,7 @@ and requires a database's history to be an exact prefix of this list:
 55. `unit_statement_outbox`
 56. `status_list_documents`
 59. `enrollment_last_lesson`
+63. `reading_positions`
 
 A database is stamped with its schema family before any normal query runs:
 
@@ -305,7 +306,7 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `signature` TEXT — Ed25519 signature
 - `applied_at` TEXT NOT NULL default `datetime('now')`
 
-### Courses and learning (9)
+### Courses and learning (10)
 
 #### `catalog`
 
@@ -418,6 +419,13 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `course_document_version` INTEGER
 - `completion_policy_json` TEXT
 - `last_element_id` TEXT
+
+#### `reading_positions`
+
+- `course_id` TEXT PK → `courses.id`
+- `element_id` TEXT PK → `course_elements.id`
+- `scroll_top` REAL NOT NULL
+- `updated_at` TEXT NOT NULL default `datetime('now')`
 
 #### `video_chapters`
 
@@ -2035,7 +2043,7 @@ CREATE VIEW current_reputation_assertions AS
 SELECT * FROM reputation_assertions WHERE input_policy_state = 'valid';
 ```
 
-Triggers: `chat_message_search_delete`, `chat_message_search_insert`, `chat_message_search_update`, `completion_request_existing_journal`, `completion_request_journal_handoff`, `package_element_never_graded`, `package_element_never_skill_tagged`, `package_element_no_grading_insert`, `package_element_no_grading_update`, `snapshot_submission_checkpoint`.
+Triggers: `chat_message_search_delete`, `chat_message_search_insert`, `chat_message_search_update`, `completion_request_existing_journal`, `completion_request_journal_handoff`, `package_element_never_graded`, `package_element_never_skill_tagged`, `package_element_no_grading_insert`, `package_element_no_grading_update`, `reading_position_on_completed_insert`, `reading_position_on_completed_update`, `snapshot_submission_checkpoint`.
 
 ---
 
@@ -2140,6 +2148,8 @@ erDiagram
     enrollments ||--o{ package_attempts : enrollment_id
     package_attempts ||--o{ package_sequencing_state : attempt_id
     plugin_installed ||--o{ plugin_dependencies : plugin_cid
+    course_elements ||--o{ reading_positions : element_id
+    courses ||--o{ reading_positions : course_id
     record_destination_requests ||--o{ record_destination_request_secrets : request_id
     guardian_approval_requests ||--o{ record_destination_requests : request_id
     record_destinations ||--o{ record_destination_secrets : recipient_id

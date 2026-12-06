@@ -1631,4 +1631,100 @@ mod tests {
         sync(&phone, &laptop);
         assert_eq!(resumes_at(&laptop), "l1");
     }
+
+    #[test]
+    fn reading_position_stays_on_this_device_and_never_enters_sync_or_guardian_snapshots() {
+        let phone = device_with_enrolment("2026-12-01 09:00:00");
+        let laptop = device_with_enrolment("2026-12-01 09:00:00");
+
+        // Distinctive offset so any accidental leakage into a payload is unmistakable.
+        let sentinel_offset = 4729.25;
+        crate::enrollment::save_reading_position(&phone, "c1", "l2", sentinel_offset).unwrap();
+        assert_eq!(
+            crate::enrollment::get_reading_position(&phone, "c1", "l2").unwrap(),
+            Some(sentinel_offset)
+        );
+
+        assert!(!SYNCABLE_TABLES.contains(&"reading_positions"));
+        assert!(!crate::p2p::guardian::GUARDIAN_SYNC_TABLES.contains(&"reading_positions"));
+
+        // Device sync payload (table snapshot + settings snapshot) contains nothing about it.
+        let sync_payload = build_sync_payload(phone.conn()).unwrap();
+        assert!(sync_payload
+            .tables
+            .iter()
+            .all(|(table, _)| table != "reading_positions"));
+        let settings_snapshot = settings_outbound_snapshot(phone.conn()).unwrap();
+        let settings_json = serde_json::to_string(&settings_snapshot).unwrap();
+        assert!(!settings_json.contains("reading_position"));
+        assert!(!settings_json.contains("4729.25"));
+        let sync_json = serde_json::to_string(&sync_payload).unwrap();
+        assert!(!sync_json.contains("reading_positions"));
+        assert!(!sync_json.contains("scroll_top"));
+        assert!(!sync_json.contains("4729.25"));
+
+        // Syncing to another device leaves that device with no reading position.
+        apply_sync_payload(laptop.conn(), &sync_payload).unwrap();
+        assert_eq!(
+            crate::enrollment::get_reading_position(&laptop, "c1", "l2").unwrap(),
+            None
+        );
+
+        // Even a crafted inbound payload naming `reading_positions` is ignored.
+        let crafted = SyncPayload {
+            settings: vec![],
+            tables: vec![(
+                "reading_positions".into(),
+                vec![SyncRow {
+                    row_id: "c1:l2".into(),
+                    operation: "update".into(),
+                    data: Some(serde_json::json!({
+                        "course_id": "c1",
+                        "element_id": "l2",
+                        "scroll_top": sentinel_offset,
+                        "updated_at": "2026-12-01 10:00:00",
+                    })),
+                    updated_at: "2026-12-01 10:00:00".into(),
+                }],
+            )],
+        };
+        apply_sync_payload(laptop.conn(), &crafted).unwrap();
+        assert_eq!(
+            crate::enrollment::get_reading_position(&laptop, "c1", "l2").unwrap(),
+            None
+        );
+
+        // Guardian activity snapshot contains nothing about reading positions either.
+        let guardian_snapshot =
+            crate::p2p::guardian::build_activity_snapshot(phone.conn()).unwrap();
+        assert!(guardian_snapshot
+            .tables
+            .iter()
+            .all(|(table, _)| table != "reading_positions"));
+        let guardian_json = serde_json::to_string(&guardian_snapshot).unwrap();
+        assert!(!guardian_json.contains("reading_positions"));
+        assert!(!guardian_json.contains("scroll_top"));
+        assert!(!guardian_json.contains("4729.25"));
+
+        // Completion travels with progress. Applying it also clears the
+        // phone's local bookmark, even when the laptop completed the lesson.
+        crate::enrollment::update_progress(
+            &laptop,
+            "enr_1".into(),
+            crate::domain::enrollment::UpdateProgressRequest {
+                element_id: "l2".into(),
+                status: "completed".into(),
+                score: None,
+                time_spent: None,
+                integrity_score: None,
+                integrity_session_id: None,
+            },
+        )
+        .unwrap();
+        sync(&laptop, &phone);
+        assert_eq!(
+            crate::enrollment::get_reading_position(&phone, "c1", "l2").unwrap(),
+            None
+        );
+    }
 }
