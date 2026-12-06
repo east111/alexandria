@@ -37,7 +37,7 @@ Spec: (b) Job-description reading in Cloud → Deadlines, Defined results, Self-
 
 ### 2026-12-05 — Reader integration
 
-Cloud commits `1827e39` and `03dfa37` added the console fallback and bounded reader calls. The defaults are 5 seconds to connect, 90 seconds total and two concurrent reads per organisation per server process. An over-limit request gets HTTP 429 before the reader calls the backend. A reading makes at most one backend call. Manual role entry stays available after each reader error, for pasted and uploaded descriptions.
+Cloud commits `1827e39` and `03dfa37` added the console fallback and bounded reader calls. The defaults are 5 seconds to connect, 90 seconds total and two concurrent reads per organisation across all server processes sharing the database. Finishing or cancelling a reading releases its slot. An over-limit request gets HTTP 429 before the reader calls the backend. A reading makes at most one backend call. Manual role entry stays available after each reader error, for pasted and uploaded descriptions.
 
 Before the corpus merge, the implementer ran the full Cloud suite against PostgreSQL 18 and 19. Each run passed 732 tests. After merging ticket 12 into the reader at `8971a5d`, the implementer reran the corpus fixtures, reader HTTP and route authorisation tests, formatting, Clippy, docs, vendor and commit-subject checks. The reader tests used the stub. No live inference ran and the default model stayed the same.
 
