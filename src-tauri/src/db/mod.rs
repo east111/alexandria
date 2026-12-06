@@ -285,22 +285,10 @@ fn run_migrations_from_connection(
     ensure_migration_table(conn)?;
     let mut migrated = reconcile_provisional_notifications(conn, migrations)?;
 
-    let applied = {
-        let mut stmt = conn.prepare("SELECT version, name FROM _migrations ORDER BY version")?;
-        let rows = stmt.query_map([], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-        })?;
-        rows.collect::<Result<Vec<_>, _>>()?
-    };
-    for (index, (version, name)) in applied.iter().enumerate() {
-        if !matches!(migrations.get(index), Some((expected_version, expected_name, _))
-                if version == expected_version && name == expected_name)
-        {
-            return Err(DbError::Migration(format!(
-                "migration history is not a supported prefix at version {version} ({name}); \
-                     use a compatible application or repair the database history"
-            )));
-        }
+    let mut applied = migration_history(conn)?;
+    if !is_prefix(&applied, migrations) {
+        migrated += reconcile_polish_preview(conn, migrations)?;
+        applied = migration_history(conn)?;
     }
 
     for (version, name, sql) in migrations.iter().skip(applied.len()) {
@@ -336,6 +324,100 @@ fn run_migrations_from_connection(
     }
 
     Ok(migrated)
+}
+
+fn migration_history(conn: &Connection) -> Result<Vec<(i64, String)>, DbError> {
+    let mut stmt = conn.prepare("SELECT version, name FROM _migrations ORDER BY version")?;
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+fn is_prefix(history: &[(i64, String)], migrations: &[(i64, &str, &str)]) -> bool {
+    history.len() <= migrations.len()
+        && history
+            .iter()
+            .zip(migrations)
+            .all(|((version, name), (expected, label, _))| version == expected && name == label)
+}
+
+// Each pair maps a recorded version to the version with the same SQL on the
+// combined branch. Only these preview histories follow the common 55 entries.
+const POLISH_PREVIEWS: &[&[(i64, i64)]] = &[
+    &[(56, 57)],
+    &[(56, 57), (57, 58)],
+    &[(56, 58)],
+    &[(62, 62)],
+    &[(56, 56), (58, 58)],
+    &[(56, 56), (59, 59)],
+    &[(56, 56), (59, 59), (63, 63)],
+    &[(56, 56), (59, 59), (63, 63), (66, 66)],
+    &[(56, 56), (57, 57), (60, 60)],
+    &[(56, 56), (57, 57), (60, 60), (67, 67)],
+    &[(56, 56), (62, 62)],
+    &[(56, 56), (61, 61)],
+    &[(56, 56), (61, 61), (62, 62)],
+    &[(56, 56), (61, 61), (64, 64)],
+    &[(56, 56), (61, 61), (62, 62), (64, 64)],
+    &[(56, 56), (61, 61), (62, 62), (64, 64), (65, 65)],
+];
+
+fn reconcile_polish_preview(
+    conn: &Connection,
+    migrations: &[(i64, &str, &str)],
+) -> Result<usize, DbError> {
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    let history = migration_history(&tx)?;
+    if is_prefix(&history, migrations) {
+        return Ok(0);
+    }
+    let unsupported = || {
+        DbError::Migration("migration history is not a supported prefix or known preview".into())
+    };
+    if migrations.get(55).map(|m| (m.0, m.1)) != Some((56, "status_list_documents"))
+        || history.len() <= 55
+        || !is_prefix(&history[..55], migrations)
+    {
+        return Err(unsupported());
+    }
+    let tail = &history[55..];
+    let known = POLISH_PREVIEWS.iter().copied().find(|preview| {
+        preview.len() == tail.len()
+            && preview
+                .iter()
+                .zip(tail)
+                .all(|(&(old, canonical), (v, name))| {
+                    old == *v
+                        && migrations
+                            .get((canonical - 1) as usize)
+                            .is_some_and(|m| m.0 == canonical && m.1 == name)
+                })
+    });
+    let preview = known.ok_or_else(unsupported)?;
+    // Move higher versions first to preserve every marker and its original date.
+    for &(old, new) in preview.iter().rev().filter(|(old, new)| old != new) {
+        tx.execute(
+            "UPDATE _migrations SET version=?2 WHERE version=?1",
+            [old, new],
+        )?;
+    }
+    if matches!(preview, [(62, 62)] | [(56, 56), (62, 62)]) {
+        // The original standalone title migration only added the column.
+        tx.execute("UPDATE chat_threads SET title_origin='typed' WHERE title<>'' AND title_origin='placeholder'", [])?;
+    }
+    let last = preview.last().ok_or_else(unsupported)?.1;
+    let mut count = 0;
+    for &(v, name, sql) in migrations.iter().skip(55).take_while(|m| m.0 <= last) {
+        if !preview.iter().any(|(_, done)| *done == v) {
+            tx.execute_batch(sql)?;
+            tx.execute(
+                "INSERT INTO _migrations(version,name) VALUES (?1,?2)",
+                rusqlite::params![v, name],
+            )?;
+            count += 1;
+        }
+    }
+    tx.commit()?;
+    Ok(count)
 }
 
 /// The development notification branch used version 18 before main assigned
@@ -508,6 +590,50 @@ mod tests {
             ));
             assert!(db.conn.prepare("SELECT * FROM untouched").is_err());
         }
+    }
+
+    #[test]
+    fn known_preview_profiles_upgrade_atomically_and_preserve_their_data() {
+        let migrations = schema::MIGRATIONS;
+        for preview in POLISH_PREVIEWS {
+            if preview
+                .iter()
+                .any(|(_, v)| *v > migrations.last().unwrap().0)
+            {
+                continue;
+            }
+            let db = Database::open_in_memory().unwrap();
+            let mut old = migrations[..55].to_vec();
+            for &(recorded, canonical) in *preview {
+                let (_, name, sql) = migrations[(canonical - 1) as usize];
+                old.push((recorded, name, sql));
+            }
+            db.run_migrations_from(&old).unwrap();
+            db.conn.execute("INSERT INTO courses(id,title,author_address) VALUES ('kept','My course','local')", []).unwrap();
+            db.run_migrations().unwrap();
+            assert_eq!(
+                migration_history(db.conn()).unwrap().len(),
+                migrations.len()
+            );
+            assert_eq!(run_migrations_on_connection(db.conn()).unwrap(), 0);
+            assert_eq!(
+                db.conn
+                    .query_row("SELECT title FROM courses WHERE id='kept'", [], |r| r
+                        .get::<_, String>(0))
+                    .unwrap(),
+                "My course"
+            );
+        }
+        let db = Database::open_in_memory().unwrap();
+        let mut old = migrations[..56].to_vec();
+        old.push(migrations[58]);
+        db.run_migrations_from(&old).unwrap();
+        let before = migration_history(db.conn()).unwrap();
+        db.conn.execute_batch("CREATE TRIGGER reject_insert BEFORE INSERT ON _migrations BEGIN SELECT RAISE(ABORT,'fixture'); END").unwrap();
+        assert!(db.run_migrations().is_err());
+        assert_eq!(migration_history(db.conn()).unwrap(), before);
+        db.conn.execute_batch("DROP TRIGGER reject_insert").unwrap();
+        db.run_migrations().unwrap();
     }
 
     #[test]
