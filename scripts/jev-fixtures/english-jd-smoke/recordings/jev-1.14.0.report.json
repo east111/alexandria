@@ -1,0 +1,64 @@
+{
+  "manifest": {
+    "dataset_id": "english-jd-smoke-v1",
+    "provenance": "Three purpose-written English job descriptions. Sources, candidate selection and expected labels are agent-authored. Lexical baseline treats matches as required with unknown Bloom.",
+    "split": "synthetic",
+    "independently_labelled": false,
+    "language": "en",
+    "task": "job_description",
+    "taxonomy_digest": "cf308111296ecf792e7cb32b6eec78dacdb0cad0b064145144053e05ebe12348",
+    "model": "jev-1.14.0",
+    "rubric_version": "learning-v1",
+    "thresholds": [
+      0.5,
+      0.8
+    ]
+  },
+  "examples": 3,
+  "invalid_or_failed": 0,
+  "candidate_hits": 4,
+  "expected_positive_skills": 4,
+  "input_tokens": 4134,
+  "output_tokens": 1043,
+  "p50_ms": 462,
+  "p95_ms": 484,
+  "baseline": {
+    "true_positives": 4,
+    "false_positives": 1,
+    "false_negatives": 0,
+    "necessity_errors": 2,
+    "bloom_overstatements": 0,
+    "bloom_absolute_error": 0,
+    "bloom_pairs": 0,
+    "predictions": 5
+  },
+  "thresholds": [
+    [
+      0.5,
+      {
+        "true_positives": 3,
+        "false_positives": 0,
+        "false_negatives": 1,
+        "necessity_errors": 0,
+        "bloom_overstatements": 0,
+        "bloom_absolute_error": 0,
+        "bloom_pairs": 3,
+        "predictions": 5
+      }
+    ],
+    [
+      0.8,
+      {
+        "true_positives": 3,
+        "false_positives": 0,
+        "false_negatives": 1,
+        "necessity_errors": 0,
+        "bloom_overstatements": 0,
+        "bloom_absolute_error": 0,
+        "bloom_pairs": 3,
+        "predictions": 5
+      }
+    ]
+  ],
+  "rollout_approved": false
+}

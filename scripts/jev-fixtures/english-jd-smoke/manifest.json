@@ -1,0 +1,15 @@
+{
+  "dataset_id": "english-jd-smoke-v1",
+  "provenance": "Three purpose-written English job descriptions. Sources, candidate selection and expected labels are agent-authored. Lexical baseline treats matches as required with unknown Bloom.",
+  "split": "synthetic",
+  "independently_labelled": false,
+  "language": "en",
+  "task": "job_description",
+  "taxonomy_digest": "cf308111296ecf792e7cb32b6eec78dacdb0cad0b064145144053e05ebe12348",
+  "model": "jev-1.13.0",
+  "rubric_version": "learning-v1",
+  "thresholds": [
+    0.5,
+    0.8
+  ]
+}
