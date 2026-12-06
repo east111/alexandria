@@ -149,6 +149,10 @@ export function motionBackend(theme: 'light' | 'dark' = 'light', developerBuild 
   async function invoke(command: string, args?: Record<string, unknown>): Promise<unknown> {
     switch (command) {
       case 'dev_seed_catalog': return { enabled: developerBuild, resources: [] }
+      case 'keyword_search': return args?.query === 'sort alg' ? [
+        { kind: 'course', id: courses[0]!.id, title: courses[0]!.title },
+        { kind: 'skill', id: skills[0]!.id, title: skills[0]!.name },
+      ] : []
       case 'search_pack_status': return { state: searchPackReady ? 'ready' : 'absent', size_bytes: 135_137_323 }
       case 'search_pack_install':
         if (!args?.allowMetered) return 'needs_consent'

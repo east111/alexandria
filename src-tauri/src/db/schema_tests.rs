@@ -231,8 +231,8 @@ fn the_schema_keeps_what_the_runtime_reads() {
         .iter()
         .any(|v| v == "current_reputation_assertions"));
     // Three integrity triggers, three keeping chat search in step, and four
-    // refusing to grade a package element.
-    assert_eq!(names(db.conn(), "trigger").len(), 10);
+    // refusing to grade a package element, plus fifteen maintaining palette search.
+    assert_eq!(names(db.conn(), "trigger").len(), 25);
 }
 
 /// Asserting that a wanted object is present cannot catch an unwanted one
@@ -292,11 +292,11 @@ fn the_schema_object_counts_are_pinned() {
         .into_iter()
         .filter(|t| t != "_migrations" && t != "_schema_identity")
         .count();
-    assert_eq!(tables, 164, "table count changed");
+    assert_eq!(tables, 170, "table count changed");
     assert_eq!(names(db.conn(), "index").len(), 141, "index count changed");
     assert_eq!(
         names(db.conn(), "trigger").len(),
-        10,
+        25,
         "trigger count changed"
     );
     assert_eq!(names(db.conn(), "view").len(), 1, "view count changed");
@@ -784,7 +784,8 @@ fn provisional_notifications_upgrade_preserves_data_and_backfills_call_kinds() {
             (55, "unit_statement_outbox".into()),
             (56, "status_list_documents".into()),
             (61, "chat_message_cached_input".into()),
-            (62, "chat_title_origin".into())
+            (62, "chat_title_origin".into()),
+            (64, "ranked_keyword_search".into())
         ]
     );
     let applied_at: String = db
@@ -987,4 +988,27 @@ fn provisional_notifications_unknown_histories_are_refused_without_rewriting_the
             1
         );
     }
+}
+
+#[test]
+fn keyword_search_backfills_existing_course_metadata_on_upgrade() {
+    let db = Database::open_in_memory().unwrap();
+    let before = MIGRATIONS
+        .iter()
+        .position(|(version, _, _)| *version == 64)
+        .unwrap();
+    db.run_migrations_from(&MIGRATIONS[..before]).unwrap();
+    db.conn()
+        .execute(
+            "INSERT INTO courses (id, title, author_address) VALUES ('c', 'Geometry', 'author')",
+            [],
+        )
+        .unwrap();
+    assert!(crate::keyword_search::search(db.conn(), "geom")
+        .unwrap()
+        .is_empty());
+    db.run_migrations().unwrap();
+    let hits = crate::keyword_search::search(db.conn(), "geom").unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].id, "c");
 }

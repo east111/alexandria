@@ -27,6 +27,7 @@ pub mod interview_panel;
 #[cfg(test)]
 mod json_limit_boundaries;
 pub mod launch_window;
+pub use alexandria_studio::keyword_search;
 pub mod learning_records;
 pub mod model_packs;
 pub mod net;
@@ -2057,6 +2058,7 @@ pub fn run() {
             commands::taxonomy::list_subject_fields,
             commands::taxonomy::list_subjects,
             commands::taxonomy::list_skills,
+            commands::keyword_search::keyword_search,
             commands::taxonomy::get_skill,
             commands::taxonomy::list_skill_graph_edges,
             commands::taxonomy::list_skill_graph_relations,
