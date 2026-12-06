@@ -320,6 +320,28 @@ if (screen === 'motion') {
     notEndedByPlayer: backend.notEndedByPlayer,
     navigate: (path: string) => router.push(path),
   } })
+} else if (screen === 'chat-connection') {
+  const withSmall = params.get('small') !== '0'
+  Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: {
+    transformCallback: () => 1,
+    unregisterCallback: () => {},
+    invoke: async (command: string) => {
+      if (command === 'chat_preview_models') {
+        return withSmall
+          ? { models: ['claude-opus-5-5', 'claude-haiku-5-5', 'claude-sonnet-5-5'], suggested: 'claude-haiku-5-5' }
+          : { models: ['claude-opus-5-5', 'claude-sonnet-5-5'], suggested: null }
+      }
+      return null
+    },
+  } })
+  const { default: ChatConnectionForm } = await import('@/components/chat/ChatConnectionForm.vue')
+  createApp({
+    render: () => h('div', { class: 'min-h-dvh bg-background p-4 text-foreground sm:p-6' }, [
+      h('div', { class: 'mx-auto max-w-md rounded-xl border border-border bg-card p-5' }, [
+        h(ChatConnectionForm),
+      ]),
+    ]),
+  }).use(i18n).mount('#app')
 } else if (screen === 'confirm-dialog') {
   const { default: ConfirmDialogFixture } = await import('./ConfirmDialogFixture.vue')
   createApp(ConfirmDialogFixture).use(i18n).mount('#app')

@@ -9,6 +9,8 @@
 //! [`Protocol`]. The crate knows nothing about profiles, courses, learner
 //! records, or the webview. The host resolves context, reads secrets, calls
 //! [`connect`], and hands an immutable [`model::ChatRequest`] to the adapter.
+//! [`suggest`] reads a connection's model listing for the small model setup
+//! offers.
 //!
 //! Every failure is an [`Error`] whose message is safe to show a learner: it
 //! never contains a key, a request body, or a provider's response body.
@@ -21,6 +23,7 @@ mod http;
 pub mod model;
 pub mod responses;
 mod sse;
+pub mod suggest;
 pub mod terms;
 
 pub use connection::{connect, Connection, Resolved};
@@ -28,6 +31,7 @@ pub use endpoint::{Endpoint, Location};
 pub use model::{
     ChatRequest, Completion, FinishReason, Message, OutputSchema, Role, StreamEvent, Usage,
 };
+pub use suggest::{suggested_model, ModelChoices};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;

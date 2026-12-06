@@ -472,3 +472,20 @@ async fn a_cache_prefix_sends_the_same_bytes_and_cached_input_is_read_when_repor
         "nothing is invented"
     );
 }
+
+#[tokio::test]
+async fn listing_suggests_a_small_model_only_when_one_is_listed() {
+    let with_small =
+        r#"{"data":[{"id":"gpt-5.4"},{"id":"gpt-5.4-mini"},{"id":"text-embedding-3-small"}]}"#;
+    let (base, _) = serve(Reply::json("200 OK", "", with_small)).await;
+    let ids = adapter(&base, None).await.list_models().await.unwrap();
+    assert_eq!(
+        alexandria_ai::suggested_model(&ids).as_deref(),
+        Some("gpt-5.4-mini")
+    );
+
+    let without_small = r#"{"data":[{"id":"gpt-5.4"},{"id":"text-embedding-3-small"}]}"#;
+    let (base, _) = serve(Reply::json("200 OK", "", without_small)).await;
+    let ids = adapter(&base, None).await.list_models().await.unwrap();
+    assert_eq!(alexandria_ai::suggested_model(&ids), None);
+}

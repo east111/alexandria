@@ -253,3 +253,19 @@ async fn a_cache_prefix_sends_the_same_bytes_and_cached_input_is_read_when_repor
     let (_, usage) = send(request(), STREAM.to_owned()).await;
     assert_eq!(usage.cached_input_tokens, None, "nothing is invented");
 }
+
+#[tokio::test]
+async fn listing_suggests_a_small_model_only_when_one_is_listed() {
+    let with_small = r#"{"models":[{"slug":"gpt-5.4","visibility":"list"},{"slug":"gpt-5.4-mini","visibility":"list"},{"slug":"gpt-hidden-mini","visibility":"hide"}]}"#;
+    let (base, _) = serve(Reply::json("200 OK", "", with_small)).await;
+    let ids = adapter(&base, Some("t")).await.list_models().await.unwrap();
+    assert_eq!(
+        alexandria_ai::suggested_model(&ids).as_deref(),
+        Some("gpt-5.4-mini")
+    );
+
+    let without_small = r#"{"models":[{"slug":"gpt-5.4","visibility":"list"},{"slug":"gpt-5.3-codex","visibility":"list"}]}"#;
+    let (base, _) = serve(Reply::json("200 OK", "", without_small)).await;
+    let ids = adapter(&base, Some("t")).await.list_models().await.unwrap();
+    assert_eq!(alexandria_ai::suggested_model(&ids), None);
+}

@@ -190,7 +190,12 @@
       "compatible": "OpenAI کے موافق",
       "anthropic": "Anthropic Messages"
     },
-    "modelPlaceholderAnthropic": "claude-opus-5-5"
+    "modelPlaceholderAnthropic": "claude-opus-5-5",
+    "listModels": "دستیاب ماڈل دکھائیں",
+    "suggestedLabel": "تجویز کردہ",
+    "suggestedReason": "روزمرہ ٹیوٹرنگ اور چیٹ کے لیے اچھا؛ کم لاگت",
+    "useSuggested": "استعمال کریں",
+    "availableModels": "دستیاب ماڈل"
   },
   "paused": "جانچ کے دوران چیٹ رکی رہتی ہے۔ آپ کا مسودہ محفوظ ہے اور مکمل کرنے پر واپس آ جائے گا۔",
   "practice": {

@@ -190,7 +190,12 @@
       "compatible": "OpenAI-compatible",
       "anthropic": "Anthropic Messages"
     },
-    "modelPlaceholderAnthropic": "claude-opus-5-5"
+    "modelPlaceholderAnthropic": "claude-opus-5-5",
+    "listModels": "List available models",
+    "suggestedLabel": "Suggested",
+    "suggestedReason": "Good for everyday tutoring and chat; costs less",
+    "useSuggested": "Use",
+    "availableModels": "Available models"
   },
   "paused": "Chat is paused during assessments. Your draft is saved and comes back when you finish.",
   "practice": {

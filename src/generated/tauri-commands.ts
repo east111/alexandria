@@ -53,6 +53,7 @@ export const TAURI_COMMANDS = [
   "chat_practice_hint",
   "chat_practice_reveal",
   "chat_prepare_message",
+  "chat_preview_models",
   "chat_rename_thread",
   "chat_request_guardian_approval",
   "chat_save_course_note",

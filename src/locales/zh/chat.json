@@ -190,7 +190,12 @@
       "compatible": "OpenAI 兼容",
       "anthropic": "Anthropic Messages"
     },
-    "modelPlaceholderAnthropic": "claude-opus-5-5"
+    "modelPlaceholderAnthropic": "claude-opus-5-5",
+    "listModels": "查看可用模型",
+    "suggestedLabel": "推荐",
+    "suggestedReason": "适合日常辅导和聊天，费用更低",
+    "useSuggested": "使用",
+    "availableModels": "可用模型"
   },
   "paused": "测评期间聊天会暂停。你的草稿已保存，完成后会恢复。",
   "practice": {
