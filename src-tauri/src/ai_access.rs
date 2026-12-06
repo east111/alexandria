@@ -328,6 +328,42 @@ pub fn request_approval(
 }
 
 #[cfg(test)]
+pub(crate) fn test_connection(
+    conn: &Connection,
+    id: &str,
+    location: &str,
+    endpoint: &str,
+    window: Option<u32>,
+) {
+    let revision = alexandria_studio::store::connection(conn, id)
+        .map(|d| d.revision)
+        .unwrap_or(0);
+    alexandria_studio::store::save_connection(
+        conn,
+        &StudioDocument {
+            id: id.into(),
+            revision,
+            value: StudioConnection {
+                id: id.into(),
+                name: "Ollama".into(),
+                endpoint: endpoint.into(),
+                model: "llama3.1:8b".into(),
+                location: location.into(),
+                capability: "text".into(),
+                supports_images: false,
+                enabled: true,
+                has_key: false,
+                context_tokens: window,
+                protocol: Default::default(),
+                auth: Default::default(),
+            },
+        },
+        Some("sk-secret"),
+    )
+    .unwrap();
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::ai_chat::turn::fixtures::*;
