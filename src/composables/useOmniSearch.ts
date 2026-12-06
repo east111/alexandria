@@ -1,4 +1,4 @@
-import { ref, computed, readonly } from 'vue'
+import { ref, shallowRef, computed, readonly } from 'vue'
 import { useLocalApi } from '@/composables/useLocalApi'
 import { onProfileLocked } from '@/composables/useProfiles'
 import type { Course, CatalogEntry, SkillInfo, Classroom, DecisionJudgment } from '@/types'
@@ -25,6 +25,8 @@ const GROUP_ORDER: OmniSearchResult['type'][] = [
 const PER_DOMAIN_LIMIT = 5
 const CANDIDATE_LIMIT = 20
 const DEBOUNCE_MS = 150
+/** How long Clear all keeps the cleared rows in memory for Undo. */
+const UNDO_WINDOW_MS = 6000
 
 interface RecentSearchRow {
   type: 'search'
@@ -49,6 +51,9 @@ interface SearchHistory {
   }[]
 }
 
+/** What the palette last did to the history, for its status region. */
+export type OmniAnnouncement = { kind: 'removed'; title: string } | { kind: 'cleared' }
+
 // Discard the old, unencrypted cache left by earlier builds.
 try { window.localStorage.removeItem('alexandria:omni-search-recents') } catch { /* Storage may be disabled. */ }
 
@@ -61,12 +66,24 @@ const loading = ref(false)
 const selectedIndex = ref(0)
 const history = ref<SearchHistory>({ searches: [], items: [] })
 const coarsePointer = ref(false)
+/** The highlighted row's cell: its text, or its remove button. */
+const activeCell = ref<0 | 1>(0)
+const announcement = ref<OmniAnnouncement | null>(null)
+/** The rows Clear all removed, held in memory only while Undo is offered, exactly as the backend returned them. */
+const cleared = shallowRef<SearchHistory | null>(null)
+let undoTimer: ReturnType<typeof setTimeout> | null = null
 let pendingRecord: Promise<unknown> | undefined
 
 let debounceTimer: ReturnType<typeof setTimeout> | null = null
 let interactionToken = 0
 let activeQueryToken = 0
 let profileGeneration = 0
+
+function dropUndo() {
+  if (undoTimer) clearTimeout(undoTimer)
+  undoTimer = null
+  cleared.value = null
+}
 
 // ── Public composable ──────────────────────────────────────────────
 
@@ -110,6 +127,9 @@ export function useOmniSearch() {
   function close() {
     activeQueryToken += 1
     isOpen.value = false
+    dropUndo()
+    announcement.value = null
+    activeCell.value = 0
     history.value = { searches: [], items: [] }
     loading.value = false
     query.value = ''
@@ -127,6 +147,7 @@ export function useOmniSearch() {
     results.value = []
     history.value = { searches: [], items: [] }
     selectedIndex.value = 0
+    activeCell.value = 0
     if (debounceTimer) clearTimeout(debounceTimer)
     const trimmed = q.trim()
     if (!trimmed) {
@@ -167,6 +188,63 @@ export function useOmniSearch() {
     }).catch(() => { /* Navigation still works when history is unavailable. */ })
     close()
     return item.route
+  }
+
+  /**
+   * Forget one remembered row (the highlighted one by default). The next
+   * kept row fills its group, and the highlight stays on the row that took
+   * its place, or moves to the previous one at the end. No Undo.
+   */
+  async function remove(index = selectedIndex.value) {
+    if (query.value.trim()) return
+    const row = visibleItems.value[index]
+    if (!row) return
+    const token = activeQueryToken
+    history.value = row.type === 'search'
+      ? { ...history.value, searches: history.value.searches.filter(search => search.id !== row.id) }
+      : { ...history.value, items: history.value.items.filter(item => item.id !== row.id) }
+    const total = visibleItems.value.length
+    selectedIndex.value = Math.max(0, Math.min(index, total - 1))
+    if (!total) activeCell.value = 0
+    announcement.value = { kind: 'removed', title: row.title }
+    try {
+      await invoke('search_history_delete', { id: row.id })
+    } catch {
+      // Show what is really stored.
+      if (token === activeQueryToken) await loadHistory()
+    }
+  }
+
+  /** Forget everything at once, keeping the removed rows for Undo for a few seconds. */
+  async function clearAll() {
+    if (query.value.trim()) return
+    const token = activeQueryToken
+    history.value = { searches: [], items: [] }
+    selectedIndex.value = 0
+    activeCell.value = 0
+    dropUndo()
+    announcement.value = { kind: 'cleared' }
+    try {
+      const removed = await invoke<SearchHistory>('search_history_clear')
+      if (token !== activeQueryToken || !isOpen.value) return
+      if (!removed.searches.length && !removed.items.length) return
+      cleared.value = removed
+      undoTimer = setTimeout(dropUndo, UNDO_WINDOW_MS)
+    } catch {
+      if (token === activeQueryToken) await loadHistory()
+    }
+  }
+
+  /** Put back exactly what the last Clear all removed, while Undo is offered. */
+  async function undo() {
+    const rows = cleared.value
+    if (!rows) return
+    dropUndo()
+    announcement.value = null
+    try {
+      await invoke('search_history_restore', { history: rows })
+    } catch { /* The list below shows what is stored. */ }
+    if (isOpen.value && !query.value.trim()) await loadHistory()
   }
 
   async function runQuery(q: string) {
@@ -223,9 +301,17 @@ export function useOmniSearch() {
     selectedIndex: readonly(selectedIndex),
     visibleItems,
     groupedItems,
-    highlight(index: number) {
+    activeCell: readonly(activeCell),
+    announcement: readonly(announcement),
+    undoAvailable: computed(() => cleared.value !== null),
+    highlight(index: number, cell: 0 | 1 = 0) {
       selectedIndex.value = index
+      activeCell.value = cell
       interactionToken += 1
+    },
+    /** Move between the highlighted row's text and its remove button. */
+    setCell(cell: 0 | 1) {
+      if (!query.value.trim() && visibleItems.value.length) activeCell.value = cell
     },
     open,
     close,
@@ -233,6 +319,9 @@ export function useOmniSearch() {
     navigate,
     select,
     selectAt,
+    remove,
+    clearAll,
+    undo,
   }
 }
 
@@ -309,6 +398,9 @@ onProfileLocked(() => {
   loading.value = false
   selectedIndex.value = 0
   history.value = { searches: [], items: [] }
+  activeCell.value = 0
+  announcement.value = null
+  dropUndo()
   pendingRecord = undefined
 })
 

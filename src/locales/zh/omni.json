@@ -16,5 +16,12 @@
   "course": "课程",
   "catalog": "公共目录",
   "classroom": "教室",
-  "resultCount": "{count} 个结果 | {count} 个结果"
+  "resultCount": "{count} 个结果 | {count} 个结果",
+  "clearAll": "全部清除",
+  "removeLabel": "从最近搜索中移除“{title}”",
+  "removed": "已从最近搜索中移除“{title}”",
+  "cleared": "已清除搜索历史",
+  "undo": "撤销",
+  "hintRemove": "移除",
+  "deviceOnly": "仅保存在此设备上"
 }

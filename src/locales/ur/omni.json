@@ -16,5 +16,12 @@
   "course": "کورسز",
   "catalog": "عوامی کیٹلاگ",
   "classroom": "کلاس رومز",
-  "resultCount": "{count} نتیجہ | {count} نتائج"
+  "resultCount": "{count} نتیجہ | {count} نتائج",
+  "clearAll": "سب صاف کریں",
+  "removeLabel": "حالیہ تلاشوں سے “{title}” ہٹائیں",
+  "removed": "حالیہ تلاشوں سے “{title}” ہٹا دی گئی",
+  "cleared": "تلاش کی سرگزشت صاف کر دی گئی",
+  "undo": "واپس کریں",
+  "hintRemove": "ہٹائیں",
+  "deviceOnly": "صرف اس آلے پر"
 }

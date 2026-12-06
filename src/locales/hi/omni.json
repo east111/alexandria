@@ -16,5 +16,12 @@
   "course": "पाठ्यक्रम",
   "catalog": "सार्वजनिक कैटलॉग",
   "classroom": "कक्षाएँ",
-  "resultCount": "{count} परिणाम | {count} परिणाम"
+  "resultCount": "{count} परिणाम | {count} परिणाम",
+  "clearAll": "सभी हटाएँ",
+  "removeLabel": "“{title}” को हाल की खोजों से हटाएँ",
+  "removed": "“{title}” को हाल की खोजों से हटाया गया",
+  "cleared": "खोज इतिहास साफ़ किया गया",
+  "undo": "पूर्ववत करें",
+  "hintRemove": "हटाएँ",
+  "deviceOnly": "केवल इस डिवाइस पर"
 }

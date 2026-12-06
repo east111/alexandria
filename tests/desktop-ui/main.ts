@@ -334,6 +334,18 @@ if (screen === 'motion') {
     notEndedByPlayer: backend.notEndedByPlayer,
     navigate: (path: string) => router.push(path),
   } })
+} else if (screen === 'omni-history') {
+  // The search palette with remembered rows over an in-memory history store.
+  const { omniHistoryBackend } = await import('./omniHistoryBackend')
+  const backend = omniHistoryBackend()
+  Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: {
+    invoke: backend.invoke, transformCallback: () => 1, unregisterCallback: () => {},
+  } })
+  Object.assign(window, { omniHistory: backend })
+  const { default: OmniHistoryFixture } = await import('./OmniHistoryFixture.vue')
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }] })
+  await router.push('/')
+  createApp(OmniHistoryFixture).use(i18n).use(router).mount('#app')
 } else if (screen === 'confirm-dialog') {
   const { default: ConfirmDialogFixture } = await import('./ConfirmDialogFixture.vue')
   createApp(ConfirmDialogFixture).use(i18n).mount('#app')

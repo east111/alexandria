@@ -16,5 +16,12 @@
   "course": "अभ्यासक्रम",
   "catalog": "सार्वजनिक सूची",
   "classroom": "वर्ग",
-  "resultCount": "{count} निकाल | {count} निकाल"
+  "resultCount": "{count} निकाल | {count} निकाल",
+  "clearAll": "सर्व काढा",
+  "removeLabel": "अलीकडील शोधांमधून “{title}” काढा",
+  "removed": "अलीकडील शोधांमधून “{title}” काढला",
+  "cleared": "शोध इतिहास साफ केला",
+  "undo": "पूर्ववत करा",
+  "hintRemove": "काढा",
+  "deviceOnly": "फक्त या डिव्हाइसवर"
 }
