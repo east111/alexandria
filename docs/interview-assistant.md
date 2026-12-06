@@ -1,7 +1,7 @@
 # Interview Assistant
 
 Status: live
-Updated: 2026-12-05
+Updated: 2026-12-06
 
 > Local-first support for planning, conducting, transcribing, and reviewing
 > structured interviews — for instructors, and for panelists on an
@@ -22,8 +22,8 @@ The shipped workflow includes:
 - standalone interview plans or plans linked to a sponsored role assessment;
 - an objective, duration, ordered criteria, and interviewer/candidate/observer
   participants;
-- explicit, per-participant choices for transcription, Sentinel, and camera
-  processing before a session starts;
+- per-participant choices for transcription and any requested integrity,
+  camera and voice checks;
 - live audio/video, screen sharing, chat, device controls, and
   connection diagnostics from live tutoring;
 - speaker-attributed local or remote captions, with manual attributed entry as
@@ -46,9 +46,9 @@ not remote or generative-AI services.
 
 1. **Prepare** — create a plan, optionally select a role assessment, name the
    participants, and define the objective and criteria.
-2. **Record choices** — review each participant separately. A decline is a
-   valid recorded choice; the interview only requires that everyone has made a
-   choice, not that every optional capability is accepted.
+2. **Record choices** — answer for your own seat in the lobby. In a standalone
+   interview, use **Hand over** so someone without a device can answer in
+   person. Each capability stays off for that person until they allow it.
 3. **Conduct** — create the encrypted live room, capture attributed text, mark
    criteria, save private notes, and accept or dismiss follow-up suggestions.
 4. **Review** — edit the generated evidence-oriented draft, record a conclusion,
@@ -65,7 +65,9 @@ The routes are:
 | `/interviews/:id/review` | Opens on Summary, with coverage, conclusion, transcript and export |
 | `/panel/:id` | A panel seat: the organisation's brief, consent/preflight and the live workspace |
 | `/panel/:id/review` | Opens on Scorecard, with supporting evidence and the last accepted submission |
-| `/interview-room/:id` | The candidate's way into an interview held in Alexandria |
+| `/my-interviews` | The candidate's invitations, upcoming interviews and offers |
+| `/interview-room/:id` | Candidate lobby for an interview held in Alexandria |
+| `/interview-call/:id` | Candidate call and closing card |
 
 ## Panel seats on an organisation's interview
 
@@ -101,24 +103,35 @@ the same link again reuses that session. The page shows the organisation, role
 and candidate, the chosen time, the panel, whether the room is open, and any
 skills the candidate has shared with that organisation.
 
-**Starting.** Consent works as for any interview: every requested
-participant's choices are recorded first. On **Start interview**, the app asks
-Cloud whether the room is open. If it is, the panelist joins it. If not, the
-panelist creates the tutoring room and posts its ticket to Cloud
-(`interview_panel_set_room`), so the first panelist in opens the room and
-everyone else joins it.
+**Starting.** Once the candidate has accepted the invitation and the panelist
+has answered for their own seat, **Start interview** opens or joins the room.
+Other participants can give their choices as they arrive. The lobby and the
+**People** panel show which choices each person allowed, declined or has yet
+to answer.
 
-**The candidate.** The candidate accepts the invitation under **Settings →
-Organisations**. An accepted interview held in Alexandria then appears under
-*Upcoming interviews*, and **Join interview** opens 15 minutes before the
-chosen time. `/interview-room/:id` asks Cloud for the ticket with a request
-signed by the learner's own key (`hiring_interview_room`), so only the
-candidate the interview is for can learn it. Until a panelist has opened the
-room, the page checks again every few seconds. Joining enters the ordinary
-live tutoring room. The candidate's app keeps no interview record beyond the
-answer they signed and, if they ran the integrity check, the result they sent. The
-candidate's captions follow the tutoring rules: made only if the candidate
-turns them on, and kept in memory only.
+**Whose choices count.** For each room opening, Cloud authenticates each
+panelist's seat and the candidate's identity key authenticates their device.
+The panel accepts a signed choice only for the matching seat and opening.
+While the panelist is connected, the room saves changes even when the call is
+minimised. Rejoining the same opening keeps the latest choice, so an older
+message cannot undo a withdrawal. A new opening requires fresh choices from
+remote participants.
+
+**The candidate.** Under **Interviews**, accept the invitation and choose
+**Join interview** from 15 minutes before the chosen time. The lobby checks
+with Cloud using the learner's key and waits for a panelist to open the room.
+The candidate can allow the panel to keep a transcript of what they say and,
+if the organisation requested it, choose whether to run the integrity check.
+Automatic join waits for their answer to the requested check. If they leave
+the lobby while joining, the app leaves any room it just joined and abandons
+any check it started.
+
+During the call, open **More → Your choices** to change what the panel may
+capture. Captions are a separate control and stay in memory on the candidate's
+device. When the candidate leaves, including from the minimised call, or
+the panel ends the room, **The interview has ended** shows the integrity
+summary sent to the organisation, offers a retry for an unsent summary, or
+confirms that nothing was shared from this device.
 
 **Scorecard.** A panelist's review opens on **Scorecard**. On desktop,
 Transcript, Summary, Integrity and Notes sit in a tabbed pane beside it. On a
@@ -145,7 +158,7 @@ available on reopening.
 on the candidate's device, and the seat's session is created with Sentinel
 off. The organisation can ask for it there: an invitation with
 `integrity_check` makes the waiting room ask the candidate, before **Join**,
-whether to run the check and whether to allow camera checks. If they run it,
+whether to run the check and whether to allow camera and voice checks. If they run it,
 the summary their app sends when they leave the call (outcome, score, flag
 counts, camera coverage, assurance level and verification rung) appears on the
 panel seat, on the scorecard page and in Cloud, marked as the candidate's app's
@@ -153,8 +166,7 @@ own report. See [Sentinel](sentinel.md#candidate-integrity-check).
 
 **Live signals.** The **Signals** tab is exclusive to panel seats. It requires
 an explicit, unrevoked choice allowing voice checks on the candidate's
-participant record. The session data currently omits that choice, so the tab
-stays hidden even if the candidate enabled voice checks on their own device.
+participant record for this opening. Withdrawing voice checks hides the tab.
 When the tab is available, a panelist can press **Mark question asked**.
 The candidate's app times the candidate's next answer in their own
 voice and sends back the delay, the candidate's usual delay, and whether a
@@ -299,9 +311,13 @@ Migration 16 (`interview_panel_link`) adds `cloud_url`, `cloud_interview_id`,
 `interview_sessions`, with one session per Cloud interview and seat.
 Migration 17 (`interview_integrity_reports`) keeps the candidate's copy of each
 integrity result they sent. Migration 37 (`interview_criterion_followups`) adds
-`follow_ups_json` to `interview_criteria`. Migration 56
+`follow_ups_json` to `interview_criteria`. Migration 57
 (`interview_panel_sent_scorecard`) stores the accepted scorecard and send time
 in `interview_sessions.sent_scorecard_json` and `interview_sessions.sent_scorecard_at`.
+Migration 60 records voice checks, where the participant answered and which
+seat belongs to this device. Migration 67 stores the room opening and the
+time of each remote seat's latest authenticated choice. On upgrade it clears
+remote choices recorded without seat authentication in unfinished panel interviews.
 
 The `commands/interview.rs` module exposes create/list/get, consent, transcript,
 follow-up, criterion, note, lifecycle, summary/review, deletion, and expiry-purge
