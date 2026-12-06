@@ -1,5 +1,6 @@
+import './platformStub'
 import { createApp, h } from 'vue'
-import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
+import { createMemoryHistory, createWebHashHistory, createRouter, RouterView } from 'vue-router'
 import { i18n, setActiveLocale } from '@/i18n'
 import { loadLocaleMessages } from '@/i18n/loadLocale'
 import { directionOf, isAppLocale } from '@/locales/meta'
@@ -125,9 +126,9 @@ if (screen === 'motion') {
     path: () => router.currentRoute.value.fullPath,
     openLink: (url: string) => useDeepLinks().openLink(url),
   } })
-} else if (screen === 'motion-surfaces') {
+} else if (screen === 'motion-surfaces' || screen === 'system-settings' || screen === 'main-app') {
   const { motionBackend } = await import('./motionBackend')
-  const backend = motionBackend()
+  const backend = motionBackend(params.get('theme') === 'dark' ? 'dark' : 'light')
   // Backend events: listeners are kept by event name, so the spec can emit.
   const callbacks = new Map<number, (message: unknown) => void>()
   const listeners = new Map<string, number[]>()
@@ -137,6 +138,7 @@ if (screen === 'motion') {
   }
   Object.defineProperty(window, '__TAURI_EVENT_PLUGIN_INTERNALS__', { value: { unregisterListener: () => {} } })
   Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: {
+    metadata: { currentWindow: { label: 'main' } },
     invoke: async (command: string, args?: Record<string, unknown>) => {
       if (command !== 'plugin:event|listen') return backend.invoke(command, args)
       const { event, handler } = args as { event: string, handler: number }
@@ -158,13 +160,14 @@ if (screen === 'motion') {
   await useProfiles().initialize()
   await Promise.all([useSettings().initialize(), useAccountStatus().refreshAccountStatus(), useNotifications().init()])
   const page = { render: () => h('p', 'Fixture page') }
-  const router = createRouter({ history: createMemoryHistory(), routes: [
+  const router = createRouter({ history: screen === 'main-app' ? createWebHashHistory() : createMemoryHistory(), routes: [
     { path: '/home', component: (await import('@/pages/Home.vue')).default },
     { path: '/goals', component: (await import('@/pages/goals/Index.vue')).default },
     { path: '/courses', component: (await import('@/pages/courses/Index.vue')).default },
-    { path: '/learn/:id', component: (await import('@/pages/learn/Player.vue')).default },
+    { path: '/learn/:id', name: 'learn', component: (await import('@/pages/learn/Player.vue')).default },
     { path: '/settings/:section?', name: 'settings', component: (await import('@/pages/Settings.vue')).default },
     { path: '/chat', component: (await import('./ChatFixture.vue')).default },
+    { path: '/chat-host', component: (await import('./ChatFixture.vue')).default, props: { host: true } },
     { path: '/tutoring/:id', name: 'tutoring-session', component: (await import('@/pages/tutoring/Session.vue')).default },
     { path: '/classrooms', component: (await import('@/pages/classrooms/Index.vue')).default },
     { path: '/classrooms/:id', name: 'classroom', component: (await import('@/pages/classrooms/Classroom.vue')).default },
@@ -178,8 +181,15 @@ if (screen === 'motion') {
     { path: '/:pathMatch(.*)*', component: page },
   ] })
   await router.push(params.get('path') ?? '/home')
-  const { default: MotionSurfacesFixture } = await import('./MotionSurfacesFixture.vue')
-  createApp(MotionSurfacesFixture).use(i18n).use(router).mount('#app')
+  if (screen === 'main-app') {
+    const { default: AppLayout } = await import('@/layouts/AppLayout.vue')
+    createApp({ render: () => h(AppLayout, null, () => h(RouterView)) }).use(i18n).use(router).mount('#app')
+  } else if (screen === 'system-settings') {
+    createApp({ render: () => h('main', { class: 'h-dvh' }, [h(RouterView)]) }).use(i18n).use(router).mount('#app')
+  } else {
+    const { default: MotionSurfacesFixture } = await import('./MotionSurfacesFixture.vue')
+    createApp(MotionSurfacesFixture).use(i18n).use(router).mount('#app')
+  }
   const session = getProfileSessionToken()
   Object.assign(window, { motionFixture: {
     unexpected: backend.unexpected,
@@ -320,9 +330,41 @@ if (screen === 'motion') {
     notEndedByPlayer: backend.notEndedByPlayer,
     navigate: (path: string) => router.push(path),
   } })
+} else if (screen === 'chat-connection') {
+  const withSmall = params.get('small') !== '0'
+  Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: {
+    transformCallback: () => 1,
+    unregisterCallback: () => {},
+    invoke: async (command: string) => {
+      if (command === 'chat_preview_models') {
+        return withSmall
+          ? { models: ['claude-opus-5-5', 'claude-haiku-5-5', 'claude-sonnet-5-5'], suggested: 'claude-haiku-5-5' }
+          : { models: ['claude-opus-5-5', 'claude-sonnet-5-5'], suggested: null }
+      }
+      return null
+    },
+  } })
+  const { default: ChatConnectionForm } = await import('@/components/chat/ChatConnectionForm.vue')
+  createApp({
+    render: () => h('div', { class: 'min-h-dvh bg-background p-4 text-foreground sm:p-6' }, [
+      h('div', { class: 'mx-auto max-w-md rounded-xl border border-border bg-card p-5' }, [
+        h(ChatConnectionForm),
+      ]),
+    ]),
+  }).use(i18n).mount('#app')
 } else if (screen === 'confirm-dialog') {
   const { default: ConfirmDialogFixture } = await import('./ConfirmDialogFixture.vue')
   createApp(ConfirmDialogFixture).use(i18n).mount('#app')
+} else if (screen === 'lock') {
+  // The lock screen App.vue shows while a profile locks; `?lock=failed` the
+  // state after cleanup failed, with its retry button.
+  const { default: AppLockScreen } = await import('@/components/auth/AppLockScreen.vue')
+  const state = params.get('lock') === 'failed' ? 'failed' : 'locking'
+  createApp({ render: () => h(AppLockScreen, { state }) }).use(i18n).mount('#app')
+} else if (screen === 'startup') {
+  // The startup screen App.vue shows until the boot route is resolved.
+  const { default: AppStartupStatus } = await import('@/components/auth/AppStartupStatus.vue')
+  createApp(AppStartupStatus).use(i18n).mount('#app')
 } else if (screen === 'skill-atlas') {
   // Keep the props-only fixture free of unrelated page lifecycle and global CSS.
   const { default: SkillAtlasFixture } = await import('./SkillAtlasFixture.vue')

@@ -225,6 +225,33 @@ pub(crate) fn models_source(
     Ok((doc.value, key))
 }
 
+/// Builds and authorizes an unsaved connection target for listing models
+/// during setup. Applies the same attempt gate and age rules as a saved
+/// connection, and writes nothing to the database.
+pub(crate) fn preview_models_target(
+    conn: &Connection,
+    endpoint: &str,
+    location: &str,
+    protocol: alexandria_ai::Protocol,
+) -> Result<alexandria_studio::model::StudioConnection, OpError> {
+    gate(conn, Surface::ChatState)?;
+    let draft = alexandria_studio::model::StudioConnection {
+        id: String::new(),
+        name: "Setup".into(),
+        endpoint: endpoint.trim().into(),
+        model: "preview".into(),
+        location: location.trim().into(),
+        capability: "text".into(),
+        enabled: true,
+        has_key: false,
+        context_tokens: None,
+        protocol,
+        auth: alexandria_studio::model::ConnectionAuth::ApiKey,
+    };
+    ai_access::may_connect(conn, &draft).map_err(OpError::Denied)?;
+    Ok(draft)
+}
+
 pub(crate) fn set_thread_mode(
     conn: &Connection,
     thread_id: &str,
@@ -464,6 +491,19 @@ mod tests {
                 Box::new(|| models_source(conn, "c1").map(drop)),
             ),
             (
+                "chat_preview_models",
+                false,
+                Box::new(|| {
+                    preview_models_target(
+                        conn,
+                        "http://127.0.0.1:11434/v1",
+                        "local",
+                        alexandria_ai::Protocol::Compatible,
+                    )
+                    .map(drop)
+                }),
+            ),
+            (
                 "chat_request_guardian_approval",
                 false,
                 Box::new(|| request_approval(conn, "c1").map(drop)),
@@ -597,5 +637,36 @@ mod tests {
         );
         connection(&conn, "c1", "local", "http://127.0.0.1:11434/v1", None);
         assert!(models_source(&conn, "c1").is_ok());
+        // Previewing models during setup follows the exact same age rules.
+        let err = preview_models_target(
+            &conn,
+            "https://api.openai.com/v1",
+            "cloud",
+            alexandria_ai::Protocol::Compatible,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, OpError::Denied(AccessDenied::TooYoungForRemote)),
+            "{err:?}"
+        );
+        assert!(preview_models_target(
+            &conn,
+            "http://127.0.0.1:11434/v1",
+            "local",
+            alexandria_ai::Protocol::Compatible,
+        )
+        .is_ok());
+        born_years_ago(&conn, 16);
+        let err = preview_models_target(
+            &conn,
+            "https://openrouter.ai/api/v1",
+            "cloud",
+            alexandria_ai::Protocol::Compatible,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, OpError::Denied(AccessDenied::AdultsOnly(_))),
+            "{err:?}"
+        );
     }
 }

@@ -1,10 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { atlasLayout, MAP_HEIGHT, NODE_HEIGHT, NODE_WIDTH, REGION_HEADING_BOX, REGION_WIDTH, regionCamera } from './atlasLayout'
+import { atlasLayout, edgePaths as sortEdgePaths, MAP_HEIGHT, NODE_HEIGHT, NODE_WIDTH, REGION_HEADING_BOX, REGION_WIDTH, regionCamera, type EdgeShape, type NodeBox } from './atlasLayout'
 import { atlasFieldColor, createAtlasPresenter } from './atlasPresentation'
-import { SIMPLE_DISC_SIZE, simpleLayout } from './simpleLayout'
-import { edgePaths as sortEdgePaths, simpleArrowHead, simpleDenseIds, simpleDimmed, simpleEdgeFaded, simpleEdgeShapes as buildSimpleEdgeShapes, simpleEmphasis as emphasisAround, simpleLabelQuiet, simpleNodeBoxes, type EdgeShape, type NodeBox } from './simpleGeometry'
 import AtlasNodeLayer from './AtlasNodeLayer.vue'
 import AtlasSearch, { type AtlasSearchResult } from './AtlasSearch.vue'
 import { vRovingToolbar } from './rovingToolbar'
@@ -29,8 +27,8 @@ const props = withDefaults(defineProps<{
   feedback?: AtlasFeedback | null
   reducedMotion?: boolean
   /**
-   * The Web view's dot positions: the resting layout with any dragged dots,
-   * shared by every Web surface (`useSkillAtlas().webPositions`). The owner
+   * The Simple view's dot positions: the resting layout with any dragged dots,
+   * shared by every surface (`useSkillAtlas().webPositions`). The owner
    * stores `web-drag` and clears dragged dots on `web-reset`. Without it the
    * explorer lays the model out and keeps drags itself.
    */
@@ -91,7 +89,7 @@ const rawQuery = computed(() => props.view.query)
 const bloomEmphasis = computed(() => props.view.bloomEmphasis)
 const focusedFieldId = computed(() => props.view.focusedFieldId)
 const selected = computed(() => nodesById.value.get(selectedId.value ?? ''))
-// In Web the inspector floats over the map's end edge: a skill selected under it slides clear.
+// In Simple the inspector floats over the map's end edge: a skill selected under it slides clear.
 watch([selectedId, () => props.view.inspectorCollapsed], ([skillId]) => {
   if (skillId) void nextTick(() => web.revealClear(skillId, inspectorCover()))
 }, { flush: 'post' })
@@ -99,11 +97,7 @@ const fieldFocused = computed(() => focusedFieldId.value !== null || props.view.
 const overview = computed(() => !fieldFocused.value && props.view.camera === null)
 const displayOpen = ref(false)
 const viewport = ref<HTMLElement>()
-/**
- * A zero-height strip across the viewport. Watching it rather than the
- * viewport keeps the Simple view's width-driven height from re-notifying
- * within one frame (WebKit reports that as a ResizeObserver loop).
- */
+/** A zero-height strip across the viewport: its width is the map's. */
 const widthProbe = ref<HTMLElement>()
 const width = ref(800)
 const height = MAP_HEIGHT
@@ -117,24 +111,19 @@ onMounted(() => {
   }
 })
 onBeforeUnmount(() => resizeObserver?.disconnect())
-// Simple: a layered flow of discs that fits the viewport, with no camera.
-// Detailed-only view fields (camera, query, Bloom emphasis, field focus) are
-// left untouched in Simple, so they are intact on the way back.
-const simple = computed(() => props.viewMode === 'simple')
-const webMode = computed(() => props.viewMode === 'web')
-const detailedMode = computed(() => props.viewMode === 'detailed')
-const simpleGeometry = computed(() => simpleLayout(props.model, width.value))
+// Two views. Simple is the web graph (`useWebGraph`, through the
+// `useExplorerWeb` adapter): every skill a dot, hence the `web` names below.
+// Detailed is the card map with its own camera.
+const webMode = computed(() => props.viewMode === 'simple')
+const detailedMode = computed(() => !webMode.value)
 
 /** Where each node's element sits on the canvas, in the current view. */
 const nodeBoxes = computed(() => {
-  if (simple.value) return simpleNodeBoxes(simpleGeometry.value)
   if (web.nodeBoxes.value) return web.nodeBoxes.value
   const boxes = new Map<string, NodeBox>()
   for (const [skillId, point] of layout.value.positions) boxes.set(skillId, { x: point.x, y: point.y, width: NODE_WIDTH, height: NODE_HEIGHT })
   return boxes
 })
-/** Nodes in layers too dense for every name: their plain Ready names wait for hover or focus. */
-const denseIds = computed(() => simpleDenseIds(simpleGeometry.value, width.value))
 const focusedRegion = computed(() => layout.value.regions.find(region => region.field.id === focusedFieldId.value))
 const camera = computed<AtlasCamera>(() => props.view.camera ?? regionCamera(focusedRegion.value ?? { x: 0, y: 0 }, width.value))
 interface MapRect { left: number; top: number; right: number; bottom: number }
@@ -216,10 +205,7 @@ const canvasIds = shallowRef<readonly string[]>(drawnNodes.value.map(node => nod
 const canvasNodes = computed(() => canvasIds.value.flatMap(id => { const node = nodesById.value.get(id); return node ? [node] : [] }))
 // Read through a getter by the node layer, so adding a node re-renders that
 // layer and not the whole explorer.
-const nodeLayer = { get items(): readonly AtlasNode[] {
-  if (simple.value) return props.model.nodes
-  return web.nodes.value ?? canvasNodes.value
-} }
+const nodeLayer = { get items(): readonly AtlasNode[] { return web.nodes.value ?? canvasNodes.value } }
 let fillScheduled = false
 /** Drops nodes that left the drawn area and adds those on screen; with `more`, also a few of the rest. */
 function fillCanvas(more: boolean): void {
@@ -249,10 +235,6 @@ watch(drawnNodes, () => fillCanvas(false))
 /** The canvas reaches past the world by the most a drawn area can, at the lowest zoom (1). */
 const canvasPad = computed(() => ({ x: width.value / 2 + DRAWN_MARGIN, y: height / 2 + DRAWN_MARGIN }))
 const canvasBox = computed(() => {
-  if (simple.value) {
-    const h = simpleGeometry.value.height
-    return { viewBox: `0 0 ${width.value} ${h}`, width: width.value, height: h }
-  }
   if (web.canvasBox.value) return web.canvasBox.value
   const pad = canvasPad.value, w = worldBounds.value.x + 2 * pad.x, h = worldBounds.value.y + 2 * pad.y
   return { viewBox: `${-pad.x} ${-pad.y} ${w} ${h}`, width: w * camera.value.zoom, height: h * camera.value.zoom }
@@ -260,9 +242,8 @@ const canvasBox = computed(() => {
 const canvas = ref<SVGSVGElement>()
 /** Moves the canvas so the camera's view fills the screen. Set directly, so no render is involved. */
 function placeCanvas(at: AtlasCamera): void {
-  // The Web view moves the canvas itself (useWebGraph).
+  // The Simple view moves the canvas itself (useWebGraph).
   if (webMode.value) return
-  if (!detailedMode.value) { if (canvas.value) canvas.value.style.transform = ''; return }
   const screen = rectAround(at, width.value, height), pad = canvasPad.value
   if (canvas.value) canvas.value.style.transform = `translate3d(${-(screen.left + pad.x) * at.zoom}px, ${-(screen.top + pad.y) * at.zoom}px, 0)`
 }
@@ -285,11 +266,6 @@ const neighborhoodIds = computed(() => {
   }
   return ids
 })
-/** Simple emphasis: what a selection or inspector focus traces. */
-const simpleEmphasis = computed(() => emphasisAround(selected.value, neighborhoodIds.value, nodesById.value))
-function labelQuiet(node: AtlasNode): boolean {
-  return simple.value && simpleLabelQuiet(node, denseIds.value, simpleEmphasis.value)
-}
 // The map dims everything outside an active focus, so the map always says which one.
 const focusSummary = computed(() => {
   if (!selected.value || neighborhood.value === 'none') return ''
@@ -301,8 +277,7 @@ const focusSummary = computed(() => {
 const DEPTH_KEYS = { 1: 'skills.atlas.oneStep', 2: 'skills.atlas.twoSteps', 3: 'skills.atlas.threeSteps' } as const
 // A string computed only notifies when the query text changes, so other view
 // updates (selection, camera) keep the same match list and its window.
-// Simple offers no search, so its list holds every skill; the query waits for Detailed.
-const query = computed(() => simple.value ? '' : rawQuery.value.trim().toLocaleLowerCase())
+const query = computed(() => rawQuery.value.trim().toLocaleLowerCase())
 const searchText = computed(() => new Map(props.model.nodes.map(node => [node.skill.id,
   `${node.skill.name} ${node.skill.description ?? ''} ${node.skill.subject_name ?? ''} ${fieldName(node.fieldId)}`.toLocaleLowerCase()])))
 const matches = computed(() => query.value
@@ -327,7 +302,7 @@ function listScrolled(event: Event): void {
 }
 /** The search popup lists this many matches; the full list below holds the rest. */
 const SEARCH_RESULTS = 8
-/** Past this many matches a search no longer names each one on the Web graph. */
+/** Past this many matches a search no longer names each one on the Simple graph. */
 const SEARCH_NAMED = 40
 // Names that start with the query come first, then names that hold it, then
 // matches in the description or field.
@@ -350,13 +325,13 @@ function chooseMatch(skillId: string): void {
 function previewMatch(skillId: string | null): void { web.hover(skillId) }
 function focusNode(skillId: string): void {
   if (web.focusDot(skillId)) return
-  nodeElements().find(item => item.dataset.skill === skillId)?.querySelector<HTMLElement>('.map-node')?.focus({ preventScroll: !simple.value })
+  nodeElements().find(item => item.dataset.skill === skillId)?.querySelector<HTMLElement>('.map-node')?.focus({ preventScroll: true })
 }
 const section = ref<HTMLElement>()
 const mapElement = ref<HTMLElement>()
-// The Web graph takes the height its scroll area has left, so the whole graph
+// The Simple graph takes the height its scroll area has left, so the whole graph
 // and its legend fill the window or the dialog and nothing is wasted below.
-/** The least height of the Web graph, and the room kept under it for its legend, in pixels. */
+/** The least height of the Simple graph, and the room kept under it for its legend, in pixels. */
 const WEB_MIN_HEIGHT = 380, WEB_BELOW = 64
 const webHeight = ref<number | null>(null)
 function scrollParent(element: HTMLElement): HTMLElement | null {
@@ -409,7 +384,7 @@ function inspectorCover(): { end: number; bottom: number } {
 const { registerAction, shortcuts, formatCombo } = useKeyboardShortcuts()
 const searchKey = computed(() => { const keys = shortcuts['focus-search']?.keys; return keys ? formatCombo(keys) : '/' })
 function searchInReach(): boolean {
-  if (simple.value || !search.value || !section.value) return false
+  if (!search.value || !section.value) return false
   const at = document.activeElement
   return at !== null && at !== document.body && (section.value.closest('[role="dialog"]') ?? section.value).contains(at)
 }
@@ -417,11 +392,11 @@ registerAction('focus-search', () => search.value?.focus(), { when: searchInReac
 const bloomMatches = computed(() => matches.value.filter(bloomMatch))
 function bloomMatch(node: AtlasNode): boolean { return detailedMode.value && bloomEmphasis.value !== null && node.earnedBloom?.rank === bloomEmphasis.value }
 const matchIds = computed(() => new Set(matches.value.map(node => node.skill.id)))
-/** The Web view's names, above the canvas; the pan moves it with the canvas. */
+/** The Simple view's names, above the canvas; the pan moves it with the canvas. */
 const webNames = ref<HTMLElement>()
-// Web: the same node elements placed by the Web graph's geometry and wearing
-// its dot skin. The adapter holds every Web-only branch and the camera a
-// gesture moves; each handler below delegates to it once.
+// Simple: the same node elements placed by the web graph's geometry and
+// wearing its dot skin. The adapter holds every Simple-only branch and the
+// camera a gesture moves; each handler below delegates to it once.
 const web = useExplorerWeb({
   input: () => ({ model: props.model, view: props.view, viewMode: props.viewMode, reducedMotion: props.reducedMotion === true,
     webPositions: props.webPositions, neighborhoodIds: neighborhoodIds.value, matchIds: matchIds.value, searching: query.value !== '',
@@ -484,23 +459,11 @@ function preserveOverviewFocus(): void {
     if (document.activeElement === document.body) viewport.value?.querySelector<SVGSVGElement>('.atlas-map')?.focus({ preventScroll: true })
   })
 }
-/** Scrolls a Simple node into view when it is off screen; Reduced and Off jump rather than glide. */
-function reveal(skillId: string): void {
-  void nextTick(() => {
-    const element = nodeElements().find(item => item.dataset.skill === skillId)?.querySelector('.map-node')
-    element?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: motionReduced.value ? 'auto' : 'smooth' })
-  })
-}
 /** Selects a skill. `fromElsewhere` marks a choice made off the map (the list, a relation), which Simple brings into view. */
 function select(skillId: string, fromElsewhere = false): void {
   const node = nodesById.value.get(skillId)
   const point = layout.value.positions.get(skillId)
   if (!node || !point) return
-  if (simple.value) {
-    update({ selectedSkillId: skillId, inspectorCollapsed: false })
-    if (fromElsewhere) reveal(skillId)
-    return
-  }
   if (web.select(skillId, fromElsewhere)) return
   update({ selectedSkillId: skillId, focusedFieldId: node.fieldId, unassignedFocused: node.fieldId === null,
     inspectorCollapsed: false, camera: { x: point.x + NODE_WIDTH / 2, y: point.y + NODE_HEIGHT / 2, zoom: camera.value.zoom } })
@@ -521,8 +484,7 @@ function focus(field: AtlasField): void {
   preserveOverviewFocus()
 }
 function dimmed(node: AtlasNode): boolean {
-  if (simple.value) return simpleDimmed(simpleEmphasis.value, node.skill.id)
-  // Web fades through its dot skin.
+  // Simple fades through its dot skin.
   if (webMode.value) return false
   if (node.skill.id === selectedId.value) return false
   return (rawQuery.value !== '' && !matchIds.value.has(node.skill.id)) ||
@@ -538,11 +500,11 @@ function zoomDetailed(factor: number, event?: MouseEvent): void {
   const x = event && rect ? event.clientX - rect.left - rect.width / 2 : 0, y = event && rect ? event.clientY - rect.top - rect.height / 2 : 0
   update({ camera: movedCamera({ x: at.x + x / at.zoom, y: at.y + y / at.zoom, zoom }, -x, -y) })
 }
-/** Zoom per pixel of wheel travel, as on the Web graph; a trackpad pinch (a wheel with Ctrl held) has small deltas and zooms faster. */
+/** Zoom per pixel of wheel travel, as on the Simple graph; a trackpad pinch (a wheel with Ctrl held) has small deltas and zooms faster. */
 const WHEEL_RATE = 0.002, PINCH_RATE = 10
-/** The wheel zooms a map about the pointer; in Simple, which has no camera, it scrolls the page. */
+/** The wheel zooms the map about the pointer. */
 function wheel(event: WheelEvent): void {
-  if (web.wheel(event) || !detailedMode.value) return
+  if (web.wheel(event)) return
   event.preventDefault()
   const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? height : 1)
   zoomDetailed(Math.exp(-pixels * WHEEL_RATE * (event.ctrlKey ? PINCH_RATE : 1)), event)
@@ -552,7 +514,7 @@ function doubleClick(event: MouseEvent): void {
   if (web.doubleClick(event)) return
   const skillId = event.target instanceof Element ? event.target.closest('.map-node-box[data-skill]')?.getAttribute('data-skill') : null
   if (skillId) emit('open-skill', skillId)
-  else if (detailedMode.value) zoomDetailed(1.3, event)
+  else zoomDetailed(1.3, event)
 }
 const worldBounds = computed(() => ({
   x: Math.max(REGION_WIDTH, ...layout.value.regions.map(region => region.x + region.width)),
@@ -609,7 +571,6 @@ function detailedPinch(event: TouchEvent): void {
 }
 function pointerDown(event: PointerEvent): void {
   if (web.pointerDown(event)) return
-  if (simple.value) return
   if (event.isPrimary === false) return
   if (event.button !== 0) return
   suppressMapClick = false
@@ -655,7 +616,6 @@ function keyPan(event: KeyboardEvent): void {
     emit('open-skill', selectedId.value)
     return
   }
-  if (simple.value) return
   if (event.key === '+' || event.key === '=') { event.preventDefault(); zoomDetailed(1.2); return }
   if (event.key === '-' || event.key === '_') { event.preventDefault(); zoomDetailed(1 / 1.2); return }
   if (event.target !== event.currentTarget) return
@@ -669,8 +629,8 @@ function escapeFocus(event: KeyboardEvent): void {
   update({ neighborhood: 'none' })
 }
 /**
- * Clears selection, focus, narrowing, search and cameras. The Web toggles are
- * display preferences, like the view, and stay. In Web it also puts every
+ * Clears selection, focus, narrowing, search and cameras. The display toggles
+ * are preferences, like the view, and stay. In Simple it also puts every
  * dragged dot back, and the cleared camera fits the graph.
  */
 function reset(): void {
@@ -740,7 +700,6 @@ function travel(before: Map<string, DOMRect>): void {
 }
 /** One whole sentence per view, announced when the learner switches to it. */
 const VIEW_ANNOUNCEMENTS = {
-  web: 'skills.atlas.viewChangedWeb',
   simple: 'skills.atlas.viewChangedSimple',
   detailed: 'skills.atlas.viewChangedDetailed',
 } as const satisfies Record<SkillGraphView, string>
@@ -769,9 +728,8 @@ const edgeShapes = computed(() => props.model.edges.flatMap((edge): EdgeShape[] 
   const x2 = to.x, y2 = to.y + NODE_HEIGHT / 2
   const bend = Math.max(42, Math.min(160, Math.abs(x2 - x1) / 2))
   // A cubic Bezier stays inside the box of its control points.
-  return [{ edge, path: `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`, x2, y2, tx: 1, ty: 0 }]
+  return [{ edge, path: `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`, x2, y2 }]
 }))
-const simpleEdgeShapes = computed(() => buildSimpleEdgeShapes(props.model.edges, simpleGeometry.value))
 /** Every Detailed curve ends heading right, so its arrowhead is a fixed triangle at its end. */
 function detailedArrowHead({ x2, y2 }: EdgeShape, length: number): string {
   return `M ${x2} ${y2} l ${-length} ${-length / 2} l 0 ${length} z`
@@ -784,12 +742,7 @@ function edgeActive(edge: AtlasModel['edges'][number]): boolean {
     ? neighborhoodIds.value.has(edge.prerequisite_id) && neighborhoodIds.value.has(edge.skill_id)
     : edge.prerequisite_id === selectedId.value || edge.skill_id === selectedId.value
 }
-// Simple also fades the edges that leave the emphasised neighbourhood.
-const edgePaths = computed(() => {
-  if (!simple.value) return sortEdgePaths(edgeShapes.value, edge => edgeActive(edge) ? 'active' : 'plain', detailedArrowHead)
-  const emphasis = simpleEmphasis.value
-  return sortEdgePaths(simpleEdgeShapes.value, edge => edgeActive(edge) ? 'active' : simpleEdgeFaded(emphasis, edge) ? 'faded' : 'plain', simpleArrowHead)
-})
+const edgePaths = computed(() => sortEdgePaths(edgeShapes.value, edgeActive, detailedArrowHead))
 // Overview summaries are built once per model, in one pass over its edges.
 const fieldConnections = computed(() => {
   const connected = new Map<string | null, Set<string | null>>()
@@ -825,8 +778,7 @@ function setBloom(event: Event): void {
       <div><p class="atlas-eyebrow">{{ t('skills.atlas.title') }}</p><h2>{{ t('skills.atlas.fieldCounts', model.counts) }}</h2></div>
       <div class="atlas-heading-actions">
         <div v-roving-toolbar class="atlas-view-switch" :aria-label="t('skills.atlas.viewGroup')">
-          <button type="button" :aria-pressed="viewMode === 'web'" @click="chooseView('web')"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="3" cy="4" r="1.6" /><circle cx="12.5" cy="3" r="1.6" /><circle cx="8" cy="8.5" r="1.9" /><circle cx="3.5" cy="13" r="1.6" /><circle cx="13" cy="12.5" r="1.6" /><path d="M4.3 5l2.4 2.3M11.3 4l-2.2 3.2M6.7 9.8l-2 2M9.5 9.5l2.3 2" /></svg>{{ t('skills.atlas.viewWeb') }}</button>
-          <button type="button" :aria-pressed="viewMode === 'simple'" @click="chooseView('simple')"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="3.5" cy="8" r="2.2" /><circle cx="12.5" cy="3.5" r="2.2" /><circle cx="12.5" cy="12.5" r="2.2" /><path d="M5.5 7l5-2.5M5.5 9l5 2.5" /></svg>{{ t('skills.atlas.viewSimple') }}</button>
+          <button type="button" :aria-pressed="viewMode === 'simple'" @click="chooseView('simple')"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="3" cy="4" r="1.6" /><circle cx="12.5" cy="3" r="1.6" /><circle cx="8" cy="8.5" r="1.9" /><circle cx="3.5" cy="13" r="1.6" /><circle cx="13" cy="12.5" r="1.6" /><path d="M4.3 5l2.4 2.3M11.3 4l-2.2 3.2M6.7 9.8l-2 2M9.5 9.5l2.3 2" /></svg>{{ t('skills.atlas.viewSimple') }}</button>
           <button type="button" :aria-pressed="viewMode === 'detailed'" @click="chooseView('detailed')"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="1.5" y="2" width="6" height="5" rx="1.2" /><rect x="8.5" y="2" width="6" height="5" rx="1.2" /><rect x="1.5" y="9" width="6" height="5" rx="1.2" /><rect x="8.5" y="9" width="6" height="5" rx="1.2" /></svg>{{ t('skills.atlas.viewDetailed') }}</button>
         </div>
         <button class="atlas-reset" type="button" :aria-label="t('skills.atlas.reset')" :title="t('skills.atlas.reset')" @click="reset">
@@ -835,7 +787,7 @@ function setBloom(event: Event): void {
         </button>
       </div>
     </header>
-    <div v-if="!simple" class="atlas-toolbar" :class="{ 'is-web': webMode, 'display-open': displayOpen }">
+    <div class="atlas-toolbar" :class="{ 'is-web': webMode, 'display-open': displayOpen }">
       <AtlasSearch ref="search" :model-value="view.query" :results="searchResults" :total="matches.length" :label="t('skills.atlas.search')" :label-hidden="webMode" :shortcut="searchKey"
         :empty-text="t('skills.atlas.noResults')" :more-text="count => t('skills.atlas.searchMore', { count })" @update:model-value="update({ query: $event })" @choose="chooseMatch" @preview="previewMatch" />
       <button v-if="view.query" type="button" @click="update({ query: '' })">{{ t('skills.atlas.clearSearch') }}</button>
@@ -844,7 +796,7 @@ function setBloom(event: Event): void {
       </button>
       <div :id="`${id}-display`" class="display-options">
         <label v-if="detailedMode"><span>{{ t('skills.atlas.bloomLegend') }}</span><select :value="view.bloomEmphasis ?? ''" @change="setBloom"><option value="">{{ t('skills.atlas.allBloom') }}</option><option v-for="option in bloomOptions" :key="option.rank" :value="option.rank">{{ option.label }}</option></select></label>
-        <!-- Web: what the graph shows, and how. -->
+        <!-- Simple: what the graph shows, and how. -->
         <div v-if="webMode" v-roving-toolbar class="web-tools" :aria-label="t('skills.atlas.webDisplay')">
           <div class="web-tool-group is-segmented" data-roving-group role="group" :aria-label="t('skills.atlas.webShow')">
             <button type="button" :aria-pressed="!web.narrowed.value" @click="web.narrow(false)">{{ t('skills.atlas.webWhole') }}</button>
@@ -861,11 +813,7 @@ function setBloom(event: Event): void {
     </div>
     <p v-if="detailedMode" class="atlas-legend" :class="{ 'display-open': displayOpen }">{{ t('skills.atlas.legend') }}</p>
     <p role="status" class="atlas-feedback" :class="{ 'has-feedback': highlightedIds.length }" aria-live="polite"><template v-if="highlightedIds.length">{{ t('skills.atlas.updated') }}: {{ highlightedIds.slice(0, 3).map(skillId => nodesById.get(skillId)?.skill.name).filter(Boolean).join(', ') }}{{ highlightedIds.length > 3 ? '…' : '' }}</template><span v-else-if="viewAnnouncement" class="sr-only">{{ viewAnnouncement }}</span></p>
-    <!-- Simple keeps the field colours named, without field focus. -->
-    <p v-if="simple" class="atlas-fields">
-      <span v-for="field in model.fields" :key="field.id === null ? 'unassigned' : `field:${field.id}`" class="field-chip" :style="{ '--field': color(field.id) }"><i class="field-dot" aria-hidden="true" />{{ fieldName(field.id) }} <small>{{ t('skills.atlas.fieldEarned', { earned: field.earned, total: field.total }) }}</small></span>
-    </p>
-    <nav v-else v-roving-toolbar role="navigation" class="atlas-fields" :class="{ 'is-web': webMode }" :aria-label="t('skills.atlas.overview')">
+    <nav v-roving-toolbar role="navigation" class="atlas-fields" :class="{ 'is-web': webMode }" :aria-label="t('skills.atlas.overview')">
       <button v-if="webMode" type="button" :aria-pressed="!fieldFocused" @click="web.allFields()">{{ t('skills.atlas.webAllFields') }}</button>
       <button v-else type="button" :aria-pressed="overview" @click="update({ focusedFieldId: null, unassignedFocused: false, camera: null, neighborhood: 'none' })">{{ t('skills.atlas.overview') }}</button>
       <button v-for="field in model.fields" :key="field.id === null ? 'unassigned' : `field:${field.id}`" type="button" :style="{ '--field': color(field.id) }" :aria-pressed="fieldFocused && field.id === view.focusedFieldId" @click="focus(field)"><i class="field-dot" aria-hidden="true" />{{ fieldName(field.id) }} <small v-if="webMode" :title="t('skills.atlas.fieldEarned', { earned: field.earned, total: field.total })"><span aria-hidden="true">{{ field.earned }}/{{ field.total }}</span><span class="sr-only">{{ t('skills.atlas.fieldEarned', { earned: field.earned, total: field.total }) }}</span></small><small v-else>{{ t('skills.atlas.fieldEarned', { earned: field.earned, total: field.total }) }}</small></button>
@@ -892,9 +840,9 @@ function setBloom(event: Event): void {
               <p role="status">{{ focusSummary }}</p>
               <button v-if="focusSummary" type="button" @click="update({ neighborhood: 'none' })">{{ t('skills.atlas.clearFocus') }}</button>
             </div>
-            <!-- One canvas and one element per node in every view: a switch re-skins and moves them. -->
+            <!-- One canvas and one element per node in both views: a switch re-skins and moves them. -->
             <div class="atlas-stage">
-            <div ref="mapElement" class="atlas-map" :class="{ 'is-simple': simple, 'is-web': webMode, 'is-switching': switching }" :style="{ height: webMode ? undefined : `${simple ? simpleGeometry.height : height}px`, '--disc-size': `${SIMPLE_DISC_SIZE}px` }" :data-camera="detailedMode ? cameraLabel : undefined" :tabindex="detailedMode ? 0 : undefined" role="group" :aria-label="t('skills.atlas.map')" :aria-describedby="simple ? undefined : `${id}-map-help`" @keydown="keyPan" @keyup="web.keyUp" @focusin="web.focusIn" @focusout="web.focusOut" @wheel="wheel" @dblclick="doubleClick" @touchstart.passive="detailedPinch" @touchmove.passive="detailedPinch" @touchend.passive="detailedPinch" @touchcancel.passive="detailedPinch" @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerEnd" @pointercancel="pointerEnd" @lostpointercapture="pointerEnd" @pointerleave="web.pointerLeave" @click.capture="mapClick">
+            <div ref="mapElement" class="atlas-map" :class="{ 'is-web': webMode, 'is-switching': switching }" :style="{ height: webMode ? undefined : `${height}px` }" :data-camera="detailedMode ? cameraLabel : undefined" :tabindex="detailedMode ? 0 : undefined" role="group" :aria-label="t('skills.atlas.map')" :aria-describedby="`${id}-map-help`" @keydown="keyPan" @keyup="web.keyUp" @focusin="web.focusIn" @focusout="web.focusOut" @wheel="wheel" @dblclick="doubleClick" @touchstart.passive="detailedPinch" @touchmove.passive="detailedPinch" @touchend.passive="detailedPinch" @touchcancel.passive="detailedPinch" @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerEnd" @pointercancel="pointerEnd" @lostpointercapture="pointerEnd" @pointerleave="web.pointerLeave" @click.capture="mapClick">
               <svg ref="canvas" class="atlas-canvas" :viewBox="canvasBox.viewBox" :width="canvasBox.width" :height="canvasBox.height">
                 <template v-if="detailedMode">
                   <g v-for="region in layout.regions" :key="region.field.id === null ? 'unassigned' : `field:${region.field.id}`" :style="{ '--field': color(region.field.id) }">
@@ -906,18 +854,14 @@ function setBloom(event: Event): void {
                   <AtlasNodeLayer v-if="webMode" v-slot="{ items }" :source="web.lineLayer"><WebGraphLines v-for="lines in items" :key="0" :lines="lines" /></AtlasNodeLayer>
                   <AtlasNodeLayer v-if="webMode" v-slot="{ items }" :source="web.dotLayer"><WebGraphDots v-for="drawn in items" :key="0" :layers="drawn.layers" :selected="drawn.selected" /></AtlasNodeLayer>
                   <template v-else>
-                    <template v-if="simple"><path class="map-edge map-edge-faded" :d="edgePaths.faded.path" /><path class="map-edge-head map-edge-faded" :d="edgePaths.faded.heads" /></template>
                     <path class="map-edge" :d="edgePaths.plain.path" /><path class="map-edge-head" :d="edgePaths.plain.heads" />
                     <path class="map-edge map-edge-active" :d="edgePaths.active.path" /><path class="map-edge-head map-edge-active" :d="edgePaths.active.heads" />
                   </template>
                 </g>
                 <AtlasNodeLayer v-slot="{ items }" :source="nodeLayer">
-                  <foreignObject v-for="node in items" :key="node.skill.id" v-memo="[node, nodeBoxes, viewMode, web.dot(node), locale, onScreen(node), node.skill.id === view.selectedSkillId, node.readyNext, bloomMatch(node), dimmed(node), labelQuiet(node), highlightedIds.includes(node.skill.id)]" class="map-node-box" :data-skill="node.skill.id" :x="nodeBoxes.get(node.skill.id)?.x" :y="nodeBoxes.get(node.skill.id)?.y" :width="nodeBoxes.get(node.skill.id)?.width" :height="nodeBoxes.get(node.skill.id)?.height" :style="{ '--field': color(node.fieldId) }">
+                  <foreignObject v-for="node in items" :key="node.skill.id" v-memo="[node, nodeBoxes, viewMode, web.dot(node), locale, onScreen(node), node.skill.id === view.selectedSkillId, node.readyNext, bloomMatch(node), dimmed(node), highlightedIds.includes(node.skill.id)]" class="map-node-box" :data-skill="node.skill.id" :x="nodeBoxes.get(node.skill.id)?.x" :y="nodeBoxes.get(node.skill.id)?.y" :width="nodeBoxes.get(node.skill.id)?.width" :height="nodeBoxes.get(node.skill.id)?.height" :style="{ '--field': color(node.fieldId) }">
                     <button class="map-node" :class="{ 'is-selected': node.skill.id === view.selectedSkillId, 'is-earned': node.status === 'earned', 'is-ready-next': node.readyNext, 'is-bloom-match': bloomMatch(node), 'is-dimmed': dimmed(node), 'is-updated': highlightedIds.includes(node.skill.id) }" type="button" :inert="(detailedMode && !onScreen(node)) || undefined" :tabindex="webMode ? (web.dot(node)?.roving ? 0 : -1) : undefined" :aria-label="nodeText(node).name" :aria-pressed="node.skill.id === view.selectedSkillId" @click="select(node.skill.id)" @pointerenter="web.dotEnter($event, node.skill.id)" @pointerleave="web.dotLeave($event)">
-                      <template v-if="simple">
-                        <span class="node-disc" aria-hidden="true">{{ node.status === 'earned' && node.earnedBloom ? node.earnedBloom.rank + 1 : '' }}</span><span class="node-label" :class="{ 'is-label-quiet': labelQuiet(node) }" dir="auto">{{ node.skill.name }}</span>
-                      </template>
-                      <WebGraphDot v-else-if="webMode && web.dot(node)" :state="web.dot(node)!.state" :selected="web.dot(node)!.selected" :faded="web.dot(node)!.faded" />
+                      <WebGraphDot v-if="webMode && web.dot(node)" :state="web.dot(node)!.state" :selected="web.dot(node)!.selected" :faded="web.dot(node)!.faded" />
                       <template v-else>
                         <span class="skill-name" dir="auto">{{ node.skill.name }}</span><span class="node-evidence"><span v-if="node.status === 'earned'" aria-hidden="true">✓</span><span v-else-if="node.readyNext" aria-hidden="true">◎</span><span v-else aria-hidden="true">○</span><span>{{ nodeText(node).evidence }}</span></span>
                       </template>
@@ -928,16 +872,10 @@ function setBloom(event: Event): void {
               <div v-if="webMode" ref="webNames" class="atlas-web-names"><AtlasNodeLayer v-slot="{ items }" :source="web.nameLayer"><WebGraphNames v-for="names in items" :key="0" :names="names" /></AtlasNodeLayer></div>
               <div ref="grabCover" class="atlas-grab-cover" hidden />
             </div>
-            <p v-if="!simple" class="map-hint" aria-hidden="true">{{ t('skills.atlas.mapHint', { key: searchKey }) }}</p>
+            <p class="map-hint" aria-hidden="true">{{ t('skills.atlas.mapHint', { key: searchKey }) }}</p>
             </div>
-            <p v-if="simple && !model.nodes.length" class="simple-empty">{{ t('skills.atlas.empty') }}</p>
-            <p v-if="simple" class="simple-legend">
-              <span><i class="legend-key is-earned" aria-hidden="true" />{{ t('skills.atlas.legendEarned') }}</span>
-              <span><i class="legend-key is-ready-next" aria-hidden="true" />{{ t('skills.atlas.legendReadyNext') }}</span>
-              <span><i class="legend-key" aria-hidden="true" />{{ t('skills.atlas.legendReady') }}</span>
-              <span class="legend-field">{{ t('skills.atlas.legendField') }}</span>
-            </p>
-            <p v-if="webMode" class="simple-legend web-legend">
+            <p v-if="webMode && !model.nodes.length" class="map-empty">{{ t('skills.atlas.empty') }}</p>
+            <p v-if="webMode" class="map-legend">
               <span><i class="legend-key is-earned" aria-hidden="true" />{{ t('skills.atlas.webLegendEarned') }}</span>
               <span><i class="legend-key is-ring" aria-hidden="true" />{{ t('skills.atlas.webLegendReadyNext') }}</span>
               <span><i class="legend-key is-pale" aria-hidden="true" />{{ t('skills.atlas.webLegendReady') }}</span>
@@ -945,7 +883,7 @@ function setBloom(event: Event): void {
               <span><svg class="legend-line" viewBox="0 0 22 6" aria-hidden="true"><path d="M 2 3 L 20 3" /></svg>{{ t('skills.atlas.webLegendRelated') }}</span>
               <span class="legend-field">{{ t('skills.atlas.legendField') }}</span>
             </p>
-            <p v-if="!simple" :id="`${id}-map-help`" class="map-help" :class="{ 'sr-only': webMode }">{{ t(webMode ? 'skills.atlas.webHelp' : 'skills.atlas.mapHelp', { key: searchKey }) }}</p>
+            <p :id="`${id}-map-help`" class="map-help" :class="{ 'sr-only': webMode }">{{ t(webMode ? 'skills.atlas.webHelp' : 'skills.atlas.mapHelp', { key: searchKey }) }}</p>
           </template>
         </div>
       </div>
@@ -980,7 +918,7 @@ function setBloom(event: Event): void {
       <details class="atlas-list" open>
         <summary>{{ t('skills.atlas.list') }} <span>{{ t('skills.atlas.results', { count: matches.length }) }}</span></summary>
         <!-- Memoised: a pan or zoom re-renders the map, never these rows. -->
-        <ul ref="list" v-memo="[listedMatches, view.selectedSkillId, view.bloomEmphasis, simple, locale, model]" :aria-label="t('skills.atlas.list')" @scroll.passive="listScrolled"><li v-for="node in listedMatches" :key="node.skill.id"><button :class="{ 'is-bloom-match': bloomMatch(node), 'is-ready-next': node.readyNext }" type="button" :style="{ '--field': color(node.fieldId) }" :aria-label="present.accessibleName(node)" :aria-pressed="node.skill.id === view.selectedSkillId" @click="select(node.skill.id, true)"><i class="field-dot" aria-hidden="true" /><span><strong dir="auto">{{ node.skill.name }}</strong><small>{{ fieldName(node.fieldId) }}</small></span><span class="list-evidence"><span v-if="node.status === 'earned'" aria-hidden="true">✓ </span><span v-else-if="node.readyNext" aria-hidden="true">◎ </span>{{ status(node) }}</span></button></li></ul>
+        <ul ref="list" v-memo="[listedMatches, view.selectedSkillId, view.bloomEmphasis, viewMode, locale, model]" :aria-label="t('skills.atlas.list')" @scroll.passive="listScrolled"><li v-for="node in listedMatches" :key="node.skill.id"><button :class="{ 'is-bloom-match': bloomMatch(node), 'is-ready-next': node.readyNext }" type="button" :style="{ '--field': color(node.fieldId) }" :aria-label="present.accessibleName(node)" :aria-pressed="node.skill.id === view.selectedSkillId" @click="select(node.skill.id, true)"><i class="field-dot" aria-hidden="true" /><span><strong dir="auto">{{ node.skill.name }}</strong><small>{{ fieldName(node.fieldId) }}</small></span><span class="list-evidence"><span v-if="node.status === 'earned'" aria-hidden="true">✓ </span><span v-else-if="node.readyNext" aria-hidden="true">◎ </span>{{ status(node) }}</span></button></li></ul>
         <button v-if="unlisted > 0" class="list-more" type="button" @click="showMoreMatches(true)">{{ t('skills.atlas.showMoreSkills', { count: Math.min(LIST_WINDOW, unlisted) }) }}</button>
         <p v-if="!matches.length">{{ t('skills.atlas.noResults') }}</p>
       </details>
@@ -1000,7 +938,7 @@ function setBloom(event: Event): void {
 .atlas .map-node.is-updated { outline: 2px solid var(--app-primary); outline-offset: -2px; }
 .atlas:not(.motion-reduced) .map-node.is-updated { animation: atlas-evidence var(--duration-reveal) ease-out 1; }
 @keyframes atlas-evidence { from { box-shadow: inset 0 0 0 5px var(--app-primary); } to { box-shadow: inset 0 0 0 0 transparent; } }
-@media (prefers-reduced-motion: reduce) { .atlas .map-node.is-updated, .atlas .map-node.is-updated .node-disc { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .atlas .map-node.is-updated { animation: none !important; } }
 .atlas-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-block-end: 20px; }
 .atlas-heading-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 /* The view switch: a segmented control whose pressed half is the active view. */
@@ -1028,7 +966,6 @@ function setBloom(event: Event): void {
 /* Positioned, so the words kept for assistive technology stay inside the chip (and inside the row when it scrolls). */
 .atlas-fields button { position: relative; font-size: 12px; display: flex; align-items: center; gap: 7px; }
 .atlas-fields small { font-size: 11px; color: var(--app-muted-foreground); }
-.field-chip { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 4px 11px 4px 9px; border: 1px solid var(--app-border); border-radius: 999px; background: var(--app-card); font-size: 12px; }
 .field-dot { display: inline-block; width: 9px; height: 9px; background: var(--field); border-radius: 50%; flex-shrink: 0; }
 .atlas-viewport { border: 1px solid var(--app-border); border-radius: 18px; overflow: hidden; background: var(--app-background); }
 .atlas-width-probe { height: 0; }
@@ -1069,37 +1006,16 @@ function setBloom(event: Event): void {
 .atlas-grab-cover { position: absolute; inset: 0; cursor: grabbing; }
 .atlas-grab-cover[hidden] { display: none; }
 .map-help { padding: 10px 14px; color: var(--app-muted-foreground); font-size: 12px; border-block-start: 1px solid var(--app-border); }
-/* Simple: the same node elements wear a disc skin on a still canvas. */
-.atlas-map.is-simple { cursor: default; touch-action: auto; user-select: auto; background-size: 22px 22px; }
 /* In both views the edges are hidden at once while nodes travel (their old curves fade out on a copy), then fade back in at their new places. */
 .atlas-map .map-edges { transition: opacity var(--transition-base); }
 .atlas-map.is-switching .map-edges { opacity: 0; transition: none; }
 .atlas-canvas-leaving { pointer-events: none; }
 /* A travelling node resizes about its centre. */
 .map-node-box { transform-box: fill-box; transform-origin: center; }
-.map-edge.map-edge-faded, .map-edge-head.map-edge-faded { opacity: .07; }
-.atlas-map.is-simple .map-node-box { pointer-events: none; overflow: visible; }
-.atlas .atlas-map.is-simple .map-node { pointer-events: auto; box-sizing: border-box; margin: 0 auto; width: auto; max-width: 100%; height: auto; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 6px; padding: 8px 4px 2px; border: 0; border-radius: 10px; background: transparent; box-shadow: none; text-align: center; transition: opacity var(--transition-base); }
-.atlas .atlas-map.is-simple .map-node.is-updated { outline: none; animation: none; }
-.atlas .atlas-map.is-simple .map-node:focus-visible { outline: 3px solid var(--app-ring); outline-offset: 2px; }
-.atlas-map.is-simple .map-node.is-dimmed { opacity: .32; }
-.node-disc { position: relative; box-sizing: border-box; display: grid; place-items: center; flex-shrink: 0; width: var(--disc-size); height: var(--disc-size); border-radius: 50%; border: 1.5px solid color-mix(in srgb, var(--app-muted-foreground) 55%, transparent); background: var(--app-card); color: var(--app-muted-foreground); font-size: 15px; font-weight: 650; transition: transform var(--transition-fast), box-shadow var(--transition-fast); }
-.map-node.is-earned .node-disc { background: var(--field); border-color: var(--field); color: var(--app-card); }
-.map-node.is-ready-next .node-disc { border: 2px solid var(--field); color: var(--field); }
-.map-node.is-ready-next .node-disc::after { content: ""; position: absolute; inset: -6px; border-radius: 50%; border: 1.5px dashed color-mix(in srgb, var(--field) 70%, transparent); }
-.map-node:hover .node-disc { transform: scale(1.06); }
-.map-node.is-selected .node-disc { box-shadow: 0 0 0 3px var(--app-background), 0 0 0 5.5px var(--app-primary); }
-.map-node.is-updated .node-disc { outline: 2px solid var(--app-primary); outline-offset: 3px; }
-.atlas:not(.motion-reduced) .map-node.is-updated .node-disc { animation: atlas-evidence var(--duration-reveal) ease-out 1; }
-.node-label { max-width: 100%; padding: 1px 4px; border-radius: 4px; background: color-mix(in srgb, var(--app-background) 88%, transparent); font-size: 12px; font-weight: 550; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.map-node.is-selected .node-label { color: var(--app-primary); font-weight: 650; }
-/* Dense layers: plain Ready names wait for hover or focus (the list and accessible name always carry them). */
-.node-label.is-label-quiet { opacity: 0; }
-.map-node:hover .node-label, .map-node:focus-visible .node-label { opacity: 1; }
-/* Web: the same node elements wear a dot skin, placed in screen pixels on a still canvas; the Web graph takes every gesture. */
+/* Simple: the same node elements wear a dot skin, placed in screen pixels on a still canvas; the web graph takes every gesture. */
 .atlas-map.is-web { height: var(--web-map-height, min(560px, 64vh)); touch-action: none; background-image: none; }
 /*
- * In Web a node is the dot's transparent button, placed and sized by
+ * In Simple a node is the dot's transparent button, placed and sized by
  * useWebGraph; the dot is drawn in the canvas (WebGraphDots). Its skin shows
  * only while nodes travel between views, when the drawn dots are hidden with
  * the edges. The box lets the pointer through around the button.
@@ -1107,16 +1023,16 @@ function setBloom(event: Event): void {
 .atlas-map.is-web .map-node-box { overflow: visible; pointer-events: none; }
 .atlas-map.is-web:not(.is-switching) .map-node .web-skin { visibility: hidden; }
 /*
- * The Detailed map's compositor hint costs more than it saves in Web: with
+ * The Detailed map's compositor hint costs more than it saves in Simple: with
  * 1,500 node boxes on one composited canvas, every zoom out re-layerizes all
- * of them (about 35 ms at CI speed). A Web pan is cheap without it.
+ * of them (about 35 ms at CI speed). A Simple pan is cheap without it.
  */
 .atlas-map.is-web .atlas-canvas { will-change: auto; }
 .atlas-map.is-web .map-node { pointer-events: auto; }
 .atlas-web-names { position: absolute; top: 0; left: 0; width: 0; height: 0; pointer-events: none; }
 .atlas .atlas-map.is-web .map-node { display: grid; grid-template: 100% / 100%; place-items: center; box-sizing: border-box; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 50%; background: transparent; box-shadow: none; overflow: visible; }
 .atlas .atlas-map.is-web .map-node:focus-visible { outline: 3px solid var(--app-ring); outline-offset: 2px; }
-/* Web chrome: compact rows, so the graph starts high on the screen. */
+/* Simple chrome: compact rows, so the graph starts high on the screen. */
 .atlas.is-web .atlas-heading { margin-block-end: 12px; }
 .atlas-toolbar.is-web { align-items: center; gap: 8px 12px; margin-block-end: 10px; }
 .atlas-toolbar.is-web .atlas-search { flex: 1 1 220px; min-width: 180px; }
@@ -1147,13 +1063,12 @@ function setBloom(event: Event): void {
 .legend-key.is-large { width: 13px; height: 13px; }
 .legend-line { width: 22px; height: 6px; flex-shrink: 0; }
 .legend-line path { fill: none; stroke: var(--app-muted-foreground); stroke-width: 1.5; stroke-dasharray: 2 3; stroke-linecap: round; }
-.simple-empty { padding: 14px; color: var(--app-muted-foreground); }
-.simple-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 10px 14px; border-block-start: 1px solid var(--app-border); color: var(--app-muted-foreground); font-size: 12px; }
-.simple-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.map-empty { padding: 14px; color: var(--app-muted-foreground); }
+.map-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 10px 14px; border-block-start: 1px solid var(--app-border); color: var(--app-muted-foreground); font-size: 12px; }
+.map-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .legend-key { display: inline-block; box-sizing: border-box; width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--app-muted-foreground); }
 .legend-key.is-earned { background: var(--app-muted-foreground); }
-.legend-key.is-ready-next { border-style: dashed; }
-.simple-legend .legend-field { margin-inline-start: auto; }
+.map-legend .legend-field { margin-inline-start: auto; }
 .atlas-list { margin-block-start: 16px; border: 1px solid var(--app-border); border-radius: 12px; background: var(--app-card); }
 .atlas-list summary { cursor: pointer; padding: 14px; font-weight: 600; }
 .atlas-list summary span { display: inline-block; margin-inline-start: 10px; font-size: 12px; font-weight: 400; color: var(--app-muted-foreground); }
@@ -1194,7 +1109,7 @@ function setBloom(event: Event): void {
 .inspector-relations small, .atlas-muted, .inspector-prompt { color: var(--app-muted-foreground); font-size: 12px; }
 .inspector-relations p { font-size: 12px; margin-block-start: 8px; }
 /*
- * Web with room to spare: the graph takes the whole width, and the inspector
+ * Simple with room to spare: the graph takes the whole width, and the inspector
  * floats over its end edge only while a skill is selected, so selecting never
  * resizes the graph or moves what is under the pointer.
  */
@@ -1228,7 +1143,7 @@ function setBloom(event: Event): void {
   .atlas .web-tool-group button, .atlas .web-depth select, .atlas .atlas-fields.is-web button { min-height: 44px; }
   .atlas-toolbar.is-web .atlas-search :deep(input) { min-height: 44px; }
   .atlas-fields { flex-wrap: nowrap; overflow-x: auto; padding-block: 3px 6px; gap: 8px; }
-  .atlas-fields button, .field-chip { flex-shrink: 0; }
+  .atlas-fields button { flex-shrink: 0; }
   .atlas-fields button { max-width: 230px; }
   .atlas-overview { padding: 16px; gap: 18px; max-height: none; }
   .atlas-map.is-web { height: clamp(280px, 55dvh, 540px); }

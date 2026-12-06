@@ -19,6 +19,7 @@ import { useDisplayNames } from '@/composables/useDisplayNames'
 import { animateMotion, useMotion } from '@/composables/useMotion'
 import { pluginMonogram, pluginThumbGradient } from '@/utils/pluginThumb'
 import { AppButton, AppBadge, AppSpinner, AppAlert, AppModal, AppSwitch } from '@/components/ui'
+import SearchPackSetting from '@/components/settings/SearchPackSetting.vue'
 import SpeechPacksSetting from '@/components/settings/SpeechPacksSetting.vue'
 import type {
   InstalledPlugin,
@@ -489,6 +490,7 @@ const requiredBy = computed<PluginRef[]>(() => {
                 <p class="text-sm font-medium text-foreground">{{ spec.label }}</p>
                 <p v-if="spec.description" class="text-xs text-muted-foreground">{{ spec.description }}</p>
                 <SpeechPacksSetting />
+                <SearchPackSetting />
               </div>
             </div>
           </div>

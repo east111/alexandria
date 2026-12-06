@@ -7,8 +7,9 @@ import { parseChatError } from '@/utils/chatErrors'
 import en from '@/locales/en'
 import type { StudioConnection, StudioDocument } from '@/types'
 
-const { signIn, openPage, cancel, minor } = vi.hoisted(() => ({
+const { signIn, openPage, cancel, invoke, minor } = vi.hoisted(() => ({
   signIn: vi.fn(),
+  invoke: vi.fn(),
   openPage: vi.fn(),
   cancel: vi.fn(),
   minor: { value: false },
@@ -18,7 +19,7 @@ vi.mock('@/composables/useProviderSignIn', async (original) => ({
   useProviderSignIn: () => ({ available: true, signingIn: ref(null), signIn, cancel, openPage, disconnect: vi.fn() }),
 }))
 vi.mock('@/composables/useAccountStatus', () => ({ useAccountStatus: () => ({ isMinor: ref(minor.value) }) }))
-vi.mock('@/composables/useLocalApi', () => ({ useLocalApi: () => ({ invoke: vi.fn() }) }))
+vi.mock('@/composables/useLocalApi', () => ({ useLocalApi: () => ({ invoke }) }))
 
 const chatgpt = (revision: number): StudioDocument<StudioConnection> => ({
   id: 'chatgpt-1',
@@ -29,7 +30,7 @@ const render = () => mount(ChatConnectionForm, { global: { plugins: [createI18n(
 const button = (w: ReturnType<typeof render>, text: string) => w.findAll('button').find((b) => b.text() === text)
 
 beforeEach(() => {
-  for (const f of [signIn, openPage, cancel]) f.mockReset()
+  for (const f of [signIn, openPage, cancel, invoke]) f.mockReset()
   minor.value = false
 })
 
@@ -46,6 +47,28 @@ describe('signing in to a provider instead of pasting a key', () => {
     expect(openPage).toHaveBeenCalledWith('chatgpt_usage')
     await button(w, 'Got it')!.trigger('click')
     expect(w.emitted('saved')).toEqual([[chatgpt(1)]])
+  })
+
+  it('shows the plan listing during first setup and saves the selected alternative', async () => {
+    const initial = chatgpt(1)
+    initial.value.model = 'gpt-x-mini'
+    signIn.mockResolvedValue({
+      ...initial,
+      model_choices: { models: ['gpt-x', 'gpt-x-mini'], suggested: 'gpt-x-mini' },
+    })
+    const updated = { ...initial, revision: 2, value: { ...initial.value, model: 'gpt-x' } }
+    invoke.mockResolvedValue(updated)
+    const w = render()
+    await button(w, 'Continue with ChatGPT')!.trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain(en.chat.connection.suggestedReason)
+    await button(w, 'gpt-x')!.trigger('click')
+    await button(w, 'Got it')!.trigger('click')
+    await flushPromises()
+    expect(invoke).toHaveBeenCalledWith('studio_save_connection', {
+      document: { ...initial, value: updated.value }, apiKey: null,
+    })
+    expect(w.emitted('saved')).toEqual([[updated]])
   })
 
   it('skips the welcome when an existing ChatGPT connection signs in again', async () => {

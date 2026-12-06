@@ -12,7 +12,9 @@ import { useI18n } from 'vue-i18n'
 
 import { useLocalApi } from './useLocalApi'
 import { isMobilePlatform } from './usePlatform'
-import type { StudioConnection, StudioDocument } from '@/types'
+import type { ChatModelChoices, StudioConnection, StudioDocument } from '@/types'
+
+type SignedInConnection = StudioDocument<StudioConnection> & { model_choices?: ChatModelChoices }
 
 export type SignInProvider = 'chatgpt' | 'openrouter'
 export type ProviderPage = 'chatgpt_usage' | 'openrouter_keys'
@@ -28,10 +30,10 @@ export function useProviderSignIn() {
   /** Sign-in where the user pastes the provider's code back (phones). */
   const codeAvailable = isMobilePlatform
 
-  async function signIn(provider: SignInProvider): Promise<StudioDocument<StudioConnection>> {
+  async function signIn(provider: SignInProvider): Promise<SignedInConnection> {
     signingIn.value = provider
     try {
-      return await invoke<StudioDocument<StudioConnection>>('ai_signin', {
+      return await invoke<SignedInConnection>('ai_signin', {
         provider,
         page: { title: t('chat.signin.donePageTitle'), body: t('chat.signin.donePageBody') },
       })

@@ -1910,6 +1910,8 @@ export interface QuizQuestion {
   correct_indices?: number[]
   correct_answer?: string
   explanation?: string
+  /** Optional three-step hint ladder for practice quizzes, shown one step at a time offline. */
+  hints?: string[]
   points: number
   difficulty: number
 }
@@ -3617,7 +3619,7 @@ export interface CourseCompletionBinding {
 export interface StudioSource { id: string; title: string; text: string; selected: boolean }
 export interface TutorPolicy { enabled: boolean; guidance: 'socratic' | 'balanced' | 'direct'; initial_prompt: string }
 export interface CourseStudio { audience: string; prerequisites: string; outcome: string; initial_prompt: string; sources: StudioSource[]; tutor: TutorPolicy }
-export interface StudioConnection { id: string; name: string; endpoint: string; model: string; location: ConnectionLocation; capability: 'text'; enabled: boolean; has_key: boolean; context_tokens?: number | null; protocol?: Protocol; auth?: 'api_key' | 'chatgpt_plan' }
+export interface StudioConnection { id: string; name: string; endpoint: string; model: string; location: ConnectionLocation; capability: 'text'; supports_images?: boolean; enabled: boolean; has_key: boolean; context_tokens?: number | null; protocol?: Protocol; auth?: 'api_key' | 'chatgpt_plan' }
 export interface StudioRole { role: string; connection_id: string | null; initial_prompt: string }
 export interface StudioSettings { roles: StudioRole[] }
 export interface StudioStep { id: string; role: string; connection_id: string | null; initial_prompt: string }
@@ -3626,13 +3628,21 @@ export interface StudioDocument<T> { id: string; revision: number; value: T }
 export interface StudioRunStep { role: string; connection: StudioConnection; effective_prompt: string; output: string | null }
 export interface StudioRun { id: string; course_id: string; element_id: string; workflow_name: string; workflow_revision: number; target_fingerprint: string; original_content: string | null; context: string; status: string; steps: StudioRunStep[]; error: string | null; created_at: string; applied_fingerprint: string | null; draft?: DraftMeta | null }
 /** Mirrors `DraftKind` in `crates/alexandria-studio/src/model.rs`. */
-export type DraftKind = 'summary'
+export type DraftKind = 'summary' | 'quiz' | 'hint_ladder' | 'flashcards' | 'image_description'
 /** Mirrors `DraftMeta`: a run that is an author's draft; unreviewed text is machine-made. */
-export interface DraftMeta { kind: DraftKind; reviewed: boolean; edited: boolean }
-/** Mirrors `Summary` in `crates/alexandria-studio/src/drafts.rs`. */
+export interface DraftMeta { kind: DraftKind; reviewed: boolean; edited: boolean; image_index?: number; reviewed_output?: DraftContent | null; item?: string | null; kept_element_id?: string | null }
+/** Mirrors `Summary` in `crates/alexandria-studio/src/drafts/kinds.rs`. */
 export interface DraftSummary { summary: string; key_terms: { term: string; definition: string }[] }
-/** Mirrors `DraftLabels`: the headings a kept draft is written under. */
-export interface DraftLabels { summary_heading: string; key_terms_heading: string }
+/** Mirrors `Quiz` in `crates/alexandria-studio/src/drafts/kinds.rs`. */
+export interface DraftQuiz { questions: { question: string; options: string[]; correct_index: number }[] }
+/** Mirrors `HintLadder` in `crates/alexandria-studio/src/drafts/kinds.rs`. */
+export interface DraftHintLadder { hints: string[] }
+/** Mirrors `Flashcards` in `crates/alexandria-studio/src/drafts/kinds.rs`. */
+export interface DraftFlashcards { cards: { front: string; back: string }[] }
+/** Any validated draft body, discriminated by `DraftMeta.kind`. */
+export type DraftContent = DraftSummary | DraftQuiz | DraftHintLadder | DraftFlashcards | { description: string }
+/** Mirrors `DraftLabels`: the headings and titles a kept draft is written under. */
+export interface DraftLabels { summary_heading: string; key_terms_heading: string; flashcards_heading?: string; quiz_title?: string }
 export interface TutorMessage { role: 'learner' | 'tutor'; text: string; created_at: string }
 export interface TutorThread { id: string; course_id: string; element_id: string; connection_id: string; messages: TutorMessage[] }
 export interface TutorReply { thread: TutorThread; provider_location: 'local' | 'cloud' }
@@ -3640,7 +3650,8 @@ export interface TutorReply { thread: TutorThread; provider_location: 'local' | 
 export type ChatMessageStatus = 'complete' | 'streaming' | 'interrupted' | 'failed' | 'cancelled'
 /** A thread found by local search. `snippet` marks matches with U+0002 and U+0003. */
 export interface ChatSearchHit { thread: ChatThread; message_id: string | null; snippet: string | null }
-export interface ChatThread { id: string; title: string; mode: 'ask' | 'learn' | 'practice'; connection_id: string | null; model_id: string | null; revision: number; reviewed_scope: string | null; created_at: string; updated_at: string }
+/** `title_origin`: `placeholder` (cut from the first message), `automatic` (named after the first exchange) or `typed`; a typed title is never replaced. */
+export interface ChatThread { id: string; title: string; title_origin: 'placeholder' | 'automatic' | 'typed'; mode: 'ask' | 'learn' | 'practice'; connection_id: string | null; model_id: string | null; revision: number; reviewed_scope: string | null; created_at: string; updated_at: string }
 export interface ChatSourceRef { id: string; kind: 'lesson' | 'goal'; label: string; course_id: string; element_id: string }
 export interface ChatMessage { id: string; thread_id: string; position: number; role: 'user' | 'assistant'; reply_to: string | null; version: number; content: string; status: ChatMessageStatus; error: string | null; connection_id: string | null; connection_name: string | null; model_id: string | null; location: ChatLocation | null; input_tokens: number | null; output_tokens: number | null; cached_input_tokens: number | null; sources: ChatSourceRef[]; created_at: string; completed_at: string | null }
 export interface ChatBinding { id: string; thread_id: string; kind: 'lesson' | 'goal'; course_id: string; element_id: string; label: string; created_at: string }
@@ -3723,10 +3734,12 @@ export type ChatEvent = { run_id: string; thread_id: string; seq: number } & (
   | { kind: 'run_completed'; finish: string }
   | { kind: 'run_failed'; error: string; partial: boolean }
   | { kind: 'run_cancelled'; error: string | null }
+  | { kind: 'thread_titled'; title: string }
 )
 /** Something the current page offers to attach. Offering attaches nothing. */
 /** Something a page offers to chat. A goal offer leaves `course_id` empty and carries the goal id in `element_id`, as its attachment does. */
 export interface ChatOffer { kind: 'lesson' | 'goal'; course_id: string; element_id: string; label: string }
+export interface ChatModelChoices { models: string[]; suggested: string | null }
 
 export interface LessonFeedback { id: string; course_id: string; element_id: string; element_title: string; rating: number; comment: string; created_at: string }
 
@@ -4297,6 +4310,11 @@ export interface NotificationOpen {
   profile_id: string
   recipient: string | null
   route: string
+}
+
+export interface SearchPackStatus {
+  state: 'absent' | 'downloading' | 'ready' | 'damaged' | 'wrong_revision'
+  size_bytes: number
 }
 
 // ─── Pronunciation checks (src-tauri/src/speech) ───────────────────────────

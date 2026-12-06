@@ -9,7 +9,7 @@
 use std::sync::Mutex;
 
 use alexandria_ai::model::Limits;
-use alexandria_ai::{Connection, Location, Protocol};
+use alexandria_ai::{Connection, Location, ModelChoices, Protocol};
 use alexandria_studio::model::{ConnectionAuth, StudioConnection, StudioDocument};
 use alexandria_studio::store as studio_store;
 use serde::Serialize;
@@ -69,6 +69,14 @@ fn signed_in_chatgpt(
     Ok(None)
 }
 
+#[derive(Serialize)]
+pub struct SignedInConnection {
+    #[serde(flatten)]
+    document: StudioDocument<StudioConnection>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model_choices: Option<ModelChoices>,
+}
+
 /// Signs in to `provider` (`chatgpt` or `openrouter`) in the system browser
 /// and saves the connection. `page` is shown in the browser afterwards.
 #[tauri::command]
@@ -76,7 +84,7 @@ pub async fn ai_signin(
     state: State<'_, AppState>,
     provider: String,
     page: DonePage,
-) -> Result<StudioDocument<StudioConnection>, String> {
+) -> Result<SignedInConnection, String> {
     if cfg!(mobile) {
         return Err(
             "unsupported: sign-in with a browser is available on desktop; add an API key instead"
@@ -85,13 +93,20 @@ pub async fn ai_signin(
     }
     let result = match provider.as_str() {
         "chatgpt" => sign_in_chatgpt(&state, &page).await,
-        "openrouter" => sign_in_openrouter(&state, &page).await,
+        "openrouter" => {
+            sign_in_openrouter(&state, &page)
+                .await
+                .map(|document| SignedInConnection {
+                    document,
+                    model_choices: None,
+                })
+        }
         _ => Err("invalid_input: unknown provider".into()),
     };
     // Messages are sanitized (codes and short reasons, never tokens), so they
     // are safe to log; they are what a failed sign-in leaves behind.
     match &result {
-        Ok(doc) => log::info!("ai sign-in ({provider}): connected {}", doc.id),
+        Ok(doc) => log::info!("ai sign-in ({provider}): connected {}", doc.document.id),
         Err(e) if e.starts_with("signin_cancelled") => {}
         Err(e) => log::warn!("ai sign-in ({provider}) failed: {e}"),
     }
@@ -111,7 +126,7 @@ fn step(name: &'static str) -> impl Fn(String) -> String {
 async fn sign_in_chatgpt(
     state: &State<'_, AppState>,
     page: &DonePage,
-) -> Result<StudioDocument<StudioConnection>, String> {
+) -> Result<SignedInConnection, String> {
     let existing = with_conn(state, "ai-signin.chatgpt-check", |conn| {
         ai_access::may_connect(conn, &ai_auth::sign_in_target(chatgpt::API_BASE))
             .map_err(refused)?;
@@ -153,10 +168,11 @@ async fn sign_in_chatgpt(
         .await
         .map_err(|e| format!("{}: {e}", crate::ai_chat::error_code(&e)))
         .map_err(step("list ChatGPT plan models"))?;
+    let choices = ModelChoices::from_listing(models);
     let current = existing.as_ref().map(|(doc, _)| doc.value.model.clone());
     let model = current
-        .filter(|m| models.contains(m))
-        .or_else(|| models.first().cloned())
+        .or_else(|| choices.suggested.clone())
+        .or_else(|| choices.models.first().cloned())
         .ok_or("model_unavailable: no models are available with this ChatGPT plan")?;
     let (id, revision, name) = match &existing {
         Some((doc, _)) => (doc.id.clone(), doc.revision, doc.value.name.clone()),
@@ -181,12 +197,16 @@ async fn sign_in_chatgpt(
     };
     let encoded = credential.encode();
     let bearer = credential.access_token;
-    with_conn(state, "ai-signin.chatgpt-save", move |conn| {
+    let document = with_conn(state, "ai-signin.chatgpt-save", move |conn| {
         studio_store::save_signed_in_connection(conn, &doc, &encoded, &bearer)
             .map_err(|e| e.to_string())
     })
     .await
-    .map_err(step("save ChatGPT connection"))
+    .map_err(step("save ChatGPT connection"))?;
+    Ok(SignedInConnection {
+        document,
+        model_choices: existing.is_none().then_some(choices),
+    })
 }
 
 async fn sign_in_openrouter(

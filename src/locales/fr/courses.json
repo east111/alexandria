@@ -142,7 +142,10 @@
     "shortAnswerPlaceholder": "Saisissez votre réponse…",
     "previous": "Précédent",
     "next": "Suivant",
-    "submitQuiz": "Soumettre le quiz"
+    "submitQuiz": "Soumettre le quiz",
+    "showHint": "Afficher un indice",
+    "nextHint": "Indice suivant ({shown} sur {total})",
+    "hintStep": "Indice {step} sur {total} :"
   },
   "mcq": {
     "parseError": "Impossible de lire cette question. ({error})",

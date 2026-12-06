@@ -56,6 +56,9 @@ pub struct StudioConnection {
     pub model: String,
     pub location: String,
     pub capability: String,
+    /// The author has identified this particular model as accepting image input.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub supports_images: bool,
     pub enabled: bool,
     #[serde(default)]
     pub has_key: bool,
@@ -169,6 +172,14 @@ pub struct StudioRunStep {
 pub enum DraftKind {
     /// A short summary of a text lesson with its key terms.
     Summary,
+    /// A practice quiz for a text lesson, kept as a new quiz after it.
+    Quiz,
+    /// Three hints, from a nudge to almost the answer, for one question of
+    /// a practice quiz.
+    HintLadder,
+    /// Revision flashcards for a text lesson, kept at its end.
+    Flashcards,
+    ImageDescription,
 }
 
 /// What marks a run as a draft: its kind, and whether a person has approved
@@ -176,10 +187,22 @@ pub enum DraftKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DraftMeta {
     pub kind: DraftKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_index: Option<usize>,
     pub reviewed: bool,
     /// The author changed the text before keeping it.
     #[serde(default)]
     pub edited: bool,
+    /// Canonical author edits for the reviewed panel. The step retains the model reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewed_output: Option<serde_json::Value>,
+    /// The part of the element the draft is for, when it is not the whole
+    /// element: a question's id for a hint ladder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
+    /// The element a kept draft created (a kept quiz), which Undo removes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_element_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

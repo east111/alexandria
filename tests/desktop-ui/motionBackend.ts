@@ -13,7 +13,7 @@ import type { SettingEntry } from '@/composables/useSettings'
  * Unknown commands are recorded, then
  * answered with an empty list (`list_*`, `*_list`) or null.
  */
-export function motionBackend() {
+export function motionBackend(theme: 'light' | 'dark' = 'light') {
   const course = (id: string, title: string, kind: 'course' | 'tutorial'): Course => ({
     id, title, kind, description: 'Fixture learning content', author_address: 'stake-instructor', author_name: 'Fixture instructor',
     content_cid: null, thumbnail_cid: null, thumbnail_svg: null, tags: null, skill_ids: ['skill-sorting'],
@@ -29,7 +29,7 @@ export function motionBackend() {
   const chapters: Chapter[] = [{ id: 'chapter-sorting', course_id: 'course-sorting', title: 'Comparison sorts', description: null, position: 0 }]
   const elements: Element[] = ['Bubble sort', 'Insertion sort', 'Merge sort'].map((title, position) => ({
     id: `reading-${position + 1}`, chapter_id: 'chapter-sorting', title, element_type: 'text',
-    content_inline: `${title} compares neighbouring items and moves the larger one along.`, content_cid: null, position, duration_seconds: null,
+    content_inline: `<p>${title} compares neighbouring items and moves the larger one along.</p><pre><code>compare(left, right)</code></pre>`, content_cid: null, position, duration_seconds: null,
   }))
   const skills: SkillInfo[] = ['Sorting', 'Searching', 'Recursion'].map(name => ({
     id: `skill-${name.toLowerCase()}`, name, description: null, subject_id: null, subject_name: 'Computer Science',
@@ -44,7 +44,10 @@ export function motionBackend() {
     key, scope, category: '', label: key, description: '', kind, default_value: value, current_value: value, is_default: true,
   })
   const settings: SettingEntry[] = [
+    entry('chat.auto_titles', 'sync', 'bool', 'true'),
     entry('learner.targets', 'sync', 'json', JSON.stringify(goals)),
+    entry('ui.theme', 'sync', 'string', theme),
+    entry('ui.sidebar_collapsed', 'sync', 'bool', 'false'),
     entry('ui.active_mode', 'device', 'string', 'learner'),
     entry('ui.sidebar_sections', 'sync', 'json', '{}'),
     entry('notifications.enabled', 'sync', 'bool', 'true'),
@@ -54,7 +57,7 @@ export function motionBackend() {
   const connection: StudioDocument<StudioConnection> = { id: 'connection-fixture', revision: 1, value: {
     id: 'connection-fixture', name: 'Fixture model', endpoint: 'http://127.0.0.1:11434', model: 'fixture-model',
     location: 'local', capability: 'text', enabled: true, has_key: false } }
-  const thread: ChatThread = { id: 'thread-fixture', title: 'Sorting', mode: 'ask', connection_id: connection.id, model_id: null,
+  const thread: ChatThread = { id: 'thread-fixture', title: 'Sorting', title_origin: 'typed', mode: 'ask', connection_id: connection.id, model_id: null,
     revision: 1, reviewed_scope: null, created_at: '2026-11-04', updated_at: '2026-11-04' }
   const chatMessages: ChatMessage[] = []
   const chatMessage = (role: ChatMessage['role'], content: string, replyTo: string | null): ChatMessage => ({
@@ -127,7 +130,7 @@ export function motionBackend() {
     get_account_status: { roles: ['learner', 'instructor'], activation_state: 'active', is_minor: false },
     get_local_did: 'did:fixture:motion', 'plugin:event|listen': 1, hydrate_catalog_courses: 0,
     list_courses: courses, list_enrollments: enrollments, list_skills: skills, list_goal_templates: templates,
-    get_progress: [], get_course_completion_status: { ready: false, missing_elements: [], required_count: 0, preview: null },
+    get_reputation: [], get_progress: [], get_course_completion_status: { ready: false, missing_elements: [], required_count: 0, preview: null },
     assessment_plan_goal: { steps: [] }, instructor_inbox: [], search_catalog: [], decision_search: {},
     chat_status: { assessment_active: false }, chat_get_draft: '',
     get_wallet_info: { stake_address: 'stake-instructor', payment_address: 'payment-fixture', has_mnemonic_backup: true },
@@ -140,12 +143,22 @@ export function motionBackend() {
     guardian_list_links: [child], guardian_get_child_activity: [], guardian_sync_now: 0,
   }
 
+  let searchPackReady = false
+
   async function invoke(command: string, args?: Record<string, unknown>): Promise<unknown> {
     switch (command) {
       case 'keyword_search': return args?.query === 'sort alg' ? [
         { kind: 'course', id: courses[0]!.id, title: courses[0]!.title },
         { kind: 'skill', id: skills[0]!.id, title: skills[0]!.name },
       ] : []
+      case 'search_pack_status': return { state: searchPackReady ? 'ready' : 'absent', size_bytes: 135_137_323 }
+      case 'search_pack_install':
+        if (!args?.allowMetered) return 'needs_consent'
+        searchPackReady = true
+        return 'installed'
+      case 'search_pack_remove':
+        searchPackReady = false
+        return null
       case 'list_settings': return structuredClone(settings)
       case 'set_setting': {
         const found = settings.find(item => item.key === args?.key)

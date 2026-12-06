@@ -3,10 +3,10 @@ import type { SkillGraphView } from '@/composables/useSkillGraphView'
 import type { AtlasField, AtlasModel, AtlasNode } from '@/utils/skillAtlas'
 import type { AtlasCamera, AtlasViewState } from '@/utils/skillAtlasView'
 import { webLayoutEntry, webNarrowedIds, type WebPoint } from '@/utils/webGeometry'
-import type { NodeBox } from './simpleGeometry'
+import type { NodeBox } from './atlasLayout'
 import { useWebGraph, type WebDot } from './useWebGraph'
 
-/** What the explorer's Web view reads from the explorer, through getters so it sees changes. */
+/** What the explorer's Simple view (the web graph) reads from the explorer, through getters so it sees changes. */
 export interface ExplorerWebInput {
   model: AtlasModel
   view: AtlasViewState
@@ -39,18 +39,18 @@ export interface ExplorerWebOptions {
 }
 
 /**
- * The explorer's Web view: the shared Web graph geometry and interaction
- * placed on the explorer's own node elements, the Web tools' actions, and
+ * The explorer's Simple view: the shared web graph geometry and interaction
+ * placed on the explorer's own node elements, the display tools' actions, and
  * the camera that the graph moves live and the view hears of when a gesture
- * ends. Every handler is a no-op outside Web and says whether it handled the
- * event, so the explorer delegates to it once per handler. Everything the Web
- * graph reads is empty outside Web, so the other views never pay for it.
+ * ends. Every handler is a no-op in Detailed and says whether it handled the
+ * event, so the explorer delegates to it once per handler. Everything the web
+ * graph reads is empty in Detailed, so that view never pays for it.
  */
 export function useExplorerWeb({ input: source, update, dragged, reset: resetOwner, open, whenIdle, map, layers }: ExplorerWebOptions) {
   // Read once per change of the explorer's state, never once per dot or per frame.
   const current = computed(source)
   const input = (): ExplorerWebInput => current.value
-  const active = computed(() => input().viewMode === 'web')
+  const active = computed(() => input().viewMode === 'simple')
   const entry = computed(() => webLayoutEntry(input().model))
   const view = computed(() => input().view)
   const selectedId = computed(() => view.value.selectedSkillId)
@@ -146,7 +146,7 @@ export function useExplorerWeb({ input: source, update, dragged, reset: resetOwn
   watch(() => input().viewMode, publishCamera, { flush: 'sync' })
   // Leaving Web, the explorer measures the nodes to move them to the next
   // view: any buttons still waiting to be moved after a zoom are moved first.
-  watch(() => input().viewMode, (mode, before) => { if (before === 'web' && mode !== 'web') graph.flushPlacement() }, { flush: 'sync' })
+  watch(() => input().viewMode, (mode, before) => { if (before === 'simple' && mode !== 'simple') graph.flushPlacement() }, { flush: 'sync' })
   onBeforeUnmount(publishCamera)
   /**
    * A view update with the camera a gesture has moved but not yet published.

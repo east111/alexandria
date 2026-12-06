@@ -209,6 +209,11 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
     // How much of a chat answer's input the provider read from its prompt
     // cache, when it said. See `crate::ai_chat::store`.
     (61, "chat_message_cached_input", "ALTER TABLE chat_messages ADD COLUMN cached_input_tokens INTEGER;"),
+    // Whether a chat thread's title is the placeholder from its first
+    // message, a name asked of the model after the first exchange, or one
+    // the person typed. A typed title is never replaced. See
+    // `crate::ai_chat::title`.
+    (62, "chat_title_origin", include_str!("chat_title_origin.sql")),
     (64, "ranked_keyword_search", alexandria_studio::keyword_search::SCHEMA),
 ];
 

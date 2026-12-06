@@ -1,4 +1,13 @@
 {
+  "searchPack": {
+    "title": "Pack de recherche sur cet appareil",
+    "downloading": "Téléchargement…",
+    "damaged": "Téléchargement endommagé",
+    "wrongRevision": "Version obsolète",
+    "metered": "Télécharger {size} avec cette connexion limitée ?",
+    "useData": "Utiliser les données",
+    "error": "Impossible d’accéder au pack de recherche. Réessayez."
+  },
   "nav": {
     "heading": "Paramètres",
     "searchPlaceholder": "Rechercher dans les paramètres…",

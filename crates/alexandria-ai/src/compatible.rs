@@ -154,7 +154,16 @@ impl Compatible {
             "messages": request
                 .messages
                 .iter()
-                .map(|m| json!({"role": m.role.as_str(), "content": m.content}))
+                .map(|m| {
+                    let content = if let Some(png) = &m.image_png {
+                        let url = format!("data:image/png;base64,{png}");
+                        let mut parts = Vec::new();
+                        if !m.content.is_empty() { parts.push(json!({"type":"text","text":m.content})); }
+                        parts.push(json!({"type":"image_url","image_url":{"url":url}}));
+                        json!(parts)
+                    } else { json!(m.content) };
+                    json!({"role":m.role.as_str(), "content":content})
+                })
                 .collect::<Vec<_>>(),
             "stream": stream,
             "max_tokens": request.max_output_tokens,

@@ -22,7 +22,9 @@
     "more": "और",
     "practiceTitle": "जो सीख रहे हो, उसका अभ्यास करो",
     "review": "भेजने से पहले जाँचो",
-    "reviewHint": "हर चैट के पहले संदेश से पहले और जब भी यह बदले, दिखाओ कि चैट क्या और किस प्रदाता को भेजती है।"
+    "reviewHint": "हर चैट के पहले संदेश से पहले और जब भी यह बदले, दिखाओ कि चैट क्या और किस प्रदाता को भेजती है।",
+    "autoTitles": "चैट का नाम अपने-आप रखो",
+    "autoTitlesHint": "पहले जवाब के बाद, उसी मॉडल से चैट का छोटा नाम माँगो। एक छोटा अतिरिक्त अनुरोध; और कुछ नहीं भेजा जाता।"
   },
   "modes": {
     "ask": "पूछो",
@@ -190,7 +192,12 @@
       "compatible": "OpenAI-संगत",
       "anthropic": "Anthropic Messages"
     },
-    "modelPlaceholderAnthropic": "claude-opus-5-5"
+    "modelPlaceholderAnthropic": "claude-opus-5-5",
+    "listModels": "उपलब्ध मॉडल दिखाएँ",
+    "suggestedLabel": "सुझाया गया",
+    "suggestedReason": "रोज़मर्रा की ट्यूटरिंग और चैट के लिए अच्छा; कम खर्च",
+    "useSuggested": "उपयोग करें",
+    "availableModels": "उपलब्ध मॉडल"
   },
   "paused": "आकलन के दौरान चैट रुकी रहती है। तुम्हारा ड्राफ़्ट सेव है और खत्म करने पर वापस आ जाएगा।",
   "practice": {

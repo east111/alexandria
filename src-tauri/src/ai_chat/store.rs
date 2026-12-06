@@ -42,6 +42,10 @@ pub type Result<T> = std::result::Result<T, StoreError>;
 pub struct ChatThread {
     pub id: String,
     pub title: String,
+    /// `placeholder` (cut from the first message), `automatic` (named by the
+    /// model after the first exchange) or `typed`. A typed title is never
+    /// replaced.
+    pub title_origin: String,
     pub mode: String,
     pub connection_id: Option<String>,
     pub model_id: Option<String>,
@@ -98,8 +102,7 @@ pub struct ChatBinding {
     pub created_at: String,
 }
 
-const THREAD_COLUMNS: &str =
-    "id, title, mode, connection_id, model_id, revision, reviewed_scope, created_at, updated_at";
+const THREAD_COLUMNS: &str = "id, title, mode, connection_id, model_id, revision, reviewed_scope, created_at, updated_at, title_origin";
 
 fn thread_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ChatThread> {
     Ok(ChatThread {
@@ -112,6 +115,7 @@ fn thread_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ChatThread> {
         reviewed_scope: r.get(6)?,
         created_at: r.get(7)?,
         updated_at: r.get(8)?,
+        title_origin: r.get(9)?,
     })
 }
 
@@ -193,14 +197,39 @@ pub fn rename_thread(conn: &Connection, id: &str, title: &str, now: &str) -> Res
     if title.chars().count() > MAX_TITLE_CHARS {
         return Err(StoreError::Invalid("title is too long".into()));
     }
+    // Clearing the title hands naming back to the placeholder.
+    let origin = if title.is_empty() {
+        "placeholder"
+    } else {
+        "typed"
+    };
     let changed = conn.execute(
-        "UPDATE chat_threads SET title = ?2, updated_at = ?3 WHERE id = ?1",
-        params![id, title, now],
+        "UPDATE chat_threads SET title = ?2, title_origin = ?4, updated_at = ?3 WHERE id = ?1",
+        params![id, title, now, origin],
     )?;
     if changed == 0 {
         return Err(StoreError::NotFound);
     }
     thread(conn, id)
+}
+
+/// Gives a thread its automatic title, unless the person typed one first.
+/// Returns the thread when the title was written.
+pub fn set_automatic_title(
+    conn: &Connection,
+    id: &str,
+    title: &str,
+    now: &str,
+) -> Result<Option<ChatThread>> {
+    let changed = conn.execute(
+        "UPDATE chat_threads SET title = ?2, title_origin = 'automatic', updated_at = ?3
+          WHERE id = ?1 AND title_origin = 'placeholder'",
+        params![id, title, now],
+    )?;
+    if changed == 0 {
+        return Ok(None);
+    }
+    thread(conn, id).map(Some)
 }
 
 pub fn set_thread_model(

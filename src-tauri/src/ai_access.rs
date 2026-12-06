@@ -160,6 +160,9 @@ pub enum Surface {
     /// and starting a turn, practice attempts, hints and reveals, and
     /// allowing a proposal. Flagged.
     ChatModel,
+    /// The automatic title asked after a chat's first exchange: refused,
+    /// not flagged, since the learner did not ask for it.
+    ChatTitle,
     /// Every other chat command that reads or changes chat state: threads,
     /// attachments, models, memory, notes, approvals. Refused with
     /// [`AccessDenied::AttemptInProgress`], not flagged.
@@ -182,6 +185,7 @@ impl Surface {
         match self {
             Surface::ChatModel | Surface::Tutor => Some("in_app_assistant_during_attempt"),
             Surface::ChatState
+            | Surface::ChatTitle
             | Surface::LateAnswer
             | Surface::StudioRun
             | Surface::CourseNotes => None,
@@ -442,6 +446,7 @@ mod tests {
                 model: "m".into(),
                 location: "cloud".into(),
                 capability: "text".into(),
+                supports_images: false,
                 enabled: true,
                 has_key: false,
                 context_tokens: None,
@@ -584,6 +589,7 @@ mod tests {
             (Surface::ChatModel, true),
             (Surface::Tutor, true),
             (Surface::ChatState, false),
+            (Surface::ChatTitle, false),
             (Surface::LateAnswer, false),
             (Surface::StudioRun, false),
             (Surface::CourseNotes, false),

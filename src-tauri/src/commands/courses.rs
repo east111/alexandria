@@ -405,7 +405,7 @@ async fn prepare_course_document(
     if let Some((announcement, signed_ann)) = prepared.announcement {
         if let Some(endpoint) = state.content_node.endpoint().await {
             for hash in prepared
-                .public_plugin_lessons
+                .public_lesson_hashes
                 .iter()
                 .chain(std::iter::once(&prepared.result.content_hash))
             {
@@ -444,7 +444,7 @@ pub(crate) struct CourseSigner<'a> {
 pub(crate) struct PreparedCourse {
     pub result: PublishCourseResult,
     pub announcement: Option<(CatalogAnnouncement, SignedGossipMessage)>,
-    public_plugin_lessons: Vec<String>,
+    public_lesson_hashes: Vec<String>,
     pub version: i64,
 }
 
@@ -481,16 +481,7 @@ pub(crate) async fn prepare_course_document_core(
                 return Err("only an owned draft can be prepared locally".into());
             }
             if publish {
-                // Machine-made text reaches learners only once its author
-                // has kept, edited or discarded it.
-                let unreviewed = alexandria_studio::drafts::unreviewed(db.conn(), &read_course_id)
-                    .map_err(|error| error.to_string())?;
-                if !unreviewed.is_empty() {
-                    return Err(format!(
-                        "unreviewed_drafts: keep, edit or discard the machine-made drafts in {} before publishing",
-                        unreviewed.join(", ")
-                    ));
-                }
+                ensure_drafts_reviewed(db.conn(), &read_course_id)?;
             }
             let draft_policy_json: Option<String> = db
                 .conn()
@@ -531,11 +522,11 @@ pub(crate) async fn prepare_course_document_core(
                 rows
             };
 
-            // Store lesson text and public visual-editor configurations by hash.
+            // Materialize reviewed practice questions, lesson text and visual-editor bodies.
             let mut inline_lessons = Vec::new();
-            // Each inline lesson's plugin name, to check the draft did not
-            // change while the document was being built.
             let mut lesson_plugin_ids = std::collections::HashMap::new();
+            let approved = alexandria_studio::drafts::reviewed_practice_items(db.conn(), &read_course_id)
+                .map_err(|error| error.to_string())?;
             let mut chapters = Vec::new();
             for (ch_id, ch_title, ch_desc, ch_pos) in &chapter_rows {
                 let elements: Vec<DocumentElement> = {
@@ -562,17 +553,20 @@ pub(crate) async fn prepare_course_document_core(
                                 }
                                 _ => None,
                             };
-                            // Only lesson text and the configuration of a
-                            // plugin with a visual editor are made public.
-                            let public_body = match &plugin {
-                                Some(plugin_ref) => has_visual_editor(db, plugin_ref)
-                                    .map_err(|e| rusqlite::Error::FromSqlConversionFailure(7, rusqlite::types::Type::Text, e.into()))?,
-                                None => element_type == "text",
-                            };
-                            if public_body {
-                                if let Some(text) = row.get::<_, Option<String>>(6)? {
-                                    lesson_plugin_ids.insert(el_id.clone(), plugin_id.clone());
-                                    inline_lessons.push(content_course::InlineLesson { id: el_id.clone(), body: text, plugin: plugin.clone() });
+                            if let Some(body) = row.get::<_, Option<String>>(6)? {
+                                let practice = match (element_type.as_str(), approved.get(&el_id)) {
+                                    ("quiz", Some(items)) => alexandria_studio::drafts::practice_release(&body, items)
+                                        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(6, rusqlite::types::Type::Text, e.into()))?,
+                                    _ => None,
+                                };
+                                let public_body = match &plugin {
+                                    Some(plugin_ref) => has_visual_editor(db, plugin_ref)
+                                        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(7, rusqlite::types::Type::Text, e.into()))?,
+                                    None => element_type == "text" || practice.is_some(),
+                                };
+                                if public_body {
+                                    lesson_plugin_ids.insert(el_id.clone(), plugin_id);
+                                    inline_lessons.push(content_course::InlineLesson { id: el_id.clone(), body, plugin: plugin.clone(), practice });
                                 }
                             }
                             Ok(DocumentElement {
@@ -677,9 +671,8 @@ pub(crate) async fn prepare_course_document_core(
     content_course::materialize_public_lessons(node, &mut payload, &inline_lessons)
         .await
         .map_err(|error| error.to_string())?;
-    let public_plugin_lesson_ids: Vec<String> = inline_lessons
+    let public_lesson_ids: Vec<String> = inline_lessons
         .iter()
-        .filter(|lesson| lesson.plugin.is_some())
         .map(|lesson| lesson.id.clone())
         .collect();
     if publish {
@@ -735,7 +728,7 @@ pub(crate) async fn prepare_course_document_core(
                              JOIN course_chapters ch ON ch.id = e.chapter_id \
                              WHERE e.id = ?1 AND ch.course_id = ?2 \
                              AND e.content_inline = ?3 AND e.element_type = ?4 AND e.plugin_id IS ?5)",
-                        params![lesson.id, update_course_id, lesson.body, if lesson.plugin.is_some() { "plugin" } else { "text" }, lesson_plugin_ids.get(&lesson.id).cloned().flatten()],
+                        params![lesson.id, update_course_id, lesson.body, lesson.element_type(), lesson_plugin_ids.get(&lesson.id).cloned().flatten()],
                         |row| row.get(0),
                     )
                     .map_err(|error| error.to_string())?;
@@ -746,6 +739,9 @@ pub(crate) async fn prepare_course_document_core(
                 }
             }
 
+            if publish {
+                ensure_drafts_reviewed(db.conn(), &update_course_id)?;
+            }
             record_course_document_binding(
                 db.conn(),
                 &update_course_id,
@@ -804,19 +800,31 @@ pub(crate) async fn prepare_course_document_core(
         })
         .await?;
 
-    let public_plugin_lessons = signed
+    let public_lesson_hashes = signed
         .chapters
         .iter()
         .flat_map(|c| &c.elements)
-        .filter(|e| e.plugin.is_some() && public_plugin_lesson_ids.contains(&e.id))
+        .filter(|e| public_lesson_ids.contains(&e.id))
         .filter_map(|e| e.content_hash.clone())
         .collect();
     Ok(PreparedCourse {
-        public_plugin_lessons,
+        public_lesson_hashes,
         result,
         announcement,
         version,
     })
+}
+
+fn ensure_drafts_reviewed(conn: &rusqlite::Connection, course_id: &str) -> Result<(), String> {
+    let pending = alexandria_studio::drafts::unreviewed(conn, course_id)
+        .map_err(|error| error.to_string())?;
+    if pending.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "unreviewed_drafts: keep, edit or discard the machine-made drafts in {} before publishing",
+        pending.join(", ")
+    ))
 }
 
 /// Whether a plugin lesson's configuration is public: only for a plugin with
@@ -1380,7 +1388,7 @@ mod tests {
             let lesson = &release.chapters[0].elements[0];
             assert_eq!(lesson.plugin.as_ref(), Some(&workout));
             let hash = lesson.content_hash.as_ref().unwrap();
-            assert_eq!(prepared.public_plugin_lessons, std::slice::from_ref(hash));
+            assert_eq!(prepared.public_lesson_hashes, std::slice::from_ref(hash));
             assert_eq!(
                 content::get_bytes(&author.node, hash).await.unwrap(),
                 config.as_bytes()
@@ -1427,7 +1435,7 @@ mod tests {
                 lesson.content_hash.is_none(),
                 "graded configuration stays private"
             );
-            assert!(prepared.public_plugin_lessons.is_empty());
+            assert!(prepared.public_lesson_hashes.is_empty());
 
             // A second profile imports the course and enrols.
             let learner = test_db();
@@ -1465,6 +1473,92 @@ mod tests {
                 .unwrap()
                 .expect("enrolling installs the editor");
             assert_eq!(installed.plugin_id, editor.plugin_id);
+            author.node.shutdown().await.unwrap();
+        }
+
+        #[tokio::test]
+        async fn kept_image_alt_travels_in_the_lesson_a_second_profile_imports() {
+            use alexandria_studio::{drafts, model::DraftKind};
+            let author = Author::new().await;
+            author.course_with(None);
+            {
+                let db = author.db.lock().unwrap();
+                let conn = db.conn();
+                let png =
+                    include_str!("../../../crates/alexandria-studio/tests/fixtures/red-pixel.txt")
+                        .trim();
+                let html = format!(r#"<img src="{png}"><p>A red lever</p>"#);
+                conn.execute("UPDATE course_elements SET element_type='text',content_inline=?1 WHERE id='element-package'", [html]).unwrap();
+                crate::ai_chat::turn::fixtures::connection(
+                    conn,
+                    "vision",
+                    "local",
+                    "http://127.0.0.1:8000/v1",
+                    None,
+                );
+                let mut model = alexandria_studio::store::connection(conn, "vision").unwrap();
+                model.value.supports_images = true;
+                alexandria_studio::store::save_connection(conn, &model, None).unwrap();
+                let prepared = crate::studio_drafts::prepare(
+                    conn,
+                    "course-induction",
+                    "element-package",
+                    DraftKind::ImageDescription,
+                    "vision",
+                    Some(0),
+                )
+                .unwrap();
+                let request =
+                    crate::studio_drafts::begin_send(conn, &prepared.id, prepared.revision)
+                        .unwrap();
+                assert!(request.request.messages[1].image_png.is_some());
+                let reply = r#"{"description":"A red lever."}"#;
+                let review = crate::studio_drafts::record_reply(
+                    conn,
+                    &prepared.id,
+                    prepared.revision,
+                    reply,
+                )
+                .unwrap();
+                drafts::keep(
+                    conn,
+                    &review.id,
+                    review.revision,
+                    reply,
+                    &drafts::DraftLabels::default(),
+                )
+                .unwrap();
+            }
+            let published = author.prepare(true).await.unwrap();
+            let release = content_course::resolve_course_document(
+                &author.node,
+                &published.result.content_hash,
+            )
+            .await
+            .unwrap();
+            let learner = test_db();
+            crate::commands::catalog::hydrate_catalog_course_db(
+                learner.conn(),
+                &crate::commands::catalog::CatalogHydrateRow {
+                    course_id: release.course_id.clone(),
+                    author_address: release.author_address.clone(),
+                    content_cid: published.result.content_hash,
+                    version: 1,
+                },
+                &release,
+            )
+            .unwrap();
+            let hash: String = learner
+                .conn()
+                .query_row(
+                    "SELECT content_cid FROM course_elements WHERE id='element-package'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let html =
+                String::from_utf8(content::get_bytes(&author.node, &hash).await.unwrap()).unwrap();
+            assert!(html.contains(r#"alt="A red lever.""#));
             author.node.shutdown().await.unwrap();
         }
 
@@ -1534,13 +1628,131 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn reviewed_practice_and_flashcards_travel_in_the_signed_course() {
+            use alexandria_studio::{drafts, model::DraftKind};
+            use serde_json::{json, Value};
+
+            let author = Author::new().await;
+            author.course_with(None);
+            {
+                let db = author.db.lock().unwrap();
+                let conn = db.conn();
+                conn.execute("UPDATE course_elements SET element_type='text',content_inline='Fractions name parts of a whole.' WHERE id='element-package'", []).unwrap();
+                crate::ai_chat::turn::fixtures::connection(
+                    conn,
+                    "local",
+                    "local",
+                    "http://127.0.0.1:11434/v1",
+                    None,
+                );
+                let keep = |element: &str, kind: DraftKind, item: Option<&str>, reply: Value| {
+                    let draft = drafts::prepare_for_item(
+                        conn,
+                        "course-induction",
+                        element,
+                        kind,
+                        item,
+                        "local",
+                        None,
+                    )
+                    .unwrap();
+                    let review =
+                        drafts::record_reply(conn, &draft.id, draft.revision, &reply.to_string())
+                            .unwrap();
+                    drafts::keep(
+                        conn,
+                        &review.id,
+                        review.revision,
+                        &reply.to_string(),
+                        &Default::default(),
+                    )
+                    .unwrap()
+                };
+                let kept = keep(
+                    "element-package",
+                    DraftKind::Quiz,
+                    None,
+                    json!({"questions":[{"question":"How many halves make a whole?","options":["Two","Three"],"correct_index":0}]}),
+                );
+                let quiz_id = kept.value.draft.unwrap().kept_element_id.unwrap();
+                keep(
+                    &quiz_id,
+                    DraftKind::HintLadder,
+                    Some("q1"),
+                    json!({"hints":["Draw a circle.","Divide it equally.","Count the halves."]}),
+                );
+                keep(
+                    "element-package",
+                    DraftKind::Flashcards,
+                    None,
+                    json!({"cards":[{"front":"Half","back":"One of two equal parts."}]}),
+                );
+                let hand_written = json!({"questions":[
+                    {"id":"selected","question":"Which fraction is a half?","options":["1/2","1/3"],"correct_index":0},
+                    {"id":"other","question":"Which fraction is a third?","options":["1/2","1/3"],"correct_index":1}
+                ]});
+                conn.execute("INSERT INTO course_elements (id,chapter_id,title,element_type,position,content_inline) VALUES ('hand','chapter-1','More fractions','quiz',2,?1)", [hand_written.to_string()]).unwrap();
+                keep(
+                    "hand",
+                    DraftKind::HintLadder,
+                    Some("selected"),
+                    json!({"hints":["Draw two pieces.","Keep them equal.","Take one piece."]}),
+                );
+                // Authoring metadata and an unrelated, unreviewed question stay local.
+                conn.execute("UPDATE course_elements SET content_inline=json_insert(content_inline, '$.questions[0].private_note','local only', '$.questions[#]', json_object('id','private','question','Unreviewed')) WHERE id=?1", [&quiz_id]).unwrap();
+            }
+            author.node.set_content_key([11; 32]).await;
+            let published = author.prepare(true).await.unwrap();
+            author.node.clear_content_key().await;
+            let course = content_course::resolve_course_document(
+                &author.node,
+                &published.result.content_hash,
+            )
+            .await
+            .unwrap();
+            let elements = &course.chapters[0].elements;
+            let text = content::get_bytes(&author.node, elements[0].content_hash.as_ref().unwrap())
+                .await
+                .unwrap();
+            assert!(String::from_utf8(text)
+                .unwrap()
+                .contains("<summary>Half</summary>"));
+            let hash = elements[1]
+                .content_hash
+                .as_ref()
+                .expect("reviewed practice is in the release");
+            let quiz: Value =
+                serde_json::from_slice(&content::get_bytes(&author.node, hash).await.unwrap())
+                    .unwrap();
+            assert_eq!(quiz["questions"].as_array().unwrap().len(), 1);
+            let question = &quiz["questions"][0];
+            assert_eq!(question["prompt"], "How many halves make a whole?");
+            assert_eq!(question["correct_indices"], json!([0]));
+            assert_eq!(
+                question["hints"],
+                json!(["Draw a circle.", "Divide it equally.", "Count the halves."])
+            );
+            assert!(question.get("private_note").is_none());
+            let hand_hash = elements[2].content_hash.as_ref().unwrap();
+            let hand: Value =
+                serde_json::from_slice(&content::get_bytes(&author.node, hand_hash).await.unwrap())
+                    .unwrap();
+            assert_eq!(hand["questions"].as_array().unwrap().len(), 1);
+            assert_eq!(hand["questions"][0]["id"], "selected");
+            assert_eq!(hand["questions"][0]["hints"][0], "Draw two pieces.");
+            assert!(published.public_lesson_hashes.contains(hash));
+            assert!(published.public_lesson_hashes.contains(hand_hash));
+            author.node.shutdown().await.unwrap();
+        }
+
+        #[tokio::test]
         async fn publishing_refuses_a_course_with_an_unreviewed_machine_made_draft() {
             use alexandria_studio::model::{DraftKind, DraftMeta, StudioRun};
             let author = Author::new().await;
             let package = author.import().await;
             author.course_with(Some(&package.hash));
-            let draft = |status: &str| StudioRun {
-                id: "draft-1".into(),
+            let draft = |id: &str, kind: DraftKind, status: &str| StudioRun {
+                id: id.into(),
                 course_id: "course-induction".into(),
                 element_id: "element-package".into(),
                 workflow_name: String::new(),
@@ -1554,27 +1766,58 @@ mod tests {
                 created_at: "2026-12-06T00:00:00Z".into(),
                 applied_fingerprint: None,
                 draft: Some(DraftMeta {
-                    kind: DraftKind::Summary,
+                    kind,
+                    image_index: None,
                     reviewed: status == "applied",
                     edited: false,
+                    reviewed_output: None,
+                    item: matches!(kind, DraftKind::HintLadder).then(|| "q1".into()),
+                    kept_element_id: None,
                 }),
             };
+            for (index, kind) in [
+                DraftKind::Summary,
+                DraftKind::Quiz,
+                DraftKind::HintLadder,
+                DraftKind::Flashcards,
+                DraftKind::ImageDescription,
+            ]
+            .into_iter()
+            .enumerate()
             {
-                let db = author.db.lock().unwrap();
-                alexandria_studio::store::put(db.conn(), "run", "draft-1", 0, &draft("review"))
+                let id = format!("draft-{index}");
+                {
+                    let db = author.db.lock().unwrap();
+                    alexandria_studio::store::put(
+                        db.conn(),
+                        "run",
+                        &id,
+                        0,
+                        &draft(&id, kind, "review"),
+                    )
                     .unwrap();
-            }
+                }
 
-            let error = author.prepare(true).await.err().expect("refused");
-            assert!(error.starts_with("unreviewed_drafts"), "{error}");
-            assert!(error.contains("Warehouse induction"), "{error}");
-            // Preparing it locally for the author's own enrolment is not publishing.
-            assert!(author.prepare(false).await.is_ok());
+                let error = author.prepare(true).await.err().expect("refused");
+                assert!(error.starts_with("unreviewed_drafts"), "{kind:?}: {error}");
+                assert!(error.contains("Warehouse induction"), "{kind:?}: {error}");
+                // Preparing it locally for the author's own enrolment is not publishing.
+                author
+                    .prepare(false)
+                    .await
+                    .expect("local preparation during review");
 
-            {
-                let db = author.db.lock().unwrap();
-                alexandria_studio::store::put(db.conn(), "run", "draft-1", 1, &draft("applied"))
+                {
+                    let db = author.db.lock().unwrap();
+                    alexandria_studio::store::put(
+                        db.conn(),
+                        "run",
+                        &id,
+                        1,
+                        &draft(&id, kind, "applied"),
+                    )
                     .unwrap();
+                }
             }
             author.prepare(true).await.expect("publishes once reviewed");
             author.node.shutdown().await.unwrap();

@@ -79,9 +79,10 @@ const FORBIDDEN_TABLES: [&str; 19] = [
     "opinion_withdrawals",
 ];
 
-/// The baseline is migration 1 and later schema changes append to it. The
-/// runner requires applied history to be an exact prefix of this list, so a
-/// gap or a reused number would strand every database that recorded it.
+/// The baseline is migration 1 and later schema changes append to it in
+/// strictly increasing version order. Gaps between version numbers are
+/// allowed when parallel streams reserve numbers; names and versions may
+/// never be reused.
 #[test]
 fn the_baseline_comes_first_and_migrations_only_increase() {
     let (version, name, _) = MIGRATIONS[0];
@@ -637,7 +638,10 @@ fn with_provisional_notifications(db: Database) -> Database {
 #[test]
 fn provisional_notifications_upgrade_preserves_data_and_backfills_call_kinds() {
     let db = provisional_notification_database();
-    assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 40);
+    assert_eq!(
+        super::run_migrations_on_connection(db.conn()).unwrap(),
+        MIGRATIONS.len() - 18
+    );
     assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 0);
     let saved: (
         String,
@@ -780,6 +784,7 @@ fn provisional_notifications_upgrade_preserves_data_and_backfills_call_kinds() {
             (55, "unit_statement_outbox".into()),
             (56, "status_list_documents".into()),
             (61, "chat_message_cached_input".into()),
+            (62, "chat_title_origin".into()),
             (64, "ranked_keyword_search".into())
         ]
     );
@@ -811,6 +816,32 @@ fn provisional_notifications_with_missing_storage_are_not_marked_upgraded() {
         assert_eq!(marker, "notifications");
         assert!(!columns(db.conn(), "tutoring_sessions").contains(&"kind".to_string()));
     }
+}
+
+#[test]
+fn existing_thread_names_survive_the_title_origin_upgrade() {
+    let db = Database::open_in_memory().unwrap();
+    let previous = MIGRATIONS.partition_point(|(version, _, _)| *version < 62);
+    db.run_migrations_from(&MIGRATIONS[..previous]).unwrap();
+    db.conn()
+        .execute_batch(
+            "INSERT INTO chat_threads(id, title, created_at, updated_at)
+         VALUES ('named', 'My notes', 'now', 'now'), ('empty', '', 'now', 'now');",
+        )
+        .unwrap();
+    db.run_migrations().unwrap();
+
+    use crate::ai_chat::store::{set_automatic_title, thread};
+    assert!(
+        set_automatic_title(db.conn(), "named", "Another name", "later")
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(thread(db.conn(), "named").unwrap().title, "My notes");
+    assert_eq!(
+        thread(db.conn(), "empty").unwrap().title_origin,
+        "placeholder"
+    );
 }
 
 #[test]
@@ -914,7 +945,10 @@ fn provisional_notifications_failed_upgrade_reopens_and_retries_atomically() {
     db.conn()
         .execute_batch("DROP TRIGGER fail_upgrade")
         .unwrap();
-    assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 40);
+    assert_eq!(
+        super::run_migrations_on_connection(db.conn()).unwrap(),
+        MIGRATIONS.len() - 18
+    );
     assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 0);
 }
 

@@ -1,7 +1,7 @@
 # Desktop UI validation
 
 Status: live
-Updated: 2026-12-04
+Updated: 2026-12-05
 
 Desktop changes need both automated regressions and a native package check. The
 browser fixture uses production Vue components, onboarding, and theme CSS. It stubs
@@ -47,6 +47,21 @@ screenshots, and traces for 14 days. The suite checks:
   zoom or pan buttons. On a phone: tap, background tap, and the inspector sheet.
 - The sidebar graph's double click and floating expand control, and a dialog's
   scrim, blur and margin in both themes.
+- In both themes, the only desktop drag region spans the full window width and
+  is 48 pixels tall. It is transparent on onboarding, profile selection, lock
+  and startup screens. On Home and in the full-height lesson player it is the
+  top bar. At 420 × 400, Home still has a place to grab clear of the controls.
+- Top-bar controls keep their Tab order and pointer targets, including the mode
+  switch. The strip adds no Tab stop or accessible name. Theme and account menu
+  rows respond to clicks, and those menus opt out of the strip, so the gaps
+  between rows are excluded from dragging. Notification and search results
+  respond to clicks and lie outside every drag region. The Windows fixture
+  checks the bar's CSS drag rule and its buttons' no-drag rule in engines that
+  support them. With the search dialog or the shortcuts sheet open, every
+  caption region over the bar is no-drag, as is every layer teleported out of
+  the app.
+- A mouse drag selects individual words in lesson prose and code. A click on
+  the search dialog's scrim over the strip dismisses the dialog.
 - Standards packages at the player seam: the SCORM 1.2 and 2004 conformance
   matrices, isolation with hostile fixture packages, the course editor's package
   element, the `activity-log` screen and the `cmi5-player` screen (a built-in
@@ -94,9 +109,40 @@ commit, OS/architecture, display scale, and evidence with each pass.
   player, empty/error states, search, and dialogs in both themes.
 - Resize to a short/tiled window and check scrolling, clipped controls, overflow,
   and navigation access. Check keyboard use and OS display scaling.
-- Try new keyboard shortcuts in the app itself. The browser fixtures do not load
-  the app shell, so a clash with an app-wide shortcut only shows here.
+- Try new keyboard shortcuts in the packaged app and check for conflicts with
+  app-wide shortcuts.
 - Verify native window controls, file dialogs, and close/relaunch behavior.
+
+### Packaged window dragging
+
+Packaged runs are pending. For each run, record the package tag, commit, OS and
+architecture, display scale, and observed results with supporting evidence under
+`Notes` in the native ticket. Open a follow-up ticket for each failure.
+[Native drag pass](window-drag-regions/03-native-drag-pass.md)
+
+- On every platform, drag from the strip on onboarding, the profile picker,
+  the lock screen and startup. On Home and in the full-height lesson player,
+  drag from empty space in the top bar. Verify the window follows the pointer
+  on each screen.
+- On every platform, attempt a drag from a page heading, a card, a gutter, the
+  skill graph, the chat panel edge and a dialog scrim. The window must stay in
+  place for each attempt.
+- **macOS** — Click a control in an inactive window. The first click should only
+  bring the window forward. Check that the traffic lights are clear of the
+  bar's contents. Double-click empty space in the strip to zoom, then again to
+  restore.
+- **Windows** — Right-click empty space in the bar to open the system window
+  menu. Drag from the bar to a screen edge to snap, then test double-click to
+  maximise from a restored window. Click the mode switch with a mouse and check
+  that the mode changes. Where available, move the window from the strip with
+  touch or pen and record which input was tested. Open search, a dialog and the
+  shortcuts sheet in turn; press, double-click and right-click the scrim, the
+  search field and the dialog's close button where they cover the bar. The
+  window must not move, maximise or show the system menu, and the dialog must
+  respond as it does elsewhere.
+- **Linux** — Repeat the move and stationary-window checks in both GNOME and
+  KDE, using Wayland where available. In each session, double-click the strip
+  to maximise and record the desktop and session type.
 
 ## Regressions addressed in October 2026
 
