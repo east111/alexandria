@@ -639,9 +639,14 @@ fn unfence(reply: &str) -> &str {
 mod tests {
     use super::*;
 
+    const PNG: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/red-pixel.txt"
+    ));
+
     #[test]
     fn image_payload_contains_only_the_selected_pixels_and_adjacent_text() {
-        let png = include_str!("../../tests/fixtures/red-pixel.txt").trim();
+        let png = PNG.trim();
         let html = format!(
             r#"<p>Private opening</p><img src="https://private.example/other"><figure><img src="{png}" title="private label"><figcaption>A lever</figcaption></figure><p>Private ending</p>"#
         );
@@ -662,8 +667,16 @@ mod tests {
     }
 
     #[test]
+    fn a_neighbor_that_contains_another_embedded_image_cannot_forward_its_bytes_as_text() {
+        let png = PNG.trim();
+        let lesson = format!(r#"![another image]({png})<img src="{png}"><p>Selected caption</p>"#);
+        let payload = image_description_payload(&lesson, 0).unwrap();
+        assert_eq!(payload["nearby_text"], "Selected caption");
+    }
+
+    #[test]
     fn markdown_image_selection_ignores_examples_and_keeps_an_accessible_image() {
-        let png = include_str!("../../tests/fixtures/red-pixel.txt").trim();
+        let png = PNG.trim();
         let lesson = format!("Private opening.\n\n`![example]({png})`\n\nA lever: ![old]({png}) for lifting.\n\nPrivate ending.");
         let choices = image::choices(&lesson);
         assert_eq!(choices.len(), 1);

@@ -103,7 +103,10 @@ function cancelEdit() { editing.value = false; edited.value = null }
       <figcaption class="whitespace-pre-line break-words text-sm">{{ imagePreview.text }}</figcaption>
     </figure>
     <template v-if="['prepared', 'failed'].includes(status)">
-      <p class="rounded-lg bg-primary/5 p-3 text-sm" data-draft-destination>{{ destination }}</p>
+      <div class="rounded-lg bg-primary/5 p-3 text-sm" data-draft-destination>
+        <p>{{ destination }}</p>
+        <p v-if="imageDraft && step" class="mt-1 break-all text-muted-foreground">{{ step.connection.model }} · {{ step.connection.endpoint }}</p>
+      </div>
       <div class="flex flex-wrap gap-2">
         <AppButton type="button" :loading="busy" :disabled="imageDraft && !imagePreview" @click="send">{{ t(status === 'failed' ? 'instructor.studio.drafts.retry' : 'instructor.studio.drafts.ask') }}</AppButton>
         <AppButton type="button" variant="ghost" :disabled="busy" @click="discard">{{ t('instructor.studio.drafts.discard') }}</AppButton>

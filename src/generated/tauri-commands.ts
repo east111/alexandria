@@ -526,6 +526,7 @@ export const TAURI_COMMANDS = [
   "studio_list_connections",
   "studio_list_drafts",
   "studio_list_lesson_feedback",
+  "studio_list_lesson_images",
   "studio_list_runs",
   "studio_list_workflows",
   "studio_prepare_draft",

@@ -97,7 +97,22 @@ pub(super) fn choices(lesson: &str) -> Vec<LessonImage> {
 }
 
 fn adjacent(text: &str, before: bool) -> String {
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    // HTML and Markdown can be mixed in the same authoring field. An
+    // adjacent text node can itself contain the encoded source of an image.
+    if text.to_ascii_lowercase().contains("data:") {
+        return String::new();
+    }
+    let normalized = text.replace("\r\n", "\n");
+    let nearest = if before {
+        normalized.trim().rsplit("\n\n").next()
+    } else {
+        normalized.trim().split("\n\n").next()
+    };
+    let text = nearest
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     let start = if before {
         text.chars().count().saturating_sub(400)
     } else {
@@ -131,6 +146,9 @@ fn raster(src: &str) -> Result<String> {
     limits.max_alloc = Some(64 << 20);
     reader.limits(limits);
     let mut decoder = reader.into_decoder().map_err(|_| invalid())?;
+    if decoder.total_bytes() > 64 << 20 {
+        return Err(invalid());
+    }
     let orientation = decoder.orientation().map_err(|_| invalid())?;
     let mut pixels = DynamicImage::from_decoder(decoder).map_err(|_| invalid())?;
     pixels.apply_orientation(orientation);
