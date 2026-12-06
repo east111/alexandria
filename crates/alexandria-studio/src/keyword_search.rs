@@ -1,10 +1,10 @@
 //! Ranked keyword search over local palette metadata in one profile.
 use rusqlite::{params, Connection};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub const SCHEMA: &str = include_str!("keyword_search_schema.sql");
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct KeywordHit {
     pub kind: String,
     pub id: String,

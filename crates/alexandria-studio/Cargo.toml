@@ -5,8 +5,14 @@ edition = "2021"
 rust-version = "1.91.0"
 license = "AGPL-3.0-or-later"
 
+[features]
+meaning-search = ["dep:tract-onnx", "dep:tokenizers", "dep:anyhow"]
+
 [dependencies]
 alexandria-learning-contracts = { path = "../alexandria-learning-contracts" }
+tract-onnx = { optional = true, version = "=0.22.6", default-features = false }
+tokenizers = { optional = true, version = "=0.22.2", default-features = false, features = ["fancy-regex"] }
+anyhow = { version = "1", optional = true }
 base64 = "0.22"
 dom_query = "0.27"
 pulldown-cmark = { version = "0.12", default-features = false }
@@ -46,3 +52,7 @@ tokio = { version = "1", features = ["net", "io-util", "rt", "sync", "time"] }
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util"] }
 tempfile = "3"
+
+[[example]]
+name = "build_skill_vectors"
+required-features = ["meaning-search"]

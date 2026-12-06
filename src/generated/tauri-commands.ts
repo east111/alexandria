@@ -325,6 +325,7 @@ export const TAURI_COMMANDS = [
   "list_subjects",
   "list_video_chapters",
   "lock_profile",
+  "meaning_search",
   "move_element",
   "move_incompatible_profile_data",
   "network_is_metered",

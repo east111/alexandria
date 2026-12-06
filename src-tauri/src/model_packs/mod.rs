@@ -1,6 +1,7 @@
 //! Device-wide model downloads used for on-device search and speech.
 pub(crate) mod directory;
 pub mod download;
+pub(crate) mod meaning;
 pub mod registry;
 
 use registry::PackSpec;
@@ -36,6 +37,7 @@ pub enum InstallOutcome {
 }
 
 pub struct SearchPackStore {
+    memory: meaning::Memory,
     directory: directory::PackDirectory,
     operation: tokio::sync::Mutex<()>,
     active: Mutex<Option<CancellationToken>>,
@@ -45,6 +47,7 @@ pub struct SearchPackStore {
 impl SearchPackStore {
     pub fn new(root: PathBuf, pack: PackSpec<'static, 2>) -> Self {
         Self {
+            memory: Default::default(),
             directory: directory::PackDirectory::new(&root, pack.id),
             pack,
             operation: Default::default(),
@@ -137,7 +140,9 @@ impl SearchPackStore {
     pub async fn remove(&self) -> io::Result<()> {
         self.request_cancel();
         let _operation = self.operation.lock().await;
-        self.directory.remove()
+        self.directory.remove()?;
+        self.unload_encoder();
+        Ok(())
     }
 }
 

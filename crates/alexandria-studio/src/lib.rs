@@ -9,6 +9,8 @@ pub mod integrity;
 pub mod jd_parser;
 pub mod keyword_search;
 pub mod learning;
+#[cfg(feature = "meaning-search")]
+pub mod meaning_search;
 pub mod model;
 pub mod package;
 pub mod provider;

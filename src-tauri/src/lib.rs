@@ -1517,6 +1517,9 @@ pub fn run() {
                 model_packs::registry::SEARCH_PACK,
             ));
             app.manage(app_state);
+            if cfg!(feature = "meaning-search-preview") {
+                model_packs::meaning::start_worker(app.handle().clone());
+            }
             // Banner click-through, the Android channel and the push plugin's
             // events. After `manage`: a tap handler reaches the profile's
             // database through the managed state.
@@ -2061,6 +2064,7 @@ pub fn run() {
             commands::taxonomy::list_subjects,
             commands::taxonomy::list_skills,
             commands::keyword_search::keyword_search,
+            commands::meaning_search::meaning_search,
             commands::taxonomy::get_skill,
             commands::taxonomy::list_skill_graph_edges,
             commands::taxonomy::list_skill_graph_relations,

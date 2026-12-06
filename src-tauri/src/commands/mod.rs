@@ -48,6 +48,7 @@ pub mod keyword_search;
 pub mod learning_records;
 #[cfg(test)]
 mod live_demo;
+pub mod meaning_search;
 pub mod network;
 pub mod notifications;
 pub mod opinions;

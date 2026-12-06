@@ -210,7 +210,7 @@ fn retired_columns_are_absent() {
 #[test]
 fn the_schema_keeps_what_the_runtime_reads() {
     let db = migrated();
-    // A sample of tables and the single view that surviving code queries. The
+    // A sample of tables and the reputation view that surviving code queries. The
     // bundled seed defect was exactly this shape -- code reading a table the
     // schema no longer served -- so the view is asserted by name.
     for table in [
@@ -231,8 +231,8 @@ fn the_schema_keeps_what_the_runtime_reads() {
         .iter()
         .any(|v| v == "current_reputation_assertions"));
     // Three integrity triggers, three keeping chat search in step, and four
-    // refusing to grade a package element, plus fifteen maintaining palette search.
-    assert_eq!(names(db.conn(), "trigger").len(), 25);
+    // refusing to grade a package element, plus sixteen maintaining palette search.
+    assert_eq!(names(db.conn(), "trigger").len(), 26);
 }
 
 /// Asserting that a wanted object is present cannot catch an unwanted one
@@ -243,7 +243,10 @@ fn the_view_set_is_exact() {
     let db = migrated();
     let mut views = names(db.conn(), "view");
     views.sort();
-    assert_eq!(views, vec!["current_reputation_assertions".to_string()]);
+    assert_eq!(
+        views,
+        ["current_reputation_assertions", "meaning_documents"]
+    );
 }
 
 /// The baseline was verified once, during construction, against a replay of
@@ -292,14 +295,14 @@ fn the_schema_object_counts_are_pinned() {
         .into_iter()
         .filter(|t| t != "_migrations" && t != "_schema_identity")
         .count();
-    assert_eq!(tables, 170, "table count changed");
+    assert_eq!(tables, 171, "table count changed");
     assert_eq!(names(db.conn(), "index").len(), 141, "index count changed");
     assert_eq!(
         names(db.conn(), "trigger").len(),
-        25,
+        26,
         "trigger count changed"
     );
-    assert_eq!(names(db.conn(), "view").len(), 1, "view count changed");
+    assert_eq!(names(db.conn(), "view").len(), 2, "view count changed");
 }
 
 /// The scalar function the old chain registered on every open. Nothing in the
@@ -785,7 +788,8 @@ fn provisional_notifications_upgrade_preserves_data_and_backfills_call_kinds() {
             (56, "status_list_documents".into()),
             (61, "chat_message_cached_input".into()),
             (62, "chat_title_origin".into()),
-            (64, "ranked_keyword_search".into())
+            (64, "ranked_keyword_search".into()),
+            (65, "meaning_search_vectors".into())
         ]
     );
     let applied_at: String = db

@@ -9,8 +9,8 @@ Status: live
 > it with `--check` to see whether this file is stale.
 
 **Engine**: SQLCipher (rusqlite, `bundled-sqlcipher`) — each profile is its own encrypted database, opened with `PRAGMA key`.
-**Schema**: 59 migrations from a baseline, family `alexandria.profile`, epoch 1.
-**Objects**: 161 tables, 141 indexes, 1 view, 25 triggers.
+**Schema**: 60 migrations from a baseline, family `alexandria.profile`, epoch 1.
+**Objects**: 162 tables, 141 indexes, 2 views, 26 triggers.
 
 ---
 
@@ -82,6 +82,7 @@ and requires a database's history to be an exact prefix of this list:
 61. `chat_message_cached_input`
 62. `chat_title_origin`
 64. `ranked_keyword_search`
+65. `meaning_search_vectors`
 
 A database is stamped with its schema family before any normal query runs:
 
@@ -254,7 +255,7 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `received_at` TEXT NOT NULL
 - `decided_at` TEXT
 
-### Palette search (2)
+### Palette search (3)
 
 #### `keyword_documents`
 
@@ -268,6 +269,13 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 
 - `title` ANY
 - `body` ANY
+
+#### `meaning_vectors`
+
+- `document_id` INTEGER PK → `keyword_documents.rowid`
+- `input_hash` BLOB NOT NULL
+- `revision` TEXT NOT NULL
+- `vector` BLOB NOT NULL
 
 ### Taxonomy (6)
 
@@ -2053,7 +2061,25 @@ CREATE VIEW current_reputation_assertions AS
 SELECT * FROM reputation_assertions WHERE input_policy_state = 'valid';
 ```
 
-Triggers: `chat_message_search_delete`, `chat_message_search_insert`, `chat_message_search_update`, `completion_request_existing_journal`, `completion_request_journal_handoff`, `keyword_catalog_delete`, `keyword_catalog_insert`, `keyword_catalog_update`, `keyword_classroom_delete`, `keyword_classroom_insert`, `keyword_classroom_update`, `keyword_course_delete`, `keyword_course_insert`, `keyword_course_update`, `keyword_document_delete`, `keyword_document_insert`, `keyword_document_update`, `keyword_skill_delete`, `keyword_skill_insert`, `keyword_skill_update`, `package_element_never_graded`, `package_element_never_skill_tagged`, `package_element_no_grading_insert`, `package_element_no_grading_update`, `snapshot_submission_checkpoint`.
+**`meaning_documents`**
+
+```sql
+CREATE VIEW meaning_documents AS
+SELECT d.rowid AS document_id, d.kind, d.entry_id, d.title,
+    d.title || CASE WHEN trim(coalesce(s.description, c.description, a.description, r.description, '')) = ''
+        THEN '' ELSE '. ' || trim(coalesce(s.description, c.description, a.description, r.description)) END AS passage
+FROM keyword_documents d
+LEFT JOIN skills s ON d.kind = 'skill' AND s.id = d.entry_id
+LEFT JOIN courses c ON d.kind = 'course' AND c.id = d.entry_id
+LEFT JOIN catalog a ON d.kind = 'catalog' AND a.course_id = d.entry_id
+LEFT JOIN classrooms r ON d.kind = 'classroom' AND r.id = d.entry_id
+WHERE d.kind <> 'classroom' OR (r.status = 'active' AND EXISTS (
+    SELECT 1 FROM classroom_members m JOIN local_identity i ON i.id = 1 AND i.stake_address = m.stake_address
+    WHERE m.classroom_id = r.id
+));
+```
+
+Triggers: `chat_message_search_delete`, `chat_message_search_insert`, `chat_message_search_update`, `completion_request_existing_journal`, `completion_request_journal_handoff`, `invalidate_meaning_vector`, `keyword_catalog_delete`, `keyword_catalog_insert`, `keyword_catalog_update`, `keyword_classroom_delete`, `keyword_classroom_insert`, `keyword_classroom_update`, `keyword_course_delete`, `keyword_course_insert`, `keyword_course_update`, `keyword_document_delete`, `keyword_document_insert`, `keyword_document_update`, `keyword_skill_delete`, `keyword_skill_insert`, `keyword_skill_update`, `package_element_never_graded`, `package_element_never_skill_tagged`, `package_element_no_grading_insert`, `package_element_no_grading_update`, `snapshot_submission_checkpoint`.
 
 ---
 
@@ -2150,6 +2176,7 @@ erDiagram
     chat_messages ||--o{ learning_memory : source_message_id
     chat_threads ||--o{ learning_memory : thread_id
     learning_records ||--o{ learning_record_outbox : record_id
+    keyword_documents ||--o{ meaning_vectors : document_id
     subject_fields ||--o{ opinions : subject_field_id
     guardian_approval_requests ||--o{ org_grant_requests : request_id
     package_attempts ||--o{ package_activity_state : attempt_id
