@@ -586,7 +586,12 @@ pub async fn interview_panel_set_room(
             state.profile_lease(),
             "interview.panel.consent-opening",
             move |db| {
-                super::interview::bind_consent_opening(db.conn(), &session_id, &runtime, opening)
+                crate::interview_choices::bind_consent_opening(
+                    db.conn(),
+                    &session_id,
+                    &runtime,
+                    opening,
+                )
             },
         )
         .await?;

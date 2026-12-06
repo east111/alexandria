@@ -2320,7 +2320,7 @@ impl<M: MediaDevices> Core<M> {
         let choice = message.clone();
         let accepted = records
             .run("interview.remote-choice", move |db| {
-                crate::commands::interview::persist_room_choice(db.conn(), &room, opening, &choice)
+                crate::interview_choices::persist_room_choice(db.conn(), &room, opening, &choice)
             })
             .await;
         if matches!(accepted, Ok(true)) {
