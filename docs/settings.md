@@ -100,6 +100,17 @@ That's it:
 - The frontend gains a reactive accessor: `useSetting<boolean>('notifications.sound')`.
 - The setting propagates to the user's other devices (if scope is `sync`).
 
+## On-device search pack
+
+Open **Settings → System → On-device search pack** to manage the 135.1 MB
+download shared by profiles on this device. Choose **Download** to install it.
+On a metered connection, choose **Use metered data** to continue or **Cancel**
+to wait. You can also cancel a download in progress.
+
+If the pack shows **Damaged download** or **Outdated version**, choose
+**Download** again to replace it. **Remove** frees its space. Keyword search
+works without the pack.
+
 ## Skill-graph & learning-target keys
 
 These keys back the skill-graph surfaces and the reputation home surface (see
