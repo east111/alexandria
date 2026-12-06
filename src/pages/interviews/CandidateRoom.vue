@@ -147,7 +147,7 @@ async function join(automatic = false) {
       integrity: runCheck,
       camera: runCheck && checkCamera.value,
       voice: runCheck && checkMicrophone.value,
-    }).catch(cause => console.warn('[interview] choices not sent', errorMessage(cause)))
+    }, current.openingId).catch(cause => console.warn('[interview] choices not sent', errorMessage(cause)))
     if (!active) return
     // Voice checks listen to the call's own microphone stream, so they start
     // once the call is up.

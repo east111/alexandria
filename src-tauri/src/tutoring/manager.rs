@@ -322,6 +322,8 @@ pub(super) struct ActiveSession<M: MediaDevices> {
     /// Which start of the platform media this session owns; see
     /// [`Core::generation`].
     generation: u64,
+    kind: CallKind,
+    seat_authority: Option<interview_consent::SeatAuthority>,
     session_title: String,
     handle: RoomHandle,
     broadcast: PublishBroadcast,
@@ -389,6 +391,7 @@ pub(super) struct ActiveSession<M: MediaDevices> {
     /// This device's own interview choices, signed and ready to announce
     /// again for anyone who joins later. See [`interview_consent`].
     own_consent: Option<Vec<u8>>,
+    last_choice_ms: u64,
     /// The latest verified interview choices from each other node.
     consents: HashMap<String, ConsentMessage>,
 }
@@ -688,7 +691,7 @@ impl<M: MediaDevices> CallManager<M> {
                     &our_node_id,
                     panel,
                     announce_audio,
-                    interview,
+                    (interview, generation, records.clone()),
                 )
                 .await;
             let (names_sender, names_task) = match core
@@ -730,6 +733,9 @@ impl<M: MediaDevices> CallManager<M> {
             ];
 
             *inner = Some(ActiveSession {
+                kind,
+                seat_authority: None,
+                last_choice_ms: 0,
                 panel_presence: None,
                 session_id: session_id.clone(),
                 generation,
@@ -1322,18 +1328,50 @@ impl<M: MediaDevices> CallManager<M> {
         &self,
         subject: ConsentSubject,
         choices: ConsentChoices,
+        opening_id: Option<uuid::Uuid>,
+        holder: Option<&crate::credentials::Issuer>,
     ) -> Result<(), String> {
+        use ed25519_dalek::Signer;
         let mut inner = self.core.inner.lock().await;
-        let session = inner.as_mut().ok_or("not in a tutoring session")?;
+        let session = inner.as_mut().ok_or("not in an interview")?;
         let sender = session.chat_sender.clone().ok_or("chat not available")?;
-        let encoded = interview_consent::encode(
-            subject,
-            choices,
-            Some(session.our_display_name.clone()),
-            Self::now_millis(),
+        let (opening, proof) = match (&subject, session.kind) {
+            (ConsentSubject::Candidate, CallKind::InterviewCandidate) => {
+                let opening = opening_id.ok_or("missing interview opening")?;
+                let holder = holder.ok_or("missing candidate identity")?;
+                let statement = interview_consent::candidate_statement(
+                    opening,
+                    session.signal_key.public().as_bytes(),
+                );
+                (opening, holder.key().sign(&statement).to_bytes().to_vec())
+            }
+            (ConsentSubject::Panelist { member_id }, CallKind::InterviewPanel) => {
+                let authority = session
+                    .seat_authority
+                    .as_ref()
+                    .ok_or("seat admission required")?;
+                if authority.member.to_string() != *member_id {
+                    return Err("wrong panel seat".into());
+                }
+                (authority.opening, authority.panel_receipt.clone())
+            }
+            _ => return Err("this call has no matching interview seat".into()),
+        };
+        let timestamp = Self::now_millis().max(session.last_choice_ms.saturating_add(1));
+        let encoded = interview_consent::encode_bound(
+            ConsentMessage {
+                sender: session.our_node_id.clone(),
+                sender_name: Some(session.our_display_name.clone()),
+                subject,
+                choices,
+                timestamp,
+            },
             &session.signal_key,
             session.handle.ticket().topic_id.as_bytes(),
+            opening,
+            proof,
         )?;
+        session.last_choice_ms = timestamp;
         session.own_consent = Some(encoded.clone());
         drop(inner);
         sender
@@ -1342,11 +1380,18 @@ impl<M: MediaDevices> CallManager<M> {
             .map_err(|e| format!("failed to send interview choices: {e}"))
     }
 
-    /// The latest verified interview choices node `sender` announced in the
-    /// current call, if any.
-    pub async fn interview_consent_from(&self, sender: &str) -> Option<ConsentMessage> {
-        let inner = self.core.inner.lock().await;
-        inner.as_ref()?.consents.get(sender).cloned()
+    pub(crate) async fn set_seat_authority(
+        &self,
+        room: &str,
+        authority: interview_consent::SeatAuthority,
+    ) -> Result<(), String> {
+        let mut inner = self.core.inner.lock().await;
+        let session = inner
+            .as_mut()
+            .filter(|s| s.session_id == room && s.kind == CallKind::InterviewPanel)
+            .ok_or("the authenticated room has changed")?;
+        session.seat_authority = Some(authority);
+        Ok(())
     }
 
     /// Who marked live segment `segment_id` done in the current call: the
@@ -2244,13 +2289,47 @@ impl<M: MediaDevices> Core<M> {
         }
     }
 
-    async fn receive_interview_consent(&self, message: ConsentMessage) {
-        let mut guard = self.inner.lock().await;
-        let Some(session) = guard.as_mut() else {
-            return;
+    async fn receive_interview_consent(
+        &self,
+        bytes: &[u8],
+        topic: &[u8],
+        generation: u64,
+        records: &impl SessionRecords,
+    ) {
+        let (room, opening, message) = {
+            let guard = self.inner.lock().await;
+            let Some(session) = guard.as_ref().filter(|s| s.generation == generation) else {
+                return;
+            };
+            let Some(authority) = &session.seat_authority else {
+                return;
+            };
+            let Ok(message) = authority.verify(bytes, topic) else {
+                return;
+            };
+            if message.sender == session.our_node_id
+                || session
+                    .consents
+                    .get(&message.sender)
+                    .is_some_and(|prev| prev.timestamp >= message.timestamp)
+            {
+                return;
+            }
+            (session.session_id.clone(), authority.opening, message)
         };
-        if apply_interview_consent(&mut session.consents, &message) {
-            self.emit("tutoring:interview-consent", message);
+        let choice = message.clone();
+        let accepted = records
+            .run("interview.remote-choice", move |db| {
+                crate::commands::interview::persist_room_choice(db.conn(), &room, opening, &choice)
+            })
+            .await;
+        if matches!(accepted, Ok(true)) {
+            let mut guard = self.inner.lock().await;
+            if let Some(session) = guard.as_mut().filter(|s| s.generation == generation) {
+                if apply_interview_consent(&mut session.consents, &message) {
+                    self.emit("tutoring:interview-consent", message);
+                }
+            }
         }
     }
 
@@ -2273,8 +2352,9 @@ impl<M: MediaDevices> Core<M> {
         our_node_id: &str,
         panel: interview_signal::Panel,
         announce_audio: bool,
-        interview: bool,
+        consent: (bool, u64, impl SessionRecords),
     ) -> Option<iroh_gossip::api::GossipSender> {
+        let (interview, generation, records) = consent;
         let topic_id = derived_topic(topic_seed, b"/chat");
         let room_topic = topic_seed.to_vec();
         let topic = match gossip.subscribe(topic_id, vec![]).await {
@@ -2300,14 +2380,19 @@ impl<M: MediaDevices> Core<M> {
                     }
                     continue;
                 }
-                if let Some(decoded) = interview_consent::receive(&msg.content, &room_topic) {
-                    match decoded {
-                        Ok(message) if interview && message.sender != our_id => {
-                            core.receive_interview_consent(message).await
-                        }
-                        Ok(_) => {}
-                        Err(e) => log::warn!("tutoring: refused interview choices: {e}"),
+                if msg.content.starts_with(interview_consent::BOUND_PREFIX) {
+                    if interview {
+                        core.receive_interview_consent(
+                            &msg.content,
+                            &room_topic,
+                            generation,
+                            &records,
+                        )
+                        .await;
                     }
+                    continue;
+                }
+                if msg.content.starts_with(interview_consent::PREFIX) {
                     continue;
                 }
                 if let Some(decoded) = interview_signal::receive(&msg.content, &room_topic, &panel)

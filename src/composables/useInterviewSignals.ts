@@ -28,8 +28,8 @@ export function useInterviewSignals() {
      * Announce this device's own interview choices to the call. The backend
      * signs them and announces them again for anyone who joins later.
      */
-    sendConsent: (subject: InterviewConsentSubject, choices: InterviewConsentChoices) =>
-      invoke<void>('tutoring_send_interview_consent', { subject, choices }),
+    sendConsent: (subject: InterviewConsentSubject, choices: InterviewConsentChoices, openingId?: string) =>
+      invoke<void>('tutoring_send_interview_consent', { subject, choices, ...(openingId ? { openingId } : {}) }),
     /** Choices other participants' devices announced. */
     onConsent: (handler: (message: InterviewConsentMessage) => void) => on('tutoring:interview-consent', handler),
     /** Voice onsets the voice checks heard on this device's microphone. */

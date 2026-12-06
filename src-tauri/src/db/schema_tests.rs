@@ -797,7 +797,8 @@ fn provisional_notifications_upgrade_preserves_data_and_backfills_call_kinds() {
             (63, "reading_positions".into()),
             (64, "ranked_keyword_search".into()),
             (65, "meaning_search_vectors".into()),
-            (66, "enrollment_bookmarks".into())
+            (66, "enrollment_bookmarks".into()),
+            (67, "authenticated_interview_choices".into())
         ]
     );
     let applied_at: String = db

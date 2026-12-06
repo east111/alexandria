@@ -244,6 +244,7 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
     (64, "ranked_keyword_search", alexandria_studio::keyword_search::SCHEMA),
     (65, "meaning_search_vectors", include_str!("meaning_search.sql")),
     (66, "enrollment_bookmarks", include_str!("enrollment_bookmarks.sql")),
+    (67, "authenticated_interview_choices", include_str!("authenticated_interview_choices.sql")),
 ];
 
 const MIGRATION_060_INTERVIEW_CONSENT_PROVENANCE: &str = r#"
