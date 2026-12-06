@@ -1,5 +1,5 @@
 import { mount, type VueWrapper } from '@vue/test-utils'
-import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import { createI18n } from 'vue-i18n'
 import en from '@/locales/en'
@@ -51,38 +51,22 @@ function button(wrapper: VueWrapper, name: string) {
   return found
 }
 afterEach(() => { mounted.splice(0).forEach(w => w.unmount()); vi.useRealTimers(); vi.unstubAllGlobals() })
-/** Mount the explorer as if its map were this many pixels wide. */
-function mapWidth(pixels: number) {
-  vi.stubGlobal('ResizeObserver', class {
-    readonly callback: ResizeObserverCallback
-    constructor(callback: ResizeObserverCallback) { this.callback = callback }
-    observe() { this.callback([{ contentRect: { width: pixels } } as ResizeObserverEntry], this as unknown as ResizeObserver) }
-    unobserve() {}
-    disconnect() {}
-  })
-}
 const simple = (view = initialView(), reducedMotion = true) => setup(view, reducedMotion, null, undefined, 'simple')
 const mapNames = (wrapper: VueWrapper) => wrapper.findAll('.map-node').map(item => item.attributes('aria-label'))
 const pressed = (wrapper: VueWrapper, name: string) => button(wrapper, name).attributes('aria-pressed')
 
 describe('Simple and Detailed views', () => {
-  it('opens in the Simple view by default: every skill a disc button named as in Detailed, earned discs carrying their Bloom number', () => {
+  it('opens in the Simple view by default: every skill a dot named as in Detailed, with two views to choose from', () => {
     const wrapper = setup(initialView(), true, null, undefined, null)
     expect(pressed(wrapper, 'Simple')).toBe('true')
     expect(pressed(wrapper, 'Detailed')).toBe('false')
-    expect(pressed(wrapper, 'Web')).toBe('false')
-    // Web, Simple and Detailed in that order, each with its glyph.
+    // Simple and Detailed in that order, each with its glyph.
     const views = wrapper.get('[role="toolbar"][aria-label="Graph view"]').findAll('button')
-    expect(views.map(item => item.text())).toEqual(['Web', 'Simple', 'Detailed'])
+    expect(views.map(item => item.text())).toEqual(['Simple', 'Detailed'])
     expect(views.every(item => item.find('svg[aria-hidden="true"]').exists())).toBe(true)
     expect([...mapNames(wrapper)].sort()).toEqual([ALGEBRA, BRIDGES, CRAFT].sort())
-    const disc = (name: string) => button(wrapper, name).get('.node-disc')
-    expect(disc(ALGEBRA).text()).toBe('4')
-    // An unavailable earned level shows no number, never a fabricated Remember.
-    expect(disc(CRAFT).text()).toBe('')
-    expect(disc(BRIDGES).text()).toBe('')
-    expect(button(wrapper, ALGEBRA).text()).toContain('Algebra')
-    expect(button(wrapper, ALGEBRA).text()).not.toContain('Analyze')
+    expect(wrapper.findAll('.map-node .web-dot')).toHaveLength(3)
+    expect(wrapper.find('.node-evidence').exists()).toBe(false)
   })
 
   it('emits the view from the switch, follows the prop, and keeps node count and names across a round trip', async () => {
@@ -94,130 +78,12 @@ describe('Simple and Detailed views', () => {
     await button(wrapper, 'Detailed').trigger('click')
     expect(wrapper.emitted('update:viewMode')).toEqual([['detailed']])
     expect(pressed(wrapper, 'Detailed')).toBe('true')
-    expect(wrapper.find('.node-disc').exists()).toBe(false)
+    expect(wrapper.find('.web-dot').exists()).toBe(false)
     await wrapper.setProps({ viewMode: 'simple' })
     expect(pressed(wrapper, 'Simple')).toBe('true')
     expect([...mapNames(wrapper)].sort()).toEqual(before)
     expect(before).toHaveLength(3)
     expect(wrapper.props('view')).toEqual(focused)
-  })
-
-  it('hides search, Bloom emphasis, field focus, cards and map tools in Simple, keeping their state, the full list, reset and the inspector', async () => {
-    const explored = { ...initialView(), query: 'bridg', bloomEmphasis: 3 as const }
-    const wrapper = simple(explored)
-    expect(wrapper.find('input[type="search"]').exists()).toBe(false)
-    expect(wrapper.find('select').exists()).toBe(false)
-    expect(wrapper.findAll('button').map(item => item.text())).not.toContain('Field overview')
-    expect(wrapper.find('.atlas-overview').exists()).toBe(false)
-    expect(wrapper.find('.region-heading').exists()).toBe(false)
-    expect(wrapper.text()).not.toContain('Emphasizing')
-    // The list holds every skill: the hidden query does not filter it.
-    expect(wrapper.findAll('.atlas-list li button').map(item => item.attributes('aria-label'))).toEqual([ALGEBRA, BRIDGES, CRAFT])
-    expect(wrapper.findAll('.is-bloom-match')).toHaveLength(0)
-    expect(wrapper.find('[aria-label="Skill inspector"]').exists()).toBe(true)
-    expect(button(wrapper, 'Reset exploration').exists()).toBe(true)
-    await button(wrapper, 'Detailed').trigger('click')
-    expect((wrapper.get('input[type="search"]').element as HTMLInputElement).value).toBe('bridg')
-    expect(wrapper.get('select').element.value).toBe('3')
-    expect(wrapper.props('view')).toEqual(explored)
-  })
-
-  it('brings a skill chosen from the list or an inspector relation into view on the Simple map, instantly under reduced motion', async () => {
-    const scrolls: { skill: string | undefined; options: unknown }[] = []
-    const original = Element.prototype.scrollIntoView
-    Element.prototype.scrollIntoView = function (this: Element, options?: unknown) {
-      scrolls.push({ skill: this.closest('[data-skill]')?.getAttribute('data-skill') ?? undefined, options })
-    }
-    try {
-      const listRow = (wrapper: VueWrapper, name: string) => wrapper.get('.atlas-list').findAll('button').find(item => item.attributes('aria-label') === name)!
-      const full = simple(initialView(), false)
-      // A press on the map itself is already in view.
-      await button(full, BRIDGES).trigger('click')
-      await nextTick()
-      expect(scrolls).toEqual([])
-      await listRow(full, CRAFT).trigger('click')
-      await nextTick()
-      // Nearest: a node already on screen does not move.
-      expect(scrolls).toEqual([{ skill: 'c', options: { block: 'nearest', inline: 'nearest', behavior: 'smooth' } }])
-      await listRow(full, BRIDGES).trigger('click')
-      await full.get('.inspector-relations').findAll('button')[0]!.trigger('click')
-      await nextTick()
-      expect(scrolls.map(item => item.skill)).toEqual(['c', 'b', 'a'])
-      full.unmount()
-
-      scrolls.length = 0
-      const reduced = simple(initialView(), true)
-      await listRow(reduced, CRAFT).trigger('click')
-      await nextTick()
-      expect(scrolls).toEqual([{ skill: 'c', options: { block: 'nearest', inline: 'nearest', behavior: 'auto' } }])
-      reduced.unmount()
-
-      // Detailed moves its camera instead.
-      scrolls.length = 0
-      const detailed = setup()
-      await listRow(detailed, CRAFT).trigger('click')
-      await nextTick()
-      expect(scrolls).toEqual([])
-    } finally {
-      Element.prototype.scrollIntoView = original
-    }
-  })
-
-  it('traces a selection in Simple: its edges active, everything past one hop dimmed, cleared by reset; inspector focus still applies', async () => {
-    const id = (name: string) => `s-${name}`
-    const chain = ['one', 'two', 'three', 'four'].map(name => skill(id(name), name, 'Line'))
-    const link = (from: string, to: string) => ({ skill_id: id(to), skill_name: to, skill_bloom: 'create', prerequisite_id: id(from), prerequisite_name: from, prerequisite_bloom: 'create' })
-    const wrapper = simple()
-    await wrapper.setProps({ model: buildSkillAtlas({ skills: chain, edges: [link('one', 'two'), link('two', 'three'), link('three', 'four')], activeCredentials: [], subjectDid: 'did:me' }) })
-    const curves = (selector: string) => wrapper.find(selector).attributes('d')?.match(/M /g)?.length ?? 0
-    const dimmedNames = () => wrapper.findAll('.map-node.is-dimmed').map(item => item.text())
-    expect(curves('.map-edge:not(.map-edge-active):not(.map-edge-faded)')).toBe(3)
-    expect(dimmedNames()).toEqual([])
-    await wrapper.findAll('.map-node').find(item => item.text() === 'two')!.trigger('click')
-    expect(wrapper.get('[aria-label="Skill inspector"]').text()).toContain('two')
-    expect(curves('.map-edge.map-edge-active')).toBe(2)
-    expect(curves('.map-edge.map-edge-faded')).toBe(1)
-    expect(dimmedNames()).toEqual(['four'])
-    // Selecting in Simple leaves the Detailed camera and field focus alone.
-    expect(wrapper.props('view')).toMatchObject({ selectedSkillId: id('two'), camera: null, focusedFieldId: null })
-    await button(wrapper, 'Focus dependents').trigger('click')
-    await wrapper.setProps({ view: { ...wrapper.props('view'), neighborhoodDepth: 2 } })
-    expect(wrapper.text()).toContain('Showing dependents of two · 2 steps')
-    expect(dimmedNames()).toEqual(['one'])
-    // Selection and focus survive the switch both ways.
-    await button(wrapper, 'Detailed').trigger('click')
-    await button(wrapper, 'Simple').trigger('click')
-    expect(wrapper.props('view')).toMatchObject({ selectedSkillId: id('two'), neighborhood: 'dependents', neighborhoodDepth: 2 })
-    expect(dimmedNames()).toEqual(['one'])
-    await button(wrapper, 'Reset exploration').trigger('click')
-    expect(dimmedNames()).toEqual([])
-    expect(curves('.map-edge.map-edge-active')).toBe(0)
-    expect(curves('.map-edge.map-edge-faded')).toBe(0)
-  })
-
-  it('always names earned, ready-next, selected and neighbouring nodes, and holds back plain Ready names only in dense layers', async () => {
-    const pad = (index: number) => String(index).padStart(2, '0')
-    const roots = Array.from({ length: 12 }, (_, index) => skill(`r${pad(index)}`, `Root ${pad(index)}`, 'Wide'))
-    const next = Array.from({ length: 10 }, (_, index) => skill(`d${pad(index)}`, `Next ${pad(index)}`, 'Wide', { prerequisite_count: 1 }))
-    const edges = next.map((item, index) => ({ skill_id: item.id, skill_name: item.name, skill_bloom: 'create',
-      prerequisite_id: index < 5 ? 'r00' : 'r01', prerequisite_name: '', prerequisite_bloom: 'create' }))
-    // Rows full to capacity are where names get held back.
-    mapWidth(360)
-    const wrapper = simple()
-    await wrapper.setProps({ model: buildSkillAtlas({ skills: [...roots, ...next], edges, activeCredentials: [credential('r00', 2)], subjectDid: 'did:me' }) })
-    const quiet = () => wrapper.findAll('.map-node').filter(item => item.find('.node-label.is-label-quiet').exists()).map(item => item.text())
-    expect(quiet()).not.toContain('Root 00')
-    expect(quiet()).not.toContain('Next 00')
-    expect(quiet()).toEqual(expect.arrayContaining(['Root 02', 'Next 05']))
-    // A held-back name stays in the accessible name.
-    expect(wrapper.findAll('.map-node').every(item => item.attributes('aria-label')?.startsWith(item.get('.node-label').text()))).toBe(true)
-    await wrapper.findAll('.map-node').find(item => item.text() === 'Next 05')!.trigger('click')
-    expect(quiet()).not.toContain('Next 05')
-    expect(quiet()).not.toContain('Root 01')
-    expect(quiet()).toContain('Root 02')
-    // A sparse graph names everything.
-    await wrapper.setProps({ model, view: initialView() })
-    expect(quiet()).toEqual([])
   })
 
   it('takes a view change made elsewhere at once and in silence, saving travel and the announcement for its own switch', async () => {
@@ -247,30 +113,34 @@ describe('Simple and Detailed views', () => {
     await button(reduced, 'Detailed').trigger('click')
     expect(reduced.get('.atlas-map').classes()).not.toContain('is-switching')
     expect(reduced.findAll('.map-node .node-evidence').length).toBeGreaterThan(0)
-    expect(vi.getTimerCount()).toBe(pending)
+    // Leaving Simple may drop its own pending timer; the switch adds none.
+    expect(vi.getTimerCount()).toBeLessThanOrEqual(pending)
   })
 
   it('fades the edges as drawn before a switch out while the nodes travel, in both directions', async () => {
     vi.useFakeTimers()
-    const wrapper = simple({ ...initialView(), focusedFieldId: 'Engineering', camera: { x: 400, y: 300, zoom: 1 } }, false)
+    const wrapper = setup({ ...initialView(), focusedFieldId: 'Engineering', camera: { x: 400, y: 300, zoom: 1 } }, false)
     const leaving = () => wrapper.findAll('.atlas-map .atlas-canvas-leaving')
-    const drawn = () => wrapper.get('.atlas-canvas:not(.atlas-canvas-leaving) .map-edge:not(.map-edge-active):not(.map-edge-faded)').attributes('d')
-    for (const target of ['Detailed', 'Simple']) {
-      const before = drawn()
-      expect(leaving()).toHaveLength(0)
-      await button(wrapper, target).trigger('click')
-      // The old curves stay where they were, out of reach of pointers and assistive technology.
-      expect(leaving()).toHaveLength(1)
-      expect(leaving()[0]!.attributes('aria-hidden')).toBe('true')
-      expect(leaving()[0]!.get('.map-edge:not(.map-edge-active):not(.map-edge-faded)').attributes('d')).toBe(before)
-      expect(drawn()).not.toBe(before)
-      await vi.advanceTimersByTimeAsync(1000)
-      expect(leaving()).toHaveLength(0)
-      expect(wrapper.get('.atlas-map').classes()).not.toContain('is-switching')
-    }
+    const before = wrapper.get('.atlas-canvas .map-edge:not(.map-edge-active)').attributes('d')
+    expect(leaving()).toHaveLength(0)
+    await button(wrapper, 'Simple').trigger('click')
+    // The old curves stay where they were, out of reach of pointers and assistive technology.
+    expect(leaving()).toHaveLength(1)
+    expect(leaving()[0]!.attributes('aria-hidden')).toBe('true')
+    expect(leaving()[0]!.get('.map-edge:not(.map-edge-active)').attributes('d')).toBe(before)
+    expect(wrapper.find('.atlas-canvas:not(.atlas-canvas-leaving) .map-edge').exists()).toBe(false)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(leaving()).toHaveLength(0)
+    expect(wrapper.get('.atlas-map').classes()).not.toContain('is-switching')
+    await button(wrapper, 'Detailed').trigger('click')
+    expect(leaving()).toHaveLength(1)
+    expect(leaving()[0]!.find('.map-edge').exists()).toBe(false)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(leaving()).toHaveLength(0)
+    expect(wrapper.get('.atlas-canvas .map-edge:not(.map-edge-active)').attributes('d')).toBe(before)
   })
 
-  it('highlights new evidence on Simple discs and announces a switch in the status region', async () => {
+  it('highlights new evidence on Simple dots and announces a switch in the status region', async () => {
     const wrapper = simple()
     await wrapper.setProps({ feedback: { revision: 2, earnedIds: ['b'], improvedIds: [] } })
     expect(button(wrapper, BRIDGES).classes()).toContain('is-updated')
@@ -281,20 +151,6 @@ describe('Simple and Detailed views', () => {
     expect(status()).toBe('Showing the Detailed view')
     await button(wrapper, 'Simple').trigger('click')
     expect(status()).toBe('Showing the Simple view')
-    await button(wrapper, 'Web').trigger('click')
-    expect(status()).toBe('Showing the Web view')
-  })
-
-  it('names the Simple encoding and field colours with earned counts, and keeps the Detailed legend for Detailed', async () => {
-    const wrapper = simple()
-    const text = () => wrapper.text()
-    for (const item of ['Filled: earned, the number is your Bloom level', 'Ringed: Ready next', 'Hollow: Ready', 'Color means field']) expect(text()).toContain(item)
-    expect(text()).not.toContain('Field color identifies membership')
-    expect(wrapper.findAll('.field-chip').map(item => item.text()).sort()).toEqual(['Engineering 0/1 earned', 'Mathematics 1/1 earned', 'Unassigned 1/1 earned'])
-    await button(wrapper, 'Detailed').trigger('click')
-    expect(text()).toContain('Field color identifies membership')
-    expect(text()).not.toContain('Ringed: Ready next')
-    expect(button(wrapper, 'Engineering 0/1 earned').exists()).toBe(true)
   })
 })
 
@@ -439,10 +295,6 @@ describe('personal atlas explorer public interactions', () => {
       ],
       activeCredentials: [credential('a', 3), credential('c', 'invalid')], subjectDid: 'did:me',
     })
-    const revealed: (string | null | undefined)[] = []
-    const original = Element.prototype.scrollIntoView
-    Element.prototype.scrollIntoView = function (this: Element) { revealed.push(this.closest('[data-skill]')?.getAttribute('data-skill')) }
-    onTestFinished(() => { Element.prototype.scrollIntoView = original })
     const wrapper = setup({ ...initialView(), selectedSkillId: 'a' }, true, null, undefined, viewMode)
     await wrapper.setProps({ model: related })
     const groups = () => wrapper.get('[aria-label="Skill inspector"]').findAll('.inspector-relations')
@@ -457,8 +309,6 @@ describe('personal atlas explorer public interactions', () => {
     await button(wrapper, 'Inspect Craft, earned, an alternative to this').trigger('click')
     expect(wrapper.props('view')).toMatchObject({ selectedSkillId: 'c' })
     await nextTick()
-    // Simple brings a skill chosen off the map into view; Detailed moves its camera instead.
-    expect(revealed).toEqual(viewMode === 'simple' ? ['c'] : [])
     expect(groups()[2]!.findAll('button').map(item => item.attributes('aria-label'))).toEqual(['Inspect Algebra, earned, an alternative to this'])
     expect(wrapper.emitted('open-skill')).toBeUndefined()
   })
@@ -750,7 +600,7 @@ it('emphasises as ready next only unearned skills whose counted prerequisites ar
   expect(emphasised('.map-node')).toEqual([GEOMETRY_NEXT])
 })
 
-describe('Web view', () => {
+describe('Simple view: the web graph', () => {
   const link = (skillId: string, prerequisiteId: string) => ({ skill_id: skillId, skill_name: skillId, skill_bloom: 'apply',
     prerequisite_id: prerequisiteId, prerequisite_name: prerequisiteId, prerequisite_bloom: 'apply' })
   // Algebra (earned) → Bridges → Calculus → Dynamics; Essays goes well with Algebra; Fables stands alone in another field.
@@ -769,13 +619,13 @@ describe('Web view', () => {
   const W_CALCULUS = 'Calculus, not yet earned, Ready, learning-outcome Bloom level 3 Apply'
   const W_ESSAYS = 'Essays, not yet earned, Ready, learning-outcome Bloom level 3 Apply'
   /**
-   * A Web camera at zoom 1. Six dots fit at a zoom past the names threshold,
+   * A Simple camera at zoom 1. Six dots fit at a zoom past the names threshold,
    * so tests that read names hold the camera here.
    */
   const AT_REST = { webCamera: { x: 0, y: 0, zoom: 1 } }
-  /** Mounts the explorer in Web on the Web model, attached so focus works. */
+  /** Mounts the explorer in Simple on the web model, attached so focus works. */
   async function web(view: AtlasViewState = { ...initialView(), ...AT_REST }, reducedMotion = true) {
-    const wrapper = setup(view, reducedMotion, null, document.body, 'web')
+    const wrapper = setup(view, reducedMotion, null, document.body, 'simple')
     await wrapper.setProps({ model: webModel })
     return wrapper
   }
@@ -789,14 +639,13 @@ describe('Web view', () => {
   const namedSkills = (wrapper: VueWrapper) => wrapper.findAll('.web-name-box').map(item => item.attributes('data-name-for')).sort()
   const shownSkills = (wrapper: VueWrapper) => wrapper.findAll('.map-node').map(skillOf).sort()
 
-  it('draws every skill as a dot on the same node elements, named as in the other views, behind one Tab stop, and keeps the selection across every switch', async () => {
+  it('draws every skill as a dot on the same node elements, named as in Detailed, behind one Tab stop, and keeps the selection across every switch', async () => {
     // A Detailed camera, so Detailed shows its map rather than the field overview.
     const wrapper = await web({ ...initialView(), camera: { x: 400, y: 300, zoom: 1 } })
-    expect(pressed(wrapper, 'Web')).toBe('true')
+    expect(pressed(wrapper, 'Simple')).toBe('true')
     const names = [...mapNames(wrapper)].sort()
     expect(names).toHaveLength(6)
     expect(wrapper.findAll('.map-node .web-dot')).toHaveLength(6)
-    expect(wrapper.find('.node-disc').exists()).toBe(false)
     expect(wrapper.find('.node-evidence').exists()).toBe(false)
     // One stop in the Tab order: the roving dot.
     expect(wrapper.findAll('.map-node').filter(item => item.attributes('tabindex') === '0')).toHaveLength(1)
@@ -806,7 +655,7 @@ describe('Web view', () => {
     expect(node(wrapper, W_BRIDGES).attributes('aria-pressed')).toBe('true')
     expect(node(wrapper, W_BRIDGES).attributes('tabindex')).toBe('0')
     const element = wrapper.find('[data-skill="b"]').element
-    for (const [from, to] of [['Web', 'Simple'], ['Simple', 'Detailed'], ['Detailed', 'Web'], ['Web', 'Detailed'], ['Detailed', 'Simple'], ['Simple', 'Web']] as const) {
+    for (const [from, to] of [['Simple', 'Detailed'], ['Detailed', 'Simple'], ['Simple', 'Detailed'], ['Detailed', 'Simple']] as const) {
       expect(pressed(wrapper, from)).toBe('true')
       await button(wrapper, to).trigger('click')
       expect(pressed(wrapper, to)).toBe('true')
@@ -816,7 +665,7 @@ describe('Web view', () => {
       expect(wrapper.props('view').selectedSkillId).toBe('b')
       expect(wrapper.get('[aria-label="Skill inspector"] h2').text()).toBe('Bridges')
     }
-    // Still the same element after a trip through both other views.
+    // Still the same element after two trips through Detailed.
     expect(wrapper.find('[data-skill="b"]').element).toBe(element)
     expect(wrapper.findAll('.map-node').filter(item => item.attributes('tabindex') === '0')).toHaveLength(1)
   })
@@ -965,7 +814,7 @@ describe('Web view', () => {
     expect(fadedSkills(wrapper)).toEqual([])
   })
 
-  it('hides Bloom emphasis in Web and keeps it for Detailed, and lets the inspector walk to a related skill', async () => {
+  it('hides Bloom emphasis in Simple and keeps it for Detailed, and lets the inspector walk to a related skill', async () => {
     const emphasised = { ...initialView(), bloomEmphasis: 3 as const, camera: { x: 400, y: 300, zoom: 1 } }
     const wrapper = await web(emphasised)
     expect(wrapper.findAll('select').some(item => item.findAll('option').some(option => option.text() === 'All earned levels'))).toBe(false)
@@ -1020,12 +869,13 @@ describe('Web view', () => {
     vi.runAllTimers()
     expect(place('b')).toEqual(before.b)
     const pending = vi.getTimerCount()
-    await button(wrapper, 'Simple').trigger('click')
-    expect(wrapper.get('.atlas-map').classes()).not.toContain('is-switching')
-    expect(vi.getTimerCount()).toBe(pending)
+    await button(wrapper, 'Detailed').trigger('click')
+    expect(pressed(wrapper, 'Detailed')).toBe('true')
+    expect(wrapper.find('.is-switching').exists()).toBe(false)
+    expect(vi.getTimerCount()).toBeLessThanOrEqual(pending)
   })
 
-  it('pans the Web graph live by dragging the background and publishes the camera once, when the drag ends', async () => {
+  it('pans the Simple graph live by dragging the background and publishes the camera once, when the drag ends', async () => {
     const wrapper = await web()
     const map = wrapper.get('.atlas-map').element
     const cameras = () => (wrapper.emitted('update:view') ?? []).map(([next]) => (next as AtlasViewState).webCamera)
@@ -1051,11 +901,11 @@ describe('Web view', () => {
     expect(Number(place())).toBeCloseTo(Number(start) + 60, 0)
   })
 
-  it('travels between Web and the other views with the edges hidden, and announces the switch', async () => {
+  it('travels between Simple and Detailed with the edges hidden, and announces the switch', async () => {
     vi.useFakeTimers()
     // A Detailed camera, so Detailed shows its map.
     const wrapper = await web({ ...initialView(), camera: { x: 400, y: 300, zoom: 1 } }, false)
-    for (const target of ['Simple', 'Web', 'Detailed', 'Web'] as const) {
+    for (const target of ['Detailed', 'Simple', 'Detailed', 'Simple'] as const) {
       await button(wrapper, target).trigger('click')
       expect(wrapper.get('.atlas-map').classes()).toContain('is-switching')
       expect(wrapper.findAll('.atlas-map .atlas-canvas-leaving')).toHaveLength(1)
@@ -1066,10 +916,10 @@ describe('Web view', () => {
     }
   })
 
-  it('names the Web encoding: the three dot states, colour, size and the dotted line', async () => {
+  it('names the Simple encoding: the three dot states, colour, size and the dotted line, and keeps the Detailed legend for Detailed', async () => {
     const wrapper = await web()
     for (const item of ['Filled: earned', 'Ringed: Ready next', 'Pale: Ready', 'Size: the Bloom level you have earned', 'Dotted line: related skills', 'Color means field']) {
-      expect(wrapper.get('.web-legend').text()).toContain(item)
+      expect(wrapper.get('.map-legend').text()).toContain(item)
     }
     expect(wrapper.text()).not.toContain('Field color identifies membership')
     expect(wrapper.get('.atlas-map').attributes('aria-describedby')).toBe(wrapper.get('.map-help').attributes('id'))
@@ -1077,6 +927,11 @@ describe('Web view', () => {
     // Where a learner looks first: how the map moves, with no zoom or pan buttons.
     expect(wrapper.get('.map-hint').text()).toBe('Scroll to zoom · Drag to pan · / to search')
     for (const name of ['Zoom in', 'Zoom out', 'Fit', 'Move map left']) expect(() => button(wrapper, name)).toThrow()
+    await wrapper.setProps({ view: { ...wrapper.props('view'), camera: { x: 400, y: 300, zoom: 1 } } })
+    await button(wrapper, 'Detailed').trigger('click')
+    expect(wrapper.text()).toContain('Field color identifies membership')
+    expect(wrapper.text()).not.toContain('Ringed: Ready next')
+    expect(wrapper.find('.map-legend').exists()).toBe(false)
   })
 
   it('finds a skill from the search: the popup lists matches, the arrow keys preview one, and Enter jumps to it', async () => {
@@ -1146,7 +1001,7 @@ describe('Web view', () => {
   it('keeps each row of tools to one Tab stop, and puts the inspector straight after the map', async () => {
     const wrapper = await web({ ...initialView(), ...AT_REST, selectedSkillId: 'b' })
     const stops = (selector: string) => wrapper.findAll(`${selector} button`).filter(item => item.attributes('tabindex') === '0').map(item => item.text())
-    expect(stops('.atlas-view-switch')).toEqual(['Web'])
+    expect(stops('.atlas-view-switch')).toEqual(['Simple'])
     expect(stops('.web-tools')).toEqual(['Whole graph'])
     expect(stops('.atlas-fields')).toEqual(['All fields'])
     expect(wrapper.get('.atlas-view-switch').attributes('role')).toBe('toolbar')

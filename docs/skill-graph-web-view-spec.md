@@ -7,6 +7,8 @@ Repos: alexandria
 
 Follows the implemented [Simple and Detailed view modes](skill-graph-view-modes-spec.md) spec, which is frozen; this spec carries the change. The later [navigation spec](skill-graph-navigation-spec.md) replaces what this one says about the camera (wheel, zoom and pan buttons), the Web tools, when names show and where the inspector sits. Reference research: [skill graph UI research](skill-graph-ui-research.md) and the earlier [skill graph visual research](skill-graph-visual-research.md).
 
+The later [two-view spec](skill-graph-two-views-spec.md) replaces this spec's three-view decisions: the old Simple view is gone, Web is renamed Simple and both surfaces default to Simple.
+
 Interactive preview of the Web view: [skill-graph-web-view-preview.html](skill-graph-web-view-preview.html) (the bundled public taxonomy with an invented learner, both themes). The preview is inspiration for layout, encoding and emphasis; the decisions below and the parent specs win where they differ.
 
 ## Problem Statement

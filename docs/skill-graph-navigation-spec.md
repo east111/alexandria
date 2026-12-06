@@ -7,6 +7,8 @@ Repos: alexandria
 
 Follows the implemented [Web view spec](skill-graph-web-view-spec.md), which is frozen. This spec carries a usability pass over the skill graph and replaces that spec's decisions on the camera, the Web tools, names and the inspector's place. Everything else in it stands.
 
+The later [two-view spec](skill-graph-two-views-spec.md) replaces this spec's three-view decisions: the old Simple view is gone and the Web view is now called Simple.
+
 ## Problem Statement
 
 The Web view worked but was slow to use. Measured on the bundled taxonomy of 113 skills:

@@ -71,7 +71,7 @@ for (const theme of ['light', 'dark']) {
     await page.getByRole('tab', { name: 'My Graph', exact: true }).click()
     // The next profile never chose a view, so it opens in Simple rather than the last profile's Detailed.
     await expect(atlas.getByRole('button', { name: 'Simple', exact: true })).toHaveAttribute('aria-pressed', 'true')
-    await expect(atlas.getByRole('combobox', { name: 'Search all skills' })).toHaveCount(0)
+    await expect(atlas.getByRole('group', { name: 'Skill map' }).locator('.web-dot')).toHaveCount(113)
     await atlas.getByRole('button', { name: 'Detailed', exact: true }).click()
     await expect(atlas.getByRole('combobox', { name: 'Search all skills' })).toHaveValue('')
     await expect(atlas.getByRole('heading', { name: '0 earned · 113 Ready · 113 loaded skills' })).toBeVisible()
@@ -170,7 +170,7 @@ test.describe('native touch navigation', () => {
     await expect(names).toHaveAttribute('aria-pressed', 'true')
   })
 
-  for (const view of ['detailed', 'web']) {
+  for (const view of ['detailed', 'simple']) {
     test(`dragging pans in both directions and a two-finger pinch zooms the ${view} map`, async ({ page, browserName }) => {
       test.skip(browserName !== 'chromium', 'Native touch synthesis uses Chromium CDP; WebKit covers taps, controls and responsive layout.')
       await page.goto(`/tests/desktop-ui/?screen=personal-atlas&view=${view}`)
@@ -205,8 +205,8 @@ test.describe('native touch navigation', () => {
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
       await expect.poll(async () => Number((await map.getAttribute('data-camera'))?.split(' ')[2])).toBeGreaterThan(beforeZoom * 1.5)
       await expect(page.locator('.atlas-inspector h2')).toHaveCount(0)
-      // Below the map: Web shows its legend there, Detailed its help line.
-      const help = page.locator(view === 'web' ? '.web-legend' : '.map-help')
+      // Below the map: Simple shows its legend there, Detailed its help line.
+      const help = page.locator(view === 'simple' ? '.map-legend' : '.map-help')
       await help.scrollIntoViewIfNeeded()
       const outside = (await help.boundingBox())!
       const scrollContainer = page.locator('.personal-fixture')
@@ -288,7 +288,7 @@ test('review: only the foreground atlas announces credential updates', async ({ 
 
 for (const theme of ['light', 'dark']) {
   for (const width of [1280, 390]) {
-    test(`${theme} at ${width}px the page opens in Simple, the expanded graph in Web, and each remembers its own switch`, async ({ page }, testInfo) => {
+    test(`${theme} at ${width}px the page and the expanded graph open in Simple, and each remembers its own switch`, async ({ page }, testInfo) => {
       const errors: string[] = []
       page.on('pageerror', error => errors.push(error.message))
       await page.setViewportSize({ width, height: 844 })
@@ -296,16 +296,16 @@ for (const theme of ['light', 'dark']) {
       await page.getByRole('tab', { name: 'My Graph', exact: true }).click()
       const atlas = page.locator('.fixture-page .atlas')
       await expect(atlas.getByRole('button', { name: 'Simple', exact: true })).toHaveAttribute('aria-pressed', 'true')
-      await expect(atlas.getByRole('group', { name: 'Skill map' }).getByRole('button')).toHaveCount(113)
+      await expect(atlas.getByRole('group', { name: 'Skill map' }).locator('.web-dot')).toHaveCount(113)
       await atlas.getByRole('group', { name: 'Skill map' }).getByRole('button', { name: 'Big-O Analysis, earned, Bloom level 2 Understand', exact: true }).click()
       await expect(atlas.locator('.atlas-inspector').getByRole('heading', { name: 'Big-O Analysis' })).toBeVisible()
       expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false)
       await page.screenshot({ animations: 'disabled', path: testInfo.outputPath(`personal-simple-${theme}-${width}.png`) })
       await page.locator('.fixture-sidebar').getByRole('button', { name: /Expand skill map/ }).click()
       const dialog = page.getByRole('dialog')
-      await expect(dialog.getByRole('button', { name: 'Web', exact: true })).toHaveAttribute('aria-pressed', 'true')
+      await expect(dialog.getByRole('button', { name: 'Simple', exact: true })).toHaveAttribute('aria-pressed', 'true')
       await expect(dialog.getByRole('group', { name: 'Skill map' }).locator('.web-dot')).toHaveCount(113)
-      await page.screenshot({ animations: 'disabled', path: testInfo.outputPath(`personal-expanded-web-${theme}-${width}.png`) })
+      await page.screenshot({ animations: 'disabled', path: testInfo.outputPath(`personal-expanded-simple-${theme}-${width}.png`) })
       await dialog.getByRole('button', { name: 'Detailed', exact: true }).click()
       await expect(dialog.getByRole('button', { name: 'Detailed', exact: true })).toHaveAttribute('aria-pressed', 'true')
       await page.keyboard.press('Escape')
@@ -319,7 +319,7 @@ for (const theme of ['light', 'dark']) {
 }
 
 for (const theme of ['light', 'dark']) {
-  test(`${theme} sidebar Web graph works in place and expands to the same selection`, async ({ page }, testInfo) => {
+  test(`${theme} sidebar graph works in place and expands to the same selection`, async ({ page }, testInfo) => {
     const errors: string[] = []
     page.on('pageerror', error => errors.push(error.message))
     await page.goto(`/tests/desktop-ui/?screen=personal-atlas&theme=${theme}`)
@@ -379,7 +379,7 @@ test('review: Browse Goal saves a goal instead of opening course discovery', asy
 
 for (const theme of ['light', 'dark'] as const) {
   test(`${theme}: a double click on the sidebar graph opens the expanded graph as a dialog set apart from the page`, async ({ page }, testInfo) => {
-    await page.goto(`/tests/desktop-ui/?screen=personal-atlas&view=web&expanded=web&theme=${theme}`)
+    await page.goto(`/tests/desktop-ui/?screen=personal-atlas&view=simple&expanded=simple&theme=${theme}`)
     const web = page.locator('.fixture-sidebar').getByRole('group', { name: 'Your skill web' })
     await expect(web.getByRole('button')).toHaveCount(113)
     const box = (await web.boundingBox())!

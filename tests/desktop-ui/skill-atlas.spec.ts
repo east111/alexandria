@@ -119,108 +119,47 @@ test('only skills whose prerequisites are all earned are emphasised as ready nex
   await page.screenshot({ path: testInfo.outputPath('ready-next.png'), fullPage: true })
 })
 
-/** The fixture scrolls inside its own frame, so a full-page shot first grows the viewport to the content. */
-async function shootWhole(page: Page, path: string) {
-  const viewport = page.viewportSize()!
-  const height = await page.locator('.fixture-atlas').evaluate(element => element.scrollHeight)
-  await page.setViewportSize({ width: viewport.width, height: Math.min(height + 56, 8000) })
-  await page.screenshot({ animations: 'disabled', path })
-  await page.setViewportSize(viewport)
-}
-
-/** Disc centres and diameters, in page pixels. */
-async function discs(page: Page) {
-  return page.getByRole('group', { name: 'Skill map' }).locator('.node-disc').evaluateAll(elements => elements.map(element => {
-    const box = element.getBoundingClientRect()
-    return { x: box.x + box.width / 2, y: box.y + box.height / 2, size: box.width, left: box.left, right: box.right }
-  }))
-}
-
-/** How many pairs of discs intersect. */
-function overlaps(points: Awaited<ReturnType<typeof discs>>): number {
-  let count = 0
-  for (const [index, a] of points.entries()) {
-    for (const b of points.slice(index + 1)) if (Math.hypot(a.x - b.x, a.y - b.y) < (a.size + b.size) / 2 - 0.5) count++
-  }
-  return count
-}
-
-for (const theme of ['light', 'dark']) {
-  for (const width of [1280, 390]) {
-    test(`${theme} Simple view at ${width}px fits the width with discs apart and keeps selection across a switch`, async ({ page }, testInfo) => {
-      const errors: string[] = []
-      page.on('pageerror', error => errors.push(error.message))
-      await page.setViewportSize({ width, height: 844 })
-      await page.goto(`/tests/desktop-ui/?screen=skill-atlas&view=simple&theme=${theme}`)
-      const atlas = page.getByRole('region', { name: 'Skill atlas' })
-      await expect(atlas.getByRole('button', { name: 'Simple', exact: true })).toHaveAttribute('aria-pressed', 'true')
-      await expect(atlas.getByRole('combobox', { name: 'Search all skills' })).toHaveCount(0)
-      await expect(atlas.getByRole('button', { name: 'Zoom in', exact: true })).toHaveCount(0)
-      const map = atlas.getByRole('group', { name: 'Skill map' })
-      await expect(map.getByRole('button')).toHaveCount(113)
-      await expect(atlas.getByText('Ringed: Ready next', { exact: true })).toBeVisible()
-      const points = await discs(page)
-      expect(points).toHaveLength(113)
-      expect(overlaps(points)).toBe(0)
-      for (const point of points) {
-        expect(point.left).toBeGreaterThanOrEqual(0)
-        expect(point.right).toBeLessThanOrEqual(width)
-      }
-      expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false)
-      await shootWhole(page, testInfo.outputPath(`simple-${theme}-${width}.png`))
-
-      const sorting = map.getByRole('button', { name: 'Sorting Algorithms, not yet earned, ready next, learning-outcome Bloom level 3 Apply', exact: true })
-      await sorting.click()
-      const inspector = page.getByRole('complementary', { name: 'Skill inspector' })
-      await expect(inspector.getByRole('heading', { name: 'Sorting Algorithms' })).toBeVisible()
-      // Skills outside its one-hop neighbourhood dim.
-      expect(await map.locator('.map-node.is-dimmed').count()).toBeGreaterThan(50)
-      await shootWhole(page, testInfo.outputPath(`simple-${theme}-${width}-selected.png`))
-      await atlas.getByRole('button', { name: 'Detailed', exact: true }).click()
-      await expect(atlas.getByRole('status').filter({ hasText: 'Showing the Detailed view' })).toBeAttached()
-      await expect(atlas.getByRole('combobox', { name: 'Search all skills' })).toBeVisible()
-      await expect(inspector.getByRole('heading', { name: 'Sorting Algorithms' })).toBeVisible()
-      // Focusing its field puts the Detailed map on screen for the trip back.
-      await atlas.getByRole('button', { name: 'Explore Computer Science', exact: true }).click()
-      await expect(map.locator('foreignObject[data-skill]').first()).toBeAttached()
-      // One frame into the switch: the old edges fade out on a copy, the new ones wait hidden, and nodes travel and resize.
-      expect(await atlas.getByRole('button', { name: 'Simple', exact: true }).evaluate(async element => {
-        (element as HTMLButtonElement).click()
-        await new Promise(resolve => requestAnimationFrame(resolve))
-        const mapElement = document.querySelector('.atlas-map')!
-        return {
-          leaving: mapElement.querySelectorAll('.atlas-canvas-leaving').length,
-          edgesHidden: getComputedStyle(mapElement.querySelector('.atlas-canvas:not(.atlas-canvas-leaving) .map-edges')!).opacity === '0',
-          resizing: [...mapElement.querySelectorAll('foreignObject[data-skill]')].some(node => node.getAnimations()
-            .some(animation => JSON.stringify((animation.effect as KeyframeEffect).getKeyframes()).includes('scale('))),
-        }
-      })).toEqual({ leaving: 1, edgesHidden: true, resizing: true })
-      await expect(map.locator('.atlas-canvas-leaving')).toHaveCount(0)
-      await expect(atlas.getByRole('combobox', { name: 'Search all skills' })).toHaveCount(0)
-      await expect(sorting).toHaveAttribute('aria-pressed', 'true')
-      expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false)
-      expect(errors).toEqual([])
-    })
-  }
-}
-
 for (const width of [1280, 390]) {
-  test(`stress taxonomy Simple view at ${width}px keeps discs apart and long names inside the map`, async ({ page }, testInfo) => {
+  test(`at ${width}px a selection made in Simple survives the switch to Detailed and back, and the nodes travel`, async ({ page }) => {
+    const errors: string[] = []
+    page.on('pageerror', error => errors.push(error.message))
     await page.setViewportSize({ width, height: 844 })
-    await page.goto('/tests/desktop-ui/?screen=skill-atlas&view=simple&theme=dark&scenario=stress')
-    const map = page.getByRole('group', { name: 'Skill map' })
-    await expect(map.getByRole('button')).toHaveCount(114)
-    expect(overlaps(await discs(page))).toBe(0)
-    const mapBox = (await map.boundingBox())!
-    const label = (await map.getByRole('button', { name: /A very long skill label/ }).locator('.node-label').boundingBox())!
-    expect(label.x).toBeGreaterThanOrEqual(mapBox.x - 1)
-    expect(label.x + label.width).toBeLessThanOrEqual(mapBox.x + mapBox.width + 1)
+    await page.goto('/tests/desktop-ui/?screen=skill-atlas&view=simple')
+    const atlas = page.getByRole('region', { name: 'Skill atlas' })
+    await expect(atlas.getByRole('button', { name: 'Simple', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    const map = atlas.getByRole('group', { name: 'Skill map' })
+    await expect(map.getByRole('button')).toHaveCount(113)
+    const sorting = map.getByRole('button', { name: 'Sorting Algorithms, not yet earned, ready next, learning-outcome Bloom level 3 Apply', exact: true })
+    await sorting.click()
+    const inspector = page.getByRole('complementary', { name: 'Skill inspector' })
+    await expect(inspector.getByRole('heading', { name: 'Sorting Algorithms' })).toBeVisible()
+    await atlas.getByRole('button', { name: 'Detailed', exact: true }).click()
+    await expect(atlas.getByRole('status').filter({ hasText: 'Showing the Detailed view' })).toBeAttached()
+    await expect(inspector.getByRole('heading', { name: 'Sorting Algorithms' })).toBeVisible()
+    // Focusing its field puts the Detailed map on screen for the trip back.
+    await atlas.getByRole('button', { name: 'Explore Computer Science', exact: true }).click()
+    await expect(map.locator('foreignObject[data-skill]').first()).toBeAttached()
+    // One frame into the switch: the old edges fade out on a copy, the new ones wait hidden, and nodes travel and resize.
+    expect(await atlas.getByRole('button', { name: 'Simple', exact: true }).evaluate(async element => {
+      (element as HTMLButtonElement).click()
+      await new Promise(resolve => requestAnimationFrame(resolve))
+      const mapElement = document.querySelector('.atlas-map')!
+      return {
+        leaving: mapElement.querySelectorAll('.atlas-canvas-leaving').length,
+        edgesHidden: getComputedStyle(mapElement.querySelector('.atlas-canvas:not(.atlas-canvas-leaving) .map-edges')!).opacity === '0',
+        resizing: [...mapElement.querySelectorAll('foreignObject[data-skill]')].some(node => node.getAnimations()
+          .some(animation => JSON.stringify((animation.effect as KeyframeEffect).getKeyframes()).includes('scale('))),
+      }
+    })).toEqual({ leaving: 1, edgesHidden: true, resizing: true })
+    await expect(map.locator('.atlas-canvas-leaving')).toHaveCount(0)
+    await expect(atlas.getByRole('status').filter({ hasText: 'Showing the Simple view' })).toBeAttached()
+    await expect(sorting).toHaveAttribute('aria-pressed', 'true')
     expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false)
-    await shootWhole(page, testInfo.outputPath(`simple-stress-${width}.png`))
+    expect(errors).toEqual([])
   })
 }
 
-/** Screenshots the screen with the top of the map in view: the Web map's height follows the viewport, so it is never stretched for a whole-page shot. */
+/** Screenshots the screen with the top of the map in view: the Simple map's height follows the viewport, so it is never stretched for a whole-page shot. */
 async function shootMap(page: Page, path: string) {
   await page.getByRole('group', { name: 'Skill map' }).evaluate(element => element.scrollIntoView({ block: 'center' }))
   await page.screenshot({ animations: 'disabled', path })
@@ -228,13 +167,13 @@ async function shootMap(page: Page, path: string) {
 
 for (const theme of ['light', 'dark']) {
   for (const width of [1280, 390]) {
-    test(`${theme} Web view at ${width}px fits the whole taxonomy, lights a neighbourhood and narrows to it`, async ({ page }, testInfo) => {
+    test(`${theme} Simple view at ${width}px fits the whole taxonomy, lights a neighbourhood and narrows to it`, async ({ page }, testInfo) => {
       const errors: string[] = []
       page.on('pageerror', error => errors.push(error.message))
       await page.setViewportSize({ width, height: 844 })
-      await page.goto(`/tests/desktop-ui/?screen=skill-atlas&view=web&theme=${theme}`)
-      await expect(page.getByRole('toolbar', { name: 'Graph view' }).getByRole('button')).toHaveText(['Web', 'Simple', 'Detailed'])
-      await expect(page.getByRole('button', { name: 'Web', exact: true })).toHaveAttribute('aria-pressed', 'true')
+      await page.goto(`/tests/desktop-ui/?screen=skill-atlas&view=simple&theme=${theme}`)
+      await expect(page.getByRole('toolbar', { name: 'Graph view' }).getByRole('button')).toHaveText(['Simple', 'Detailed'])
+      await expect(page.getByRole('button', { name: 'Simple', exact: true })).toHaveAttribute('aria-pressed', 'true')
       const map = page.getByRole('group', { name: 'Skill map' })
       await expect(map.getByRole('button')).toHaveCount(113)
       // Every dot sits inside the map: the whole taxonomy on one screen.
@@ -268,8 +207,8 @@ for (const theme of ['light', 'dark']) {
   }
 }
 
-test('Web keyboard roving lights a dot\'s neighbours and Enter selects it', async ({ page }) => {
-  await page.goto('/tests/desktop-ui/?screen=skill-atlas&view=web&theme=light')
+test('Simple keyboard roving lights a dot\'s neighbours and Enter selects it', async ({ page }) => {
+  await page.goto('/tests/desktop-ui/?screen=skill-atlas&view=simple&theme=light')
   const map = page.getByRole('group', { name: 'Skill map' })
   await map.locator('[tabindex="0"]').focus()
   await page.keyboard.press('ArrowRight')
@@ -287,13 +226,13 @@ test('Web keyboard roving lights a dot\'s neighbours and Enter selects it', asyn
 
 const cameraOf = async (map: import('@playwright/test').Locator) => (await map.getAttribute('data-camera'))!.split(' ').map(Number) as [number, number, number]
 
-test('the Web graph is found and moved with the keyboard alone: few Tab stops, slash to search, Enter to jump and to open', async ({ page }) => {
-  await page.goto('/tests/desktop-ui/?screen=skill-atlas&view=web')
+test('the Simple graph is found and moved with the keyboard alone: few Tab stops, slash to search, Enter to jump and to open', async ({ page }) => {
+  await page.goto('/tests/desktop-ui/?screen=skill-atlas&view=simple')
   const atlas = page.getByRole('region', { name: 'Skill atlas' })
   const map = atlas.getByRole('group', { name: 'Skill map' })
   await expect(map.getByRole('button')).toHaveCount(113)
   // Each row of tools is one stop: view, Reset, search, tools, fields, then the graph.
-  await atlas.getByRole('button', { name: 'Web', exact: true }).focus()
+  await atlas.getByRole('button', { name: 'Simple', exact: true }).focus()
   const stops: string[] = []
   for (let press = 0; press < 12 && !(await map.locator(':focus').count()); press++) {
     await page.keyboard.press('Tab')
@@ -301,9 +240,9 @@ test('the Web graph is found and moved with the keyboard alone: few Tab stops, s
   }
   expect(stops.length, stops.join(' | ')).toBeLessThanOrEqual(5)
   // Arrows move within a row.
-  await atlas.getByRole('button', { name: 'Web', exact: true }).focus()
+  await atlas.getByRole('button', { name: 'Simple', exact: true }).focus()
   await page.keyboard.press('ArrowRight')
-  await expect(atlas.getByRole('button', { name: 'Simple', exact: true })).toBeFocused()
+  await expect(atlas.getByRole('button', { name: 'Detailed', exact: true })).toBeFocused()
   // Slash goes to the search from anywhere in the graph; the popup lists matches and Enter jumps.
   await map.locator('[tabindex="0"]').focus()
   await page.keyboard.press('/')
@@ -342,8 +281,8 @@ test('the Web graph is found and moved with the keyboard alone: few Tab stops, s
 })
 
 for (const theme of ['light', 'dark']) {
-  test(`${theme} Web graph moves like a map under the mouse and uses the room it has`, async ({ page }, testInfo) => {
-    await page.goto(`/tests/desktop-ui/?screen=skill-atlas&view=web&theme=${theme}`)
+  test(`${theme} Simple graph moves like a map under the mouse and uses the room it has`, async ({ page }, testInfo) => {
+    await page.goto(`/tests/desktop-ui/?screen=skill-atlas&view=simple&theme=${theme}`)
     const atlas = page.getByRole('region', { name: 'Skill atlas' })
     const map = atlas.getByRole('group', { name: 'Skill map' })
     const inspector = page.getByRole('complementary', { name: 'Skill inspector' })
@@ -402,7 +341,7 @@ for (const theme of ['light', 'dark']) {
 test.describe('touch', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
   test('on a phone a tap selects with the dot kept above the inspector sheet, a double tap does nothing more, and a tap on the background clears', async ({ page }) => {
-    await page.goto('/tests/desktop-ui/?screen=skill-atlas&view=web')
+    await page.goto('/tests/desktop-ui/?screen=skill-atlas&view=simple')
     const map = page.getByRole('group', { name: 'Skill map' })
     await expect(map.getByRole('button')).toHaveCount(113)
     await map.scrollIntoViewIfNeeded()
