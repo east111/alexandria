@@ -6,6 +6,7 @@ import { useLocalApi } from '@/composables/useLocalApi'
 import { useAuth } from '@/composables/useAuth'
 import { useProfiles } from '@/composables/useProfiles'
 import { useP2P } from '@/composables/useP2P'
+import { useSetting } from '@/composables/useSettings'
 import { useTheme } from '@/composables/useTheme'
 import { useSettleIn } from '@/composables/useMotion'
 import {
@@ -22,7 +23,7 @@ import {
   storeVaultPasswordForBiometric,
 } from '@/composables/useBiometricVault'
 import MotionSettings from '@/components/ui/MotionSettings.vue'
-import { AppButton, AppInput, AppTextarea, AppModal, AppAlert } from '@/components/ui'
+import { AppButton, AppInput, AppTextarea, AppModal, AppAlert, AppSwitch } from '@/components/ui'
 import DeveloperSeedsPanel from '@/components/settings/DeveloperSeedsPanel.vue'
 import AdvancedSettingsPanel from '@/components/settings/AdvancedSettingsPanel.vue'
 import PersonhoodLabPanel from '@/components/settings/PersonhoodLabPanel.vue'
@@ -63,6 +64,22 @@ interface SectionMeta {
   keywords: string[]
 }
 const developerEnabled = ref(false)
+const localDecisionsOnly = useSetting<boolean>('dev.local_decisions_only')
+const savingDecisionSetting = ref(false)
+const decisionSettingError = ref('')
+
+async function setLocalDecisionsOnly(enabled: boolean) {
+  savingDecisionSetting.value = true
+  decisionSettingError.value = ''
+  try {
+    await localDecisionsOnly.set(enabled)
+  } catch (error) {
+    decisionSettingError.value = String(error)
+  } finally {
+    savingDecisionSetting.value = false
+  }
+}
+
 // Heroicons outline paths (24px, stroke), one per settings section.
 const SECTION_ICONS: Record<SettingsSectionId, string> = {
   account: 'M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14c-4.418 0-8 2.239-8 5v1h16v-1c0-2.761-3.582-5-8-5z',
@@ -82,7 +99,7 @@ const SECTION_IDS: SettingsSectionId[] = [
   'organisations', 'assistants', 'advanced', 'developer',
 ]
 const SECTIONS = computed<SectionMeta[]>(() => [
-  ...(developerEnabled.value ? [{ id: 'developer' as const, label: 'Developer', desc: 'Test data and selective seeding', keywords: ['seed', 'test', 'demo', 'resources'] }] : []),
+  ...(developerEnabled.value ? [{ id: 'developer' as const, label: 'Developer', desc: 'Test data and selective seeding', keywords: ['seed', 'test', 'demo', 'resources', 'Jev', t('settings.developer.localDecisions')] }] : []),
   { id: 'account', label: t('settings.nav.sections.account.label'), desc: t('settings.nav.sections.account.desc'),
     keywords: ['display name', 'bio', 'stake address', 'payment address', 'peer id', 'profile hash', 'publish', 'did'] },
   { id: 'security', label: t('settings.nav.sections.security.label'), desc: t('settings.nav.sections.security.desc'),
@@ -1070,9 +1087,29 @@ function onSectionClick(id: SettingsSectionId) {
                   <AssistantAccessPanel />
                 </template>
 
+                <template v-else-if="activeSection === 'developer' && developerEnabled">
+                  <CloudOriginField class="mt-5" />
+                  <div v-if="localDecisionsOnly.value !== null" class="shrink-0 rounded-xl border border-border bg-card p-4">
+                    <div class="flex items-center justify-between gap-4">
+                      <div>
+                        <p class="text-sm font-medium text-foreground">{{ t('settings.developer.localDecisions') }}</p>
+                        <p id="local-decisions-help" class="mt-1 text-xs text-muted-foreground">{{ t('settings.developer.localDecisionsHelp') }}</p>
+                      </div>
+                      <AppSwitch
+                        :model-value="localDecisionsOnly.value"
+                        :label="t('settings.developer.localDecisions')"
+                        aria-describedby="local-decisions-help"
+                        :disabled="savingDecisionSetting"
+                        @update:model-value="setLocalDecisionsOnly"
+                      />
+                    </div>
+                    <p v-if="decisionSettingError" role="alert" class="mt-2 text-xs text-destructive">{{ decisionSettingError }}</p>
+                  </div>
+                  <DeveloperSeedsPanel />
+                </template>
+
                 <!-- ──────────── Advanced — every registered setting ──────────── -->
-                <template v-else-if="activeSection === 'developer' && developerEnabled"><CloudOriginField class="mt-5" /><DeveloperSeedsPanel /></template>
-          <template v-else-if="activeSection === 'advanced'">
+                <template v-else-if="activeSection === 'advanced'">
                   <PersonhoodLabPanel />
                   <!-- Release builds have no Developer section; the Cloud address
                        lives here instead, where Organisations points. -->

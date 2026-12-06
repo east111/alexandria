@@ -1,4 +1,8 @@
 {
+  "developer": {
+    "localDecisions": "仅使用本地判断",
+    "localDecisionsHelp": "使用 Alexandria 的内置规则生成建议、排列搜索结果并执行审核。此设备上的当前个人资料将不再调用 Jev。"
+  },
   "searchPack": {
     "title": "设备端搜索包",
     "downloading": "正在下载…",

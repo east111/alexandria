@@ -123,6 +123,7 @@ fn save_shadow(
     revision: i64,
     sample: &LearningShadowSample,
 ) -> alexandria_studio::Result<()> {
+    require_provider_decisions(db)?;
     let doc = settings(db)?;
     if doc.revision != revision {
         return Err(Error::Conflict);
@@ -174,6 +175,19 @@ fn clear_shadow(db: &rusqlite::Connection) -> alexandria_studio::Result<()> {
     Ok(())
 }
 
+fn require_provider_decisions(db: &rusqlite::Connection) -> Result<(), Error> {
+    if super::dev_seeds::enabled()
+        && crate::settings::SettingsStore::try_get(
+            db,
+            &crate::settings::registry::keys::DEV_LOCAL_DECISIONS_ONLY,
+        )
+        .map_err(|error| Error::Unavailable(error.to_string()))?
+    {
+        return Err(Error::Unavailable("Using local decisions only".into()));
+    }
+    Ok(())
+}
+
 fn decision_task(task: Task) -> ModelTask {
     match task {
         Task::JobDescription => ModelTask::ReviewJobDescription,
@@ -189,6 +203,7 @@ fn decision_task(task: Task) -> ModelTask {
 /// All six decisions are hosted. The background tutor check also skips an
 /// active attempt, without attributing an integrity event to the learner.
 fn task_allowed(db: &rusqlite::Connection, task: Task) -> Result<(), Error> {
+    require_provider_decisions(db)?;
     if task == Task::Tutor {
         alexandria_studio::gate::require_no_assessment(db)?;
     }
@@ -208,15 +223,21 @@ struct DecisionClient {
 impl DecisionClient {
     async fn evaluate(
         &self,
+        state: &State<'_, AppState>,
+        revision: i64,
         request: &TaskRequest<Request>,
     ) -> Result<alexandria_decisions::Response, String> {
         if request.task != self.task {
             return Err("Decision request does not match the configured task".into());
         }
-        self.provider
+        current(state, revision)?;
+        let response = self
+            .provider
             .evaluate("active-profile", &request.payload)
             .await
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        current(state, revision)?;
+        Ok(response)
     }
 }
 
@@ -336,6 +357,7 @@ fn current(state: &State<'_, AppState>, revision: i64) -> Result<(), String> {
         return Err("Profile changed".into());
     }
     with_db(state, |db| {
+        require_provider_decisions(db)?;
         if settings(db)?.revision != revision {
             return Err(Error::Conflict);
         }
@@ -399,10 +421,9 @@ pub async fn decision_learning_review(
     let request =
         learning_request(&source, &snapshot, &candidates, task).map_err(|e| e.to_string())?;
     let started = Instant::now();
-    let response = client.evaluate(&request).await?;
+    let response = client.evaluate(&state, revision, &request).await?;
     let record = learning::record(&source, &snapshot, &candidates, task, &response)
         .map_err(|e| e.to_string())?;
-    current(&state, revision)?;
     check_local_taxonomy(&state, &snapshot, &candidates)?;
     log::info!(
         "Jev learning check: input_tokens={}, output_tokens={}",
@@ -496,8 +517,7 @@ pub async fn decision_content_review(
         return Err("Course changed; reload the draft".into());
     }
     let request = content_request(&course.value, &draft);
-    let response = client.evaluate(&request).await?;
-    current(&state, settings_revision)?;
+    let response = client.evaluate(&state, settings_revision, &request).await?;
     if with_db(&state, |db| store::course(db, &course_id))?.revision != revision {
         return Err("Course changed; discard this review".into());
     }
@@ -540,9 +560,8 @@ pub async fn decision_search(
         return Err("Invalid search candidate count".into());
     }
     let response = client
-        .evaluate(&search_request(&query, &candidates))
+        .evaluate(&state, revision, &search_request(&query, &candidates))
         .await?;
-    current(&state, revision)?;
     if client.provider.mode() == Mode::Shadow {
         return Ok(BTreeMap::new());
     }
@@ -608,8 +627,7 @@ pub async fn decision_tutor_review(
             .map_err(|e| e.to_string())?
             .as_bytes(),
     );
-    let response = client.evaluate(&request).await?;
-    current(&state, revision)?;
+    let response = client.evaluate(&state, revision, &request).await?;
     let fresh = with_db(&state, |db| {
         store::tutor_context(db, &course_id, &element_id, &connection_id)
     })?;
@@ -749,6 +767,37 @@ pub(crate) mod tests {
             expected[fixture],
             "{decision:?} questions"
         );
+    }
+
+    #[cfg(any(debug_assertions, feature = "dev-seeding"))]
+    #[test]
+    fn local_override_skips_every_app_decision_without_changing_provider_preferences() {
+        use crate::ai_chat::turn::fixtures::db;
+        use crate::settings::{registry::keys::DEV_LOCAL_DECISIONS_ONLY, SettingsStore};
+        let conn = db();
+        let tasks = DecisionSettings::default().tasks;
+        let preferences = settings(&conn).unwrap();
+        assert_eq!(tasks.len(), 6);
+        for task in &tasks {
+            task_allowed(&conn, *task).unwrap();
+        }
+
+        SettingsStore::set_raw(&conn, DEV_LOCAL_DECISIONS_ONLY.key, "true").unwrap();
+        for task in &tasks {
+            assert!(
+                matches!(task_allowed(&conn, *task), Err(Error::Unavailable(message))
+                if message == "Using local decisions only")
+            );
+        }
+        assert!(SettingsStore::list_syncable(&conn)
+            .unwrap()
+            .iter()
+            .all(|(key, _, _)| key != DEV_LOCAL_DECISIONS_ONLY.key));
+        SettingsStore::reset(&conn, DEV_LOCAL_DECISIONS_ONLY.key).unwrap();
+        for task in tasks {
+            task_allowed(&conn, task).unwrap();
+        }
+        assert_eq!(settings(&conn).unwrap().revision, preferences.revision);
     }
 
     #[test]

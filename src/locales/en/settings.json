@@ -1,4 +1,8 @@
 {
+  "developer": {
+    "localDecisions": "Use local decisions only",
+    "localDecisionsHelp": "Use Alexandria’s built-in rules for suggestions, search ranking and reviews. This skips Jev calls for this profile on this device."
+  },
   "searchPack": {
     "title": "On-device search pack",
     "downloading": "Downloading…",

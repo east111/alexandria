@@ -1,4 +1,8 @@
 {
+  "developer": {
+    "localDecisions": "Usar solo decisiones locales",
+    "localDecisionsHelp": "Usa las reglas de Alexandria para las sugerencias, el orden de los resultados de búsqueda y las revisiones. Este perfil dejará de hacer llamadas a Jev en este dispositivo."
+  },
   "searchPack": {
     "title": "Paquete de búsqueda en el dispositivo",
     "downloading": "Descargando…",

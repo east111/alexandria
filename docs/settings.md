@@ -100,6 +100,17 @@ That's it:
 - The frontend gains a reactive accessor: `useSetting<boolean>('notifications.sound')`.
 - The setting propagates to the user's other devices (if scope is `sync`).
 
+## Local decisions in development builds
+
+Open **Settings → Developer → Use local decisions only** to exercise Alexandria’s
+built-in behavior for skill suggestions, search ranking, Studio review and tutor
+checks. The switch is off by default. Turning it on takes effect for the active
+profile on this device and keeps its saved key and processing preferences.
+Turn it off to resume the configured behavior. Chat, tutor replies and Studio
+draft generation continue using their selected connections.
+
+Deployments have [separate Cloud and monitoring controls](jev-integration.md#development-override).
+
 ## On-device search pack
 
 Open **Settings → System → On-device search pack** to manage the 135.1 MB
