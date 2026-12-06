@@ -807,7 +807,15 @@ const avatarEmoji = computed(() => {
   .topbar--macos { padding-left: 80px; }
   .topbar-left { flex: 1; min-width: 0; }
   .phone-title { display: block; flex: 1; padding-inline: 4px; line-height: 1.5; }
-  .topbar-mode-badge { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .topbar-mode-badge {
+    flex: 0 1 auto;
+    min-width: 0;
+    margin-inline-start: 4px;
+    padding-inline: 4px;
+    text-transform: none;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .topbar-right { gap: 0; }
   .topbar .desktop-control, .topbar-search-placeholder, .topbar-search-kbd { display: none; }
   .phone-control { display: flex; }
