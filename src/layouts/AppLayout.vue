@@ -112,7 +112,7 @@ function toggleSidebar() {
 
       <!-- Global chat: mounted once beside the routed page, so a thread and
            its draft survive navigation. Unmounted during assessments. -->
-      <GlobalChatHost v-if="!fullScreenTask" />
+      <GlobalChatHost v-if="!fullScreenTask || route.name === 'learn'" />
     </div>
 
     <AppBottomBar v-if="!fullScreenTask" />
