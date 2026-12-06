@@ -3,14 +3,14 @@
 Status: live
 Updated: 2026-12-06
 
-Jev classifies supplied material for existing features. The app uses the active profile’s configured decision-service key. The tutor and Studio use their own selected text models to write replies and drafts.
+Jev classifies supplied material for existing features. The app uses the active profile’s configured decision-service key. The tutor and Studio use their own selected text models to write replies and drafts. The [shared model task table](../crates/alexandria-learning-contracts/src/model_tasks.rs) lists each task’s model tier, whose key it uses and which content fields it may send.
 
 ## App configuration
 
 Open **Instructor → AI settings → Suggestions** to enter a key or change processing preferences. New profiles select reviewed suggestions for all six tasks. Existing profiles keep their saved mode, task selections and hosted-processing choice. The key is kept in the profile’s SQLCipher-backed Studio secret store. **Remove saved key** erases it. An eligible task runs automatically when its normal action occurs. With no usable key, local matching, search, editing and tutor replies remain available.
 
 - **Goals and document skills.** **Find skills** reviews the submitted learning goal, pasted job description or extracted document. Quoted evidence appears in the ordinary skill list. Additional suggestions start unchecked. Editing the source invalidates the review. Job links use local resolution.
-- **Studio.** When a completed run reaches draft review, selecting an output or finishing a text edit checks the saved course context and the draft. Specific editing prompts appear for criteria that need attention. The instructor controls applying the draft.
+- **Studio.** When a completed run reaches draft review, selecting an output or finishing a text edit checks the saved course context and the draft. For an author under 13, Studio skips the hosted review even when a key is configured. The author can still review and edit the draft locally. Specific editing prompts appear for criteria that need attention. The instructor controls applying the draft.
 - **Search.** Local results appear immediately. The ranking check can reorder retrieved candidates until the learner starts navigating. It uses up to 20 candidates per domain.
 - **Tutor.** After the chosen tutor returns a new reply, the decision service checks the current local lesson text and the last exchange. A grounding concern directs the learner back to the lesson. Opening history does not send old conversations. Assessment, age and tutor access rules apply.
 
