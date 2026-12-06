@@ -9,9 +9,8 @@ type Fixture = { searchHistoryFixture: ReturnType<typeof import('./searchHistory
 /** The real app shell at `path`, over a store holding some rows or none. */
 async function open(page: Page, stored: Stored, { theme = 'light', path = '/settings/security' } = {}) {
   await page.goto(`/tests/desktop-ui/?screen=main-app&history=${stored}&theme=${theme}&path=${encodeURIComponent(path)}`)
-  await expect(
-    page.getByRole('searchbox', { name: 'Search settings' }).or(page.getByRole('heading', { level: 3 })).first(),
-  ).toBeVisible({ timeout: 20_000 })
+  const ready = path.startsWith('/settings/security') ? privacy(page) : page.getByRole('searchbox', { name: 'Search settings' })
+  await expect(ready).toBeVisible({ timeout: 20_000 })
   await expect.poll(() => location(page)).toBe(path)
 }
 const location = (page: Page) => page.evaluate(() => window.location.hash.slice(1))
