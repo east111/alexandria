@@ -7,6 +7,7 @@ pub mod gate;
 pub mod grants;
 pub mod integrity;
 pub mod jd_parser;
+pub mod keyword_search;
 pub mod learning;
 pub mod model;
 pub mod package;

@@ -286,6 +286,7 @@ export const TAURI_COMMANDS = [
   "is_biometric_available",
   "issue_credential",
   "issue_role_credential",
+  "keyword_search",
   "learning_records_delete",
   "learning_records_delete_all",
   "learning_records_export",

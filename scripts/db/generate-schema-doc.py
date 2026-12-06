@@ -29,6 +29,7 @@ DOC = ROOT / "docs" / "database-schema.md"
 # the MIGRATIONS list. An entry the generator cannot resolve is an error, not a
 # gap: a document missing a migration would describe a schema no build has.
 EXTERNAL_SOURCES = {
+    "alexandria_studio::keyword_search::SCHEMA": ROOT / "crates" / "alexandria-studio" / "src" / "keyword_search_schema.sql",
     "MIGRATION_003_PERSONHOOD": ROOT / "crates" / "alexandria-personhood" / "src" / "schema.sql",
     "alexandria_studio::store::SCHEMA": ROOT / "crates" / "alexandria-studio" / "src" / "schema.sql",
 }
@@ -39,6 +40,7 @@ DOMAINS = [
     ("Private synthetic receipts", r"^personhood_private_challenges$"),
     ("Identity", r"^local_identity$"),
     ("Guardianship", r"^guardian_"),
+    ("Palette search", r"^keyword_"),
     ("Taxonomy", r"^(subject_fields|subjects|skills|skill_prerequisites|skill_relations|taxonomy_versions)$"),
     ("Courses and learning", r"^(courses|course_chapters|course_elements|element_skill_tags|enrollments|element_progress|course_notes|video_chapters|catalog)$"),
     ("Assessments", r"^(question_banks|assessment_items|assessment_item_skills|assessment_item_probes|assessment_attempts|assessment_probes|attempt_items|hosted_attempt_keys)$"),
