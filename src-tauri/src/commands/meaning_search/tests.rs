@@ -47,6 +47,53 @@ fn populate(db: &Database, model: &Loaded) {
     }
 }
 
+#[test]
+fn indexing_skips_the_processed_prefix_and_sleeps_until_the_catalogue_changes() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let db = Database::open_in_memory().unwrap();
+    db.run_migrations().unwrap();
+    let conn = db.conn();
+    conn.execute_batch(
+        "INSERT INTO courses(id,title,author_address) VALUES ('a','One','x'), ('b','Two','x'), ('c','Three','x');
+         CREATE TEMP VIEW meaning_documents AS
+         SELECT document_id, kind, entry_id, title, count_visit(passage) AS passage FROM main.meaning_documents;"
+    ).unwrap();
+    let visits = Arc::new(AtomicUsize::new(0));
+    let counter = visits.clone();
+    conn.create_scalar_function(
+        "count_visit",
+        1,
+        rusqlite::functions::FunctionFlags::SQLITE_UTF8,
+        move |ctx| {
+            counter.fetch_add(1, Ordering::Relaxed);
+            ctx.get::<String>(0)
+        },
+    )
+    .unwrap();
+    let mut scan = cache::PendingScan::default();
+    for id in ["a", "b", "c"] {
+        visits.store(0, Ordering::Relaxed);
+        let doc = scan.next(conn, "one").unwrap().unwrap();
+        assert_eq!(doc.hit.id, id);
+        assert_eq!(visits.load(Ordering::Relaxed), 1);
+        cache::save(conn, &doc, "one", &[0.; 384]).unwrap();
+        if id == "b" {
+            conn.execute("UPDATE courses SET title='First' WHERE id='a'", [])
+                .unwrap();
+        }
+    }
+    let updated = scan.next(conn, "one").unwrap().unwrap();
+    assert_eq!(updated.passage, "First");
+    cache::save(conn, &updated, "one", &[0.; 384]).unwrap();
+    assert!(scan.next(conn, "one").unwrap().is_none());
+    visits.store(0, Ordering::Relaxed);
+    assert!(scan.next(conn, "one").unwrap().is_none());
+    assert_eq!(visits.load(Ordering::Relaxed), 0);
+    conn.execute("UPDATE courses SET title='Third' WHERE id='c'", [])
+        .unwrap();
+    assert_eq!(scan.next(conn, "one").unwrap().unwrap().passage, "Third");
+}
+
 fn fixture_file(name: &'static str, url: &'static str) -> &'static ModelFile {
     let bytes = fs::read(Path::new(FIXTURES).join(name)).unwrap();
     Box::leak(Box::new(ModelFile {

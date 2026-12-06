@@ -134,6 +134,8 @@ pub(crate) fn load(dir: &Path, pack: super::registry::PackSpec<'_, 2>) -> Option
 pub(crate) fn start_worker(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         let mut pause = Duration::from_secs(5);
+        let mut scan = cache::PendingScan::default();
+        let mut scan_owner = None;
         loop {
             tokio::time::sleep(pause).await;
             pause = Duration::from_secs(3);
@@ -162,17 +164,30 @@ pub(crate) fn start_worker(app: tauri::AppHandle) {
             let Ok(lease) = state.profile_operations.admit(&session) else {
                 continue;
             };
+            let owner = (session, model.revision.clone());
+            if scan_owner.as_ref() != Some(&owner) {
+                scan = cache::PendingScan::default();
+                scan_owner = Some(owner);
+            }
             let revision = model.revision.clone();
-            let doc = state
+            let mut resume = std::mem::take(&mut scan);
+            let result = state
                 .db_executor
                 .execute(
                     DatabaseWorkload::Background,
                     lease.clone(),
                     "meaning.pending",
-                    move |db| cache::pending(db.conn(), &revision).map_err(|e| e.to_string()),
+                    move |db| {
+                        let doc = resume
+                            .next(db.conn(), &revision)
+                            .map_err(|e| e.to_string())?;
+                        Ok((resume, doc))
+                    },
                 )
                 .await;
-            let Ok(Some(doc)) = doc else { continue };
+            let Ok((resume, doc)) = result else { continue };
+            scan = resume;
+            let Some(doc) = doc else { continue };
             let worker = model.clone();
             let Ok(Ok((doc, vector))) =
                 tokio::task::spawn_blocking(move || worker.passage(&doc).map(|v| (doc, v))).await

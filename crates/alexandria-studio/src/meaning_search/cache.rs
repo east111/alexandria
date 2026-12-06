@@ -10,15 +10,61 @@ pub struct Document {
     pub passage: String,
 }
 
+/// One worker's scan of one open profile and pack revision.
+#[derive(Default)]
+pub struct PendingScan {
+    after: Option<i64>,
+    idle_at: Option<(u64, i64)>,
+}
+
+impl PendingScan {
+    pub fn next(
+        &mut self,
+        conn: &Connection,
+        revision: &str,
+    ) -> rusqlite::Result<Option<Document>> {
+        // total_changes sees this connection's writes. data_version sees commits
+        // on other connections. Both counters are meaningful only within one open.
+        let change_stamp = (
+            conn.total_changes(),
+            conn.query_row("PRAGMA data_version", [], |row| row.get(0))?,
+        );
+        if self.idle_at == Some(change_stamp) {
+            return Ok(None);
+        }
+        let mut doc = pending_after(conn, revision, self.after)?;
+        if doc.is_none() && self.after.is_some() {
+            // Revisit rows changed behind the cursor before declaring the index current.
+            doc = pending_after(conn, revision, None)?;
+        }
+        self.after = doc.as_ref().map(|doc| doc.row);
+        self.idle_at = doc.is_none().then_some(change_stamp);
+        Ok(doc)
+    }
+}
+
 pub fn pending(conn: &Connection, revision: &str) -> rusqlite::Result<Option<Document>> {
+    pending_after(conn, revision, None)
+}
+
+fn pending_after(
+    conn: &Connection,
+    revision: &str,
+    after: Option<i64>,
+) -> rusqlite::Result<Option<Document>> {
     // A description can change while the joined keyword fields happen to
     // concatenate to the same text. Check the actual E5 input as well.
     let mut statement = conn.prepare_cached(
         "SELECT d.document_id, d.kind, d.entry_id, d.title, d.passage, v.input_hash
          FROM meaning_documents d LEFT JOIN meaning_vectors v
-           ON v.document_id = d.document_id AND v.revision = ?1 ORDER BY d.document_id",
+           ON v.document_id = d.document_id AND v.revision = ?1
+         WHERE d.document_id >= ?2 ORDER BY d.document_id",
     )?;
-    let mut rows = statement.query([revision])?;
+    if after == Some(i64::MAX) {
+        return Ok(None);
+    }
+    let lower = after.map_or(i64::MIN, |row| row + 1);
+    let mut rows = statement.query(params![revision, lower])?;
     while let Some(r) = rows.next()? {
         let passage = r.get_ref(4)?.as_str()?;
         if r.get_ref(5)?.as_blob_or_null()? != Some(blake3::hash(passage.as_bytes()).as_bytes()) {
