@@ -22,7 +22,9 @@
     "more": "More",
     "practiceTitle": "Practise what you're learning",
     "review": "Review before sending",
-    "reviewHint": "Show what chat sends, and to which provider, before the first message of a chat and whenever that changes."
+    "reviewHint": "Show what chat sends, and to which provider, before the first message of a chat and whenever that changes.",
+    "autoTitles": "Name chats automatically",
+    "autoTitlesHint": "After the first answer, ask the same model for a short name for the chat. One small extra request; nothing else is sent."
   },
   "modes": {
     "ask": "Ask",

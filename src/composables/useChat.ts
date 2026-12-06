@@ -120,6 +120,13 @@ export function useChat() {
   async function setReviewBeforeSend(on: boolean) {
     await reviewSetting.set(on)
   }
+  /** On by default: a chat names itself after its first exchange with one
+   *  short extra request on the same connection. Off, no request is made. */
+  const autoTitlesSetting = useSetting<boolean>('chat.auto_titles')
+  const autoTitles = computed(() => autoTitlesSetting.ref.value !== false)
+  async function setAutoTitles(on: boolean) {
+    await autoTitlesSetting.set(on)
+  }
 
   const usableConnections = computed(() =>
     connections.value.filter(
@@ -504,6 +511,19 @@ export function useChat() {
         if (detail.value?.thread.id === event.thread_id) void reloadThread(event.thread_id)
         void refreshThreads()
         break
+      case 'thread_titled': {
+        const named = (t: ChatThread): ChatThread =>
+          t.id === event.thread_id ? { ...t, title: event.title, title_origin: 'automatic' } : t
+        threads.value = threads.value.map(named)
+        if (detail.value?.thread.id === event.thread_id) {
+          detail.value = { ...detail.value, thread: named(detail.value.thread) }
+          // A read started when the answer completed may still carry the
+          // placeholder; read again so the last word is the stored title.
+          void reloadThread(event.thread_id)
+        }
+        void refreshThreads()
+        break
+      }
       default:
         break
     }
@@ -700,6 +720,8 @@ export function useChat() {
     deleteArtifact,
     reviewBeforeSend,
     setReviewBeforeSend,
+    autoTitles,
+    setAutoTitles,
     saveNote,
     memoryItems: readonly(memoryItems),
     refreshMemory,

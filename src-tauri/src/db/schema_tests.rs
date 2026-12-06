@@ -79,11 +79,12 @@ const FORBIDDEN_TABLES: [&str; 19] = [
     "opinion_withdrawals",
 ];
 
-/// The baseline is migration 1 and later schema changes append to it. The
-/// runner requires applied history to be an exact prefix of this list, so a
-/// gap or a reused number would strand every database that recorded it.
+/// The baseline is migration 1 and later schema changes append to it in
+/// strictly increasing version order. Gaps between version numbers are
+/// allowed when parallel streams reserve numbers; names and versions may
+/// never be reused.
 #[test]
-fn the_baseline_comes_first_and_migrations_are_contiguous() {
+fn the_baseline_comes_first_and_migrations_are_ordered() {
     let (version, name, _) = MIGRATIONS[0];
     assert_eq!(version, 1);
     assert_eq!(
@@ -91,12 +92,13 @@ fn the_baseline_comes_first_and_migrations_are_contiguous() {
         "the baseline must not reuse the old chain's name for version 1"
     );
     let mut names = std::collections::HashSet::new();
-    for (index, (version, name, _)) in MIGRATIONS.iter().enumerate() {
-        assert_eq!(
-            *version,
-            index as i64 + 1,
-            "migration versions must be contiguous"
+    let mut previous = 0_i64;
+    for (version, name, _) in MIGRATIONS {
+        assert!(
+            *version > previous,
+            "migration version {version} ({name}) must be greater than {previous}"
         );
+        previous = *version;
         assert!(names.insert(*name), "migration name {name} is reused");
     }
 }
@@ -778,7 +780,8 @@ fn provisional_notifications_upgrade_preserves_data_and_backfills_call_kinds() {
             (53, "guardian_approvals".into()),
             (54, "guardian_approval_subjects".into()),
             (55, "unit_statement_outbox".into()),
-            (56, "status_list_documents".into())
+            (56, "status_list_documents".into()),
+            (62, "chat_title_origin".into())
         ]
     );
     let applied_at: String = db

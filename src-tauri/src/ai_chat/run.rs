@@ -863,6 +863,8 @@ mod tests {
     struct StubTitle {
         asked: Arc<Mutex<Vec<ChatRequest>>>,
         reply: Result<&'static str, ()>,
+        /// Runs while the request is out, as a person or an attempt might.
+        during: Option<Arc<dyn Fn() + Send + Sync>>,
     }
 
     impl StubTitle {
@@ -870,7 +872,20 @@ mod tests {
             Self {
                 asked: Arc::default(),
                 reply: Ok(reply),
+                during: None,
             }
+        }
+
+        fn failing() -> Self {
+            Self {
+                reply: Err(()),
+                ..Self::replying("")
+            }
+        }
+
+        fn meanwhile(mut self, during: impl Fn() + Send + Sync + 'static) -> Self {
+            self.during = Some(Arc::new(during));
+            self
         }
 
         fn asked(&self) -> Vec<ChatRequest> {
@@ -881,6 +896,9 @@ mod tests {
     impl TitleSource for StubTitle {
         fn ask(self: Box<Self>, call: TitleCall) -> SeamFuture<'static, Result<String, Failure>> {
             self.asked.lock().unwrap().push(call.request);
+            if let Some(during) = &self.during {
+                during();
+            }
             let reply = self
                 .reply
                 .map(str::to_owned)
@@ -910,6 +928,42 @@ mod tests {
 
         fn thread(&self) -> store::ChatThread {
             self.conn(|c| store::thread(c, "t").unwrap())
+        }
+
+        /// Begins and drives one exchange with titles asked of `titles`.
+        async fn exchange(&self, titles: &StubTitle) -> Vec<serde_json::Value> {
+            let started = self.begin("What is Bayes' rule?");
+            self.drive_titled(
+                &started,
+                Scripted::answer(&["It relates P(A|B)."], 1),
+                titles,
+            )
+            .await
+        }
+
+        /// Makes `c1` a hosted connection.
+        fn hosted(&self) {
+            self.conn(|c| connection(c, "c1", "cloud", "https://api.openai.com/v1", None));
+        }
+
+        /// The guardian's `answer` to the open request for `c1`, asked first
+        /// if there is none.
+        fn guardian(&self, answer: crate::guardian_approval::GuardianAnswer) {
+            self.conn(|c| {
+                let doc = studio_store::connection(c, "c1").unwrap();
+                let asked = ai_access::request_approval(c, &doc).unwrap();
+                crate::guardian_approval::apply_answer(
+                    c,
+                    "link",
+                    &crate::guardian_approval::ApprovalAnswer {
+                        request_id: asked.id,
+                        binding: doc.value.endpoint.clone(),
+                        answer,
+                    },
+                    chrono::Utc::now(),
+                )
+                .unwrap();
+            });
         }
     }
 
@@ -1378,7 +1432,11 @@ mod tests {
         assert_eq!(harness.thread().title_origin, "placeholder");
 
         let events = harness
-            .drive_titled(&started, Scripted::answer(&["It relates ", "P(A|B)."], 1), &titles)
+            .drive_titled(
+                &started,
+                Scripted::answer(&["It relates ", "P(A|B)."], 1),
+                &titles,
+            )
             .await;
 
         assert_eq!(
@@ -1408,5 +1466,196 @@ mod tests {
         assert_eq!(kinds(&events).last().unwrap(), "run_completed");
         assert_eq!(titles.asked().len(), 1);
         assert_eq!(harness.thread().title, "Bayes rule basics");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_typed_title_is_never_replaced() {
+        // Typed before the first exchange: nothing is asked.
+        let harness = Harness::new("http://127.0.0.1:11434/v1");
+        harness.conn(|c| {
+            thread(c);
+            attach(c, "t", "course", "lesson").unwrap();
+            store::rename_thread(c, "t", "My Bayes notes", &now()).unwrap();
+        });
+        let titles = StubTitle::replying("Bayes rule basics");
+        let events = harness.exchange(&titles).await;
+        assert_eq!(kinds(&events).last().unwrap(), "run_completed");
+        assert!(titles.asked().is_empty());
+        assert_eq!(harness.thread().title, "My Bayes notes");
+        assert_eq!(harness.thread().title_origin, "typed");
+
+        // Typed while the title is being asked: the typed one stays.
+        let harness = Harness::new("http://127.0.0.1:11434/v1");
+        let shared = harness.shared.clone();
+        let titles = StubTitle::replying("Bayes rule basics").meanwhile(move || {
+            let guard = shared.lock().unwrap();
+            store::rename_thread(
+                guard.as_ref().unwrap().conn(),
+                "t",
+                "Typed meanwhile",
+                &now(),
+            )
+            .unwrap();
+        });
+        let events = harness.exchange(&titles).await;
+        assert_eq!(titles.asked().len(), 1);
+        assert_eq!(kinds(&events).last().unwrap(), "run_completed");
+        assert_eq!(harness.thread().title, "Typed meanwhile");
+
+        // Typed after an automatic title: it replaces it, and stays typed.
+        let harness = Harness::new("http://127.0.0.1:11434/v1");
+        harness
+            .exchange(&StubTitle::replying("Bayes rule basics"))
+            .await;
+        assert_eq!(harness.thread().title_origin, "automatic");
+        harness.conn(|c| store::rename_thread(c, "t", "Mine", &now()).unwrap());
+        assert_eq!(
+            (harness.thread().title, harness.thread().title_origin),
+            ("Mine".to_string(), "typed".to_string())
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn with_automatic_titles_off_no_title_is_asked() {
+        let harness = Harness::new("http://127.0.0.1:11434/v1");
+        harness.conn(|c| {
+            crate::settings::store::SettingsStore::set(
+                c,
+                crate::settings::registry::keys::CHAT_AUTO_TITLES,
+                false,
+            )
+            .unwrap()
+        });
+        let titles = StubTitle::replying("Bayes rule basics");
+        let events = harness.exchange(&titles).await;
+        assert_eq!(kinds(&events).last().unwrap(), "run_completed");
+        assert!(titles.asked().is_empty());
+        assert_eq!(harness.thread().title, "What is Bayes' rule?");
+        assert_eq!(harness.thread().title_origin, "placeholder");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_failed_title_leaves_the_placeholder_and_no_error() {
+        let harness = Harness::new("http://127.0.0.1:11434/v1");
+        let titles = StubTitle::failing();
+        let started = harness.begin("What is Bayes' rule?");
+        let message_id = started.run.assistant_message.id.clone();
+        let events = harness
+            .drive_titled(
+                &started,
+                Scripted::answer(&["It relates P(A|B)."], 1),
+                &titles,
+            )
+            .await;
+        assert_eq!(titles.asked().len(), 1);
+        assert_eq!(kinds(&events).last().unwrap(), "run_completed");
+        let thread = harness.thread();
+        assert_eq!(
+            (thread.title.as_str(), thread.title_origin.as_str()),
+            ("What is Bayes' rule?", "placeholder")
+        );
+        let answer = harness.conn(|c| store::message(c, &message_id).unwrap());
+        assert_eq!((answer.status.as_str(), answer.error), ("complete", None));
+
+        // A reply with nothing usable in it is a failure too.
+        let harness = Harness::new("http://127.0.0.1:11434/v1");
+        let events = harness.exchange(&StubTitle::replying(" \"\" \n")).await;
+        assert_eq!(kinds(&events).last().unwrap(), "run_completed");
+        assert_eq!(harness.thread().title_origin, "placeholder");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn under_13_no_hosted_title_is_asked() {
+        let harness = Harness::new("http://127.0.0.1:11434/v1");
+        harness.hosted();
+        let started = harness.begin("What is Bayes' rule?");
+        // The birthdate is corrected before the title is asked.
+        harness.conn(|c| born_years_ago(c, 10));
+        let titles = StubTitle::replying("Bayes rule basics");
+        let events = harness
+            .drive_titled(
+                &started,
+                Scripted::answer(&["It relates P(A|B)."], 1),
+                &titles,
+            )
+            .await;
+        assert_eq!(kinds(&events).last().unwrap(), "run_completed");
+        assert!(titles.asked().is_empty());
+        assert_eq!(harness.thread().title_origin, "placeholder");
+
+        // A model on the learner's own machine still names the chat.
+        let harness = Harness::new("http://127.0.0.1:11434/v1");
+        harness.conn(|c| born_years_ago(c, 10));
+        let titles = StubTitle::replying("Bayes rule basics");
+        harness.exchange(&titles).await;
+        assert_eq!(titles.asked().len(), 1);
+        assert_eq!(harness.thread().title_origin, "automatic");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn from_13_to_17_a_hosted_title_follows_guardian_approval() {
+        use crate::guardian_approval::GuardianAnswer;
+        let harness = Harness::new("http://127.0.0.1:11434/v1");
+        harness.hosted();
+        harness.conn(|c| {
+            born_years_ago(c, 15);
+            link_guardian(c);
+        });
+        harness.guardian(GuardianAnswer::Allow);
+        let titles = StubTitle::replying("Bayes rule basics");
+        harness.exchange(&titles).await;
+        assert_eq!(titles.asked().len(), 1, "approved: asked");
+        assert_eq!(harness.thread().title_origin, "automatic");
+
+        // Approval withdrawn after the question was sent: nothing is asked.
+        let harness = Harness::new("http://127.0.0.1:11434/v1");
+        harness.hosted();
+        harness.conn(|c| {
+            born_years_ago(c, 15);
+            link_guardian(c);
+        });
+        harness.guardian(GuardianAnswer::Allow);
+        let started = harness.begin("What is Bayes' rule?");
+        harness.guardian(GuardianAnswer::Withdraw);
+        let titles = StubTitle::replying("Bayes rule basics");
+        harness
+            .drive_titled(
+                &started,
+                Scripted::answer(&["It relates P(A|B)."], 1),
+                &titles,
+            )
+            .await;
+        assert!(titles.asked().is_empty(), "withdrawn: not asked");
+        assert_eq!(harness.thread().title_origin, "placeholder");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_attempt_refuses_the_title_without_a_flag() {
+        // Before the title is asked.
+        let harness = Harness::new("http://127.0.0.1:11434/v1");
+        harness.conn(|c| {
+            thread(c);
+            attach(c, "t", "course", "lesson").unwrap();
+            let prepared = prepare(c, "What is Bayes' rule?").unwrap();
+            let started = start(c, &prepared, "first").unwrap();
+            crate::ai_chat::turn::fixtures::complete(c, &started, "It relates P(A|B).");
+            assert!(crate::ai_chat::title::gather(c, "t").is_some());
+            attempt(c, "attempt");
+            assert!(crate::ai_chat::title::gather(c, "t").is_none());
+            assert!(!flagged(c, "attempt"));
+        });
+
+        // While it is out: the reply is discarded.
+        let harness = Harness::new("http://127.0.0.1:11434/v1");
+        let shared = harness.shared.clone();
+        let titles = StubTitle::replying("Bayes rule basics").meanwhile(move || {
+            let guard = shared.lock().unwrap();
+            attempt(guard.as_ref().unwrap().conn(), "attempt");
+        });
+        let events = harness.exchange(&titles).await;
+        assert_eq!(titles.asked().len(), 1);
+        assert_eq!(kinds(&events).last().unwrap(), "run_completed");
+        assert_eq!(harness.thread().title_origin, "placeholder");
+        assert!(!harness.conn(|c| flagged(c, "attempt")));
     }
 }

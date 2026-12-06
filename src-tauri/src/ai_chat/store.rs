@@ -194,7 +194,11 @@ pub fn rename_thread(conn: &Connection, id: &str, title: &str, now: &str) -> Res
         return Err(StoreError::Invalid("title is too long".into()));
     }
     // Clearing the title hands naming back to the placeholder.
-    let origin = if title.is_empty() { "placeholder" } else { "typed" };
+    let origin = if title.is_empty() {
+        "placeholder"
+    } else {
+        "typed"
+    };
     let changed = conn.execute(
         "UPDATE chat_threads SET title = ?2, title_origin = ?4, updated_at = ?3 WHERE id = ?1",
         params![id, title, now, origin],

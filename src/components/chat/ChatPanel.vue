@@ -238,6 +238,11 @@ function formatDate(value: string) {
             <span class="flex-1">{{ t('chat.panel.review') }}</span>
             <span class="chat-more-switch" :class="{ on: chat.reviewBeforeSend.value }" aria-hidden="true" />
           </button>
+          <button type="button" role="menuitemcheckbox" :aria-checked="chat.autoTitles.value" :title="t('chat.panel.autoTitlesHint')" @click="chat.setAutoTitles(!chat.autoTitles.value)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V5h16v2M9 19h6M12 5v14" /></svg>
+            <span class="flex-1">{{ t('chat.panel.autoTitles') }}</span>
+            <span class="chat-more-switch" :class="{ on: chat.autoTitles.value }" aria-hidden="true" />
+          </button>
           <button v-if="variant !== 'sheet'" type="button" role="menuitem" @click="moreOpen = false; chat.expanded.value = !chat.expanded.value">
             <svg v-if="variant === 'expanded'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7" /></svg>
             <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7" /></svg>

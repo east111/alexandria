@@ -121,7 +121,9 @@ pub fn gather(conn: &Connection, thread_id: &str) -> Option<TitleCall> {
 pub fn clean(reply: &str) -> Option<String> {
     let line = reply.lines().map(str::trim).find(|l| !l.is_empty())?;
     let quotes: &[char] = &['"', '\'', '“', '”', '‘', '’', '«', '»', '`', '*'];
-    let line = line.trim_matches(quotes).trim_end_matches(['.', '。', '।', '۔']);
+    let line = line
+        .trim_matches(quotes)
+        .trim_end_matches(['.', '。', '।', '۔']);
     let line = line.trim_matches(quotes).trim();
     let title: String = line.chars().take(MAX_TITLE_CHARS).collect();
     let title = title.trim().to_string();
@@ -172,19 +174,28 @@ mod tests {
 
     #[test]
     fn the_title_request_carries_the_first_exchange_only() {
-        let request = request("small-model", "What is Bayes' rule?", "It relates P(A|B) to P(B|A).");
-        assert_eq!(request.model, "small-model");
-        assert_eq!(request.max_output_tokens, 24);
-        assert_eq!(request.temperature, None);
-        assert_eq!(request.messages.len(), 2);
-        assert_eq!(request.messages[0].role, Role::System);
+        let ChatRequest {
+            model,
+            messages,
+            max_output_tokens,
+            temperature,
+        } = request(
+            "small-model",
+            "What is Bayes' rule?",
+            "It relates P(A|B) to P(B|A).",
+        );
+        assert_eq!(model, "small-model");
+        assert_eq!(max_output_tokens, 24);
+        assert_eq!(temperature, None);
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0].role, Role::System);
         assert_eq!(
-            request.messages[0].content,
+            messages[0].content,
             "Name this conversation in at most six words, in the language it is written in. \
              Reply with the name only: no quotes, no full stop."
         );
         assert_eq!(
-            request.messages[1],
+            messages[1],
             Message::user(
                 "Question:\nWhat is Bayes' rule?\n\nAnswer:\nIt relates P(A|B) to P(B|A)."
             )
