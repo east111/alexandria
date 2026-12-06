@@ -98,7 +98,8 @@
     "days": "days",
     "peers": "peers",
     "loading": "Loading interview…",
-    "notFound": "Interview not found."
+    "notFound": "Interview not found.",
+    "unknown": "Unknown"
   },
   "index": {
     "eyebrow": "Instructor workspace",
@@ -171,7 +172,12 @@
       "completed": "No completed interviews"
     },
     "defaultCriteria": "Communication\nProblem solving\nTechnical depth\nReflection and learning",
-    "defaultAssessmentTitle": "{role} interview"
+    "defaultAssessmentTitle": "{role} interview",
+    "assessmentStatus": {
+      "draft": "Draft",
+      "published": "Published",
+      "archived": "Archived"
+    }
   },
   "session": {
     "back": "Back to interviews",
@@ -334,6 +340,8 @@
     "roomOpen": "The room is open. Starting joins it.",
     "roomClosed": "Nobody has opened the room yet. Starting opens it for the panel and the candidate.",
     "notAccepted": "The candidate hasn't accepted this interview yet. You can start once they have.",
+    "noRoomTicket": "The room has no invite ticket to share.",
+    "roomChanged": "The interview room changed; try joining again.",
     "evidence": "What the candidate has shared with you",
     "score": "score {level}/5",
     "scorecardTitle": "Scorecard for {org}",
@@ -372,7 +380,12 @@
       "cameraOn": "camera on for {percent}%",
       "cameraOff": "camera not allowed",
       "noFlags": "No flags",
-      "caveat": "Reported by the candidate's own app. Treat a flag as a reason to ask, not a verdict."
+      "caveat": "Reported by the candidate's own app. Treat a flag as a reason to ask, not a verdict.",
+      "severity": {
+        "critical": "Critical",
+        "warning": "Warning",
+        "info": "Info"
+      }
     }
   },
   "signals": {
@@ -437,6 +450,7 @@
   },
   "call": {
     "title": "Interview",
+    "roomTitle": "Interview · {title}",
     "preview": "Interview preview",
     "stripTitle": "{role} at {organisation}",
     "waitingPanel": "Waiting for the panel to join…",

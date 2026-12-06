@@ -142,11 +142,13 @@ function selectRecommendation(choice: PanelRecommendation) {
 
 function onRecommendationKeydown(event: KeyboardEvent, index: number) {
   if (scorecardLocked.value) return
-  const step = event.key === 'ArrowRight' || event.key === 'ArrowDown'
-    ? 1
-    : event.key === 'ArrowLeft' || event.key === 'ArrowUp'
-      ? -1
-      : 0
+  const rtl = (event.currentTarget as HTMLElement | null)?.closest('[dir]')?.getAttribute('dir') === 'rtl'
+  const step = {
+    ArrowRight: rtl ? -1 : 1,
+    ArrowLeft: rtl ? 1 : -1,
+    ArrowDown: 1,
+    ArrowUp: -1,
+  }[event.key] ?? 0
   if (!step) return
   event.preventDefault()
   const next = (index + step + recommendations.length) % recommendations.length
@@ -222,14 +224,14 @@ function coverageLabel(status: string) {
   if (status === 'covered' || status === 'partial' || status === 'not_covered') {
     return t(`interviews.review.coverageStatus.${status}`)
   }
-  return status
+  return t('interviews.common.unknown')
 }
 
 function sourceLabel(source: string) {
   if (source === 'local_stt' || source === 'remote_stt' || source === 'manual') {
     return t(`interviews.review.source.${source}`)
   }
-  return source
+  return t('interviews.common.unknown')
 }
 
 function exportJson() {
@@ -561,7 +563,7 @@ function exportJson() {
             <h2 class="text-sm font-semibold text-foreground">{{ $t('interviews.review.summaryTitle') }}</h2>
             <p class="mt-1 text-xs text-muted-foreground">{{ $t('interviews.review.summaryHint') }}</p>
           </div>
-          <AppButton size="xs" variant="outline" @click="generateSummary(interviewId).then(value => { summary = value })">
+          <AppButton class="min-h-11" size="xs" variant="outline" @click="generateSummary(interviewId).then(value => { summary = value })">
             {{ $t('interviews.review.regenerate') }}
           </AppButton>
         </div>

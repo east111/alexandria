@@ -21,7 +21,7 @@ onUnmounted(() => document.removeEventListener('pointerdown', outside))
 <template>
   <header class="flex shrink-0 items-center gap-2 border-b border-border bg-card px-2">
     <button class="grid size-11 place-items-center rounded-lg hover:bg-muted" :aria-label="backLabel || $t('interviews.session.back')" @click="$emit('back')">
-      <svg class="size-4 rtl:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="m15 19-7-7 7-7" /></svg>
+      <svg aria-hidden="true" class="size-4 rtl:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="m15 19-7-7 7-7" /></svg>
     </button>
     <h1 class="min-w-0 flex-1 truncate text-sm font-semibold">{{ title }}</h1>
     <span class="font-mono text-xs tabular-nums">{{ elapsed }}<template v-if="planned"> / {{ planned }}:00</template></span>

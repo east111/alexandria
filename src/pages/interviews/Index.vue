@@ -202,7 +202,7 @@ function formatDate(value: string) {
       :title="$t('interviews.index.emptyTitle')"
       :description="$t('interviews.index.emptyDescription')"
     >
-      <template #action><AppButton size="sm" @click="showCreate = true">{{ $t('interviews.index.create') }}</AppButton></template>
+      <template #action><AppButton class="min-h-11" size="sm" @click="showCreate = true">{{ $t('interviews.index.create') }}</AppButton></template>
     </EmptyState>
 
     <section v-else class="space-y-4">
@@ -242,7 +242,7 @@ function formatDate(value: string) {
     <AppModal :open="showCreate" :title="$t('interviews.index.prepareTitle')" max-width="44rem" @close="showCreate = false">
       <form class="space-y-5" @submit.prevent="submitCreate">
         <div class="grid gap-4 sm:grid-cols-2">
-          <label class="sm:col-span-2"><span class="label text-xs text-muted-foreground">{{ $t('interviews.index.roleAssessment') }}</span><select v-model="roleAssessmentId" class="input"><option value="">{{ $t('interviews.index.standalone') }}</option><option v-for="assessment in sponsor.roleAssessments.value" :key="assessment.id" :value="assessment.id">{{ assessment.role_title }} · {{ assessment.status }}</option></select></label>
+          <label class="sm:col-span-2"><span class="label text-xs text-muted-foreground">{{ $t('interviews.index.roleAssessment') }}</span><select v-model="roleAssessmentId" class="input"><option value="">{{ $t('interviews.index.standalone') }}</option><option v-for="assessment in sponsor.roleAssessments.value" :key="assessment.id" :value="assessment.id">{{ assessment.role_title }} · {{ $te(`interviews.index.assessmentStatus.${assessment.status}`) ? $t(`interviews.index.assessmentStatus.${assessment.status}`) : $t('interviews.common.unknown') }}</option></select></label>
           <div class="sm:col-span-2"><AppInput v-model="title" :label="$t('interviews.index.titleLabel')" :placeholder="$t('interviews.index.titlePlaceholder')" /></div>
           <AppInput v-model="candidateName" :label="$t('interviews.index.candidateLabel')" :placeholder="$t('interviews.index.candidatePlaceholder')" />
           <AppInput v-model="interviewerName" :label="$t('interviews.index.interviewerLabel')" :placeholder="$t('interviews.index.interviewerPlaceholder')" />
@@ -261,8 +261,8 @@ function formatDate(value: string) {
         </div>
 
         <div class="flex justify-end gap-2">
-          <AppButton type="button" variant="outline" @click="showCreate = false">{{ $t('interviews.common.cancel') }}</AppButton>
-          <AppButton type="submit" :loading="loading" :disabled="!title.trim() || !candidateName.trim()">{{ $t('interviews.index.createPlan') }}</AppButton>
+          <AppButton class="min-h-11" type="button" variant="outline" @click="showCreate = false">{{ $t('interviews.common.cancel') }}</AppButton>
+          <AppButton class="min-h-11" type="submit" :loading="loading" :disabled="!title.trim() || !candidateName.trim()">{{ $t('interviews.index.createPlan') }}</AppButton>
         </div>
       </form>
     </AppModal>
@@ -271,8 +271,8 @@ function formatDate(value: string) {
       <p class="text-sm leading-relaxed text-muted-foreground">{{ $t('interviews.index.deleteConfirmDescription') }}</p>
       <template #footer>
         <div class="flex justify-end gap-2">
-          <AppButton variant="outline" @click="showDelete = null">{{ $t('interviews.common.cancel') }}</AppButton>
-          <AppButton variant="danger" @click="confirmDelete">{{ $t('interviews.index.deleteLocal') }}</AppButton>
+          <AppButton class="min-h-11" variant="outline" @click="showDelete = null">{{ $t('interviews.common.cancel') }}</AppButton>
+          <AppButton class="min-h-11" variant="danger" @click="confirmDelete">{{ $t('interviews.index.deleteLocal') }}</AppButton>
         </div>
       </template>
     </AppModal>

@@ -743,13 +743,13 @@ function peerInitials(nodeId: string): string {
           <h2 class="text-sm font-semibold text-foreground">{{ $t('tutoring.interviewRoom.check.unsentTitle') }}</h2>
           <p class="mt-1.5 text-sm text-muted-foreground">{{ $t('tutoring.interviewRoom.check.unsentBody') }}</p>
           <AppAlert v-if="interviewCheck.sendError.value" variant="error" class="mt-3">{{ interviewCheck.sendError.value }}</AppAlert>
-          <AppButton class="mt-3" variant="secondary" :loading="retrying" @click="retrySend">{{ $t('tutoring.interviewRoom.check.retry') }}</AppButton>
+          <AppButton class="mt-3 min-h-11" variant="secondary" :loading="retrying" @click="retrySend">{{ $t('tutoring.interviewRoom.check.retry') }}</AppButton>
         </div>
         <SharedIntegrityReport v-for="item in shared" :key="item.integrity_session_id" :sent="item" />
         <p v-if="!shared.length && !unsentHere" class="text-sm text-muted-foreground">{{ $t('interviews.call.sharedNothing') }}</p>
         <div class="border-t border-border pt-4">
           <p class="text-sm text-foreground">{{ invitation ? $t('interviews.call.answerWhere', { organisation: invitation.organization }) : $t('interviews.call.answerWhereGeneric') }}</p>
-          <AppButton class="mt-3" variant="outline" @click="router.push('/settings/organisations')">{{ $t('interviews.call.openOrganisations') }}</AppButton>
+          <AppButton class="mt-3 min-h-11" variant="outline" @click="router.push('/settings/organisations')">{{ $t('interviews.call.openOrganisations') }}</AppButton>
         </div>
       </section>
     </main>
@@ -760,14 +760,14 @@ function peerInitials(nodeId: string): string {
         <template v-if="isInterviewCall">
           <h1 class="text-sm font-medium text-foreground">{{ $t('interviews.call.notJoinedTitle') }}</h1>
           <p class="mt-1 text-xs text-muted-foreground">{{ $t('interviews.call.notJoinedBody') }}</p>
-          <AppButton class="mt-5" @click="router.push(homeRoute)">{{ isCandidate ? $t('interviews.call.backToRoom') : $t('common.actions.back') }}</AppButton>
+          <AppButton class="mt-5 min-h-11" @click="router.push(homeRoute)">{{ isCandidate ? $t('interviews.call.backToRoom') : $t('common.actions.back') }}</AppButton>
         </template>
         <template v-else>
           <h1 class="text-sm font-medium text-foreground">{{ $t(sessionEnded ? 'tutoring.session.ended' : 'tutoring.session.notJoinedTitle') }}</h1>
           <p class="mt-1 text-xs text-muted-foreground">{{ $t(sessionEnded ? 'tutoring.session.endedDescription' : 'tutoring.session.notJoinedDescription') }}</p>
           <div class="mt-5 flex flex-wrap justify-center gap-2">
-            <AppButton v-if="sessionRecord?.ticket && !sessionEnded && callKind === 'tutoring'" :loading="joining" @click="rejoin">{{ $t('tutoring.join.join') }}</AppButton>
-            <AppButton variant="outline" @click="router.push(homeRoute)">{{ callKind === 'tutoring' ? $t('tutoring.session.backToLobby') : $t('common.actions.back') }}</AppButton>
+            <AppButton v-if="sessionRecord?.ticket && !sessionEnded && callKind === 'tutoring'" class="min-h-11" :loading="joining" @click="rejoin">{{ $t('tutoring.join.join') }}</AppButton>
+            <AppButton class="min-h-11" variant="outline" @click="router.push(homeRoute)">{{ callKind === 'tutoring' ? $t('tutoring.session.backToLobby') : $t('common.actions.back') }}</AppButton>
           </div>
         </template>
       </div>
@@ -785,8 +785,8 @@ function peerInitials(nodeId: string): string {
       <p class="text-sm text-muted-foreground">{{ $t('tutoring.leave.desc') }}</p>
       <template #footer>
         <div class="flex justify-end gap-2">
-          <AppButton variant="outline" @click="showLeaveConfirm = false">{{ $t('tutoring.leave.stay') }}</AppButton>
-          <AppButton variant="danger" @click="handleLeave">{{ $t('tutoring.leave.confirm') }}</AppButton>
+          <AppButton class="min-h-11" variant="outline" @click="showLeaveConfirm = false">{{ $t('tutoring.leave.stay') }}</AppButton>
+          <AppButton class="min-h-11" variant="danger" @click="handleLeave">{{ $t('tutoring.leave.confirm') }}</AppButton>
         </div>
       </template>
     </AppModal>
@@ -865,8 +865,8 @@ function peerInitials(nodeId: string): string {
       </div>
       <template #footer>
         <div class="flex justify-end gap-2">
-          <AppButton variant="outline" @click="showAudioDevices = false">{{ $t('common.actions.cancel') }}</AppButton>
-          <AppButton :disabled="loadingAudioDevices" :loading="applyingAudioDevices" @click="applyAudioDevices">{{ $t('tutoring.audio.apply') }}</AppButton>
+          <AppButton class="min-h-11" variant="outline" @click="showAudioDevices = false">{{ $t('common.actions.cancel') }}</AppButton>
+          <AppButton class="min-h-11" :disabled="loadingAudioDevices" :loading="applyingAudioDevices" @click="applyAudioDevices">{{ $t('tutoring.audio.apply') }}</AppButton>
         </div>
       </template>
     </AppModal>
@@ -883,7 +883,7 @@ function peerInitials(nodeId: string): string {
       />
       <template #footer>
         <div class="flex justify-end">
-          <AppButton @click="showTicketFallback = false">{{ $t('common.actions.done') }}</AppButton>
+          <AppButton class="min-h-11" @click="showTicketFallback = false">{{ $t('common.actions.done') }}</AppButton>
         </div>
       </template>
     </AppModal>
@@ -895,8 +895,8 @@ function peerInitials(nodeId: string): string {
       </div>
       <template #footer>
         <div class="flex justify-end gap-2">
-          <AppButton variant="outline" @click="copyTicket">{{ ticketCopied ? $t('common.actions.copied') : $t('tutoring.qrInvite.copy') }}</AppButton>
-          <AppButton @click="showQrInvite = false">{{ $t('common.actions.done') }}</AppButton>
+          <AppButton class="min-h-11" variant="outline" @click="copyTicket">{{ ticketCopied ? $t('common.actions.copied') : $t('tutoring.qrInvite.copy') }}</AppButton>
+          <AppButton class="min-h-11" @click="showQrInvite = false">{{ $t('common.actions.done') }}</AppButton>
         </div>
       </template>
     </AppModal>
@@ -914,8 +914,8 @@ function peerInitials(nodeId: string): string {
       <p v-if="speech.error.value" class="mt-2 text-xs text-destructive">{{ speech.error.value }}</p>
       <template #footer>
         <div class="flex justify-end gap-2">
-          <AppButton variant="outline" @click="showCaptionConsent = false">{{ $t('tutoring.captions.cancel') }}</AppButton>
-          <AppButton :disabled="!speech.locallyAvailable.value" @click="enableSharedCaptions">{{ $t('tutoring.captions.enable') }}</AppButton>
+          <AppButton class="min-h-11" variant="outline" @click="showCaptionConsent = false">{{ $t('tutoring.captions.cancel') }}</AppButton>
+          <AppButton class="min-h-11" :disabled="!speech.locallyAvailable.value" @click="enableSharedCaptions">{{ $t('tutoring.captions.enable') }}</AppButton>
         </div>
       </template>
     </AppModal>
@@ -923,7 +923,7 @@ function peerInitials(nodeId: string): string {
 </template>
 
 <style scoped>
-.strip-chip { min-height: 44px; border-radius: var(--radius-lg); padding-inline: .5rem; font-size: .75rem; font-weight: 500; color: var(--app-primary); }
+.strip-chip { min-height: 44px; min-width: 44px; border-radius: var(--radius-lg); padding-inline: .5rem; font-size: .75rem; font-weight: 500; color: var(--app-primary); }
 .strip-chip:hover, .strip-chip:focus-visible { background: var(--app-muted); }
 .more-item { min-height: 44px; padding-inline: .75rem; text-align: start; }
 .more-item:hover, .more-item:focus-visible { background: var(--app-muted); }

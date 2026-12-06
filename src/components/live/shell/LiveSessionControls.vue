@@ -48,7 +48,7 @@ const emit = defineEmits<{
       @click="emit('toggleAudio')"
     >
       <span class="sr-only">{{ $t(audioEnabled ? 'tutoring.controls.muteMic' : 'tutoring.controls.unmuteMic') }}</span>
-      <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+      <svg aria-hidden="true" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
         <path stroke-linecap="round" stroke-linejoin="round" d="M12 18.75a6 6 0 006-6v-1.5m-12 1.5a6 6 0 006 6m6 0v3.75m-3.75 0h7.5M12 15.75a3 3 0 01-3-3V4.5a3 3 0 116 0v8.25a3 3 0 01-3 3z" />
         <path v-if="!audioEnabled" stroke-linecap="round" d="M4 4l16 16" />
       </svg>
@@ -67,7 +67,7 @@ const emit = defineEmits<{
       @click="emit('toggleVideo')"
     >
       <span class="sr-only">{{ $t(videoEnabled ? 'interviews.shell.cameraOff' : 'interviews.shell.cameraOn') }}</span>
-      <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+      <svg aria-hidden="true" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
         <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.55-2.28A1 1 0 0121 8.62v6.76a1 1 0 01-1.45.9L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
         <path v-if="!videoEnabled" stroke-linecap="round" d="M3 3l18 18" />
       </svg>
@@ -82,13 +82,13 @@ const emit = defineEmits<{
       @click="emit('toggleScreenShare')"
     >
       <span class="sr-only">{{ $t(screenSharing ? 'interviews.shell.stopShare' : 'tutoring.controls.share') }}</span>
-      <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+      <svg aria-hidden="true" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
         <path stroke-linecap="round" stroke-linejoin="round" d="M9 17.25v1a3 3 0 01-.88 2.13L7.5 21h9l-.62-.62A3 3 0 0115 18.25v-1m6-12V15a2.25 2.25 0 01-2.25 2.25H5.25A2.25 2.25 0 013 15V5.25A2.25 2.25 0 015.25 3h13.5A2.25 2.25 0 0121 5.25z" />
       </svg>
     </button>
 
     <div v-if="!compact && incomingLevel > 0.02" class="flex h-10 items-center gap-1.5 rounded-full border border-border bg-muted px-3" :title="$t('interviews.live.incomingLevel')">
-      <svg class="h-4 w-4 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+      <svg aria-hidden="true" class="h-4 w-4 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
         <path stroke-linecap="round" stroke-linejoin="round" d="M19.1 5.64a9 9 0 010 12.72M16.46 8.3a5.25 5.25 0 010 7.4M6.75 8.25l4.72-4.72a.75.75 0 011.28.53v15.88a.75.75 0 01-1.28.53l-4.72-4.72H4.5a2 2 0 01-1.93-1.35A9 9 0 012.25 12c0-.83.11-1.63.32-2.4A2 2 0 014.5 8.25h2.25z" />
       </svg>
       <div class="h-1.5 w-12 overflow-hidden rounded-full bg-border">

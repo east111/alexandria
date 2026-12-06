@@ -40,6 +40,7 @@ export interface CallScenario {
   checks?: boolean
   /** Everyone but this device has yet to send their choices. */
   choicesPending?: boolean
+  theme?: 'light' | 'dark'
 }
 
 const NAMES = ['Priya Raman', 'Jordan Ellis', 'Amara Okafor', 'Kenji Watanabe', 'Lucía Romero', 'Tomas Novak']
@@ -164,7 +165,11 @@ export function callBackend(scenario: CallScenario) {
   const entry = (key: string, kind: SettingEntry['kind'], value: string): SettingEntry => ({
     key, scope: 'sync', category: '', label: key, description: '', kind, default_value: value, current_value: value, is_default: true,
   })
-  const settings: SettingEntry[] = [entry('ui.sidebar_collapsed', 'bool', String(!!scenario.collapsed)), entry('ui.sidebar_sections', 'json', '{}')]
+  const settings: SettingEntry[] = [
+    entry('ui.theme', 'string', scenario.theme ?? 'light'),
+    entry('ui.sidebar_collapsed', 'bool', String(!!scenario.collapsed)),
+    entry('ui.sidebar_sections', 'json', '{}'),
+  ]
 
   // ── The fake room channel: host events by name ──────────────────────
   const callbacks = new Map<number, (message: unknown) => void>()

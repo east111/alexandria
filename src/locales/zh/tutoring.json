@@ -124,9 +124,9 @@
     "dismiss": "关闭",
     "selfPreviewAlt": "你的预览",
     "peerVideoAlt": "来自 {name} 的视频",
-    "endedDescription": "This session has ended. Empty rooms close automatically after five minutes. Ask the host for a new session invite.",
-    "notJoinedTitle": "You are not in this session",
-    "notJoinedDescription": "Join with a current invite to take part. Your camera and microphone turn on when you join."
+    "endedDescription": "此会话已结束。空房间会在五分钟后自动关闭。请向主持人索取新的会话邀请。",
+    "notJoinedTitle": "您不在此会话中",
+    "notJoinedDescription": "请使用有效邀请加入以参与会话。加入时您的摄像头和麦克风会开启。"
   },
   "controls": {
     "mute": "静音",
@@ -185,6 +185,17 @@
     "connected": "{connected}/{total} 已连接",
     "micOn": "麦克风开",
     "micOff": "麦克风关"
+  },
+  "captions": {
+    "button": "字幕",
+    "startTitle": "与房间共享设备端字幕",
+    "stopTitle": "停止共享设备端字幕",
+    "title": "共享实时字幕？",
+    "description": "仅当 WebView 保证设备端本地处理时，Alexandria 才会转录此设备的麦克风，并将最终文本片段和您的房间显示名称发送给当前成员。辅导通话不会保存这些字幕。",
+    "unavailable": "此 WebView 不支持设备端语音识别，因此无法在不冒音频离开设备风险的情况下开启字幕。",
+    "cancel": "取消",
+    "enable": "开启并共享文本",
+    "descriptionInterview": "仅当 WebView 保证设备端本地处理时，Alexandria 才会转录此设备的麦克风，并将最终文本片段和您的房间显示名称发送给本次面试的成员。在面试中，面试小组的设备会将这些字幕保存为面试转录。"
   },
   "interviewRoom": {
     "eyebrow": "在 Alexandria 中面试",

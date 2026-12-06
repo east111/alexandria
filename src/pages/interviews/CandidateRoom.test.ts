@@ -32,7 +32,7 @@ vi.mock('vue-router', () => ({
 }))
 
 const mountRoom = () => mount(CandidateRoom, {
-  global: { mocks: { $t: (key: string, values?: Record<string, unknown>) => (values ? `${key} ${JSON.stringify(values)}` : key), $te: () => false } },
+  global: { mocks: { $t: (key: string, values?: Record<string, unknown>) => (values ? `${key} ${JSON.stringify(values)}` : key), $te: (key: string) => key === 'sentinel.flags.items.appSwitch.description' } },
 })
 
 beforeEach(() => {
@@ -181,7 +181,7 @@ describe('CandidateRoom', () => {
     expect(card.text()).toContain('71 / 100')
     expect(card.get('[data-testid=integrity-shared-rung]').text()).toBe('sentinel.trust.rung.live')
     expect(card.text()).toContain('{"minutes":31,"snapshots":60}')
-    expect(card.text()).toContain('app_switch × 2')
+    expect(card.text()).toContain('sentinel.flags.items.appSwitch.description × 2')
     expect(card.text()).toContain('tutoring.interviewRoom.check.cameraOff')
   })
 

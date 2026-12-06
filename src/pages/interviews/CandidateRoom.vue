@@ -275,7 +275,7 @@ onUnmounted(() => {
       <h2 class="text-sm font-semibold text-foreground">{{ $t('tutoring.interviewRoom.check.unsentTitle') }}</h2>
       <p class="mt-1.5 text-sm text-muted-foreground">{{ $t('tutoring.interviewRoom.check.unsentBody') }}</p>
       <AppAlert v-if="interviewCheck.sendError.value" variant="error" class="mt-3">{{ interviewCheck.sendError.value }}</AppAlert>
-      <AppButton class="mt-4" variant="secondary" :loading="retrying" data-testid="integrity-retry" @click="retrySend">
+      <AppButton class="mt-4 min-h-11" variant="secondary" :loading="retrying" data-testid="integrity-retry" @click="retrySend">
         {{ $t('tutoring.interviewRoom.check.retry') }}
       </AppButton>
     </div>
@@ -296,7 +296,7 @@ onUnmounted(() => {
         <dt class="text-muted-foreground">{{ $t('tutoring.interviewRoom.check.flags') }}</dt>
         <dd class="text-foreground">
           <template v-if="s.report.flags.length">
-            <span v-for="f in s.report.flags" :key="f.flag" class="block">{{ $te(flagKey(f.flag)) ? $t(flagKey(f.flag)) : f.flag }} × {{ f.count }}</span>
+            <span v-for="f in s.report.flags" :key="f.flag" class="block">{{ $te(flagKey(f.flag)) ? $t(flagKey(f.flag)) : $t('interviews.common.unknown') }} × {{ f.count }}</span>
           </template>
           <template v-else>{{ $t('tutoring.interviewRoom.check.none') }}</template>
         </dd>

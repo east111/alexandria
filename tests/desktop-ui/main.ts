@@ -424,6 +424,7 @@ if (screen === 'motion') {
     voiceChecks: params.get('voiceChecks') === 'true',
     checks: params.get('checks') === 'true',
     choicesPending: params.get('choicesPending') === 'true',
+    theme: params.get('theme') === 'dark' ? 'dark' : 'light',
   })
   const media: string[] = []
   const refuse = (name: string) => async () => {

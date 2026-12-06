@@ -124,9 +124,9 @@
     "dismiss": "Descartar",
     "selfPreviewAlt": "Tu vista previa",
     "peerVideoAlt": "Video de {name}",
-    "endedDescription": "This session has ended. Empty rooms close automatically after five minutes. Ask the host for a new session invite.",
-    "notJoinedTitle": "You are not in this session",
-    "notJoinedDescription": "Join with a current invite to take part. Your camera and microphone turn on when you join."
+    "endedDescription": "Esta sesión ha terminado. Las salas vacías se cierran automáticamente pasados cinco minutos. Pide una nueva invitación al anfitrión.",
+    "notJoinedTitle": "No estás en esta sesión",
+    "notJoinedDescription": "Únete con una invitación vigente para participar. Tu cámara y tu micrófono se activan al unirte."
   },
   "controls": {
     "mute": "Silenciar",
@@ -185,6 +185,17 @@
     "connected": "{connected}/{total} conectados",
     "micOn": "Micrófono activado",
     "micOff": "Micrófono apagado"
+  },
+  "captions": {
+    "button": "Subtítulos",
+    "startTitle": "Compartir subtítulos generados en el dispositivo con la sala",
+    "stopTitle": "Dejar de compartir subtítulos generados en el dispositivo",
+    "title": "¿Compartir subtítulos en directo?",
+    "description": "Alexandria transcribirá el micrófono de este dispositivo solo cuando el WebView garantice el procesamiento local, y compartirá los fragmentos finales de texto y tu nombre en la sala con quienes participan ahora. Las tutorías no guardan estos subtítulos.",
+    "unavailable": "El reconocimiento de voz en el dispositivo no está disponible en este WebView, por lo que no se pueden activar los subtítulos sin riesgo de que el audio salga del dispositivo.",
+    "cancel": "Cancelar",
+    "enable": "Activar y compartir texto",
+    "descriptionInterview": "Alexandria transcribirá el micrófono de este dispositivo solo cuando el WebView garantice el procesamiento local, y compartirá los fragmentos finales de texto y tu nombre en la sala con las personas de esta entrevista. En una entrevista, el dispositivo del panel conserva estos subtítulos como transcripción."
   },
   "interviewRoom": {
     "eyebrow": "Entrevista en Alexandria",

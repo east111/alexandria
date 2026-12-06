@@ -1,5 +1,7 @@
 import { expect, test, type Locator } from '@playwright/test'
 import { callRecord, controlBar, NARROW_DESKTOP, openCall, PHONE, SMALL_PHONE, stage } from './callFixture'
+import urInterviews from '../../src/locales/ur/interviews.json' with { type: 'json' }
+import enInterviews from '../../src/locales/en/interviews.json' with { type: 'json' }
 
 async function bounds(element: Locator) {
   const box = await element.boundingBox()
@@ -78,7 +80,8 @@ for (const direction of ['ltr', 'rtl'] as const) {
     await openCall(page, { seat: 'panel', viewport: { width: 844, height: 390 }, locale: direction === 'rtl' ? 'ur' : 'en' })
     await expect(page.locator('html')).toHaveAttribute('dir', direction)
     await page.addStyleTag({ content: ':root { --sal: 28px; --sar: 20px; --sab: 14px; }' })
-    const sheet = page.getByRole('region', { name: 'Call panels' })
+    const labels = direction === 'rtl' ? urInterviews.shell : enInterviews.shell
+    const sheet = page.getByRole('region', { name: labels.panels })
     const video = await bounds(stage(page))
     const panel = await bounds(sheet)
     expect(panel.width / (video.width + panel.width)).toBeCloseTo(.4, 1)
@@ -87,9 +90,9 @@ for (const direction of ['ltr', 'rtl'] as const) {
     expect(bar.y + bar.height).toBe(390 - 14)
     if (direction === 'rtl') expect(panel.x + panel.width).toBeLessThanOrEqual(video.x)
     else expect(video.x + video.width).toBeLessThanOrEqual(panel.x)
-    await expect(sheet.getByRole('tab', { name: 'Guide' })).toBeVisible()
-    await sheet.getByRole('tab', { name: 'Guide' }).press(direction === 'rtl' ? 'ArrowLeft' : 'ArrowRight')
-    await expect(sheet.getByRole('tab', { name: 'Transcript' })).toBeFocused()
+    await expect(sheet.getByRole('tab', { name: labels.panel.guide })).toBeVisible()
+    await sheet.getByRole('tab', { name: labels.panel.guide }).press(direction === 'rtl' ? 'ArrowLeft' : 'ArrowRight')
+    await expect(sheet.getByRole('tab', { name: labels.panel.transcript })).toBeFocused()
   })
 }
 
@@ -157,8 +160,8 @@ test('the Urdu Guide drawer enters from the left edge of the stage', async ({ pa
   await openCall(page, { viewport: NARROW_DESKTOP, locale: 'ur' })
   await page.evaluate(() => { document.documentElement.dataset.motion = 'full' })
   await page.addStyleTag({ content: ':root { --duration-base: 60s; }' })
-  await controlBar(page).getByRole('button', { name: 'Guide', exact: true }).click()
-  const panel = page.getByRole('region', { name: 'Call panels' })
+  await controlBar(page).getByRole('button', { name: urInterviews.shell.panel.guide, exact: true }).click()
+  const panel = page.getByRole('region', { name: urInterviews.shell.panels })
   // Pause at entry and finish the motion to compare the two physical positions.
   const travel = await panel.evaluate(element => {
     const animations = element.getAnimations()

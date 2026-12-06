@@ -31,7 +31,7 @@ function minutes(report: SentIntegrityReport['report']) {
       <dt class="text-muted-foreground">{{ $t('tutoring.interviewRoom.check.flags') }}</dt>
       <dd class="text-foreground">
         <template v-if="sent.report.flags.length">
-          <span v-for="f in sent.report.flags" :key="f.flag" class="block">{{ $te(flagKey(f.flag)) ? $t(flagKey(f.flag)) : f.flag }} × {{ f.count }}</span>
+          <span v-for="f in sent.report.flags" :key="f.flag" class="block">{{ $te(flagKey(f.flag)) ? $t(flagKey(f.flag)) : $t('interviews.common.unknown') }} × {{ f.count }}</span>
         </template>
         <template v-else>{{ $t('tutoring.interviewRoom.check.none') }}</template>
       </dd>

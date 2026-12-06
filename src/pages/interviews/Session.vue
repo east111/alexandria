@@ -357,7 +357,7 @@ function onConsentArrived(message: InterviewConsentMessage) {
 /** Join the panel's room if a panelist already opened it, else open it and
  *  hand Cloud the ticket so the rest of the panel and the candidate can join. */
 async function enterPanelRoom(title: string, name: string) {
-  if (!session.value) throw new Error('no interview')
+  if (!session.value) throw new Error(t('interviews.common.notFound'))
   panelError.value = null
   const id = session.value.id
   let current = await panelApi.status(id)
@@ -387,7 +387,7 @@ async function enterPanelRoom(title: string, name: string) {
     }
     const room = await tutoring.createRoom(title, name, deviceChoice.camera, deviceChoice.mic, deviceChoice.speaker, callContext.value)
     try {
-      if (!room.ticket) throw new Error('the room has no ticket to share')
+      if (!room.ticket) throw new Error(t('interviews.panel.noRoomTicket'))
       panel.value = await panelApi.setRoom(id, room.ticket, room.id, null, current.room.openingId)
       return room
     } catch (cause) {
@@ -397,15 +397,15 @@ async function enterPanelRoom(title: string, name: string) {
       current = await panelApi.status(id)
     }
   }
-  throw new Error('the interview room changed; try joining again')
+  throw new Error(t('interviews.panel.roomChanged'))
 }
 
 async function startInterview() {
   if (!session.value || starting.value || !ownReady.value || awaitingCandidate.value) return
   starting.value = true
   lobby.value?.stop()
-  const title = `Interview · ${session.value.title}`
-  const name = interviewer.value?.display_name ?? 'Interviewer'
+  const title = t('interviews.call.roomTitle', { title: session.value.title })
+  const name = interviewer.value?.display_name ?? t('interviews.shell.interviewer')
   try {
     const room = panel.value
       ? await enterPanelRoom(title, name)
@@ -764,15 +764,15 @@ function formatTime(ms: number) {
                 <span class="font-mono text-xs text-muted-foreground">{{ String(index + 1).padStart(2, '0') }}</span>
                 <span class="text-sm text-foreground">{{ criterion.label }}</span>
               </div>
-              <p class="mt-2 text-[0.68rem] font-medium text-muted-foreground">{{ $t('interviews.session.authoredFollowups') }}</p>
+              <p class="mt-2 text-xs font-medium text-muted-foreground">{{ $t('interviews.session.authoredFollowups') }}</p>
               <ul class="mt-1 space-y-1">
                 <li v-for="(question, i) in criterion.follow_ups" :key="question" class="flex items-start justify-between gap-2 text-xs text-foreground">
                   <span>{{ question }}</span>
-                  <button class="min-h-11 shrink-0 text-[0.65rem] text-muted-foreground hover:text-destructive" @click="removeAuthoredFollowup(criterion, i)">{{ $t('interviews.session.removeFollowup') }}</button>
+                  <button class="min-h-11 min-w-11 shrink-0 px-2 text-xs text-muted-foreground hover:text-destructive" @click="removeAuthoredFollowup(criterion, i)">{{ $t('interviews.session.removeFollowup') }}</button>
                 </li>
               </ul>
               <form class="mt-1.5 flex gap-1.5" @submit.prevent="addAuthoredFollowup(criterion)">
-                <input v-model="followupDrafts[criterion.id]" class="input min-w-0 flex-1 py-1 text-xs" :placeholder="$t('interviews.session.followupPlaceholder')" maxlength="500">
+                <input v-model="followupDrafts[criterion.id]" class="input min-h-11 min-w-0 flex-1 py-2 text-xs" :placeholder="$t('interviews.session.followupPlaceholder')" maxlength="500">
                 <AppButton type="submit" class="min-h-11" size="xs" variant="outline" :disabled="!followupDrafts[criterion.id]?.trim()">{{ $t('interviews.session.addFollowup') }}</AppButton>
               </form>
             </div>
@@ -803,7 +803,7 @@ function formatTime(ms: number) {
         <div class="flex min-h-0 flex-1 flex-col p-2">
           <div v-if="!tutoringActive" class="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/40 bg-warning/10 p-3" data-testid="rejoin-call">
             <p class="text-sm text-foreground">{{ $t('interviews.session.callLost') }}</p>
-            <AppButton size="sm" :loading="loading" @click="startInterview">{{ $t('interviews.session.rejoin') }}</AppButton>
+            <AppButton class="min-h-11" size="sm" :loading="loading" @click="startInterview">{{ $t('interviews.session.rejoin') }}</AppButton>
           </div>
           <CallStage v-slot="{ tileStyle, primaryIndex }" :phone="phone" :count="peers.length + 1" :speaking="speakingTiles">
             <LiveParticipantTile
@@ -868,8 +868,8 @@ function formatTime(ms: number) {
             <div class="flex items-center justify-between gap-2">
               <div class="min-w-0">
                 <h2 class="text-sm font-semibold text-foreground">{{ $t('interviews.session.liveTranscript') }}</h2>
-                <p class="text-[0.68rem] text-muted-foreground">{{ $t('interviews.session.attributedLocal') }}</p>
-                <p v-if="unassignedRemoteCount" class="mt-1 text-[0.65rem] text-warning-text">{{ $t('interviews.session.unassignedRemote', { count: unassignedRemoteCount }) }}</p>
+                <p class="text-xs text-muted-foreground">{{ $t('interviews.session.attributedLocal') }}</p>
+                <p v-if="unassignedRemoteCount" class="mt-1 text-xs text-warning-text">{{ $t('interviews.session.unassignedRemote', { count: unassignedRemoteCount }) }}</p>
               </div>
               <button
                 class="shrink-0 rounded-full px-2.5 py-1 text-xs font-medium"
@@ -880,7 +880,7 @@ function formatTime(ms: number) {
                 {{ speech.listening.value ? $t('interviews.session.stopListening') : speech.locallyAvailable.value ? $t('interviews.session.startStt') : $t('interviews.session.sttUnavailable') }}
               </button>
             </div>
-            <label for="call-speaker" class="mt-3 block text-[0.68rem] font-medium text-muted-foreground">{{ $t('interviews.session.speakerLabel') }}</label>
+            <label for="call-speaker" class="mt-3 block text-xs font-medium text-muted-foreground">{{ $t('interviews.session.speakerLabel') }}</label>
             <select id="call-speaker" v-model="selectedSpeakerId" class="input mt-1 py-1.5 text-xs">
               <option v-for="participant in participants" :key="participant.id" :value="participant.id">{{ participant.display_name }} · {{ $t('interviews.shell.role.' + participant.role) }}</option>
             </select>
@@ -895,10 +895,10 @@ function formatTime(ms: number) {
             <article v-for="segment in transcript" :key="segment.id" class="rounded-xl border border-border bg-background p-3">
               <div class="flex items-center justify-between gap-2">
                 <p class="truncate text-xs font-semibold text-primary">{{ segment.speaker_label }}</p>
-                <span class="font-mono text-[0.65rem] text-muted-foreground">{{ formatTime(segment.start_ms) }}</span>
+                <span class="font-mono text-xs text-muted-foreground">{{ formatTime(segment.start_ms) }}</span>
               </div>
               <p class="mt-1.5 text-sm leading-relaxed text-foreground">{{ segment.text }}</p>
-              <p class="mt-2 text-[0.62rem] uppercase tracking-wide text-muted-foreground">{{ $t('interviews.shell.source.' + segment.source) }}</p>
+              <p class="mt-2 text-xs uppercase tracking-wide text-muted-foreground">{{ $t('interviews.shell.source.' + segment.source) }}</p>
             </article>
             <div v-if="speech.interimText.value" class="rounded-xl border border-primary/20 bg-primary/5 p-3 text-sm italic text-muted-foreground">{{ speech.interimText.value }}</div>
           </div>
@@ -906,7 +906,7 @@ function formatTime(ms: number) {
           <form class="shrink-0 border-t border-border p-3" @submit.prevent="submitManualTranscript">
             <textarea v-model="manualTranscript" rows="2" class="input resize-none text-sm" :placeholder="$t('interviews.session.manualPlaceholder')" />
             <div class="mt-2 flex items-center justify-between gap-2">
-              <span class="text-[0.65rem] text-muted-foreground">{{ $t('interviews.session.requiresConsent', { name: selectedSpeaker?.display_name || $t('interviews.session.speaker') }) }}</span>
+              <span class="text-xs text-muted-foreground">{{ $t('interviews.session.requiresConsent', { name: selectedSpeaker?.display_name || $t('interviews.session.speaker') }) }}</span>
               <AppButton type="submit" size="xs" :disabled="!manualTranscript.trim() || !selectedSpeaker?.consent_transcription">{{ $t('interviews.common.add') }}</AppButton>
             </div>
           </form>
@@ -996,7 +996,7 @@ function formatTime(ms: number) {
         <label v-if="session?.sentinel_enabled" class="consent-row"><input v-model="consentDraft.consent_sentinel" type="checkbox" class="accent-primary" /><span><strong>{{ $t('interviews.session.sentinelSignals') }}</strong><small>{{ $t('interviews.session.sentinelHelp') }}</small></span></label>
         <label v-if="session?.sentinel_enabled" class="consent-row"><input v-model="consentDraft.consent_camera" type="checkbox" class="accent-primary" /><span><strong>{{ $t('interviews.session.cameraSentinel') }}</strong><small>{{ $t('interviews.session.cameraSentinelHelp') }}</small></span></label>
       </div>
-      <template #footer><div class="flex justify-end gap-2"><AppButton variant="outline" @click="showConsent = false">{{ $t('interviews.common.cancel') }}</AppButton><AppButton data-testid="consent-save" @click="saveConsent">{{ $t('interviews.session.recordChoices') }}</AppButton></div></template>
+      <template #footer><div class="flex justify-end gap-2"><AppButton class="min-h-11" variant="outline" @click="showConsent = false">{{ $t('interviews.common.cancel') }}</AppButton><AppButton class="min-h-11" data-testid="consent-save" @click="saveConsent">{{ $t('interviews.session.recordChoices') }}</AppButton></div></template>
     </AppModal>
 
     <AppModal :open="showAudioDevices" :title="$t('interviews.session.audioTitle')" max-width="30rem" @close="showAudioDevices = false">
@@ -1005,7 +1005,7 @@ function formatTime(ms: number) {
         <label class="block"><span class="label text-xs text-muted-foreground">{{ $t('interviews.session.speakerOutput') }}</span><select v-model="selectedOutput" class="input"><option v-for="device in availableDevices?.audio_outputs ?? []" :key="device.id" :value="device.id">{{ device.name || device.id }}{{ device.is_default ? $t('interviews.session.defaultDevice') : '' }}</option></select></label>
         <p class="text-xs leading-relaxed text-muted-foreground">{{ $t('interviews.session.deviceHelp') }}</p>
       </div>
-      <template #footer><div class="flex justify-end gap-2"><AppButton variant="outline" @click="showAudioDevices = false">{{ $t('interviews.common.cancel') }}</AppButton><AppButton @click="applyAudioDevices">{{ $t('interviews.common.apply') }}</AppButton></div></template>
+      <template #footer><div class="flex justify-end gap-2"><AppButton class="min-h-11" variant="outline" @click="showAudioDevices = false">{{ $t('interviews.common.cancel') }}</AppButton><AppButton class="min-h-11" @click="applyAudioDevices">{{ $t('interviews.common.apply') }}</AppButton></div></template>
     </AppModal>
 
     <AppModal :open="showCallDevices" :title="$t('tutoring.device.devices')" max-width="30rem" @close="showCallDevices = false">
@@ -1024,9 +1024,9 @@ function formatTime(ms: number) {
     <AppModal :open="showSentinelDebug" :title="$t('interviews.session.sentinelDebugTitle')" max-width="48rem" @close="showSentinelDebug = false">
       <p class="text-sm leading-relaxed text-muted-foreground">{{ $t('interviews.session.sentinelDebugHelp') }}</p>
       <div class="mt-4 grid gap-3 sm:grid-cols-3">
-        <div class="rounded-lg bg-muted p-3"><p class="text-[0.65rem] uppercase text-muted-foreground">{{ $t('interviews.session.integrity') }}</p><p class="mt-1 font-mono text-lg text-foreground">{{ Math.round(sentinel.integrityScore.value * 100) }}%</p></div>
-        <div class="rounded-lg bg-muted p-3"><p class="text-[0.65rem] uppercase text-muted-foreground">{{ $t('interviews.session.consistency') }}</p><p class="mt-1 font-mono text-lg text-foreground">{{ Math.round(sentinel.consistencyScore.value * 100) }}%</p></div>
-        <div class="rounded-lg bg-muted p-3"><p class="text-[0.65rem] uppercase text-muted-foreground">{{ $t('interviews.session.cameraSignals') }}</p><p class="mt-1 text-sm text-foreground">{{ sentinel.cameraOptedIn.value ? $t('interviews.session.consented') : $t('interviews.session.off') }}</p></div>
+        <div class="rounded-lg bg-muted p-3"><p class="text-xs uppercase text-muted-foreground">{{ $t('interviews.session.integrity') }}</p><p class="mt-1 font-mono text-lg text-foreground">{{ Math.round(sentinel.integrityScore.value * 100) }}%</p></div>
+        <div class="rounded-lg bg-muted p-3"><p class="text-xs uppercase text-muted-foreground">{{ $t('interviews.session.consistency') }}</p><p class="mt-1 font-mono text-lg text-foreground">{{ Math.round(sentinel.consistencyScore.value * 100) }}%</p></div>
+        <div class="rounded-lg bg-muted p-3"><p class="text-xs uppercase text-muted-foreground">{{ $t('interviews.session.cameraSignals') }}</p><p class="mt-1 text-sm text-foreground">{{ sentinel.cameraOptedIn.value ? $t('interviews.session.consented') : $t('interviews.session.off') }}</p></div>
       </div>
       <pre class="mt-4 max-h-[48vh] overflow-auto rounded-lg bg-muted p-3 font-mono text-xs text-foreground whitespace-pre-wrap break-all select-all">{{ JSON.stringify(sentinel.debug, null, 2) }}</pre>
     </AppModal>
@@ -1056,7 +1056,7 @@ function formatTime(ms: number) {
   align-items: flex-start;
   gap: 0.75rem;
   border: 1px solid var(--app-border);
-  border-radius: 0.75rem;
+  border-radius: var(--radius);
   padding: 0.8rem;
   cursor: pointer;
 }

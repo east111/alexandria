@@ -110,7 +110,7 @@ async function handleLeave() {
     data-testid="mini-call"
     :class="isMobilePlatform ? 'bottom-24 end-3 start-3' : 'bottom-6 end-6 w-[21rem]'"
   >
-    <div class="overflow-hidden rounded-2xl border border-border/80 bg-card/96 shadow-2xl ring-1 ring-black/5 backdrop-blur-md">
+    <div class="overflow-hidden rounded-2xl border border-border/80 bg-card/96 shadow-2xl backdrop-blur-md">
       <button
         class="relative block w-full overflow-hidden text-start"
         :class="isMobilePlatform ? 'aspect-[16/7]' : 'aspect-[16/9]'"
@@ -122,12 +122,12 @@ async function handleLeave() {
           class="absolute inset-0 h-full w-full object-cover"
           :alt="$t(wording.preview)"
         />
-        <div v-else class="absolute inset-0 bg-[radial-gradient(circle_at_top,_rgba(34,197,94,0.22),_transparent_48%),linear-gradient(135deg,_rgba(15,23,42,0.96),_rgba(30,41,59,0.88))]" />
+        <div v-else class="pip-backdrop absolute inset-0" />
         <div class="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent" />
-        <div class="absolute start-3 top-3 flex items-center gap-2 rounded-full bg-black/60 px-2.5 py-1 text-[0.65rem] font-semibold uppercase tracking-[0.18em] text-white backdrop-blur-sm">
+        <div class="absolute start-3 top-3 flex items-center gap-2 rounded-full bg-black/60 px-2.5 py-1 text-xs font-semibold uppercase tracking-[0.12em] text-white backdrop-blur-sm">
           <span class="relative flex h-2 w-2">
-            <span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-80" />
-            <span class="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+            <span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-80" />
+            <span class="relative inline-flex h-2 w-2 rounded-full bg-success" />
           </span>
           <span>{{ $t('tutoring.pip.live') }}</span>
         </div>
@@ -139,9 +139,9 @@ async function handleLeave() {
                 {{ $t('tutoring.pip.connected', { connected: connectedPeerCount, total: peerCount }) }}
               </p>
             </div>
-            <div class="flex items-center gap-2 rounded-full bg-black/55 px-2.5 py-1 text-[0.7rem] font-medium text-white backdrop-blur-sm">
+            <div class="flex items-center gap-2 rounded-full bg-black/55 px-2.5 py-1 text-xs font-medium text-white backdrop-blur-sm">
               <span>{{ audioEnabled ? $t('tutoring.pip.micOn') : $t('tutoring.pip.micOff') }}</span>
-              <span class="h-1.5 w-1.5 rounded-full" :class="outputLevel > 0.04 ? 'bg-sky-400' : micLevel > 0.04 ? 'bg-emerald-400' : 'bg-white/30'" />
+              <span class="h-1.5 w-1.5 rounded-full" :class="outputLevel > 0.04 ? 'bg-primary' : micLevel > 0.04 ? 'bg-success' : 'bg-white/30'" />
             </div>
           </div>
         </div>
@@ -152,7 +152,7 @@ async function handleLeave() {
           class="inline-flex items-center justify-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground max-md:min-h-11 max-md:min-w-11"
           @click="handleToggleAudio"
         >
-          <svg class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <svg aria-hidden="true" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
             <path stroke-linecap="round" stroke-linejoin="round" d="M12 18.75a6 6 0 006-6v-1.5m-6 7.5a6 6 0 01-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 01-3-3V4.5a3 3 0 116 0v8.25a3 3 0 01-3 3z" />
           </svg>
           <span>{{ audioEnabled ? $t('tutoring.controls.mute') : $t('tutoring.controls.unmute') }}</span>
@@ -166,7 +166,7 @@ async function handleLeave() {
             <span>{{ $t('tutoring.controls.open') }}</span>
           </button>
           <button
-            class="inline-flex items-center justify-center gap-2 rounded-lg bg-destructive px-2.5 py-1.5 text-xs font-medium text-destructive-foreground transition-colors hover:bg-destructive/90 max-md:min-h-11 max-md:min-w-11"
+            class="inline-flex items-center justify-center gap-2 rounded-lg bg-destructive px-2.5 py-1.5 text-xs font-medium text-error-foreground transition-colors hover:bg-destructive/90 max-md:min-h-11 max-md:min-w-11"
             @click="handleLeave"
           >
             <span>{{ $t('tutoring.controls.leave') }}</span>
@@ -176,3 +176,11 @@ async function handleLeave() {
     </div>
   </div>
 </template>
+
+<style scoped>
+.pip-backdrop {
+  background:
+    radial-gradient(circle at top, color-mix(in srgb, var(--app-success) 22%, transparent), transparent 48%),
+    linear-gradient(135deg, var(--app-card), var(--app-muted));
+}
+</style>
