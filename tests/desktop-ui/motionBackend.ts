@@ -140,8 +140,18 @@ export function motionBackend() {
     guardian_list_links: [child], guardian_get_child_activity: [], guardian_sync_now: 0,
   }
 
+  let searchPackReady = false
+
   async function invoke(command: string, args?: Record<string, unknown>): Promise<unknown> {
     switch (command) {
+      case 'search_pack_status': return { state: searchPackReady ? 'ready' : 'absent', size_bytes: 135_137_323 }
+      case 'search_pack_install':
+        if (!args?.allowMetered) return 'needs_consent'
+        searchPackReady = true
+        return 'installed'
+      case 'search_pack_remove':
+        searchPackReady = false
+        return null
       case 'list_settings': return structuredClone(settings)
       case 'set_setting': {
         const found = settings.find(item => item.key === args?.key)

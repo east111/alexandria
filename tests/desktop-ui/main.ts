@@ -125,7 +125,7 @@ if (screen === 'motion') {
     path: () => router.currentRoute.value.fullPath,
     openLink: (url: string) => useDeepLinks().openLink(url),
   } })
-} else if (screen === 'motion-surfaces') {
+} else if (screen === 'motion-surfaces' || screen === 'system-settings') {
   const { motionBackend } = await import('./motionBackend')
   const backend = motionBackend()
   // Backend events: listeners are kept by event name, so the spec can emit.
@@ -179,7 +179,10 @@ if (screen === 'motion') {
   ] })
   await router.push(params.get('path') ?? '/home')
   const { default: MotionSurfacesFixture } = await import('./MotionSurfacesFixture.vue')
-  createApp(MotionSurfacesFixture).use(i18n).use(router).mount('#app')
+  const fixture = screen === 'system-settings'
+    ? { render: () => h('main', { class: 'h-dvh' }, [h(RouterView)]) }
+    : MotionSurfacesFixture
+  createApp(fixture).use(i18n).use(router).mount('#app')
   const session = getProfileSessionToken()
   Object.assign(window, { motionFixture: {
     unexpected: backend.unexpected,

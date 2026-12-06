@@ -91,6 +91,7 @@ serde_json_canonicalizer = "0.3"
 
 # Async runtime
 tokio = { version = "1", features = ["full"] }
+tokio-util = "0.7"
 # The cmi5 session endpoint: a per-session HTTP/1.1 listener on 127.0.0.1
 # (`packages::attempts::cmi5`). Already in the tree through reqwest.
 hyper = { version = "1", features = ["server", "http1"] }

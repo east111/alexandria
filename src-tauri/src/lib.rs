@@ -28,6 +28,7 @@ pub mod interview_panel;
 mod json_limit_boundaries;
 pub mod launch_window;
 pub mod learning_records;
+pub mod model_packs;
 pub mod net;
 pub mod network_profile;
 pub mod notifications;
@@ -1508,6 +1509,10 @@ pub fn run() {
             // and runs from `start_active_profile` once the DB is open.
 
             diag::log("managing app state in Tauri");
+            app.manage(model_packs::SearchPackStore::new(
+                app_dir.join("search-models"),
+                model_packs::registry::SEARCH_PACK,
+            ));
             app.manage(app_state);
             // Banner click-through, the Android channel and the push plugin's
             // events. After `manage`: a tap handler reaches the profile's
@@ -1708,6 +1713,10 @@ pub fn run() {
             commands::settings::set_setting,
             commands::settings::reset_setting,
             // Pronunciation-check language packs (device-wide)
+            commands::search_pack::search_pack_status,
+            commands::search_pack::search_pack_install,
+            commands::search_pack::search_pack_cancel,
+            commands::search_pack::search_pack_remove,
             commands::speech::speech_packs_list,
             commands::speech::speech_pack_install,
             commands::speech::speech_pack_remove,

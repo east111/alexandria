@@ -4299,6 +4299,11 @@ export interface NotificationOpen {
   route: string
 }
 
+export interface SearchPackStatus {
+  state: 'absent' | 'downloading' | 'ready' | 'damaged' | 'wrong_revision'
+  size_bytes: number
+}
+
 // ─── Pronunciation checks (src-tauri/src/speech) ───────────────────────────
 
 /** A downloadable pronunciation-check language pack (device-wide). */
