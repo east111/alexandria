@@ -878,6 +878,13 @@ pub fn run() {
             }
         }));
 
+    // Haptics run on iOS only (a success tap on lesson completion and a
+    // selection tick on tab change; `src/composables/useHaptics.ts`). The
+    // plugin's Android success pattern ignores the system Touch feedback
+    // setting, so Android does not load it.
+    #[cfg(target_os = "ios")]
+    let builder = builder.plugin(tauri_plugin_haptics::init());
+
     // macOS uses the system menu bar. Windows and Linux use the in-app
     // navigation without adding a native menu strip to the window.
     #[cfg(target_os = "macos")]
@@ -1788,6 +1795,11 @@ pub fn run() {
             commands::enrollment::restart_course,
             commands::enrollment::update_progress,
             commands::enrollment::get_progress,
+            commands::enrollment::resume_lesson,
+            commands::enrollment::record_last_lesson,
+            commands::enrollment::save_reading_position,
+            commands::enrollment::get_reading_position,
+            commands::enrollment::clear_reading_position,
             commands::enrollment::record_element_submission,
             commands::enrollment::get_element_submission,
             // Standards package launches (package scheme)

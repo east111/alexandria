@@ -27,6 +27,22 @@ async function selectWithMouse(page: Page, element: Locator, word: string) {
   expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(word)
 }
 
+test('a narrow lesson keeps the desktop drag strip and goes full-screen on phones', async ({ page }) => {
+  await page.setViewportSize({ width: 420, height: 800 })
+  for (const platform of ['macos', 'windows', 'linux', 'ios', 'android']) {
+    await page.goto(`/tests/desktop-ui/?screen=main-app&path=${player}&platform=${platform}`)
+    await expect(page.getByRole('button', { name: /Open chapters/ })).toHaveText(/Bubble sort/, { timeout: 20_000 })
+    const strip = page.locator(enabledRegions).filter({ visible: true })
+    if (platform === 'ios' || platform === 'android') {
+      await expect(page.getByRole('banner')).toBeHidden()
+      await expect(strip).toHaveCount(0)
+    } else {
+      await expect(page.getByRole('banner')).toBeVisible()
+      await expect(strip).toHaveCount(1)
+    }
+  }
+})
+
 for (const theme of ['light', 'dark']) {
   test(`only the top bar drags on Home and in the lesson player (${theme})`, async ({ page }) => {
     for (const path of ['/home', player]) {

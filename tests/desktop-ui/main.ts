@@ -5,6 +5,7 @@ import { i18n, setActiveLocale } from '@/i18n'
 import { loadLocaleMessages } from '@/i18n/loadLocale'
 import { directionOf, isAppLocale } from '@/locales/meta'
 import '@/assets/css/main.css'
+import type { Channel } from '@tauri-apps/api/core'
 import type { AppNotification, GoalTemplate, P2PStatus, PackageDescription, PersonhoodLabStatus } from '@/types'
 
 const templates: GoalTemplate[] = [{
@@ -62,6 +63,7 @@ if (isAppLocale(requestedLocale)) {
   document.documentElement.dir = directionOf(requestedLocale)
 }
 const screen = params.get('screen')
+const usesAppLayout = screen === 'app-layout' || screen === 'main-app'
 if (screen === 'motion') {
   const { default: MotionFixture } = await import('./MotionFixture.vue')
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: MotionFixture }] })
@@ -126,18 +128,36 @@ if (screen === 'motion') {
     path: () => router.currentRoute.value.fullPath,
     openLink: (url: string) => useDeepLinks().openLink(url),
   } })
-} else if (screen === 'motion-surfaces' || screen === 'system-settings' || screen === 'main-app') {
+} else if (screen === 'motion-surfaces' || screen === 'system-settings' || usesAppLayout) {
+  // `motion-surfaces`: the step 2 motion surfaces in a slim test frame.
+  // `app-layout` and `main-app`: the same pages and the call routes inside the real
+  // `AppLayout` (top bar, tab bar, chat host), for the phone chrome and window drag specs.
+  // Both run over `motionBackend` and take `?path=` (default `/home`);
+  // `?call=off` leaves this device out of the fixture's live call;
+  // `?motion=system|reduced|off` stores and applies a motion preference.
   const { motionBackend } = await import('./motionBackend')
+  const motion = params.get('motion')
+  const initialPath = params.get('path') ?? '/home'
+  const callKind = initialPath.startsWith('/interview-call/') ? 'interview_candidate'
+    : initialPath.startsWith('/panel/') ? 'interview_panel'
+    : initialPath.startsWith('/interviews/') ? 'interview_assistant' : 'tutoring'
+  const surfaces = motionBackend({
+    developerBuild: params.has('developer'), previewPack: params.get('previewPack'),
+    callKind,
+    inCall: params.get('call') !== 'off',
+    theme: params.get('theme') === 'dark' ? 'dark' : 'light',
+    locale: isAppLocale(requestedLocale) ? requestedLocale : 'en',
+    instructor: params.get('mode') === 'instructor',
+    motion: motion === 'system' || motion === 'reduced' || motion === 'off' ? motion : undefined,
+  })
   const { withSearchHistory } = await import('./searchHistoryBackend')
-  // `?history=some|none` puts the search history store and its switch over
-  // the backend, seeded with a few rows or none.
-  const history = params.get('history')
-  const surfaces = motionBackend(params.get('theme') === 'dark' ? 'dark' : 'light', params.has('developer'), params.get('previewPack'))
-  const searchHistory = history === 'some' || history === 'none' ? withSearchHistory(surfaces, history) : null
+  const seed = params.get('history')
+  const searchHistory = seed === 'some' || seed === 'none' ? withSearchHistory(surfaces, seed) : null
   const backend = { ...surfaces, invoke: searchHistory?.invoke ?? surfaces.invoke }
   // Backend events: listeners are kept by event name, so the spec can emit.
   const callbacks = new Map<number, (message: unknown) => void>()
   const listeners = new Map<string, number[]>()
+  const backListeners = new Map<number, Channel<{ canGoBack: boolean }>>()
   let nextCallback = 1
   const emit = (event: string, payload: unknown) => {
     for (const id of listeners.get(event) ?? []) callbacks.get(id)?.({ event, id, payload })
@@ -146,6 +166,17 @@ if (screen === 'motion') {
   Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: {
     metadata: { currentWindow: { label: 'main' } },
     invoke: async (command: string, args?: Record<string, unknown>) => {
+      if (args?.event === 'back-button') {
+        if (command === 'plugin:app|register_listener') {
+          const channel = args.handler as Channel<{ canGoBack: boolean }>
+          backListeners.set(channel.id, channel)
+          return
+        }
+        if (command === 'plugin:app|remove_listener') {
+          backListeners.delete(Number(args.channelId))
+          return
+        }
+      }
       if (command !== 'plugin:event|listen') return backend.invoke(command, args)
       const { event, handler } = args as { event: string, handler: number }
       listeners.set(event, [...(listeners.get(event) ?? []), handler])
@@ -165,31 +196,41 @@ if (screen === 'motion') {
   const { getProfileSessionToken } = await import('@/composables/profileSession')
   await useProfiles().initialize()
   await Promise.all([useSettings().initialize(), useAccountStatus().refreshAccountStatus(), useNotifications().init()])
+  if (motion) (await import('@/composables/useMotion')).initMotion()
   const page = { render: () => h('p', 'Fixture page') }
-  const router = createRouter({ history: screen === 'main-app' ? createWebHashHistory() : createMemoryHistory(), routes: [
-    { path: '/home', component: (await import('@/pages/Home.vue')).default },
-    { path: '/goals', component: (await import('@/pages/goals/Index.vue')).default },
-    { path: '/courses', component: (await import('@/pages/courses/Index.vue')).default },
-    { path: '/learn/:id', name: 'learn', component: (await import('@/pages/learn/Player.vue')).default },
-    { path: '/settings/:section?', name: 'settings', component: (await import('@/pages/Settings.vue')).default },
-    { path: '/chat', component: (await import('./ChatFixture.vue')).default },
-    { path: '/chat-host', component: (await import('./ChatFixture.vue')).default, props: { host: true } },
-    { path: '/tutoring/:id', name: 'tutoring-session', component: (await import('@/pages/tutoring/Session.vue')).default },
-    { path: '/classrooms', component: (await import('@/pages/classrooms/Index.vue')).default },
-    { path: '/classrooms/:id', name: 'classroom', component: (await import('@/pages/classrooms/Classroom.vue')).default },
+  // Route names match the app router's: the shell keys its layout rules on them.
+  const history = usesAppLayout ? createWebHashHistory() : createMemoryHistory()
+  const router = createRouter({ history, routes: [
+    { path: '/home', name: 'home', component: () => import('@/pages/Home.vue') },
+    { path: '/goals', component: () => import('@/pages/goals/Index.vue') },
+    { path: '/courses', name: 'courses', component: () => import('@/pages/courses/Index.vue') },
+    // The shell's routes beyond the motion surfaces: the course page and every call.
+    ...usesAppLayout ? [
+      { path: '/courses/:id', name: 'course-detail', component: () => import('@/pages/courses/Detail.vue') },
+      { path: '/interview-call/:id', name: 'interview-call', component: () => import('@/pages/tutoring/Session.vue') },
+      { path: '/interviews/:id', name: 'interview-session', component: () => import('@/pages/interviews/Session.vue') },
+      { path: '/panel/:id', name: 'panel-session', component: () => import('@/pages/interviews/Session.vue') },
+    ] : [],
+    { path: '/learn/:id', name: 'learn', component: () => import('@/pages/learn/Player.vue') },
+    { path: '/settings/:section?', name: 'settings', component: () => import('@/pages/Settings.vue') },
+    { path: '/chat-host', component: () => import('./ChatFixture.vue'), props: { host: true } },
+    { path: '/chat', component: () => import('./ChatFixture.vue') },
+    { path: '/tutoring/:id', name: 'tutoring-session', component: () => import('@/pages/tutoring/Session.vue') },
+    { path: '/classrooms', name: 'classrooms', component: () => import('@/pages/classrooms/Index.vue') },
+    { path: '/classrooms/:id', name: 'classroom', component: () => import('@/pages/classrooms/Classroom.vue') },
     { path: '/classrooms/:id/requests', name: 'classroom-requests', component: page },
     { path: '/classrooms/:id/settings', name: 'classroom-settings', component: page },
-    { path: '/guardian', component: (await import('@/pages/guardian/Children.vue')).default },
-    { path: '/guardian/child/:linkId', component: (await import('@/pages/guardian/ChildDetail.vue')).default },
-    { path: '/instructor/courses', component: (await import('@/pages/instructor/MyCourses.vue')).default },
-    { path: '/instructor/composer/:id', component: (await import('@/pages/instructor/Composer.vue')).default },
-    { path: '/notifications', component: (await import('@/pages/Notifications.vue')).default },
+    { path: '/guardian', component: () => import('@/pages/guardian/Children.vue') },
+    { path: '/guardian/child/:linkId', component: () => import('@/pages/guardian/ChildDetail.vue') },
+    { path: '/instructor/courses', component: () => import('@/pages/instructor/MyCourses.vue') },
+    { path: '/instructor/composer/:id', component: () => import('@/pages/instructor/Composer.vue') },
+    { path: '/notifications', component: () => import('@/pages/Notifications.vue') },
     { path: '/:pathMatch(.*)*', component: page },
   ] })
-  await router.push(params.get('path') ?? '/home')
-  if (screen === 'main-app') {
+  await router.push(initialPath)
+  if (usesAppLayout) {
     const { default: AppLayout } = await import('@/layouts/AppLayout.vue')
-    createApp({ render: () => h(AppLayout, null, () => h(RouterView)) }).use(i18n).use(router).mount('#app')
+    createApp({ render: () => h(AppLayout, null, { default: () => h(RouterView) }) }).use(i18n).use(router).mount('#app')
   } else if (screen === 'system-settings') {
     createApp({ render: () => h('main', { class: 'h-dvh' }, [h(RouterView)]) }).use(i18n).use(router).mount('#app')
   } else {
@@ -197,12 +238,18 @@ if (screen === 'motion') {
     createApp(MotionSurfacesFixture).use(i18n).use(router).mount('#app')
   }
   const session = getProfileSessionToken()
-  Object.assign(window, { motionFixture: {
+  const fixture = {
     unexpected: backend.unexpected,
+    backListenerCount: () => backListeners.size,
+    pressBack: () => {
+      for (const channel of backListeners.values()) channel.onmessage({ canGoBack: true })
+    },
+    path: () => router.currentRoute.value.fullPath,
     navigate: (path: string) => router.push(path),
     notify: (kind: AppNotification['kind']) => emit('notifications:new', { session, row: backend.notify(kind) }),
     removeNotification: (kind: AppNotification['kind']) => emit('notifications:changed', { session, unread: backend.removeNotification(kind) }),
-  } })
+  }
+  Object.assign(window, screen === 'app-layout' ? { appLayoutFixture: fixture } : { motionFixture: fixture })
   if (searchHistory) Object.assign(window, { searchHistoryFixture: searchHistory })
 } else if (screen === 'activity-log') {
   // The real activity log page over an in-memory log. `?records=<n>` seeds n

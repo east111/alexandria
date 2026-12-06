@@ -332,6 +332,11 @@ wasmtime = { version = "36.0.24", default-features = false, features = ["craneli
 # `objc2` feature gives it an `Encode` impl for msg_send!.
 objc2-core-foundation = { version = "0.3", features = ["objc2"] }
 
+# Haptics (lesson completion, tab change), iOS only: on Android the plugin's
+# success pattern ignores the system Touch feedback setting. Held on 2.3: 2.4
+# requires tauri 2.12.
+tauri-plugin-haptics = "~2.3.3"
+
 [dev-dependencies]
 rusqlite = { version = "0.38", features = ["hooks"] }
 tokio = { version = "1", features = ["test-util"] }

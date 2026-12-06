@@ -18,8 +18,9 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('vue-router', () => ({
+  onBeforeRouteLeave: vi.fn(),
   useRoute: () => ({ params: { id: 'course-1' } }),
-  useRouter: () => ({ push: vi.fn() }),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('@/composables/useLocalApi', () => ({ useLocalApi: () => ({ invoke: mocks.invoke }) }))
@@ -60,7 +61,7 @@ const course: Course = {
 const enrollment: Enrollment = {
   id: 'enrollment-1', course_id: course.id, enrolled_at: '', completed_at: null,
   status: 'active', updated_at: '', course_document_cid: null,
-  course_document_version: null, completion_policy_json: null,
+  course_document_version: null, completion_policy_json: null, last_element_id: null,
 }
 const elements: Element[] = ['quiz', 'text'].map((type, index) => ({
   id: `element-${index}`, chapter_id: 'chapter-1', title: type === 'quiz' ? 'Quiz' : 'Reading',
@@ -97,6 +98,7 @@ function cameraStream() {
 }
 
 beforeEach(() => {
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: true }))
   vi.useFakeTimers()
   vi.clearAllMocks()
   mocks.active.value = false
@@ -106,8 +108,13 @@ beforeEach(() => {
   mocks.scoreGaze.mockReset().mockResolvedValue(null)
   mocks.verifyFace.mockReset().mockReturnValue({ present: true })
   elementSkillTags = []
-  mocks.invoke.mockReset().mockImplementation(async command => {
+  mocks.invoke.mockReset().mockImplementation(async (command, args) => {
     switch (command) {
+      // The resume order with no progress: the lesson the URL names, else the first.
+      case 'resume_lesson': {
+        const element = elements.find(item => item.id === args?.elementId) ?? elements[0]!
+        return { chapter_id: element.chapter_id, element_id: element.id }
+      }
       case 'get_course': return course
       case 'list_chapters': return [{ id: 'chapter-1', course_id: course.id, title: 'Chapter', position: 0 }]
       case 'list_enrollments': return [enrollment]
@@ -127,6 +134,7 @@ afterEach(async () => {
   await flushPromises()
   vi.clearAllTimers()
   vi.useRealTimers()
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
   if (mediaDescriptor) Object.defineProperty(navigator, 'mediaDevices', mediaDescriptor)
   else Reflect.deleteProperty(navigator, 'mediaDevices')

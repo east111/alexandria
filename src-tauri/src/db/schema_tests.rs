@@ -231,8 +231,8 @@ fn the_schema_keeps_what_the_runtime_reads() {
         .iter()
         .any(|v| v == "current_reputation_assertions"));
     // Three integrity triggers, three keeping chat search in step, and four
-    // refusing to grade a package element, plus sixteen maintaining palette search.
-    assert_eq!(names(db.conn(), "trigger").len(), 26);
+    // refusing to grade a package element, plus sixteen maintaining palette search and two clearing reading positions.
+    assert_eq!(names(db.conn(), "trigger").len(), 28);
 }
 
 /// Asserting that a wanted object is present cannot catch an unwanted one
@@ -288,6 +288,8 @@ fn the_view_set_is_exact() {
 /// Learning record tombstones add 1 table and 1 index (by registration).
 /// The guardian approval queue replaces the 2 model-connection approval
 /// tables and their index with 3 tables and 1 index (requests by subject).
+/// Reading positions add 1 device-only table (keyed by course and element,
+/// without rowid, so no named index) and 2 triggers to clear it on completion.
 #[test]
 fn the_schema_object_counts_are_pinned() {
     let db = migrated();
@@ -295,11 +297,11 @@ fn the_schema_object_counts_are_pinned() {
         .into_iter()
         .filter(|t| t != "_migrations" && t != "_schema_identity")
         .count();
-    assert_eq!(tables, 172, "table count changed");
+    assert_eq!(tables, 173, "table count changed");
     assert_eq!(names(db.conn(), "index").len(), 143, "index count changed");
     assert_eq!(
         names(db.conn(), "trigger").len(),
-        26,
+        28,
         "trigger count changed"
     );
     assert_eq!(names(db.conn(), "view").len(), 2, "view count changed");
@@ -787,8 +789,10 @@ fn provisional_notifications_upgrade_preserves_data_and_backfills_call_kinds() {
             (55, "unit_statement_outbox".into()),
             (56, "status_list_documents".into()),
             (58, "search_history".into()),
+            (59, "enrollment_last_lesson".into()),
             (61, "chat_message_cached_input".into()),
             (62, "chat_title_origin".into()),
+            (63, "reading_positions".into()),
             (64, "ranked_keyword_search".into()),
             (65, "meaning_search_vectors".into())
         ]

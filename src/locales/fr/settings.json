@@ -329,6 +329,8 @@
     "system": "Système",
     "reduced": "Réduites",
     "off": "Désactivées",
-    "hint": "Enregistré sur cet appareil. Système suit votre préférence d’accessibilité."
+    "hint": "Enregistré sur cet appareil. Système suit votre préférence d’accessibilité.",
+    "haptics": "Retour haptique",
+    "hapticsHint": "Une légère vibration lorsque vous terminez une leçon ou changez d’onglet. Le réglage de vibration de votre téléphone s’applique toujours."
   }
 }

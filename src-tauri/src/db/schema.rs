@@ -209,6 +209,10 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
     // What the search palette remembers, on this device only. See
     // `crate::search_history`.
     (58, "search_history", include_str!("search_history.sql")),
+    // The lesson the learner last opened in each enrolment, so the player
+    // reopens it on any of their devices: the column travels with the
+    // enrolment rows device sync already sends. No new synced table.
+    (59, "enrollment_last_lesson", "ALTER TABLE enrollments ADD COLUMN last_element_id TEXT;"),
     // How much of a chat answer's input the provider read from its prompt
     // cache, when it said. See `crate::ai_chat::store`.
     (61, "chat_message_cached_input", "ALTER TABLE chat_messages ADD COLUMN cached_input_tokens INTEGER;"),
@@ -217,6 +221,10 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
     // the person typed. A typed title is never replaced. See
     // `crate::ai_chat::title`.
     (62, "chat_title_origin", include_str!("chat_title_origin.sql")),
+    // How far down a text lesson the learner has read on this device, per
+    // profile. Device-only: outside SYNCABLE_TABLES, settings sync and the
+    // guardian snapshot.
+    (63, "reading_positions", include_str!("reading_positions.sql")),
     (64, "ranked_keyword_search", alexandria_studio::keyword_search::SCHEMA),
     (65, "meaning_search_vectors", include_str!("meaning_search.sql")),
 ];
