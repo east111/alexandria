@@ -69,14 +69,8 @@ pub struct RecentSearch {
 /// A remembered opened item ("Jump back in").
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecentItem {
-    /// The item's identifier, e.g. `skill:<id>`.
-    pub id: String,
-    /// `skill`, `course`, `catalog` or `classroom`.
-    pub kind: String,
-    pub title: String,
-    pub subtitle: Option<String>,
-    pub icon: Option<String>,
-    pub route: String,
+    #[serde(flatten)]
+    pub item: OpenedItem,
     /// When it was last opened, in Unix milliseconds.
     pub used_at: i64,
 }
@@ -92,7 +86,9 @@ pub struct SearchHistory {
 /// An item the learner opened from the palette, as the palette reports it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenedItem {
+    /// The item's identifier, e.g. `skill:<id>`.
     pub id: String,
+    /// `skill`, `course`, `catalog` or `classroom`.
     pub kind: String,
     pub title: String,
     pub subtitle: Option<String>,
@@ -104,15 +100,15 @@ pub struct OpenedItem {
 /// nothing while remembering is off or an assessment is in progress.
 pub fn list(conn: &Connection, now: i64) -> Result<SearchHistory> {
     let tx = conn.unchecked_transaction()?;
-    let history = visible_history(&tx, now)?;
+    if !can_access(&tx)? {
+        return Ok(SearchHistory::default());
+    }
+    let history = read_unexpired(&tx, now)?;
     tx.commit()?;
     Ok(history)
 }
 
-fn visible_history(conn: &Connection, now: i64) -> Result<SearchHistory> {
-    if !can_access(conn)? {
-        return Ok(SearchHistory::default());
-    }
+fn read_unexpired(conn: &Connection, now: i64) -> Result<SearchHistory> {
     let cutoff = now.saturating_sub(EXPIRY_MS);
     conn.execute(
         "DELETE FROM search_history WHERE used_at < ?1",
@@ -157,12 +153,14 @@ fn read_all(conn: &Connection) -> Result<SearchHistory> {
     let items = stmt
         .query_map([], |r| {
             Ok(RecentItem {
-                id: r.get(0)?,
-                kind: r.get(1)?,
-                title: r.get(2)?,
-                subtitle: r.get(3)?,
-                icon: r.get(4)?,
-                route: r.get(5)?,
+                item: OpenedItem {
+                    id: r.get(0)?,
+                    kind: r.get(1)?,
+                    title: r.get(2)?,
+                    subtitle: r.get(3)?,
+                    icon: r.get(4)?,
+                    route: r.get(5)?,
+                },
                 used_at: r.get(6)?,
             })
         })?
@@ -235,28 +233,16 @@ fn validate_item(item: &OpenedItem) -> Result<()> {
 
 /// Keep at most [`MAX_SEARCHES`] searches and [`MAX_ITEMS`] opened items.
 fn trim_caps(conn: &Connection) -> Result<()> {
-    conn.execute(
-        "DELETE FROM search_history
-          WHERE entry = 'search'
-            AND id NOT IN (
-                SELECT id FROM search_history
-                 WHERE entry = 'search'
-                 ORDER BY used_at DESC, rowid DESC
-                 LIMIT ?1
-            )",
-        params![MAX_SEARCHES as i64],
-    )?;
-    conn.execute(
-        "DELETE FROM search_history
-          WHERE entry = 'item'
-            AND id NOT IN (
-                SELECT id FROM search_history
-                 WHERE entry = 'item'
-                 ORDER BY used_at DESC, rowid DESC
-                 LIMIT ?1
-            )",
-        params![MAX_ITEMS as i64],
-    )?;
+    for (entry, limit) in [("search", MAX_SEARCHES), ("item", MAX_ITEMS)] {
+        conn.execute(
+            "DELETE FROM search_history
+              WHERE entry = ?1 AND id NOT IN (
+                  SELECT id FROM search_history WHERE entry = ?1
+                  ORDER BY used_at DESC, rowid DESC LIMIT ?2
+              )",
+            params![entry, limit as i64],
+        )?;
+    }
     Ok(())
 }
 
@@ -309,7 +295,10 @@ pub(crate) fn wipe(conn: &Connection) -> rusqlite::Result<()> {
 /// can put exactly that back through [`restore`].
 pub fn clear(conn: &Connection, now: i64) -> Result<SearchHistory> {
     let tx = conn.unchecked_transaction()?;
-    let removed = visible_history(&tx, now)?;
+    if !can_access(&tx)? {
+        return Ok(SearchHistory::default());
+    }
+    let removed = read_unexpired(&tx, now)?;
     wipe(&tx)?;
     tx.commit()?;
     Ok(removed)
@@ -357,26 +346,19 @@ pub fn restore(conn: &Connection, history: &SearchHistory, now: i64) -> Result<(
         if used_at < cutoff {
             continue;
         }
-        let item = OpenedItem {
-            id: saved.id.clone(),
-            kind: saved.kind.clone(),
-            title: saved.title.clone(),
-            subtitle: saved.subtitle.clone(),
-            icon: saved.icon.clone(),
-            route: saved.route.clone(),
-        };
-        validate_item(&item)?;
+        let item = &saved.item;
+        validate_item(item)?;
         let existing_used_at: Option<i64> = tx
             .query_row(
                 "SELECT used_at FROM search_history WHERE entry = 'item' AND id = ?1",
-                params![saved.id],
+                params![item.id],
                 |r| r.get(0),
             )
             .optional()?;
         if existing_used_at.is_some_and(|existing| existing >= used_at) {
             continue;
         }
-        put_item(&tx, &item, used_at)?;
+        put_item(&tx, item, used_at)?;
     }
 
     trim_caps(&tx)?;
@@ -387,14 +369,15 @@ pub fn restore(conn: &Connection, history: &SearchHistory, now: i64) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::Database;
 
     const DAY: i64 = 24 * 60 * 60 * 1000;
     const T0: i64 = 1_780_000_000_000;
 
-    fn db() -> Connection {
-        let conn = Connection::open_in_memory().unwrap();
-        crate::db::run_migrations_on_connection(&conn).unwrap();
-        conn
+    fn test_db() -> Database {
+        let db = Database::open_in_memory().unwrap();
+        db.run_migrations().unwrap();
+        db
     }
 
     fn queries(conn: &Connection, now: i64) -> Vec<String> {
@@ -408,7 +391,8 @@ mod tests {
 
     #[test]
     fn a_search_that_opened_a_result_comes_back_with_the_item() {
-        let conn = db();
+        let db = test_db();
+        let conn = db.conn();
         let item = OpenedItem {
             id: "skill:graphs".into(),
             kind: "skill".into(),
@@ -417,71 +401,74 @@ mod tests {
             icon: None,
             route: "/skills/graphs".into(),
         };
-        record(&conn, Some("graph theory"), &item, T0).unwrap();
+        record(conn, Some("graph theory"), &item, T0).unwrap();
 
-        let history = list(&conn, T0 + DAY).unwrap();
-        assert_eq!(queries(&conn, T0 + DAY), ["graph theory"]);
+        let history = list(conn, T0 + DAY).unwrap();
+        assert_eq!(queries(conn, T0 + DAY), ["graph theory"]);
         assert_eq!(history.searches[0].surface, "omni");
         assert_eq!(history.searches[0].used_at, T0);
+        let wire_item = serde_json::json!({
+            "id": "skill:graphs", "kind": "skill", "title": "Graph theory",
+            "subtitle": "Discrete maths", "icon": null, "route": "/skills/graphs", "used_at": T0
+        });
         assert_eq!(
-            history.items,
-            [RecentItem {
-                id: "skill:graphs".into(),
-                kind: "skill".into(),
-                title: "Graph theory".into(),
-                subtitle: Some("Discrete maths".into()),
-                icon: None,
-                route: "/skills/graphs".into(),
-                used_at: T0,
-            }]
+            serde_json::to_value(&history.items).unwrap(),
+            serde_json::json!([wire_item])
+        );
+        assert_eq!(
+            serde_json::from_value::<RecentItem>(wire_item).unwrap(),
+            RecentItem { item, used_at: T0 }
         );
     }
 
     #[test]
     fn the_same_search_typed_differently_is_one_row_moved_to_the_top() {
-        let conn = db();
-        record(&conn, Some("Graph Theory"), &item("skill:a"), T0).unwrap();
-        record(&conn, Some("recursion"), &item("skill:a"), T0 + 1).unwrap();
+        let db = test_db();
+        let conn = db.conn();
+        record(conn, Some("Graph Theory"), &item("skill:a"), T0).unwrap();
+        record(conn, Some("recursion"), &item("skill:a"), T0 + 1).unwrap();
         // Capitals, extra spacing and full-width forms all match the first.
         record(
-            &conn,
+            conn,
             Some("  graph\u{3000}  theory "),
             &item("skill:a"),
             T0 + 2,
         )
         .unwrap();
-        assert_eq!(queries(&conn, T0 + 3), ["graph theory", "recursion"]);
-        record(&conn, Some("ＧＲＡＰＨ THEORY"), &item("skill:a"), T0 + 4).unwrap();
-        record(&conn, Some("recursion"), &item("skill:a"), T0 + 5).unwrap();
-        assert_eq!(queries(&conn, T0 + 6), ["recursion", "ＧＲＡＰＨ THEORY"]);
-        let history = list(&conn, T0 + 6).unwrap();
+        assert_eq!(queries(conn, T0 + 3), ["graph theory", "recursion"]);
+        record(conn, Some("ＧＲＡＰＨ THEORY"), &item("skill:a"), T0 + 4).unwrap();
+        record(conn, Some("recursion"), &item("skill:a"), T0 + 5).unwrap();
+        assert_eq!(queries(conn, T0 + 6), ["recursion", "ＧＲＡＰＨ THEORY"]);
+        let history = list(conn, T0 + 6).unwrap();
         assert_eq!(history.searches[0].used_at, T0 + 5);
     }
 
     #[test]
     fn an_item_opened_again_moves_to_the_top_once() {
-        let conn = db();
+        let db = test_db();
+        let conn = db.conn();
         let a = item("skill:a");
         let b = item("course:b");
-        record(&conn, None, &a, T0).unwrap();
-        record(&conn, None, &b, T0 + 1).unwrap();
-        record(&conn, None, &a, T0 + 2).unwrap();
-        assert_eq!(item_ids(&conn, T0 + 3), ["skill:a", "course:b"]);
-        assert!(queries(&conn, T0 + 3).is_empty());
+        record(conn, None, &a, T0).unwrap();
+        record(conn, None, &b, T0 + 1).unwrap();
+        record(conn, None, &a, T0 + 2).unwrap();
+        assert_eq!(item_ids(conn, T0 + 3), ["skill:a", "course:b"]);
+        assert!(queries(conn, T0 + 3).is_empty());
     }
 
     #[test]
     fn twenty_searches_and_eight_items_are_kept_newest_first() {
-        let conn = db();
+        let db = test_db();
+        let conn = db.conn();
         for n in 0..25 {
             let opened = item(&format!("skill:s{n}"));
-            record(&conn, Some(&format!("query {n}")), &opened, T0 + n).unwrap();
+            record(conn, Some(&format!("query {n}")), &opened, T0 + n).unwrap();
         }
-        let kept = queries(&conn, T0 + 30);
+        let kept = queries(conn, T0 + 30);
         assert_eq!(kept.len(), MAX_SEARCHES);
         assert_eq!(kept.first().unwrap(), "query 24");
         assert_eq!(kept.last().unwrap(), "query 5");
-        let items = item_ids(&conn, T0 + 30);
+        let items = item_ids(conn, T0 + 30);
         assert_eq!(items.len(), MAX_ITEMS);
         assert_eq!(items.first().unwrap(), "skill:s24");
         assert_eq!(items.last().unwrap(), "skill:s17");
@@ -489,77 +476,82 @@ mod tests {
 
     #[test]
     fn rows_untouched_for_ninety_days_are_gone_when_the_list_is_read() {
-        let conn = db();
-        record(&conn, Some("old search"), &item("skill:old"), T0).unwrap();
-        record(&conn, Some("newer search"), &item("skill:new"), T0 + DAY).unwrap();
+        let db = test_db();
+        let conn = db.conn();
+        record(conn, Some("old search"), &item("skill:old"), T0).unwrap();
+        record(conn, Some("newer search"), &item("skill:new"), T0 + DAY).unwrap();
         // Exactly 90 days is still kept; a moment later it is not.
-        assert_eq!(queries(&conn, T0 + 90 * DAY).len(), 2);
-        assert_eq!(queries(&conn, T0 + 90 * DAY + 1), ["newer search"]);
-        assert_eq!(item_ids(&conn, T0 + 90 * DAY + 1), ["skill:new"]);
+        assert_eq!(queries(conn, T0 + 90 * DAY).len(), 2);
+        assert_eq!(queries(conn, T0 + 90 * DAY + 1), ["newer search"]);
+        assert_eq!(item_ids(conn, T0 + 90 * DAY + 1), ["skill:new"]);
         // Deleted, not hidden: reading at an earlier time does not bring it back.
-        assert_eq!(queries(&conn, T0 + 1), ["newer search"]);
+        assert_eq!(queries(conn, T0 + 1), ["newer search"]);
     }
 
     #[test]
     fn text_under_two_characters_is_not_kept_and_long_text_is_cut_at_200() {
-        let conn = db();
-        record(&conn, Some(" a "), &item("skill:a"), T0).unwrap();
-        record(&conn, Some("   "), &item("skill:a"), T0 + 1).unwrap();
-        assert!(queries(&conn, T0 + 2).is_empty());
+        let db = test_db();
+        let conn = db.conn();
+        record(conn, Some(" a "), &item("skill:a"), T0).unwrap();
+        record(conn, Some("   "), &item("skill:a"), T0 + 1).unwrap();
+        assert!(queries(conn, T0 + 2).is_empty());
         // The item opened from a too-short search is still remembered.
-        assert_eq!(item_ids(&conn, T0 + 2), ["skill:a"]);
+        assert_eq!(item_ids(conn, T0 + 2), ["skill:a"]);
 
-        record(&conn, Some("ab"), &item("skill:a"), T0 + 3).unwrap();
+        record(conn, Some("ab"), &item("skill:a"), T0 + 3).unwrap();
         let long = format!("{} tail", "x".repeat(MAX_QUERY_CHARS));
-        record(&conn, Some(&long), &item("skill:a"), T0 + 4).unwrap();
-        let kept = queries(&conn, T0 + 5);
+        record(conn, Some(&long), &item("skill:a"), T0 + 4).unwrap();
+        let kept = queries(conn, T0 + 5);
         assert_eq!(kept[0], "x".repeat(MAX_QUERY_CHARS));
         assert_eq!(kept[1], "ab");
         // Characters, not bytes: 200 Devanagari letters are kept whole.
         let hindi = "क".repeat(MAX_QUERY_CHARS + 5);
-        record(&conn, Some(&hindi), &item("skill:a"), T0 + 6).unwrap();
-        assert_eq!(queries(&conn, T0 + 7)[0].chars().count(), MAX_QUERY_CHARS);
+        record(conn, Some(&hindi), &item("skill:a"), T0 + 6).unwrap();
+        assert_eq!(queries(conn, T0 + 7)[0].chars().count(), MAX_QUERY_CHARS);
     }
 
     #[test]
     fn delete_forgets_one_row_of_either_kind() {
-        let conn = db();
-        record(&conn, Some("graphs"), &item("skill:g"), T0).unwrap();
-        record(&conn, Some("sorting"), &item("course:s"), T0 + 1).unwrap();
-        let history = list(&conn, T0 + 2).unwrap();
+        let db = test_db();
+        let conn = db.conn();
+        record(conn, Some("graphs"), &item("skill:g"), T0).unwrap();
+        record(conn, Some("sorting"), &item("course:s"), T0 + 1).unwrap();
+        let history = list(conn, T0 + 2).unwrap();
         let sorting = &history.searches[0];
         assert_eq!(sorting.query, "sorting");
 
-        delete(&conn, &sorting.id).unwrap();
-        delete(&conn, "skill:g").unwrap();
-        assert_eq!(queries(&conn, T0 + 2), ["graphs"]);
-        assert_eq!(item_ids(&conn, T0 + 2), ["course:s"]);
+        delete(conn, &sorting.id).unwrap();
+        delete(conn, "skill:g").unwrap();
+        assert_eq!(queries(conn, T0 + 2), ["graphs"]);
+        assert_eq!(item_ids(conn, T0 + 2), ["course:s"]);
         // Deleting something already gone is not an error.
-        delete(&conn, "skill:g").unwrap();
+        delete(conn, "skill:g").unwrap();
     }
 
     #[test]
     fn clear_returns_the_rows_and_restore_puts_exactly_them_back() {
-        let conn = db();
-        record(&conn, Some("graphs"), &item("skill:g"), T0).unwrap();
-        record(&conn, Some("sorting"), &item("course:s"), T0 + 1).unwrap();
-        let before = list(&conn, T0 + 2).unwrap();
+        let db = test_db();
+        let conn = db.conn();
+        record(conn, Some("graphs"), &item("skill:g"), T0).unwrap();
+        record(conn, Some("sorting"), &item("course:s"), T0 + 1).unwrap();
+        let before = list(conn, T0 + 2).unwrap();
 
-        let cleared = clear(&conn, T0 + 2).unwrap();
+        let cleared = clear(conn, T0 + 2).unwrap();
         assert_eq!(cleared, before);
-        assert_eq!(list(&conn, T0 + 2).unwrap(), SearchHistory::default());
+        assert_eq!(list(conn, T0 + 2).unwrap(), SearchHistory::default());
 
-        restore(&conn, &cleared, T0 + 3).unwrap();
-        assert_eq!(list(&conn, T0 + 3).unwrap(), before);
+        restore(conn, &cleared, T0 + 3).unwrap();
+        assert_eq!(list(conn, T0 + 3).unwrap(), before);
     }
 
     #[test]
     fn restore_obeys_the_rules() {
-        let conn = db();
-        record(&conn, Some("graphs"), &item("skill:g"), T0).unwrap();
-        let cleared = clear(&conn, T0 + 2).unwrap();
+        let db = test_db();
+        let conn = db.conn();
+        record(conn, Some("graphs"), &item("skill:g"), T0).unwrap();
+        let cleared = clear(conn, T0 + 2).unwrap();
         // Searched again after clearing: the newer row wins over the restored one.
-        record(&conn, Some("GRAPHS"), &item("skill:g"), T0 + 10).unwrap();
+        record(conn, Some("GRAPHS"), &item("skill:g"), T0 + 10).unwrap();
         // A forged set: too-short text, an expired row, a malformed item.
         let mut forged = cleared.clone();
         forged.searches.push(RecentSearch {
@@ -574,73 +566,77 @@ mod tests {
             query: "ancient".into(),
             used_at: T0 - 91 * DAY,
         });
-        restore(&conn, &forged, T0 + 11).unwrap();
-        let history = list(&conn, T0 + 11).unwrap();
-        assert_eq!(queries(&conn, T0 + 11), ["GRAPHS"]);
+        restore(conn, &forged, T0 + 11).unwrap();
+        let history = list(conn, T0 + 11).unwrap();
+        assert_eq!(queries(conn, T0 + 11), ["GRAPHS"]);
         assert_eq!(history.searches[0].used_at, T0 + 10);
-        assert_eq!(item_ids(&conn, T0 + 11), ["skill:g"]);
+        assert_eq!(item_ids(conn, T0 + 11), ["skill:g"]);
 
         let mut bad = SearchHistory::default();
         let mut wrong = cleared.items[0].clone();
-        wrong.kind = "dao".into();
+        wrong.item.kind = "dao".into();
         bad.items.push(wrong);
         assert!(matches!(
-            restore(&conn, &bad, T0 + 12),
+            restore(conn, &bad, T0 + 12),
             Err(SearchHistoryError::InvalidItem(_))
         ));
     }
 
     #[test]
     fn a_malformed_item_is_refused_without_echoing_it() {
-        let conn = db();
+        let db = test_db();
+        let conn = db.conn();
         let mut wrong = item("skill:x");
         wrong.kind = "secret-kind".into();
-        let err = record(&conn, Some("private words"), &wrong, T0).unwrap_err();
+        let err = record(conn, Some("private words"), &wrong, T0).unwrap_err();
         assert!(!err.to_string().contains("secret-kind"));
         assert!(!err.to_string().contains("private words"));
         let mut no_route = item("skill:x");
         no_route.route = "https://elsewhere.example".into();
-        assert!(record(&conn, None, &no_route, T0).is_err());
+        assert!(record(conn, None, &no_route, T0).is_err());
         let mut no_title = item("skill:x");
         no_title.title = "   ".into();
-        assert!(record(&conn, None, &no_title, T0).is_err());
+        assert!(record(conn, None, &no_title, T0).is_err());
         // Nothing of a refused record is kept, not even its search.
-        assert_eq!(list(&conn, T0).unwrap(), SearchHistory::default());
+        assert_eq!(list(conn, T0).unwrap(), SearchHistory::default());
     }
 
     #[test]
     fn switching_off_erases_both_kinds_and_blocks_record_and_undo() {
-        let conn = db();
+        let db = test_db();
+        let conn = db.conn();
         let opened = item("skill:g");
-        record(&conn, Some("graphs"), &opened, T0).unwrap();
-        let saved = list(&conn, T0).unwrap();
-        SettingsStore::set_raw(&conn, keys::SEARCH_REMEMBER_RECENT.key, "false").unwrap();
-        record(&conn, Some("sorting"), &opened, T0 + 1).unwrap();
-        restore(&conn, &saved, T0 + 2).unwrap();
-        assert_eq!(list(&conn, T0 + 3).unwrap(), SearchHistory::default());
-        SettingsStore::set_raw(&conn, keys::SEARCH_REMEMBER_RECENT.key, "true").unwrap();
-        assert_eq!(list(&conn, T0 + 4).unwrap(), SearchHistory::default());
+        record(conn, Some("graphs"), &opened, T0).unwrap();
+        let saved = list(conn, T0).unwrap();
+        SettingsStore::set_raw(conn, keys::SEARCH_REMEMBER_RECENT.key, "false").unwrap();
+        record(conn, Some("sorting"), &opened, T0 + 1).unwrap();
+        restore(conn, &saved, T0 + 2).unwrap();
+        assert_eq!(list(conn, T0 + 3).unwrap(), SearchHistory::default());
+        SettingsStore::set_raw(conn, keys::SEARCH_REMEMBER_RECENT.key, "true").unwrap();
+        assert_eq!(list(conn, T0 + 4).unwrap(), SearchHistory::default());
     }
 
     #[test]
-    fn assessment_hides_history_and_blocks_record_and_undo_until_it_ends() {
-        let conn = db();
+    fn assessment_hides_history_and_blocks_record_clear_and_undo_until_it_ends() {
+        let db = test_db();
+        let conn = db.conn();
         let opened = item("skill:g");
-        record(&conn, Some("cleared"), &opened, T0).unwrap();
-        let saved = clear(&conn, T0).unwrap();
-        record(&conn, Some("before attempt"), &opened, T0 + 1).unwrap();
-        let before = list(&conn, T0 + 1).unwrap();
+        record(conn, Some("cleared"), &opened, T0).unwrap();
+        let saved = clear(conn, T0).unwrap();
+        record(conn, Some("before attempt"), &opened, T0 + 1).unwrap();
+        let before = list(conn, T0 + 1).unwrap();
         conn.execute("INSERT INTO integrity_sessions(id) VALUES ('attempt')", [])
             .unwrap();
-        assert_eq!(list(&conn, T0 + 2).unwrap(), SearchHistory::default());
-        record(&conn, Some("during attempt"), &item("course:s"), T0 + 3).unwrap();
-        restore(&conn, &saved, T0 + 4).unwrap();
+        assert_eq!(list(conn, T0 + 2).unwrap(), SearchHistory::default());
+        record(conn, Some("during attempt"), &item("course:s"), T0 + 3).unwrap();
+        assert_eq!(clear(conn, T0 + 3).unwrap(), SearchHistory::default());
+        restore(conn, &saved, T0 + 4).unwrap();
         conn.execute(
             "UPDATE integrity_sessions SET ended_at = datetime('now')",
             [],
         )
         .unwrap();
-        assert_eq!(list(&conn, T0 + 5).unwrap(), before);
+        assert_eq!(list(conn, T0 + 5).unwrap(), before);
     }
 
     #[test]
@@ -666,7 +662,7 @@ mod tests {
             .unwrap()
             .items
             .into_iter()
-            .map(|i| i.id)
+            .map(|i| i.item.id)
             .collect()
     }
 }
