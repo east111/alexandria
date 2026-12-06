@@ -1,6 +1,6 @@
 # Move the decision-tier pin from 1.13 to 1.14
 
-Triage: ready-for-agent
+Triage: needs-info
 Type: task
 Repos: alexandria, alexandria-cloud, alexandria-monitoring
 Part of: docs/small-models-spec.md
@@ -30,3 +30,40 @@ Spec: Shared → Jev stays the decision tier; Testing Decisions → Offline eval
 ## Notes
 
 - 2026-12-05: ticket written with the spec.
+
+- 2026-12-06: The checkout contained contract mocks and an evaluator schema, with no saved provider responses or independently labelled decision corpus. The owner authorized one English synthetic job-description smoke comparison, up to USD 1 total. The operator owns credential entry and the live run. This preparation contains no provider recordings or acceptance reports.
+- Both vendor manifests verify internally in the prepared service checkouts. Against the app source, both services' taxonomy exporters differ and Cloud's decision client also differs. Coordinate the refresh after acceptance.
+
+- Runner commit `003726c8`. On Rust 1.91.0, `run.sh MODEL test` passed all eight decision-crate tests, three fixture-runner tests and all-target Clippy for each pin. Both previews matched apart from the pin. The three lexical baselines matched the app's JD matcher on the exported skill names. App, Cloud and observer formatting passed, as did the eight vendored decision tests and all-target decision-crate Clippy for each service.
+
+### First comparison
+
+The [smoke manifest](../../scripts/jev-fixtures/english-jd-smoke/manifest.json) fixes the task, language, taxonomy digest, rubric and confidence cutoffs at 0.50 and 0.80. The three [job descriptions and expected labels](../../scripts/jev-fixtures/english-jd-smoke/inputs.jsonl) are agent-authored and cover required, preferred, excluded and unsupported skills. The lexical baseline uses display-name matches on the [exported taxonomy](../../scripts/jev-fixtures/english-jd-smoke/taxonomy.json), counting a match as required with unknown Bloom. Each row fixes its two candidates to test classification. Human-held-out quality review and assist approvals remain separate.
+
+The [runner](../../scripts/jev-fixtures/run.sh) builds isolated copies for both exact pins. For each pin it sends three contract requests (Choice, Score and Noul on the first job description) and one learning request per description. Only the source passages and selected skill definitions enter learning requests. Both pins receive identical states and questions. Across the pair, 12 requests contain 42 questions. The preflight reserves 65,536 input tokens per question, or 2,752,512 tokens and USD 0.115605504 total. It refuses a plan above USD 1 before sending. Both versions cost USD 0.042 per million input tokens, with free output. [Provider model limits and prices](https://docs.typesafe.ai/models)
+
+Run the following from the app repo. Set `evidence` to one persistent private directory for this comparison. Use the same directory if interrupted. A shared Cargo target directory avoids rebuilding dependencies between commands. Preview and replay work offline with cached build dependencies. The operator provides `ALEXANDRIA_JEV_API_KEY` through their secret environment only for capture.
+
+```sh
+umask 077
+runner=scripts/jev-fixtures/run.sh
+mkdir -p "${evidence:?set evidence to the private comparison directory}"
+for model in jev-1.13.0 jev-1.14.0; do
+  "$runner" "$model" test || exit 1
+  "$runner" "$model" preview > "$evidence/$model.requests.json" || exit 1
+done
+```
+
+After inspecting both previews, run once per missing version. Capture opens each file exclusively, sends each request once with redirects and retries disabled, and records elapsed time, the original successful HTTP response body or a failure. Preserve partial captures for inspection. A failed or interrupted attempt still counts against the authorization.
+
+```sh
+for model in jev-1.13.0 jev-1.14.0; do
+  fixture="$evidence/$model.capture.jsonl"
+  if [ ! -e "$fixture" ]; then
+    "$runner" "$model" record-approved-synthetic "$fixture"
+  fi
+  "$runner" "$model" replay "$fixture" > "$evidence/$model.report.json"
+done
+```
+
+Replay checks the corpus and request hashes, both model pins and all three answer contracts. It runs `examples/evaluate.rs` on the saved replies. Failed calls count as missed predictions. Record both genuine reports here after capture. The evaluator's confidence cutoffs select predictions and its reports always set `rollout_approved` to false. A claim about model quality still needs independently labelled examples and pre-agreed metric targets.
