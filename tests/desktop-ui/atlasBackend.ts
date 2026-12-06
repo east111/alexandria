@@ -104,7 +104,7 @@ export function atlasBackend(scenario: AtlasScenario | null = null, options: Atl
     { key: 'learner.targets', kind: 'json', default_value: '[]' },
     { key: 'instructor.graph_prefs', kind: 'json', default_value: '{}' },
     { key: 'ui.skill_graph_view', kind: 'string', default_value: 'simple' },
-    { key: 'ui.skill_graph_expanded_view', kind: 'string', default_value: 'web' },
+    { key: 'ui.skill_graph_expanded_view', kind: 'string', default_value: 'simple' },
   ]
   const settingsByProfile = new Map<string, SettingEntry[]>()
   function settingsOf(profile: string): SettingEntry[] {
