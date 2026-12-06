@@ -142,7 +142,10 @@
     "shortAnswerPlaceholder": "Escribe tu respuesta…",
     "previous": "Anterior",
     "next": "Siguiente",
-    "submitQuiz": "Enviar cuestionario"
+    "submitQuiz": "Enviar cuestionario",
+    "showHint": "Mostrar pista",
+    "nextHint": "Siguiente pista ({shown} de {total})",
+    "hintStep": "Pista {step} de {total}:"
   },
   "mcq": {
     "parseError": "No se pudo leer esta pregunta. ({error})",

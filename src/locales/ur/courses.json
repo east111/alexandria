@@ -142,7 +142,10 @@
     "shortAnswerPlaceholder": "اپنا جواب لکھیں…",
     "previous": "پچھلا",
     "next": "اگلا",
-    "submitQuiz": "کوئز جمع کریں"
+    "submitQuiz": "کوئز جمع کریں",
+    "showHint": "اشارہ دکھائیں",
+    "nextHint": "اگلا اشارہ ({total} میں سے {shown})",
+    "hintStep": "اشارہ {step}/{total}:"
   },
   "mcq": {
     "parseError": "یہ سوال نہیں پڑھا جا سکا۔ ({error})",

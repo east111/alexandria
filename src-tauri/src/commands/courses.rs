@@ -1539,8 +1539,8 @@ mod tests {
             let author = Author::new().await;
             let package = author.import().await;
             author.course_with(Some(&package.hash));
-            let draft = |status: &str| StudioRun {
-                id: "draft-1".into(),
+            let draft = |id: &str, kind: DraftKind, status: &str| StudioRun {
+                id: id.into(),
                 course_id: "course-induction".into(),
                 element_id: "element-package".into(),
                 workflow_name: String::new(),
@@ -1554,29 +1554,54 @@ mod tests {
                 created_at: "2026-12-06T00:00:00Z".into(),
                 applied_fingerprint: None,
                 draft: Some(DraftMeta {
-                    kind: DraftKind::Summary,
+                    kind,
                     reviewed: status == "applied",
                     edited: false,
+                    item: matches!(kind, DraftKind::HintLadder).then(|| "q1".into()),
+                    kept_element_id: None,
                 }),
             };
+            for (index, kind) in [
+                DraftKind::Summary,
+                DraftKind::Quiz,
+                DraftKind::HintLadder,
+                DraftKind::Flashcards,
+            ]
+            .into_iter()
+            .enumerate()
             {
-                let db = author.db.lock().unwrap();
-                alexandria_studio::store::put(db.conn(), "run", "draft-1", 0, &draft("review"))
+                let id = format!("draft-{index}");
+                {
+                    let db = author.db.lock().unwrap();
+                    alexandria_studio::store::put(
+                        db.conn(),
+                        "run",
+                        &id,
+                        0,
+                        &draft(&id, kind, "review"),
+                    )
                     .unwrap();
-            }
+                }
 
-            let error = author.prepare(true).await.err().expect("refused");
-            assert!(error.starts_with("unreviewed_drafts"), "{error}");
-            assert!(error.contains("Warehouse induction"), "{error}");
-            // Preparing it locally for the author's own enrolment is not publishing.
-            assert!(author.prepare(false).await.is_ok());
+                let error = author.prepare(true).await.err().expect("refused");
+                assert!(error.starts_with("unreviewed_drafts"), "{kind:?}: {error}");
+                assert!(error.contains("Warehouse induction"), "{kind:?}: {error}");
+                // Preparing it locally for the author's own enrolment is not publishing.
+                assert!(author.prepare(false).await.is_ok());
 
-            {
-                let db = author.db.lock().unwrap();
-                alexandria_studio::store::put(db.conn(), "run", "draft-1", 1, &draft("applied"))
+                {
+                    let db = author.db.lock().unwrap();
+                    alexandria_studio::store::put(
+                        db.conn(),
+                        "run",
+                        &id,
+                        1,
+                        &draft(&id, kind, "applied"),
+                    )
                     .unwrap();
+                }
+                author.prepare(true).await.expect("publishes once reviewed");
             }
-            author.prepare(true).await.expect("publishes once reviewed");
             author.node.shutdown().await.unwrap();
         }
 

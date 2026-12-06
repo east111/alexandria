@@ -589,9 +589,17 @@ pub async fn studio_prepare_draft(
     element_id: String,
     kind: DraftKind,
     connection_id: String,
+    item: Option<String>,
 ) -> Result<StudioDocument<StudioRun>, String> {
     with_db(&state, |db| {
-        crate::studio_drafts::prepare(db, &course_id, &element_id, kind, &connection_id)
+        crate::studio_drafts::prepare(
+            db,
+            &course_id,
+            &element_id,
+            kind,
+            item.as_deref(),
+            &connection_id,
+        )
     })
 }
 

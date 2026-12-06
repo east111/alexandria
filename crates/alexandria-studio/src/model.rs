@@ -169,6 +169,13 @@ pub struct StudioRunStep {
 pub enum DraftKind {
     /// A short summary of a text lesson with its key terms.
     Summary,
+    /// A practice quiz for a text lesson, kept as a new quiz after it.
+    Quiz,
+    /// Three hints, from a nudge to almost the answer, for one question of
+    /// a practice quiz.
+    HintLadder,
+    /// Revision flashcards for a text lesson, kept at its end.
+    Flashcards,
 }
 
 /// What marks a run as a draft: its kind, and whether a person has approved
@@ -180,6 +187,13 @@ pub struct DraftMeta {
     /// The author changed the text before keeping it.
     #[serde(default)]
     pub edited: bool,
+    /// The part of the element the draft is for, when it is not the whole
+    /// element: a question's id for a hint ladder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
+    /// The element a kept draft created (a kept quiz), which Undo removes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_element_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

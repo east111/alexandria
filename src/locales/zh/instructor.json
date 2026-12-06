@@ -174,7 +174,8 @@
       "errNeedQuestion": "至少添加一道题目。",
       "errNoPrompt": "第 {number} 题没有题目提示。",
       "errTooFewOptions": "第 {number} 题至少需要两个选项。",
-      "errNoCorrect": "第 {number} 题没有标记任何正确答案。"
+      "errNoCorrect": "第 {number} 题没有标记任何正确答案。",
+      "hintsHeading": "提示"
     },
     "text": {
       "heading": "课时正文（Markdown）",
@@ -412,7 +413,63 @@
         "local": "在此设备上",
         "private_network": "在你的网络中",
         "cloud": "托管"
-      }
+      },
+      "draftForLesson": "为本课起草",
+      "draftHints": "起草提示",
+      "draftType": "起草类型",
+      "kinds": {
+        "summary": "摘要和关键术语",
+        "quiz": "练习测验",
+        "hint_ladder": "三步提示阶梯",
+        "flashcards": "闪卡"
+      },
+      "setupTitles": {
+        "summary": "起草摘要和关键术语",
+        "quiz": "起草练习测验",
+        "hint_ladder": "起草三步提示阶梯",
+        "flashcards": "起草闪卡"
+      },
+      "setupHelps": {
+        "summary": "由你设置的模型为本课起草简短摘要和关键术语。在你保留之前，任何内容都不会进入课程。",
+        "quiz": "由你设置的模型根据本课起草单选练习题。在你保留之前，任何内容都不会进入课程。",
+        "hint_ladder": "由你设置的模型为一道题起草三条渐进提示。在你保留之前，任何内容都不会进入测验。",
+        "flashcards": "由你设置的模型为本课起草复习闪卡。在你保留之前，任何内容都不会进入课程。"
+      },
+      "sendsQuestionTo": "将这道题、其选项和答案发送到 {name}（{location}，{host}）。",
+      "noQuestionsForHints": "请求提示前，请先添加并保存至少一道题。",
+      "panelTitles": {
+        "summary": "摘要草稿",
+        "quiz": "测验草稿",
+        "hint_ladder": "提示阶梯草稿",
+        "flashcards": "闪卡草稿"
+      },
+      "keepHelps": {
+        "summary": "保留后，摘要和关键术语会添加到课程末尾。",
+        "quiz": "保留后，会在本课后立即添加一份练习测验。",
+        "hint_ladder": "保留后，这三条提示会附加到该题目上。",
+        "flashcards": "保留后，这些闪卡会添加到课程末尾。"
+      },
+      "keptMessages": {
+        "summary": "已添加到课程末尾。",
+        "quiz": "已作为练习测验添加到本课之后。",
+        "hint_ladder": "已附加到该题目。",
+        "flashcards": "已添加到课程末尾。"
+      },
+      "quizTitle": "{lesson}测验",
+      "question": "题目",
+      "questionNumber": "第 {number} 题",
+      "addQuestion": "添加题目",
+      "removeQuestion": "移除第 {number} 题",
+      "optionNumber": "选项 {number}",
+      "correctOption": "正确",
+      "addOption": "添加选项",
+      "removeOption": "移除选项 {number}",
+      "hintStep": "提示 {step}",
+      "flashcards": "闪卡",
+      "cardFront": "正面",
+      "cardBack": "背面",
+      "addCard": "添加闪卡",
+      "removeCard": "移除 {front}"
     }
   }
 }

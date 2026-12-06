@@ -142,7 +142,10 @@
     "shortAnswerPlaceholder": "तुमचे उत्तर टाइप करा…",
     "previous": "मागील",
     "next": "पुढील",
-    "submitQuiz": "प्रश्नमंजुषा सादर करा"
+    "submitQuiz": "प्रश्नमंजुषा सादर करा",
+    "showHint": "इशारा दाखवा",
+    "nextHint": "पुढील इशारा ({total} पैकी {shown})",
+    "hintStep": "इशारा {step}/{total}:"
   },
   "mcq": {
     "parseError": "हा प्रश्न वाचता आला नाही. ({error})",

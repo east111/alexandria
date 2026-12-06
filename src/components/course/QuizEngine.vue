@@ -32,6 +32,7 @@ const error = ref<string | null>(null)
 // Quiz state
 const currentIndex = ref(0)
 const answers = ref<Record<string, number[] | string>>({})
+const revealedHints = ref<Record<string, number>>({})
 const submitted = ref(false)
 const result = ref<QuizResult | null>(null)
 const startTime = ref(Date.now())
@@ -39,6 +40,23 @@ const startTime = ref(Date.now())
 const currentQuestion = computed(() => quiz.value?.questions[currentIndex.value] ?? null)
 const totalQuestions = computed(() => quiz.value?.questions.length ?? 0)
 const isLastQuestion = computed(() => currentIndex.value >= totalQuestions.value - 1)
+const currentHints = computed(() => {
+  if (props.elementType === 'assessment') return []
+  return (currentQuestion.value?.hints ?? []).map(h => h.trim()).filter(Boolean)
+})
+const revealedHintCount = computed(() =>
+  currentQuestion.value ? (revealedHints.value[currentQuestion.value.id] ?? 0) : 0,
+)
+const visibleHints = computed(() => currentHints.value.slice(0, revealedHintCount.value))
+const hasMoreHints = computed(() => revealedHintCount.value < currentHints.value.length)
+
+function revealNextHint() {
+  if (!currentQuestion.value || !hasMoreHints.value) return
+  revealedHints.value = {
+    ...revealedHints.value,
+    [currentQuestion.value.id]: revealedHintCount.value + 1,
+  }
+}
 
 const currentAnswer = computed(() => {
   if (!currentQuestion.value) return undefined
@@ -56,6 +74,7 @@ function parseAndResetQuiz(json: string) {
   quiz.value = parsed
   currentIndex.value = 0
   answers.value = {}
+  revealedHints.value = {}
   submitted.value = false
   result.value = null
   startTime.value = Date.now()
@@ -266,7 +285,7 @@ watch(() => [props.contentCid, props.contentInline, props.elementId], init)
       </div>
 
       <!-- Results banner -->
-      <AppButton v-if="submitted && !readOnly && !result?.passed" size="sm" variant="secondary" @click="submitted = false; result = null; answers = {}; currentIndex = 0; startTime = Date.now()">{{ $t('common.actions.retry') }}</AppButton>
+      <AppButton v-if="submitted && !readOnly && !result?.passed" size="sm" variant="secondary" @click="submitted = false; result = null; answers = {}; revealedHints = {}; currentIndex = 0; startTime = Date.now()">{{ $t('common.actions.retry') }}</AppButton>
       <AppAlert v-if="submitted && result" :variant="result.passed ? 'success' : 'warning'">
         <template #title>{{ result.passed ? $t('courses.quiz.passed') : $t('courses.quiz.notYet') }}</template>
         {{ $t('courses.quiz.scoreLine', { pct: Math.round(result.score * 100), earned: result.earned_points, total: result.total_points }) }}
@@ -330,6 +349,31 @@ watch(() => [props.contentCid, props.contentInline, props.elementId], init)
             :disabled="submitted"
             @input="setTextAnswer(currentQuestion.id, ($event.target as HTMLInputElement).value)"
           />
+        </div>
+
+        <!-- Progressive hint ladder (practice quizzes only, offline) -->
+        <div v-if="currentHints.length > 0" class="space-y-2 border-t border-border pt-3" data-quiz-hints>
+          <ol v-if="visibleHints.length > 0" class="space-y-2">
+            <li
+              v-for="(hint, idx) in visibleHints"
+              :key="idx"
+              class="rounded-lg bg-muted/30 px-3 py-2 text-xs text-foreground"
+              data-quiz-hint
+            >
+              <span class="me-1.5 font-semibold text-muted-foreground">{{ $t('courses.quiz.hintStep', { step: idx + 1, total: currentHints.length }) }}</span>
+              <span>{{ hint }}</span>
+            </li>
+          </ol>
+          <AppButton
+            v-if="hasMoreHints && !submitted"
+            type="button"
+            variant="secondary"
+            size="sm"
+            data-quiz-hint-next
+            @click="revealNextHint"
+          >
+            {{ revealedHintCount === 0 ? $t('courses.quiz.showHint') : $t('courses.quiz.nextHint', { shown: revealedHintCount, total: currentHints.length }) }}
+          </AppButton>
         </div>
 
         <!-- Explanation (after submit) -->

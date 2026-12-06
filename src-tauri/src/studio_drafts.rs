@@ -19,19 +19,21 @@ use rusqlite::Connection;
 
 use crate::ai_access::{may_use, no_attempt_in_progress, Surface};
 
-/// Stores a draft request for `element_id` to `connection_id`, or returns
-/// the stored draft for the same lesson text and model.
+/// Stores a draft request for `element_id` (and optional `item`, such as a
+/// question id for a hint ladder) to `connection_id`, or returns the stored
+/// draft for the same input and model.
 pub fn prepare(
     db: &Connection,
     course_id: &str,
     element_id: &str,
     kind: DraftKind,
+    item: Option<&str>,
     connection_id: &str,
 ) -> alexandria_studio::Result<StudioDocument<StudioRun>> {
     no_attempt_in_progress(db, Surface::StudioRun).map_err(run_error)?;
     store::owns_course(db, course_id)?;
     may_use(db, &store::connection(db, connection_id)?.value).map_err(run_error)?;
-    drafts::prepare(db, course_id, element_id, kind, connection_id)
+    drafts::prepare(db, course_id, element_id, kind, item, connection_id)
 }
 
 /// The request to send for a prepared (or failed) draft, after the gates.
@@ -61,8 +63,12 @@ mod tests {
     use crate::ai_chat::turn::fixtures::{attempt, born_years_ago, connection, db};
     use alexandria_studio::drafts::DraftLabels;
     use alexandria_studio::Error;
+    use serde_json::{json, Value};
 
-    const GOOD: &str = r#"{"summary":"Conditional probability narrows the sample space.","key_terms":[{"term":"Conditional probability","definition":"The chance of A once B is known."}]}"#;
+    const GOOD_SUMMARY: &str = r#"{"summary":"Conditional probability narrows the sample space.","key_terms":[{"term":"Conditional probability","definition":"The chance of A once B is known."}]}"#;
+    const GOOD_QUIZ: &str = r#"{"questions":[{"question":"What happens to the sample space once B is known?","options":["It narrows to outcomes in B","It doubles","It stays unchanged"],"correct_index":0},{"question":"Which formula gives P(A|B)?","options":["P(A) + P(B)","P(A and B) / P(B)","P(A) * P(B)"],"correct_index":1}]}"#;
+    const GOOD_HINTS: &str = r#"{"hints":["Look at what knowing B rules out.","Only outcomes where B happened still count.","Focus on the subset of outcomes inside B."]}"#;
+    const GOOD_FLASHCARDS: &str = r#"{"cards":[{"front":"Conditional probability","back":"The probability of A given that B occurred."},{"front":"Sample space","back":"The set of all possible outcomes."}]}"#;
 
     /// The fixture profile, as the author of its course.
     fn author() -> Connection {
@@ -72,32 +78,109 @@ mod tests {
         conn
     }
 
-    fn lesson(conn: &Connection) -> Option<String> {
+    fn element_content(conn: &Connection, id: &str) -> Option<String> {
         conn.query_row(
-            "SELECT content_inline FROM course_elements WHERE id = 'lesson'",
-            [],
+            "SELECT content_inline FROM course_elements WHERE id = ?1",
+            [id],
             |r| r.get(0),
         )
         .unwrap()
+    }
+
+    fn lesson(conn: &Connection) -> Option<String> {
+        element_content(conn, "lesson")
+    }
+
+    fn chapter_elements(conn: &Connection) -> Vec<(String, String, String, i64)> {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, title, element_type, position FROM course_elements ORDER BY position ASC",
+            )
+            .unwrap();
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .unwrap()
+    }
+
+    fn insert_practice_quiz(conn: &Connection) {
+        let chapter_id: String = conn
+            .query_row(
+                "SELECT chapter_id FROM course_elements WHERE id = 'lesson'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let body = json!({
+            "questions": [
+                {
+                    "id": "q1",
+                    "question": "What happens to the sample space once B is known?",
+                    "options": ["It narrows to outcomes in B", "It doubles", "It stays unchanged"],
+                    "correct_index": 0,
+                    "points": 1,
+                    "prompt": "What happens to the sample space once B is known?",
+                    "type": "single_choice",
+                    "correct_indices": [0]
+                },
+                {
+                    "id": "q2",
+                    "question": "Are independent events mutually exclusive?",
+                    "options": ["Always", "Not in general"],
+                    "correct_index": 1,
+                    "points": 1,
+                    "prompt": "Are independent events mutually exclusive?",
+                    "type": "single_choice",
+                    "correct_indices": [1]
+                }
+            ]
+        })
+        .to_string();
+        conn.execute(
+            "INSERT INTO course_elements (id, chapter_id, title, element_type, content_inline, position)
+             VALUES ('practice-quiz', ?1, 'Practice check', 'quiz', ?2, 1)",
+            rusqlite::params![chapter_id, body],
+        )
+        .unwrap();
+    }
+
+    fn ask_kind(
+        conn: &Connection,
+        element_id: &str,
+        kind: DraftKind,
+        item: Option<&str>,
+        connection_id: &str,
+    ) -> alexandria_studio::Result<StudioDocument<StudioRun>> {
+        prepare(conn, "course", element_id, kind, item, connection_id)
     }
 
     fn ask(
         conn: &Connection,
         connection_id: &str,
     ) -> alexandria_studio::Result<StudioDocument<StudioRun>> {
-        prepare(conn, "course", "lesson", DraftKind::Summary, connection_id)
+        ask_kind(conn, "lesson", DraftKind::Summary, None, connection_id)
     }
 
     /// Prepares (or finds the failed draft to try again), then sends
     /// through the stub connection that answers `reply`.
-    fn draft(conn: &Connection, reply: &str) -> StudioDocument<StudioRun> {
-        let prepared = ask(conn, "c1").unwrap();
+    fn draft_kind(
+        conn: &Connection,
+        element_id: &str,
+        kind: DraftKind,
+        item: Option<&str>,
+        reply: &str,
+    ) -> StudioDocument<StudioRun> {
+        let prepared = ask_kind(conn, element_id, kind, item, "c1").unwrap();
         assert!(matches!(
             prepared.value.status.as_str(),
             "prepared" | "failed"
         ));
         begin_send(conn, &prepared.id, prepared.revision).unwrap();
         record_reply(conn, &prepared.id, prepared.revision, reply).unwrap()
+    }
+
+    fn draft(conn: &Connection, reply: &str) -> StudioDocument<StudioRun> {
+        draft_kind(conn, "lesson", DraftKind::Summary, None, reply)
     }
 
     #[test]
@@ -114,7 +197,7 @@ mod tests {
             request.messages[0].content,
             DraftKind::Summary.instructions()
         );
-        let sent: serde_json::Value = serde_json::from_str(&request.messages[1].content).unwrap();
+        let sent: Value = serde_json::from_str(&request.messages[1].content).unwrap();
         assert_eq!(
             sent,
             drafts::summary_payload("Conditional probability", &lesson(&conn).unwrap())
@@ -144,7 +227,7 @@ mod tests {
     fn a_valid_reply_waits_for_review_labelled_machine_made() {
         let conn = author();
         let before = lesson(&conn);
-        let review = draft(&conn, GOOD);
+        let review = draft(&conn, GOOD_SUMMARY);
         assert_eq!(review.value.status, "review");
         let meta = review.value.draft.clone().unwrap();
         assert_eq!(meta.kind, DraftKind::Summary);
@@ -160,7 +243,7 @@ mod tests {
     fn keep_writes_the_draft_into_the_lesson_as_reviewed_content() {
         let conn = author();
         let before = lesson(&conn).unwrap();
-        let review = draft(&conn, GOOD);
+        let review = draft(&conn, GOOD_SUMMARY);
         let output = review.value.steps[0].output.clone().unwrap();
         let kept = drafts::keep(
             &conn,
@@ -185,7 +268,7 @@ mod tests {
     fn edit_keeps_the_authors_text_as_reviewed_and_refuses_a_broken_edit() {
         let conn = author();
         let before = lesson(&conn);
-        let review = draft(&conn, GOOD);
+        let review = draft(&conn, GOOD_SUMMARY);
         let broken = r#"{"summary":"","key_terms":[]}"#;
         assert!(matches!(
             drafts::keep(
@@ -216,7 +299,7 @@ mod tests {
     fn discard_stores_nothing() {
         let conn = author();
         let before = lesson(&conn);
-        let review = draft(&conn, GOOD);
+        let review = draft(&conn, GOOD_SUMMARY);
         drafts::discard(&conn, &review.id, review.revision).unwrap();
         assert_eq!(lesson(&conn), before);
         assert!(drafts::list(&conn, "course").unwrap().is_empty());
@@ -227,9 +310,265 @@ mod tests {
     }
 
     #[test]
+    fn quiz_draft_validates_creates_a_gradeable_quiz_and_supports_undo() {
+        let conn = author();
+        insert_practice_quiz(&conn);
+        let before_lesson = lesson(&conn);
+        let before_elements = chapter_elements(&conn);
+
+        // Wrong shape: a quiz with no questions is discarded; nothing changes.
+        let failed = draft_kind(
+            &conn,
+            "lesson",
+            DraftKind::Quiz,
+            None,
+            r#"{"questions":[]}"#,
+        );
+        assert_eq!(failed.value.status, "failed");
+        assert_eq!(failed.value.steps[0].output, None);
+        assert_eq!(lesson(&conn), before_lesson);
+        assert_eq!(chapter_elements(&conn), before_elements);
+
+        // Valid reply waits for review labelled machine-made.
+        let prepared = ask_kind(&conn, "lesson", DraftKind::Quiz, None, "c1").unwrap();
+        let sending = begin_send(&conn, &prepared.id, prepared.revision).unwrap();
+        assert_eq!(
+            sending.request.output_schema,
+            Some(DraftKind::Quiz.schema())
+        );
+        let review = record_reply(&conn, &prepared.id, prepared.revision, GOOD_QUIZ).unwrap();
+        assert_eq!(review.value.status, "review");
+        assert!(!review.value.draft.as_ref().unwrap().reviewed);
+        assert_eq!(chapter_elements(&conn), before_elements);
+        assert_eq!(
+            drafts::unreviewed(&conn, "course").unwrap(),
+            ["Conditional probability"]
+        );
+
+        // Repeated request with same lesson & model reuses the stored quiz draft.
+        let again = ask_kind(&conn, "lesson", DraftKind::Quiz, None, "c1").unwrap();
+        assert_eq!(again.id, review.id);
+        assert_eq!(again.value.status, "review");
+
+        // Keep creates a new quiz element right after the lesson, shifting later elements.
+        let output = review.value.steps[0].output.clone().unwrap();
+        let kept = drafts::keep(
+            &conn,
+            &review.id,
+            review.revision,
+            &output,
+            &DraftLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(kept.value.status, "applied");
+        let meta = kept.value.draft.clone().unwrap();
+        assert!(meta.reviewed && !meta.edited);
+        let new_quiz_id = meta.kept_element_id.clone().expect("created quiz id");
+
+        let after_elements = chapter_elements(&conn);
+        assert_eq!(after_elements.len(), 3);
+        assert_eq!(after_elements[0].0, "lesson");
+        assert_eq!(after_elements[1].0, new_quiz_id);
+        assert_eq!(after_elements[1].1, "Conditional probability quiz");
+        assert_eq!(after_elements[1].2, "quiz");
+        assert_eq!(after_elements[1].3, 1);
+        assert_eq!(after_elements[2].0, "practice-quiz");
+        assert_eq!(after_elements[2].3, 2);
+
+        // The kept quiz question is stored in the hand-written quiz shape and
+        // grades identically through the existing MCQ grader.
+        let stored_quiz: Value =
+            serde_json::from_str(&element_content(&conn, &new_quiz_id).unwrap()).unwrap();
+        let hand_written: Value =
+            serde_json::from_str(&element_content(&conn, "practice-quiz").unwrap()).unwrap();
+        let kept_q = &stored_quiz["questions"][0];
+        let hand_q = &hand_written["questions"][0];
+        assert_eq!(
+            kept_q, hand_q,
+            "kept quiz question matches hand-written shape"
+        );
+
+        let to_mcq = |q: &Value| {
+            json!({
+                "kind": "single",
+                "options": q["options"],
+                "correct_indices": q["correct_indices"],
+            })
+        };
+        for pick in [vec![0u32], vec![1u32], vec![2u32], vec![]] {
+            let sub = json!({ "selected_indices": pick });
+            let kept_score = crate::assessment::mcq::score(&to_mcq(kept_q), &sub);
+            let hand_score = crate::assessment::mcq::score(&to_mcq(hand_q), &sub);
+            assert_eq!(kept_score.score, hand_score.score);
+            assert_eq!(kept_score.details, hand_score.details);
+        }
+        assert_eq!(
+            crate::assessment::mcq::score(&to_mcq(kept_q), &json!({"selected_indices": [0]})).score,
+            1.0
+        );
+        assert_eq!(
+            crate::assessment::mcq::score(&to_mcq(kept_q), &json!({"selected_indices": [1]})).score,
+            0.0
+        );
+
+        // Undo removes the newly created quiz and restores element positions.
+        let undone = store::undo_run(&conn, &kept.id, kept.revision).unwrap();
+        assert_eq!(undone.value.status, "undone");
+        assert_eq!(chapter_elements(&conn), before_elements);
+    }
+
+    #[test]
+    fn hint_ladder_draft_sends_one_question_validates_three_steps_and_attaches_to_item() {
+        let conn = author();
+        insert_practice_quiz(&conn);
+        let before_quiz = element_content(&conn, "practice-quiz");
+
+        // Wrong shape: a ladder with 2 steps (not exactly 3) is discarded; quiz untouched.
+        let failed = draft_kind(
+            &conn,
+            "practice-quiz",
+            DraftKind::HintLadder,
+            Some("q1"),
+            r#"{"hints":["Only one","Only two"]}"#,
+        );
+        assert_eq!(failed.value.status, "failed");
+        assert_eq!(failed.value.steps[0].output, None);
+        assert_eq!(element_content(&conn, "practice-quiz"), before_quiz);
+
+        // Request sends only that one question, its options and its correct options.
+        let prepared = ask_kind(
+            &conn,
+            "practice-quiz",
+            DraftKind::HintLadder,
+            Some("q1"),
+            "c1",
+        )
+        .unwrap();
+        let sending = begin_send(&conn, &prepared.id, prepared.revision).unwrap();
+        assert_eq!(
+            sending.request.output_schema,
+            Some(DraftKind::HintLadder.schema())
+        );
+        let sent: Value = serde_json::from_str(&sending.request.messages[1].content).unwrap();
+        assert_eq!(
+            sent,
+            drafts::hint_ladder_payload(
+                "What happens to the sample space once B is known?",
+                &[
+                    "It narrows to outcomes in B".into(),
+                    "It doubles".into(),
+                    "It stays unchanged".into()
+                ],
+                &["It narrows to outcomes in B".into()],
+            )
+        );
+        assert!(!sending.request.messages[1]
+            .content
+            .contains("mutually exclusive"));
+
+        // Valid 3-step ladder waits for review.
+        let review = record_reply(&conn, &prepared.id, prepared.revision, GOOD_HINTS).unwrap();
+        assert_eq!(review.value.status, "review");
+        assert_eq!(
+            drafts::unreviewed(&conn, "course").unwrap(),
+            ["Practice check"]
+        );
+
+        // Different question id produces a distinct cached draft.
+        let other_q = ask_kind(
+            &conn,
+            "practice-quiz",
+            DraftKind::HintLadder,
+            Some("q2"),
+            "c1",
+        )
+        .unwrap();
+        assert_ne!(other_q.id, review.id);
+
+        // Keep attaches hints to q1 only, leaving q2 unchanged.
+        let output = review.value.steps[0].output.clone().unwrap();
+        let kept = drafts::keep(
+            &conn,
+            &review.id,
+            review.revision,
+            &output,
+            &DraftLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(kept.value.status, "applied");
+        assert!(kept.value.draft.as_ref().unwrap().reviewed);
+        let updated: Value =
+            serde_json::from_str(&element_content(&conn, "practice-quiz").unwrap()).unwrap();
+        assert_eq!(
+            updated["questions"][0]["hints"],
+            json!([
+                "Look at what knowing B rules out.",
+                "Only outcomes where B happened still count.",
+                "Focus on the subset of outcomes inside B."
+            ])
+        );
+        assert!(updated["questions"][1].get("hints").is_none());
+
+        // Undo removes the hints cleanly.
+        store::undo_run(&conn, &kept.id, kept.revision).unwrap();
+        assert_eq!(element_content(&conn, "practice-quiz"), before_quiz);
+    }
+
+    #[test]
+    fn flashcards_draft_rejects_empty_cards_and_writes_offline_disclosures() {
+        let conn = author();
+        let before = lesson(&conn);
+
+        // Wrong shape: empty card is discarded; lesson untouched.
+        let failed = draft_kind(
+            &conn,
+            "lesson",
+            DraftKind::Flashcards,
+            None,
+            r#"{"cards":[{"front":"","back":"Nothing"}]}"#,
+        );
+        assert_eq!(failed.value.status, "failed");
+        assert_eq!(failed.value.steps[0].output, None);
+        assert_eq!(lesson(&conn), before);
+
+        // Valid reply waits for review and becomes offline course content on Keep.
+        let review = draft_kind(
+            &conn,
+            "lesson",
+            DraftKind::Flashcards,
+            None,
+            GOOD_FLASHCARDS,
+        );
+        assert_eq!(review.value.status, "review");
+        assert_eq!(
+            drafts::unreviewed(&conn, "course").unwrap(),
+            ["Conditional probability"]
+        );
+
+        let output = review.value.steps[0].output.clone().unwrap();
+        let kept = drafts::keep(
+            &conn,
+            &review.id,
+            review.revision,
+            &output,
+            &DraftLabels::default(),
+        )
+        .unwrap();
+        assert_eq!(kept.value.status, "applied");
+        let after = lesson(&conn).unwrap();
+        assert!(after.contains("## Flashcards"));
+        assert!(after.contains("<summary>Conditional probability</summary>"));
+        assert!(after.contains("<p>The probability of A given that B occurred.</p>"));
+
+        // Undo restores original lesson content.
+        store::undo_run(&conn, &kept.id, kept.revision).unwrap();
+        assert_eq!(lesson(&conn), before);
+    }
+
+    #[test]
     fn asking_again_with_the_same_lesson_and_model_reuses_the_stored_draft() {
         let conn = author();
-        let review = draft(&conn, GOOD);
+        let review = draft(&conn, GOOD_SUMMARY);
         let again = ask(&conn, "c1").unwrap();
         assert_eq!(again.id, review.id);
         assert_eq!(again.value.status, "review");
@@ -262,7 +601,7 @@ mod tests {
     #[test]
     fn a_draft_cannot_be_applied_as_a_whole_lesson_by_the_run_review() {
         let conn = author();
-        let review = draft(&conn, GOOD);
+        let review = draft(&conn, GOOD_SUMMARY);
         let output = review.value.steps[0].output.clone().unwrap();
         assert!(store::apply_run(&conn, &review.id, review.revision, &output).is_err());
     }
@@ -271,19 +610,35 @@ mod tests {
     fn no_draft_is_made_for_a_learner() {
         let conn = db(); // The fixture profile takes the course; it did not write it.
         assert!(matches!(ask(&conn, "c1"), Err(Error::Permission)));
+        assert!(matches!(
+            ask_kind(&conn, "lesson", DraftKind::Quiz, None, "c1"),
+            Err(Error::Permission)
+        ));
         assert!(drafts::list(&conn, "course").is_err());
     }
 
     #[test]
     fn under_13_no_hosted_draft_request_is_made() {
         let conn = author();
+        insert_practice_quiz(&conn);
         connection(&conn, "c2", "cloud", "https://api.openai.com/v1", None);
         let hosted = ask(&conn, "c2").unwrap();
         born_years_ago(&conn, 12);
         assert!(ask(&conn, "c2").is_err());
+        assert!(ask_kind(&conn, "lesson", DraftKind::Quiz, None, "c2").is_err());
+        assert!(ask_kind(
+            &conn,
+            "practice-quiz",
+            DraftKind::HintLadder,
+            Some("q1"),
+            "c2"
+        )
+        .is_err());
+        assert!(ask_kind(&conn, "lesson", DraftKind::Flashcards, None, "c2").is_err());
         assert!(begin_send(&conn, &hosted.id, hosted.revision).is_err());
         // A model on the device is fine at any age.
         assert!(ask(&conn, "c1").is_ok());
+        assert!(ask_kind(&conn, "lesson", DraftKind::Quiz, None, "c1").is_ok());
     }
 
     #[test]
@@ -306,18 +661,37 @@ mod tests {
     #[test]
     fn during_an_attempt_a_draft_request_is_refused() {
         let conn = author();
+        insert_practice_quiz(&conn);
         let before = lesson(&conn);
         let prepared = ask(&conn, "c1").unwrap();
         begin_send(&conn, &prepared.id, prepared.revision).unwrap();
         attempt(&conn, "attempt");
         assert!(matches!(ask(&conn, "c1"), Err(Error::AssessmentActive)));
         assert!(matches!(
+            ask_kind(&conn, "lesson", DraftKind::Quiz, None, "c1"),
+            Err(Error::AssessmentActive)
+        ));
+        assert!(matches!(
+            ask_kind(
+                &conn,
+                "practice-quiz",
+                DraftKind::HintLadder,
+                Some("q1"),
+                "c1"
+            ),
+            Err(Error::AssessmentActive)
+        ));
+        assert!(matches!(
+            ask_kind(&conn, "lesson", DraftKind::Flashcards, None, "c1"),
+            Err(Error::AssessmentActive)
+        ));
+        assert!(matches!(
             begin_send(&conn, &prepared.id, prepared.revision),
             Err(Error::AssessmentActive)
         ));
         // A reply that arrives once the attempt began is not kept.
         assert!(matches!(
-            record_reply(&conn, &prepared.id, prepared.revision, GOOD),
+            record_reply(&conn, &prepared.id, prepared.revision, GOOD_SUMMARY),
             Err(Error::AssessmentActive)
         ));
         assert_eq!(

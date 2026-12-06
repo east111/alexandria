@@ -215,7 +215,8 @@
       "errNeedQuestion": "Add at least one question.",
       "errNoPrompt": "Question {number} has no prompt.",
       "errTooFewOptions": "Question {number} needs at least two options.",
-      "errNoCorrect": "Question {number} has no correct answers marked."
+      "errNoCorrect": "Question {number} has no correct answers marked.",
+      "hintsHeading": "Hints"
     },
     "text": {
       "heading": "Lesson body (Markdown)",
@@ -458,7 +459,63 @@
         "local": "on this device",
         "private_network": "on your network",
         "cloud": "hosted"
-      }
+      },
+      "draftForLesson": "Draft for lesson",
+      "draftHints": "Draft hints",
+      "draftType": "What to draft",
+      "kinds": {
+        "summary": "Summary with key terms",
+        "quiz": "Practice quiz",
+        "hint_ladder": "Three-step hint ladder",
+        "flashcards": "Flashcards"
+      },
+      "setupTitles": {
+        "summary": "Draft a summary with key terms",
+        "quiz": "Draft a practice quiz",
+        "hint_ladder": "Draft a three-step hint ladder",
+        "flashcards": "Draft flashcards"
+      },
+      "setupHelps": {
+        "summary": "A model you set up drafts a short summary and key terms for this lesson. Nothing reaches the lesson until you keep it.",
+        "quiz": "A model you set up drafts single-choice practice questions from this lesson. Nothing reaches the course until you keep it.",
+        "hint_ladder": "A model you set up drafts three progressive hints for one question. Nothing reaches the quiz until you keep it.",
+        "flashcards": "A model you set up drafts revision flashcards for this lesson. Nothing reaches the lesson until you keep it."
+      },
+      "sendsQuestionTo": "Sends this question, its options and its answer to {name} ({location}, {host}).",
+      "noQuestionsForHints": "Add and save at least one question before asking for hints.",
+      "panelTitles": {
+        "summary": "Summary draft",
+        "quiz": "Quiz draft",
+        "hint_ladder": "Hint ladder draft",
+        "flashcards": "Flashcards draft"
+      },
+      "keepHelps": {
+        "summary": "Keep adds the summary and key terms to the end of the lesson.",
+        "quiz": "Keep adds a practice quiz right after this lesson.",
+        "hint_ladder": "Keep attaches these three hints to the question.",
+        "flashcards": "Keep adds these flashcards to the end of the lesson."
+      },
+      "keptMessages": {
+        "summary": "Added to the end of the lesson.",
+        "quiz": "Added as a practice quiz after this lesson.",
+        "hint_ladder": "Attached to the question.",
+        "flashcards": "Added to the end of the lesson."
+      },
+      "quizTitle": "{lesson} quiz",
+      "question": "Question",
+      "questionNumber": "Question {number}",
+      "addQuestion": "Add question",
+      "removeQuestion": "Remove question {number}",
+      "optionNumber": "Option {number}",
+      "correctOption": "Correct",
+      "addOption": "Add option",
+      "removeOption": "Remove option {number}",
+      "hintStep": "Hint {step}",
+      "flashcards": "Flashcards",
+      "cardFront": "Front",
+      "cardBack": "Back",
+      "addCard": "Add card",
+      "removeCard": "Remove {front}"
     }
   },
   "package": {
