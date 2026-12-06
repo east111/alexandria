@@ -190,7 +190,12 @@
       "compatible": "OpenAI-সামঞ্জস্যপূর্ণ",
       "anthropic": "Anthropic Messages"
     },
-    "modelPlaceholderAnthropic": "claude-opus-5-5"
+    "modelPlaceholderAnthropic": "claude-opus-5-5",
+    "listModels": "উপলব্ধ মডেলগুলো দেখান",
+    "suggestedLabel": "প্রস্তাবিত",
+    "suggestedReason": "প্রতিদিনের টিউটরিং ও চ্যাটের জন্য ভালো; খরচ কম",
+    "useSuggested": "ব্যবহার করুন",
+    "availableModels": "উপলব্ধ মডেল"
   },
   "paused": "মূল্যায়নের সময় চ্যাট বন্ধ থাকে। আপনার খসড়া সংরক্ষিত আছে, শেষ করলে ফিরে আসবে।",
   "practice": {

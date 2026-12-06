@@ -190,7 +190,12 @@
       "compatible": "OpenAI-అనుకూలం",
       "anthropic": "Anthropic Messages"
     },
-    "modelPlaceholderAnthropic": "claude-opus-5-5"
+    "modelPlaceholderAnthropic": "claude-opus-5-5",
+    "listModels": "అందుబాటులో ఉన్న మోడల్‌లను చూపించు",
+    "suggestedLabel": "సూచించినది",
+    "suggestedReason": "రోజువారీ ట్యూటరింగ్ మరియు చాట్‌కు మంచిది; ఖర్చు తక్కువ",
+    "useSuggested": "వాడు",
+    "availableModels": "అందుబాటులో ఉన్న మోడల్‌లు"
   },
   "paused": "మూల్యాంకనాల సమయంలో చాట్ ఆగి ఉంటుంది. మీ డ్రాఫ్ట్ సేవ్ అయింది, మీరు పూర్తి చేసినప్పుడు తిరిగి వస్తుంది.",
   "practice": {

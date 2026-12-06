@@ -3727,6 +3727,7 @@ export type ChatEvent = { run_id: string; thread_id: string; seq: number } & (
 /** Something the current page offers to attach. Offering attaches nothing. */
 /** Something a page offers to chat. A goal offer leaves `course_id` empty and carries the goal id in `element_id`, as its attachment does. */
 export interface ChatOffer { kind: 'lesson' | 'goal'; course_id: string; element_id: string; label: string }
+export interface ChatModelChoices { models: string[]; suggested: string | null }
 
 export interface LessonFeedback { id: string; course_id: string; element_id: string; element_title: string; rating: number; comment: string; created_at: string }
 

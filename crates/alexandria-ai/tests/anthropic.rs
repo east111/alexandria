@@ -291,3 +291,19 @@ async fn a_cache_prefix_marks_the_instructions_and_only_adds_the_marker() {
         (Some(10), Some(3))
     );
 }
+
+#[tokio::test]
+async fn listing_suggests_a_small_model_only_when_one_is_listed() {
+    let with_small = r#"{"data":[{"id":"claude-opus-5-5"},{"id":"claude-haiku-5-5"},{"id":"claude-sonnet-5-5"}]}"#;
+    let (base, _) = serve(Reply::json("200 OK", "", with_small)).await;
+    let ids = adapter(&base, Some("k")).await.list_models().await.unwrap();
+    assert_eq!(
+        alexandria_ai::suggested_model(&ids).as_deref(),
+        Some("claude-haiku-5-5")
+    );
+
+    let without_small = r#"{"data":[{"id":"claude-opus-5-5"},{"id":"claude-sonnet-5-5"}]}"#;
+    let (base, _) = serve(Reply::json("200 OK", "", without_small)).await;
+    let ids = adapter(&base, Some("k")).await.list_models().await.unwrap();
+    assert_eq!(alexandria_ai::suggested_model(&ids), None);
+}

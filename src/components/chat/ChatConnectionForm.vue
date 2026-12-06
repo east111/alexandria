@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import ChatModelChoicesPanel from './ChatModelChoices.vue'
 import { AppButton } from '@/components/ui'
 import { useLocalApi } from '@/composables/useLocalApi'
 import { useAccountStatus } from '@/composables/useAccountStatus'
-import type { StudioConnection, StudioDocument } from '@/types'
+import type { ChatModelChoices, StudioConnection, StudioDocument } from '@/types'
 import { restrictsAppsForMinors } from '@/utils/providerTerms'
-import { parseChatError, signInErrorMessageKey, signInFailureCode } from '@/utils/chatErrors'
+import { chatErrorMessageKey, parseChatError, signInErrorMessageKey, signInFailureCode } from '@/utils/chatErrors'
 import type { ConnectionLocation, Protocol as WireProtocol } from '@/generated/chat-vocab'
 import { useProviderSignIn, type SignInProvider } from '@/composables/useProviderSignIn'
 
@@ -46,6 +47,19 @@ const apiKey = ref('')
 const contextTokens = ref('')
 const saving = ref(false)
 const message = ref('')
+const choices = ref<ChatModelChoices | null>(null)
+const loadingModels = ref(false)
+const modelsError = ref('')
+let listingToken = 0
+
+function clearListing() {
+  listingToken += 1
+  choices.value = null
+  modelsError.value = ''
+  loadingModels.value = false
+}
+
+watch([endpoint, apiKey, protocol], clearListing)
 
 const signIn = useProviderSignIn()
 const signInError = ref('')
@@ -67,6 +81,8 @@ function showSignInError(e: unknown) {
 function go(next: Step) {
   message.value = ''
   signInError.value = ''
+  apiKey.value = ''
+  clearListing()
   if (next === 'key') {
     protocol.value = 'anthropic'
     endpoint.value = cloudDefaults.anthropic
@@ -108,9 +124,11 @@ async function finishCodeSignIn() {
 async function startSignIn(provider: SignInProvider) {
   signInError.value = ''
   try {
-    const saved = await signIn.signIn(provider)
+    const { model_choices, ...saved } = await signIn.signIn(provider)
     if (provider === 'chatgpt' && saved.revision === 1) {
       planWelcome.value = saved
+      choices.value = model_choices ?? null
+      model.value = model_choices?.suggested ? '' : saved.value.model
       step.value = 'welcome'
     } else emit('saved', saved)
   } catch (e) {
@@ -121,11 +139,16 @@ async function startSignIn(provider: SignInProvider) {
 function chooseWhere(value: Where) {
   if (endpoint.value === localDefaults[where.value]) endpoint.value = localDefaults[value]
   where.value = value
+  clearListing()
 }
 
 function chooseProtocol(value: Protocol) {
-  if (endpoint.value === cloudDefaults[protocol.value]) endpoint.value = cloudDefaults[value]
+  if (value !== protocol.value && endpoint.value === cloudDefaults[protocol.value]) {
+    apiKey.value = ''
+    endpoint.value = cloudDefaults[value]
+  }
   protocol.value = value
+  clearListing()
 }
 
 /** A readable default name from the endpoint, used when the field is left empty. */
@@ -152,6 +175,57 @@ function defaultName(): string {
 }
 
 const isCloud = computed(() => step.value === 'key')
+const canListModels = computed(
+  () => Boolean(endpoint.value.trim()) && (!isCloud.value || Boolean(apiKey.value.trim())) && !loadingModels.value,
+)
+
+async function fetchModels() {
+  if (!canListModels.value) return
+  const token = ++listingToken
+  loadingModels.value = true
+  modelsError.value = ''
+  try {
+    const result = await invoke<ChatModelChoices>('chat_preview_models', {
+      endpoint: endpoint.value.trim(),
+      location: isCloud.value ? 'cloud' : where.value,
+      protocol: protocol.value,
+      apiKey: apiKey.value.trim() || null,
+    })
+    if (token !== listingToken) return
+    choices.value = result
+    if (!result.models.length) modelsError.value = t('chat.composer.noModelsListed')
+  } catch (e) {
+    if (token !== listingToken) return
+    choices.value = null
+    const { code, detail } = parseChatError(e)
+    modelsError.value = code === 'invalid_input' && detail
+      ? detail
+      : t(chatErrorMessageKey(code ?? 'generic'))
+  } finally {
+    if (token === listingToken) loadingModels.value = false
+  }
+}
+
+async function finishPlanSetup() {
+  const saved = planWelcome.value
+  if (!saved || saving.value) return
+  const selected = model.value || saved.value.model
+  if (selected === saved.value.model) {
+    emit('saved', saved)
+    return
+  }
+  saving.value = true
+  message.value = ''
+  try {
+    const document = { ...saved, value: { ...saved.value, model: selected } }
+    const updated = await invoke<StudioDocument<StudioConnection>>('studio_save_connection', { document, apiKey: null })
+    emit('saved', updated)
+  } catch {
+    message.value = t('chat.errors.generic')
+  } finally {
+    saving.value = false
+  }
+}
 
 async function save() {
   saving.value = true
@@ -199,8 +273,10 @@ async function save() {
       <h3 id="chat-plan-welcome">{{ t('chat.signin.welcomeTitle') }}</h3>
       <p>{{ t('chat.signin.welcomeBody') }}</p>
     </div>
+    <ChatModelChoicesPanel v-if="choices" v-model="model" :choices="choices" />
+    <p v-if="message" class="text-[13px] text-error" role="alert">{{ message }}</p>
     <div class="grid gap-2">
-      <button type="button" class="connect-btn connect-btn--primary" @click="emit('saved', planWelcome!)">{{ t('chat.signin.gotIt') }}</button>
+      <button type="button" class="connect-btn connect-btn--primary" :disabled="saving" @click="finishPlanSetup">{{ t('chat.signin.gotIt') }}</button>
       <button type="button" class="connect-link" @click="signIn.openPage('chatgpt_usage')">{{ t('chat.signin.manageUsage') }}</button>
     </div>
   </div>
@@ -321,10 +397,30 @@ async function save() {
       <span class="label">{{ t('chat.connection.endpoint') }}</span>
       <input v-model="endpoint" class="input" required inputmode="url" spellcheck="false">
     </label>
-    <label class="block">
-      <span class="label">{{ t('chat.connection.model') }}</span>
-      <input v-model="model" class="input" required maxlength="200" spellcheck="false" :placeholder="protocol === 'anthropic' ? t('chat.connection.modelPlaceholderAnthropic') : t('chat.connection.modelPlaceholder')">
-    </label>
+    <div class="grid gap-2">
+      <div class="connect-model-head">
+        <label class="label !mb-0" for="chat-connection-model">{{ t('chat.connection.model') }}</label>
+        <button
+          type="button"
+          data-list-models
+          class="connect-model-action"
+          :disabled="!canListModels"
+          @click="fetchModels"
+        >{{ loadingModels ? t('chat.composer.loadingModels') : t('chat.connection.listModels') }}</button>
+      </div>
+      <input
+        id="chat-connection-model"
+        v-model="model"
+        data-model-input
+        class="input"
+        required
+        maxlength="200"
+        spellcheck="false"
+        :placeholder="choices?.suggested ?? (protocol === 'anthropic' ? t('chat.connection.modelPlaceholderAnthropic') : t('chat.connection.modelPlaceholder'))"
+      >
+      <p v-if="modelsError" class="text-xs text-muted-foreground" role="status">{{ modelsError }}</p>
+      <ChatModelChoicesPanel v-if="choices" v-model="model" :choices="choices" />
+    </div>
 
     <details class="connect-adv">
       <summary>{{ t('chat.connect.advanced') }}</summary>
@@ -410,4 +506,8 @@ async function save() {
 .connect-adv summary::before { content: "›"; display: inline-block; transition: transform var(--duration-fast); }
 .connect-adv[open] summary::before { transform: rotate(90deg); }
 .connect-adv summary::-webkit-details-marker { display: none; }
+.connect-model-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.5rem; }
+.connect-model-action { font-size: 0.78125rem; font-weight: 500; color: var(--app-primary); }
+.connect-model-action:hover:not(:disabled) { text-decoration: underline; }
+.connect-model-action:disabled { opacity: 0.45; cursor: not-allowed; }
 </style>

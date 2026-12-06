@@ -1875,6 +1875,7 @@ pub fn run() {
             commands::ai_chat::chat_get_draft,
             commands::ai_chat::chat_save_draft,
             commands::ai_chat::chat_list_models,
+            commands::ai_chat::chat_preview_models,
             commands::ai_chat::chat_prepare_message,
             commands::ai_chat::chat_start_run,
             commands::ai_chat::chat_cancel_run,

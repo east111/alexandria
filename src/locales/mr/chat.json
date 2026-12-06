@@ -190,7 +190,12 @@
       "compatible": "OpenAI-सुसंगत",
       "anthropic": "Anthropic Messages"
     },
-    "modelPlaceholderAnthropic": "claude-opus-5-5"
+    "modelPlaceholderAnthropic": "claude-opus-5-5",
+    "listModels": "उपलब्ध मॉडेल दाखवा",
+    "suggestedLabel": "सुचवलेले",
+    "suggestedReason": "दैनंदिन ट्यूटरिंग आणि चॅटसाठी चांगले; खर्च कमी",
+    "useSuggested": "वापरा",
+    "availableModels": "उपलब्ध मॉडेल"
   },
   "paused": "मूल्यांकनादरम्यान चॅट थांबवलेले असते. तुमचा मसुदा जतन केला आहे आणि तुम्ही पूर्ण केल्यावर परत येईल.",
   "practice": {

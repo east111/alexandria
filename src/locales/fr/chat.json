@@ -190,7 +190,12 @@
       "compatible": "Compatible OpenAI",
       "anthropic": "Anthropic Messages"
     },
-    "modelPlaceholderAnthropic": "claude-opus-5-5"
+    "modelPlaceholderAnthropic": "claude-opus-5-5",
+    "listModels": "Afficher les modèles disponibles",
+    "suggestedLabel": "Suggéré",
+    "suggestedReason": "Adapté au tutorat quotidien et au chat ; coûte moins cher",
+    "useSuggested": "Utiliser",
+    "availableModels": "Modèles disponibles"
   },
   "paused": "Le chat est en pause pendant les évaluations. Ton brouillon est enregistré et revient quand tu as fini.",
   "practice": {
