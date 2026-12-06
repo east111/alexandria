@@ -312,7 +312,7 @@ fn run_migrations_from_connection(
             continue;
         }
         log::info!("Running migration {}: {}", version, name);
-        tx.execute_batch(sql).map_err(|e| {
+        apply_profile_migration(&tx, *version, name, sql).map_err(|e| {
             DbError::Migration(format!("migration {} ({}) failed: {}", version, name, e))
         })?;
         tx.execute(
@@ -324,6 +324,36 @@ fn run_migrations_from_connection(
     }
 
     Ok(migrated)
+}
+
+// The signed-status-list preview shipped this table in the baseline before
+// the same change was assigned migration 56. Preserve its ownership flags
+// and signed documents only when the stored DDL matches that exact build.
+const PREVIEW_STATUS_LISTS: &str = include_str!("preview_status_lists.sql");
+
+fn apply_profile_migration(
+    tx: &Transaction<'_>,
+    version: i64,
+    name: &str,
+    sql: &str,
+) -> rusqlite::Result<()> {
+    if (version, name) == (56, "status_list_documents") {
+        // Migrations 12 and 42 appended columns to the original CREATE.
+        let original = PREVIEW_STATUS_LISTS.trim_end().trim_end_matches(");");
+        let archived = format!(
+            "{original}, published_version INTEGER NOT NULL DEFAULT 0, valid_from INTEGER)"
+        );
+        let preview: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table'
+             AND name='credential_status_lists' AND sql=?1)",
+            [archived],
+            |row| row.get(0),
+        )?;
+        if preview {
+            return Ok(());
+        }
+    }
+    tx.execute_batch(sql)
 }
 
 fn migration_history(conn: &Connection) -> Result<Vec<(i64, String)>, DbError> {
@@ -359,6 +389,17 @@ const POLISH_PREVIEWS: &[&[(i64, i64)]] = &[
     &[(56, 56), (61, 61), (64, 64)],
     &[(56, 56), (61, 61), (62, 62), (64, 64)],
     &[(56, 56), (61, 61), (62, 62), (64, 64), (65, 65)],
+    &[(56, 56), (58, 58), (61, 61), (62, 62), (64, 64), (65, 65)],
+    &[
+        (56, 56),
+        (58, 58),
+        (59, 59),
+        (61, 61),
+        (62, 62),
+        (63, 63),
+        (64, 64),
+        (65, 65),
+    ],
 ];
 
 fn reconcile_polish_preview(
@@ -401,15 +442,22 @@ fn reconcile_polish_preview(
             [old, new],
         )?;
     }
-    if matches!(preview, [(62, 62)] | [(56, 56), (62, 62)]) {
-        // The original standalone title migration only added the column.
-        tx.execute("UPDATE chat_threads SET title_origin='typed' WHERE title<>'' AND title_origin='placeholder'", [])?;
+    if preview.contains(&(62, 62)) {
+        // The original one-line migration added the column but left existing
+        // titles as placeholders. Its stored DDL distinguishes it from the
+        // later version even when the two builds have the same migration IDs.
+        tx.execute(
+            "UPDATE chat_threads SET title_origin='typed'
+             WHERE title<>'' AND title_origin='placeholder'
+             AND EXISTS(SELECT 1 FROM sqlite_schema WHERE name='chat_threads' AND instr(sql,?1)>0)",
+            ["title_origin TEXT NOT NULL DEFAULT 'placeholder' CHECK (title_origin IN ('placeholder', 'automatic', 'typed'))"],
+        )?;
     }
     let last = preview.last().ok_or_else(unsupported)?.1;
     let mut count = 0;
     for &(v, name, sql) in migrations.iter().skip(55).take_while(|m| m.0 <= last) {
         if !preview.iter().any(|(_, done)| *done == v) {
-            tx.execute_batch(sql)?;
+            apply_profile_migration(&tx, v, name, sql)?;
             tx.execute(
                 "INSERT INTO _migrations(version,name) VALUES (?1,?2)",
                 rusqlite::params![v, name],
@@ -635,6 +683,68 @@ mod tests {
         assert_eq!(migration_history(db.conn()).unwrap(), before);
         db.conn.execute_batch("DROP TRIGGER reject_insert").unwrap();
         db.run_migrations().unwrap();
+    }
+
+    #[test]
+    fn title_upgrade_distinguishes_two_previews_with_the_same_ledger() {
+        let migrations = schema::MIGRATIONS;
+        for (sql, expected) in [
+            ("ALTER TABLE chat_threads ADD COLUMN title_origin TEXT NOT NULL DEFAULT 'placeholder' CHECK (title_origin IN ('placeholder', 'automatic', 'typed'));", "typed"),
+            (migrations[61].2, "placeholder"),
+        ] {
+            let db = Database::open_in_memory().unwrap();
+            let mut old = migrations[..56].to_vec();
+            old.push(migrations[60]);
+            old.push((62, "chat_title_origin", sql));
+            db.run_migrations_from(&old).unwrap();
+            db.conn.execute("INSERT INTO chat_threads(id,title,created_at,updated_at) VALUES ('kept','Saved name','2026-01-01','2026-01-01')", []).unwrap();
+            db.run_migrations().unwrap();
+            let origin: String = db.conn.query_row(
+                "SELECT title_origin FROM chat_threads WHERE id='kept' AND title='Saved name'",
+                [], |row| row.get(0),
+            ).unwrap();
+            assert_eq!(origin, expected);
+        }
+    }
+
+    #[test]
+    fn published_inline_status_lists_survive_both_preview_histories() {
+        let migrations = schema::MIGRATIONS;
+        let baseline = migrations[0].2;
+        let start = baseline
+            .find("CREATE TABLE credential_status_lists (")
+            .unwrap();
+        let end = start + baseline[start..].find("\n);").unwrap() + 3;
+        let mut inline_baseline = baseline.to_owned();
+        inline_baseline.replace_range(start..end, PREVIEW_STATUS_LISTS.trim_end());
+
+        for with_scorecard in [false, true] {
+            let db = Database::open_in_memory().unwrap();
+            let mut old = migrations[..55].to_vec();
+            old[0].2 = &inline_baseline;
+            if with_scorecard {
+                let (_, name, sql) = migrations[56];
+                old.push((56, name, sql));
+            }
+            db.run_migrations_from(&old).unwrap();
+            db.conn.execute_batch(
+                "INSERT INTO credential_status_lists(list_id,issuer_did,bits,document,issued_here)
+                 VALUES ('local','issuer',X'00','signed-local',1),('received','peer',X'01','signed-peer',0)"
+            ).unwrap();
+            db.run_migrations().unwrap();
+            let preserved: i64 = db
+                .conn
+                .query_row(
+                    "SELECT COUNT(*) FROM credential_status_lists
+                 WHERE (list_id='local' AND document='signed-local' AND issued_here=1)
+                    OR (list_id='received' AND document='signed-peer' AND issued_here=0)",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(preserved, 2);
+            assert_eq!(run_migrations_on_connection(db.conn()).unwrap(), 0);
+        }
     }
 
     #[test]
