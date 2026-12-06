@@ -79,24 +79,25 @@ const FORBIDDEN_TABLES: [&str; 19] = [
     "opinion_withdrawals",
 ];
 
-/// The baseline is migration 1 and later schema changes append to it. The
-/// runner requires applied history to be an exact prefix of this list, so a
-/// gap or a reused number would strand every database that recorded it.
+/// The baseline is migration 1 and later schema changes append to it in
+/// strictly increasing version order. Gaps between version numbers are
+/// allowed when parallel streams reserve numbers; names and versions may
+/// never be reused.
 #[test]
-fn the_baseline_comes_first_and_migrations_are_contiguous() {
+fn the_baseline_comes_first_and_migrations_only_increase() {
     let (version, name, _) = MIGRATIONS[0];
     assert_eq!(version, 1);
     assert_eq!(
         name, "baseline",
         "the baseline must not reuse the old chain's name for version 1"
     );
+    // Numbers are allocated per stream of work, so a branch may skip the
+    // numbers other streams hold; they still only go up.
     let mut names = std::collections::HashSet::new();
-    for (index, (version, name, _)) in MIGRATIONS.iter().enumerate() {
-        assert_eq!(
-            *version,
-            index as i64 + 1,
-            "migration versions must be contiguous"
-        );
+    let mut previous = 0;
+    for (version, name, _) in MIGRATIONS {
+        assert!(*version > previous, "migration {version} is out of order");
+        previous = *version;
         assert!(names.insert(*name), "migration name {name} is reused");
     }
 }
@@ -209,7 +210,7 @@ fn retired_columns_are_absent() {
 #[test]
 fn the_schema_keeps_what_the_runtime_reads() {
     let db = migrated();
-    // A sample of tables and the single view that surviving code queries. The
+    // A sample of tables and the reputation view that surviving code queries. The
     // bundled seed defect was exactly this shape -- code reading a table the
     // schema no longer served -- so the view is asserted by name.
     for table in [
@@ -230,8 +231,8 @@ fn the_schema_keeps_what_the_runtime_reads() {
         .iter()
         .any(|v| v == "current_reputation_assertions"));
     // Three integrity triggers, three keeping chat search in step, and four
-    // refusing to grade a package element.
-    assert_eq!(names(db.conn(), "trigger").len(), 10);
+    // refusing to grade a package element, plus sixteen maintaining palette search.
+    assert_eq!(names(db.conn(), "trigger").len(), 26);
 }
 
 /// Asserting that a wanted object is present cannot catch an unwanted one
@@ -242,7 +243,10 @@ fn the_view_set_is_exact() {
     let db = migrated();
     let mut views = names(db.conn(), "view");
     views.sort();
-    assert_eq!(views, vec!["current_reputation_assertions".to_string()]);
+    assert_eq!(
+        views,
+        ["current_reputation_assertions", "meaning_documents"]
+    );
 }
 
 /// The baseline was verified once, during construction, against a replay of
@@ -291,14 +295,14 @@ fn the_schema_object_counts_are_pinned() {
         .into_iter()
         .filter(|t| t != "_migrations" && t != "_schema_identity")
         .count();
-    assert_eq!(tables, 164, "table count changed");
+    assert_eq!(tables, 171, "table count changed");
     assert_eq!(names(db.conn(), "index").len(), 141, "index count changed");
     assert_eq!(
         names(db.conn(), "trigger").len(),
-        10,
+        26,
         "trigger count changed"
     );
-    assert_eq!(names(db.conn(), "view").len(), 1, "view count changed");
+    assert_eq!(names(db.conn(), "view").len(), 2, "view count changed");
 }
 
 /// The scalar function the old chain registered on every open. Nothing in the
@@ -637,7 +641,10 @@ fn with_provisional_notifications(db: Database) -> Database {
 #[test]
 fn provisional_notifications_upgrade_preserves_data_and_backfills_call_kinds() {
     let db = provisional_notification_database();
-    assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 38);
+    assert_eq!(
+        super::run_migrations_on_connection(db.conn()).unwrap(),
+        MIGRATIONS.len() - 18
+    );
     assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 0);
     let saved: (
         String,
@@ -778,7 +785,11 @@ fn provisional_notifications_upgrade_preserves_data_and_backfills_call_kinds() {
             (53, "guardian_approvals".into()),
             (54, "guardian_approval_subjects".into()),
             (55, "unit_statement_outbox".into()),
-            (56, "status_list_documents".into())
+            (56, "status_list_documents".into()),
+            (61, "chat_message_cached_input".into()),
+            (62, "chat_title_origin".into()),
+            (64, "ranked_keyword_search".into()),
+            (65, "meaning_search_vectors".into())
         ]
     );
     let applied_at: String = db
@@ -812,6 +823,32 @@ fn provisional_notifications_with_missing_storage_are_not_marked_upgraded() {
 }
 
 #[test]
+fn existing_thread_names_survive_the_title_origin_upgrade() {
+    let db = Database::open_in_memory().unwrap();
+    let previous = MIGRATIONS.partition_point(|(version, _, _)| *version < 62);
+    db.run_migrations_from(&MIGRATIONS[..previous]).unwrap();
+    db.conn()
+        .execute_batch(
+            "INSERT INTO chat_threads(id, title, created_at, updated_at)
+         VALUES ('named', 'My notes', 'now', 'now'), ('empty', '', 'now', 'now');",
+        )
+        .unwrap();
+    db.run_migrations().unwrap();
+
+    use crate::ai_chat::store::{set_automatic_title, thread};
+    assert!(
+        set_automatic_title(db.conn(), "named", "Another name", "later")
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(thread(db.conn(), "named").unwrap().title, "My notes");
+    assert_eq!(
+        thread(db.conn(), "empty").unwrap().title_origin,
+        "placeholder"
+    );
+}
+
+#[test]
 fn notifications_migrate_fresh_and_current_main_without_changing_existing_calls() {
     for prior_version in [0, 27] {
         let db = Database::open_in_memory().unwrap();
@@ -826,7 +863,7 @@ fn notifications_migrate_fresh_and_current_main_without_changing_existing_calls(
         }
         assert_eq!(
             super::run_migrations_on_connection(db.conn()).unwrap(),
-            56 - prior_version
+            MIGRATIONS.len() - prior_version
         );
         assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 0);
         db.conn().execute_batch(
@@ -912,7 +949,10 @@ fn provisional_notifications_failed_upgrade_reopens_and_retries_atomically() {
     db.conn()
         .execute_batch("DROP TRIGGER fail_upgrade")
         .unwrap();
-    assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 38);
+    assert_eq!(
+        super::run_migrations_on_connection(db.conn()).unwrap(),
+        MIGRATIONS.len() - 18
+    );
     assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 0);
 }
 
@@ -952,4 +992,27 @@ fn provisional_notifications_unknown_histories_are_refused_without_rewriting_the
             1
         );
     }
+}
+
+#[test]
+fn keyword_search_backfills_existing_course_metadata_on_upgrade() {
+    let db = Database::open_in_memory().unwrap();
+    let before = MIGRATIONS
+        .iter()
+        .position(|(version, _, _)| *version == 64)
+        .unwrap();
+    db.run_migrations_from(&MIGRATIONS[..before]).unwrap();
+    db.conn()
+        .execute(
+            "INSERT INTO courses (id, title, author_address) VALUES ('c', 'Geometry', 'author')",
+            [],
+        )
+        .unwrap();
+    assert!(crate::keyword_search::search(db.conn(), "geom")
+        .unwrap()
+        .is_empty());
+    db.run_migrations().unwrap();
+    let hits = crate::keyword_search::search(db.conn(), "geom").unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].id, "c");
 }

@@ -27,7 +27,12 @@ const loading = ref(true)
 const sending = ref(false)
 const error = ref('')
 const checks = ref<Record<string, DecisionJudgment>>({})
-const checking = ref(false)
+const routingHints: Record<string, string> = {
+  prerequisite: 'instructor.studio.tutorPrerequisite',
+  outside: 'instructor.studio.tutorOutside',
+  assessment: 'instructor.studio.tutorAssessment',
+}
+const routingHint = computed(() => routingHints[checks.value.routing?.value ?? ''])
 let decisionEpoch = 0
 const question = ref('')
 const addingConnection = ref(false)
@@ -81,6 +86,7 @@ async function loadThread() {
 
 async function ask() {
   if (!question.value.trim() || !selectedConnection.value) return
+  const epoch = decisionEpoch
   sending.value = true
   error.value = ''
   try {
@@ -90,8 +96,10 @@ async function ask() {
       connectionId: selectedConnection.value,
       question: question.value.trim(),
     })
+    if (epoch !== decisionEpoch) return
     thread.value = reply.thread
     question.value = ''
+    void checkReply()
   } catch (value) {
     error.value = String(value)
   } finally {
@@ -156,16 +164,16 @@ async function saveConnection() {
   }
 }
 
-watch(() => [props.courseId, props.elementId, selectedConnection.value, thread.value], () => { decisionEpoch++; checks.value = {}; checking.value = false })
+watch(() => [props.courseId, props.elementId, selectedConnection.value, thread.value], () => { decisionEpoch++; checks.value = {} }, { flush: 'sync' })
 onBeforeUnmount(() => { decisionEpoch++ })
 async function checkReply() {
   const epoch = ++decisionEpoch
-  checking.value = true; error.value = ''
   try {
     const result = await invoke<Record<string, DecisionJudgment>>('decision_tutor_review', { courseId: props.courseId, elementId: props.elementId, connectionId: selectedConnection.value })
     if (epoch === decisionEpoch) checks.value = result
-  } catch (e) { if (epoch === decisionEpoch) error.value = String(e) }
-  finally { if (epoch === decisionEpoch) checking.value = false }
+  } catch {
+    // The original tutor reply is available even when review is unavailable.
+  }
 }
 onMounted(load)
 </script>
@@ -228,11 +236,10 @@ onMounted(load)
           </div>
 
           <p v-if="error" role="alert" class="text-sm text-error">{{ error }}</p>
-          <div v-if="thread?.messages.length" class="space-y-2">
-            <p class="text-xs text-muted-foreground">{{ t('instructor.studio.decisionDisclosure') }}</p>
-            <AppButton variant="secondary" size="sm" :loading="checking" :disabled="sending" @click="checkReply">{{ t('instructor.studio.decisionRun') }}</AppButton>
-            <p v-for="(check, name) in checks" :key="name" class="text-sm" role="status">{{ name }} · {{ check.value }} · {{ Math.round(check.confidence * 100) }}%</p>
-          </div>
+          <p v-if="checks.lesson_support?.value === 'unsupported'" class="text-sm text-muted-foreground" role="status">
+            {{ t('instructor.studio.tutorSource') }}
+          </p>
+          <p v-if="routingHint" class="text-sm text-muted-foreground" role="status">{{ t(routingHint) }}</p>
           <form class="space-y-3" @submit.prevent="ask">
             <AppTextarea
               v-model="question"

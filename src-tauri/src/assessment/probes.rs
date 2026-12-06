@@ -2007,10 +2007,10 @@ mod tests {
     impl ProbeModel for FakeModel {
         fn complete(
             &self,
-            request: &ChatRequest,
+            request: &alexandria_learning_contracts::model_tasks::TaskRequest<ChatRequest>,
         ) -> impl std::future::Future<Output = Result<Completion, String>> + Send {
             let mut sent = self.sent.lock().unwrap();
-            sent.push(request.clone());
+            sent.push(request.payload.clone());
             let turn = (sent.len() - 1).min(self.replies.len() - 1);
             let reply = self.replies[turn].clone().map(|text| Completion {
                 text,
@@ -2040,6 +2040,7 @@ mod tests {
                 model: "probe-model-1".into(),
                 location: "local".into(),
                 capability: "text".into(),
+                supports_images: false,
                 enabled: true,
                 has_key: false,
                 context_tokens: None,

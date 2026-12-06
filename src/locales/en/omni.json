@@ -10,5 +10,9 @@
   "noResults": "No results for “{query}”",
   "recent": "Recent",
   "hintNavigate": "navigate",
-  "hintSelect": "select"
+  "hintSelect": "select",
+  "correctedQuery": "Showing results for {query}",
+  "onDevice": "On this device",
+  "packOffer": "Download the search pack ({size}) to find results by meaning, even offline.",
+  "noThanks": "No thanks"
 }

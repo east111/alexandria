@@ -17,11 +17,11 @@ Spec: (b) Job-description reading in Cloud → Model, Evaluation gate; Testing D
 
 ## Acceptance criteria
 
-- [ ] Corpus evaluator tests: schema failures and quote validity are counted; the report names its model.
+- [x] Corpus evaluator tests: schema failures and quote validity are counted; the report names its model.
 - [ ] The switch report is in Notes, with the owner's dated approval before the default changes.
 - [ ] Backend tests: the new default is used for a covered language; an uncovered language goes to the previous model; an explicit model setting overrides both.
-- [ ] HTTP integration test (stub server): a reading still records the model that answered it.
-- [ ] fmt and clippy pass.
+- [x] HTTP integration test (stub server): a reading still records the model that answered it.
+- [x] fmt and clippy pass.
 
 ## Pointers
 
@@ -30,3 +30,5 @@ Spec: (b) Job-description reading in Cloud → Model, Evaluation gate; Testing D
 ## Notes
 
 - 2026-12-05: ticket written with the spec.
+
+- 2026-12-06: Cloud revision `3180b80` implements the evaluator and English routing. The seven margin metrics include invalid quotes, and provider failures are recorded separately. Loopback tests cover English, French, uncertain input and explicit model overrides. PostgreSQL 18 and 19 each passed 749 tests with two ignored. The full held-out run requires configured access to both text models. The 50 reviewed examples remain unscored, the candidate route is disabled, and the hosted default stays on the baseline.

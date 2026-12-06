@@ -22,7 +22,9 @@
     "more": "更多",
     "practiceTitle": "练习你正在学的内容",
     "review": "发送前检查",
-    "reviewHint": "在每个聊天的第一条消息之前以及内容变化时，显示聊天将发送什么、发送给哪个提供商。"
+    "reviewHint": "在每个聊天的第一条消息之前以及内容变化时，显示聊天将发送什么、发送给哪个提供商。",
+    "autoTitles": "自动命名聊天",
+    "autoTitlesHint": "收到第一个回答后，向同一个模型请求一个简短的聊天名称。只多一个小请求，不会发送其他内容。"
   },
   "modes": {
     "ask": "提问",
@@ -104,6 +106,7 @@
     "unverifiedHint": "这个引用不在随问题一起发送的来源中。",
     "sourceHint": "打开引用的课程",
     "usage": "输入 {input} · 输出 {output}",
+    "cachedInput": "缓存 {cached}",
     "interruptedTitle": "回答中断了",
     "interruptedBody": "回答在完成前停止了。提供方可能已经计入了这次请求。",
     "failedTitle": "没有回答",
@@ -189,7 +192,12 @@
       "compatible": "OpenAI 兼容",
       "anthropic": "Anthropic Messages"
     },
-    "modelPlaceholderAnthropic": "claude-opus-5-5"
+    "modelPlaceholderAnthropic": "claude-opus-5-5",
+    "listModels": "查看可用模型",
+    "suggestedLabel": "推荐",
+    "suggestedReason": "适合日常辅导和聊天，费用更低",
+    "useSuggested": "使用",
+    "availableModels": "可用模型"
   },
   "paused": "测评期间聊天会暂停。你的草稿已保存，完成后会恢复。",
   "practice": {

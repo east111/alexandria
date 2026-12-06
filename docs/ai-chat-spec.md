@@ -121,6 +121,18 @@ Chat is available across authenticated app pages. Profile selection, locked scre
 
 On assessment and interview-check routes `GlobalChatHost` is unmounted, not hidden. The draft and thread survive in the profile database; nothing chat-related remains in the DOM. This is presentation only: the backend gate in section 13A is what actually refuses assistance while an attempt is active.
 
+#### Automatic thread titles
+
+**More → Name chats automatically** is on by default. After the first completed
+exchange in a thread, chat asks the same reviewed connection and model for a
+short title. The request includes only the opening 1,000 characters of the
+learner’s question and the opening 1,000 characters of its answer.
+
+Turning the setting off skips the extra request. The usual age, guardian and
+assessment rules apply. A failed request leaves the placeholder in place and
+later exchanges do not retry it. A name the learner enters takes precedence,
+even if an automatic title is already on its way.
+
 ### 5.2 State ownership
 
 Proposed composables:

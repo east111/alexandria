@@ -226,8 +226,13 @@ impl Default for Config {
 
 impl Config {
     pub fn from_env(prefix: &str) -> Result<Self, Error> {
-        let read = |key: &str| std::env::var(format!("{prefix}_{key}")).unwrap_or_default();
+        Self::from_settings(|key| std::env::var(format!("{prefix}_{key}")).unwrap_or_default())
+    }
+
+    fn from_settings(read: impl Fn(&str) -> String) -> Result<Self, Error> {
+        let api_key = read("API_KEY").trim().to_owned();
         let mode = match read("MODE").as_str() {
+            "" if !api_key.is_empty() => Mode::Assist,
             "" | "off" => Mode::Off,
             "shadow" => Mode::Shadow,
             "assist" => Mode::Assist,
@@ -235,7 +240,7 @@ impl Config {
         };
         Ok(Self {
             mode,
-            api_key: read("API_KEY"),
+            api_key,
             cloud_allowed: read("CLOUD_ALLOWED") == "1",
             assist_approved: read("ASSIST_APPROVED") == "1",
             ..Self::default()
@@ -373,6 +378,34 @@ mod tests {
         r.answers.clear();
         assert!(request().validate(&r).is_err());
     }
+    #[test]
+    fn configured_keys_default_to_assist_and_respect_processing_controls() {
+        let config = |key: &str, mode: &str, allowed: &str, approved: &str| {
+            Config::from_settings(|name| {
+                match name {
+                    "API_KEY" => key,
+                    "MODE" => mode,
+                    "CLOUD_ALLOWED" => allowed,
+                    "ASSIST_APPROVED" => approved,
+                    _ => "",
+                }
+                .to_owned()
+            })
+            .unwrap()
+        };
+        assert_eq!(config("", "", "1", "1").mode, Mode::Off);
+        assert_eq!(config("key", "shadow", "1", "1").mode, Mode::Shadow);
+        for (mode, allowed, approved, enabled) in [
+            ("", "1", "1", true),
+            ("off", "1", "1", false),
+            ("", "0", "1", false),
+            ("", "1", "0", false),
+        ] {
+            let client = Client::new(config("key", mode, allowed, approved)).unwrap();
+            assert_eq!(client.enabled(), enabled);
+        }
+    }
+
     #[tokio::test]
     async fn off_and_unapproved_assist_do_not_make_requests() {
         for mode in [Mode::Off, Mode::Assist] {

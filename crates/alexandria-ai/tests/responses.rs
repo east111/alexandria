@@ -25,6 +25,8 @@ fn request() -> ChatRequest {
         messages: vec![Message::system("Be brief."), Message::user("Hello")],
         max_output_tokens: 256,
         temperature: Some(0.3),
+        output_schema: None,
+        cache_prefix: 0,
     }
 }
 
@@ -53,6 +55,7 @@ async fn streams_text_and_sends_the_plan_shape() {
     let usage = Usage {
         input_tokens: Some(9),
         output_tokens: Some(4),
+        cached_input_tokens: None,
     };
     assert_eq!(
         events,
@@ -195,4 +198,94 @@ async fn a_long_answer_survives_the_completed_event_that_repeats_it() {
         .unwrap();
     assert_eq!(completion.text.len(), answer.len());
     assert_eq!(completion.finish, FinishReason::Stop);
+}
+
+/// The plan route accepts a fixed set of fields, so a schema is never sent
+/// to it; the caller validates the reply locally instead.
+#[tokio::test]
+async fn an_output_schema_is_never_sent_on_the_plan_route() {
+    let (base, seen) = serve(Reply::sse(&[STREAM.as_bytes()])).await;
+    let mut req = request();
+    req.output_schema = Some(alexandria_ai::OutputSchema {
+        name: "summary".into(),
+        schema: serde_json::json!({"type": "object"}),
+    });
+    adapter(&base, Some("eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1In0.c2ln"))
+        .await
+        .complete(&req)
+        .await
+        .unwrap();
+    let raw = seen.await.unwrap();
+    assert!(
+        !raw.contains("json_schema") && !raw.contains("\"format\""),
+        "{raw}"
+    );
+}
+
+#[tokio::test]
+async fn a_cache_prefix_sends_the_same_bytes_and_cached_input_is_read_when_reported() {
+    let stream = STREAM.replace(
+        "\"usage\":{\"input_tokens\":9,\"output_tokens\":4}",
+        "\"usage\":{\"input_tokens\":2006,\"input_tokens_details\":{\"cached_tokens\":1920},\"output_tokens\":4}",
+    );
+    let send = |request: ChatRequest, stream: String| async move {
+        let (base, seen) = serve(Reply::sse(&[stream.as_bytes()])).await;
+        let completion = adapter(&base, None).await.complete(&request).await.unwrap();
+        let raw = seen.await.unwrap();
+        (
+            raw[raw.find("\r\n\r\n").unwrap() + 4..].to_owned(),
+            completion.usage.unwrap(),
+        )
+    };
+    let (plain, usage) = send(request(), stream.clone()).await;
+    let mut prefixed = request();
+    prefixed.cache_prefix = 1;
+    let (with_prefix, _) = send(prefixed, stream).await;
+    assert_eq!(with_prefix, plain, "the plan route takes no marker");
+    assert_eq!(
+        usage,
+        Usage {
+            input_tokens: Some(2006),
+            output_tokens: Some(4),
+            cached_input_tokens: Some(1920),
+        }
+    );
+    let (_, usage) = send(request(), STREAM.to_owned()).await;
+    assert_eq!(usage.cached_input_tokens, None, "nothing is invented");
+}
+
+#[tokio::test]
+async fn listing_suggests_a_small_model_only_when_one_is_listed() {
+    let with_small = r#"{"models":[{"slug":"gpt-5.4","visibility":"list"},{"slug":"gpt-5.4-mini","visibility":"list"},{"slug":"gpt-hidden-mini","visibility":"hide"}]}"#;
+    let (base, _) = serve(Reply::json("200 OK", "", with_small)).await;
+    let ids = adapter(&base, Some("t")).await.list_models().await.unwrap();
+    assert_eq!(
+        alexandria_ai::suggested_model(&ids).as_deref(),
+        Some("gpt-5.4-mini")
+    );
+
+    let without_small = r#"{"models":[{"slug":"gpt-5.4","visibility":"list"},{"slug":"gpt-5.3-codex","visibility":"list"}]}"#;
+    let (base, _) = serve(Reply::json("200 OK", "", without_small)).await;
+    let ids = adapter(&base, Some("t")).await.list_models().await.unwrap();
+    assert_eq!(alexandria_ai::suggested_model(&ids), None);
+}
+
+#[tokio::test]
+async fn an_image_without_a_caption_is_still_a_user_turn() {
+    let (base, seen) = serve(Reply::sse(&[STREAM.as_bytes()])).await;
+    let mut req = request();
+    req.messages[1].content.clear();
+    req.messages[1].image_png = Some("cG5n".into());
+    adapter(&base, Some("eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1In0.c2ln"))
+        .await
+        .complete(&req)
+        .await
+        .unwrap();
+    let raw = seen.await.unwrap();
+    let body: serde_json::Value =
+        serde_json::from_str(raw.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(
+        body["input"][0]["content"],
+        serde_json::json!([{"type":"input_image","image_url":"data:image/png;base64,cG5n"}])
+    );
 }

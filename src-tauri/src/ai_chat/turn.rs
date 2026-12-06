@@ -19,6 +19,8 @@
 //! streaming happens between `begin` and `complete`.
 
 use alexandria_ai::endpoint::{self, Location};
+use alexandria_ai::ChatRequest;
+use alexandria_learning_contracts::model_tasks::{ModelTask, TaskRequest};
 use alexandria_studio::model::StudioConnection;
 use alexandria_studio::{learning, provider as studio_provider, store as studio_store};
 use rusqlite::Connection;
@@ -121,7 +123,12 @@ pub fn gather(conn: &Connection, inputs: Inputs<'_>) -> Result<Gathered, String>
             "the chosen model connection no longer exists",
         )
     })?;
-    ai_access::may_use(conn, &doc.value).map_err(refused)?;
+    ai_access::may_send(
+        conn,
+        ModelTask::Chat,
+        ai_access::Destination::Connection(&doc.value),
+    )
+    .map_err(refused)?;
     let location = studio_provider::location(&doc.value).map_err(|e| e.to_string())?;
     let model_id = thread
         .model_id
@@ -429,7 +436,7 @@ pub fn prepare(
         )
     })?;
     let request_digest = digest(&request);
-    let bytes = serde_json::to_vec(&request)
+    let bytes = serde_json::to_vec(&request.payload)
         .map(|b| b.len())
         .unwrap_or(usize::MAX);
     let fits = fitted.fits && bytes <= context::MAX_REQUEST_BYTES;
@@ -499,6 +506,7 @@ pub struct StartedRun {
 #[derive(Debug, Clone)]
 pub struct Begun {
     pub run: StartedRun,
+    pub connection: StudioConnection,
     pub mode: String,
 }
 
@@ -506,7 +514,7 @@ pub struct Begun {
 pub struct Started {
     pub run: StartedRun,
     pub mode: String,
-    pub request: alexandria_ai::ChatRequest,
+    pub request: TaskRequest<ChatRequest>,
     pub location: Location,
     /// The provider secret. Read once, by whoever sends the request.
     key: Option<String>,
@@ -519,6 +527,7 @@ impl Started {
     pub fn begun(&self) -> Begun {
         Begun {
             run: self.run.clone(),
+            connection: self.connection.clone(),
             mode: self.mode.clone(),
         }
     }
@@ -611,7 +620,12 @@ pub fn begin(
     }
     // The age and guardian rules may have changed since the learner reviewed
     // (a withdrawn approval, a corrected birthdate): they apply at send time.
-    ai_access::may_use(conn, &doc.value).map_err(refused)?;
+    ai_access::may_send(
+        conn,
+        request.task,
+        ai_access::Destination::Connection(&doc.value),
+    )
+    .map_err(refused)?;
     if !runtime.has_capacity() {
         return Err(refuse(
             ChatErrorCode::TooManyRuns,
@@ -815,6 +829,7 @@ pub fn complete(
             error: note,
             input_tokens: usage.and_then(|u| u.input_tokens),
             output_tokens: usage.and_then(|u| u.output_tokens),
+            cached_input_tokens: usage.and_then(|u| u.cached_input_tokens),
             now: &now(),
         },
     )
@@ -899,7 +914,7 @@ pub(crate) fn resolve_draft(
 #[cfg(test)]
 pub(crate) mod fixtures {
     use super::*;
-    use alexandria_studio::model::StudioDocument;
+    pub(crate) use crate::ai_access::test_connection as connection;
     use std::sync::Arc;
 
     pub(crate) fn db() -> Connection {
@@ -928,40 +943,6 @@ pub(crate) mod fixtures {
         )
         .unwrap();
         connection(conn, "c1", "local", "http://127.0.0.1:11434/v1", None);
-    }
-
-    pub(crate) fn connection(
-        conn: &Connection,
-        id: &str,
-        location: &str,
-        endpoint: &str,
-        window: Option<u32>,
-    ) {
-        let revision = studio_store::connection(conn, id)
-            .map(|d| d.revision)
-            .unwrap_or(0);
-        studio_store::save_connection(
-            conn,
-            &StudioDocument {
-                id: id.into(),
-                revision,
-                value: StudioConnection {
-                    id: id.into(),
-                    name: "Ollama".into(),
-                    endpoint: endpoint.into(),
-                    model: "llama3.1:8b".into(),
-                    location: location.into(),
-                    capability: "text".into(),
-                    enabled: true,
-                    has_key: false,
-                    context_tokens: window,
-                    protocol: Default::default(),
-                    auth: Default::default(),
-                },
-            },
-            Some("sk-secret"),
-        )
-        .unwrap();
     }
 
     /// Sets the profile's birthdate `years` years and a day before today.

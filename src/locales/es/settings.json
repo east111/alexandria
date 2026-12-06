@@ -1,4 +1,18 @@
 {
+  "developer": {
+    "localDecisions": "Usar solo decisiones locales",
+    "localDecisionsHelp": "Usa las reglas de Alexandria para las sugerencias, el orden de los resultados de búsqueda y las revisiones. Este perfil dejará de hacer llamadas a Jev en este dispositivo."
+  },
+  "searchPack": {
+    "title": "Paquete de búsqueda en el dispositivo",
+    "downloading": "Descargando…",
+    "damaged": "Descarga dañada",
+    "wrongRevision": "Versión desactualizada",
+    "metered": "¿Descargar {size} con esta conexión de uso medido?",
+    "unknownCost": "Se desconoce el coste de los datos en esta red. ¿Descargar {size}?",
+    "useData": "Usar datos medidos",
+    "error": "No se pudo acceder al paquete de búsqueda. Inténtalo de nuevo."
+  },
   "nav": {
     "heading": "Ajustes",
     "searchPlaceholder": "Buscar ajustes…",

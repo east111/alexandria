@@ -258,6 +258,16 @@ pub mod keys {
     };
 
     // ── Search ─────────────────────────────────────────────────
+    pub const UI_SEARCH_PACK_OFFER_SEEN: SettingKey<bool> = SettingKey {
+        key: "ui.search_pack_offer_seen",
+        scope: Scope::Device,
+        allowed_values: None,
+        category: "Search",
+        label: "On-device search pack offered",
+        description: "Whether this profile has seen the search pack offer on this device.",
+        default: || false,
+    };
+
     pub const UI_OMNI_RECENTS: SettingKey<JsonSetting> = SettingKey {
         key: "ui.omni_recents",
         scope: Scope::Sync,
@@ -549,6 +559,16 @@ pub mod keys {
         default: || JsonSetting(serde_json::json!({})),
     };
 
+    pub const DEV_LOCAL_DECISIONS_ONLY: SettingKey<bool> = SettingKey {
+        key: "dev.local_decisions_only",
+        scope: Scope::Device,
+        allowed_values: None,
+        category: "Developer",
+        label: "Use local decisions only",
+        description: "Use Alexandria’s built-in logic for features that ordinarily consult Jev.",
+        default: || false,
+    };
+
     /// Whether chat shows what it will send, and to which provider, before
     /// the first message of a chat and whenever that changes. Off by default:
     /// the destination and attachments stay visible in the message box, and
@@ -561,6 +581,19 @@ pub mod keys {
         label: "Review before sending",
         description: "Show what chat will send, and to which provider, before the first message of each chat and whenever that changes.",
         default: || false,
+    };
+
+    /// Whether a chat names itself after its first exchange, with one short
+    /// extra request on the same connection. On by default; off, no title
+    /// request is made.
+    pub const CHAT_AUTO_TITLES: SettingKey<bool> = SettingKey {
+        key: "chat.auto_titles",
+        scope: Scope::Sync,
+        allowed_values: None,
+        category: "Chat",
+        label: "Automatic titles",
+        description: "Name each chat after its first exchange, with one short extra request to the same model.",
+        default: || true,
     };
 
     /// The learner's targeted skill graphs. Shape: array of
@@ -672,6 +705,8 @@ pub fn all_entries(
         entry!(UI_SKILL_GRAPH_VIEW),
         entry!(UI_SKILL_GRAPH_EXPANDED_VIEW),
         entry!(UI_KEYBOARD_SHORTCUTS),
+        #[cfg(feature = "meaning-search-preview")]
+        entry!(UI_SEARCH_PACK_OFFER_SEEN),
         entry!(UI_OMNI_RECENTS),
         entry!(SENTINEL_AI_SCORING),
         entry!(SENTINEL_PASTE_CLASSIFIER),
@@ -701,6 +736,9 @@ pub fn all_entries(
         entry!(TALENT_INDEX_SYNC),
         entry!(LEARNER_TARGETS),
         entry!(CHAT_REVIEW_BEFORE_SEND),
+        entry!(CHAT_AUTO_TITLES),
+        #[cfg(any(debug_assertions, feature = "dev-seeding"))]
+        entry!(DEV_LOCAL_DECISIONS_ONLY),
         entry!(IDENTITY_LOCAL_DID),
     ]
 }
@@ -745,6 +783,8 @@ pub fn lookup(key: &str) -> Option<KeyMeta> {
     check!(UI_SKILL_GRAPH_VIEW);
     check!(UI_SKILL_GRAPH_EXPANDED_VIEW);
     check!(UI_KEYBOARD_SHORTCUTS);
+    #[cfg(feature = "meaning-search-preview")]
+    check!(UI_SEARCH_PACK_OFFER_SEEN);
     check!(UI_OMNI_RECENTS);
     check!(SENTINEL_AI_SCORING);
     check!(SENTINEL_PASTE_CLASSIFIER);
@@ -774,6 +814,9 @@ pub fn lookup(key: &str) -> Option<KeyMeta> {
     check!(TALENT_INDEX_SYNC);
     check!(LEARNER_TARGETS);
     check!(CHAT_REVIEW_BEFORE_SEND);
+    check!(CHAT_AUTO_TITLES);
+    #[cfg(any(debug_assertions, feature = "dev-seeding"))]
+    check!(DEV_LOCAL_DECISIONS_ONLY);
     check!(IDENTITY_LOCAL_DID);
     None
 }
@@ -840,6 +883,35 @@ mod tests {
         let theme = entries.iter().find(|e| e.key == "ui.theme").unwrap();
         assert_eq!(theme.current_value, "system");
         assert!(theme.is_default);
+    }
+
+    #[test]
+    fn local_decisions_override_is_only_registered_in_development_builds() {
+        let key = keys::DEV_LOCAL_DECISIONS_ONLY.key;
+        let development = cfg!(any(debug_assertions, feature = "dev-seeding"));
+        assert_eq!(
+            lookup_meta(key),
+            development.then_some((Scope::Device, "bool"))
+        );
+        let entries = all_entries(&Default::default());
+        let entry = entries.iter().find(|entry| entry.key == key);
+        assert_eq!(
+            entry.map(|entry| entry.default_value.as_str()),
+            development.then_some("false")
+        );
+    }
+
+    #[test]
+    fn palette_offer_is_device_scoped_and_only_registered_in_preview_builds() {
+        let preview = cfg!(feature = "meaning-search-preview");
+        let key = "ui.search_pack_offer_seen";
+        assert_eq!(lookup_meta(key), preview.then_some((Scope::Device, "bool")));
+        let entries = all_entries(&Default::default());
+        let entry = entries.iter().find(|entry| entry.key == key);
+        assert_eq!(
+            entry.map(|entry| entry.default_value.as_str()),
+            preview.then_some("false")
+        );
     }
 
     #[test]

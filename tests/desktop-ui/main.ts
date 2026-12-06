@@ -126,9 +126,9 @@ if (screen === 'motion') {
     path: () => router.currentRoute.value.fullPath,
     openLink: (url: string) => useDeepLinks().openLink(url),
   } })
-} else if (screen === 'motion-surfaces' || screen === 'main-app') {
+} else if (screen === 'motion-surfaces' || screen === 'system-settings' || screen === 'main-app') {
   const { motionBackend } = await import('./motionBackend')
-  const backend = motionBackend(params.get('theme') === 'dark' ? 'dark' : 'light')
+  const backend = motionBackend(params.get('theme') === 'dark' ? 'dark' : 'light', params.has('developer'), params.get('previewPack'))
   // Backend events: listeners are kept by event name, so the spec can emit.
   const callbacks = new Map<number, (message: unknown) => void>()
   const listeners = new Map<string, number[]>()
@@ -167,6 +167,7 @@ if (screen === 'motion') {
     { path: '/learn/:id', name: 'learn', component: (await import('@/pages/learn/Player.vue')).default },
     { path: '/settings/:section?', name: 'settings', component: (await import('@/pages/Settings.vue')).default },
     { path: '/chat', component: (await import('./ChatFixture.vue')).default },
+    { path: '/chat-host', component: (await import('./ChatFixture.vue')).default, props: { host: true } },
     { path: '/tutoring/:id', name: 'tutoring-session', component: (await import('@/pages/tutoring/Session.vue')).default },
     { path: '/classrooms', component: (await import('@/pages/classrooms/Index.vue')).default },
     { path: '/classrooms/:id', name: 'classroom', component: (await import('@/pages/classrooms/Classroom.vue')).default },
@@ -183,6 +184,8 @@ if (screen === 'motion') {
   if (screen === 'main-app') {
     const { default: AppLayout } = await import('@/layouts/AppLayout.vue')
     createApp({ render: () => h(AppLayout, null, () => h(RouterView)) }).use(i18n).use(router).mount('#app')
+  } else if (screen === 'system-settings') {
+    createApp({ render: () => h('main', { class: 'h-dvh' }, [h(RouterView)]) }).use(i18n).use(router).mount('#app')
   } else {
     const { default: MotionSurfacesFixture } = await import('./MotionSurfacesFixture.vue')
     createApp(MotionSurfacesFixture).use(i18n).use(router).mount('#app')
@@ -327,6 +330,28 @@ if (screen === 'motion') {
     notEndedByPlayer: backend.notEndedByPlayer,
     navigate: (path: string) => router.push(path),
   } })
+} else if (screen === 'chat-connection') {
+  const withSmall = params.get('small') !== '0'
+  Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: {
+    transformCallback: () => 1,
+    unregisterCallback: () => {},
+    invoke: async (command: string) => {
+      if (command === 'chat_preview_models') {
+        return withSmall
+          ? { models: ['claude-opus-5-5', 'claude-haiku-5-5', 'claude-sonnet-5-5'], suggested: 'claude-haiku-5-5' }
+          : { models: ['claude-opus-5-5', 'claude-sonnet-5-5'], suggested: null }
+      }
+      return null
+    },
+  } })
+  const { default: ChatConnectionForm } = await import('@/components/chat/ChatConnectionForm.vue')
+  createApp({
+    render: () => h('div', { class: 'min-h-dvh bg-background p-4 text-foreground sm:p-6' }, [
+      h('div', { class: 'mx-auto max-w-md rounded-xl border border-border bg-card p-5' }, [
+        h(ChatConnectionForm),
+      ]),
+    ]),
+  }).use(i18n).mount('#app')
 } else if (screen === 'confirm-dialog') {
   const { default: ConfirmDialogFixture } = await import('./ConfirmDialogFixture.vue')
   createApp(ConfirmDialogFixture).use(i18n).mount('#app')

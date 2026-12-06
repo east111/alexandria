@@ -44,9 +44,11 @@ pub mod instructor;
 pub mod integrity;
 pub mod integrity_companion;
 pub mod interview;
+pub mod keyword_search;
 pub mod learning_records;
 #[cfg(test)]
 mod live_demo;
+pub mod meaning_search;
 pub mod network;
 pub mod notifications;
 pub mod opinions;
@@ -65,6 +67,7 @@ pub mod profile;
 pub mod record_destinations;
 pub mod reputation;
 pub mod role_assessment;
+pub mod search_pack;
 pub mod sentinel_display;
 pub mod sentinel_environment;
 pub mod sentinel_evidence;
@@ -99,6 +102,8 @@ pub mod studio;
 pub mod studio_mcp;
 
 pub mod decisions;
+#[cfg(test)]
+mod model_payload_tests;
 
 pub mod exchange;
 pub mod hiring;

@@ -39,7 +39,10 @@ fn actor(db: &crate::db::Database) -> String {
 struct ConnectionModel(alexandria_ai::Adapter);
 
 impl llm_probe::ProbeModel for ConnectionModel {
-    async fn complete(&self, request: &ChatRequest) -> Result<Completion, String> {
+    async fn complete(
+        &self,
+        request: &alexandria_learning_contracts::model_tasks::TaskRequest<ChatRequest>,
+    ) -> Result<Completion, String> {
         self.0.complete(request).await.map_err(|e| e.to_string())
     }
 }

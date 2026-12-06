@@ -1,6 +1,10 @@
 import { ref, computed, readonly } from 'vue'
 import { useLocalApi } from '@/composables/useLocalApi'
 import { onProfileLocked } from '@/composables/useProfiles'
+import {
+  closePalettePack, dismissPackOffer, installOfferedPack, meaningPreviewEnabled,
+  openPalettePack, packOffer,
+} from './paletteSearchPack'
 import type { Course, CatalogEntry, SkillInfo, Classroom, DecisionJudgment } from '@/types'
 
 /**
@@ -11,8 +15,25 @@ export interface OmniSearchResult {
   type: 'skill' | 'course' | 'catalog' | 'classroom'
   title: string
   subtitle?: string
+  meaning?: true
   icon?: string
   route: string
+}
+
+interface KeywordHit {
+  kind: OmniSearchResult['type']
+  id: string
+  title: string
+}
+
+interface LocalHit extends KeywordHit {
+  layer?: 'meaning' | 'keyword' | 'substring'
+}
+
+interface MeaningResults {
+  hits: LocalHit[]
+  used_meaning: boolean
+  corrected_query: string | null
 }
 
 const GROUP_ORDER: OmniSearchResult['type'][] = [
@@ -40,6 +61,8 @@ const MAX_RECENTS = 8
 const isOpen = ref(false)
 const query = ref('')
 const results = ref<OmniSearchResult[]>([])
+const correctedQuery = ref<string | null>(null)
+const ranked = ref(false)
 const loading = ref(false)
 const selectedIndex = ref(0)
 const recents = ref<OmniSearchResult[]>(loadRecents())
@@ -60,9 +83,10 @@ export function useOmniSearch() {
     return recents.value
   })
 
-  /** Items grouped by type, in the canonical order. */
-  const groupedItems = computed(() => {
+  /** Keep the cross-domain rank order when the index returns hits. */
+  const groupedItems = computed<{ type: OmniSearchResult['type'] | 'ranked'; label: string; items: OmniSearchResult[] }[]>(() => {
     const items = visibleItems.value
+    if (query.value.trim() && ranked.value) return [{ type: 'ranked' as const, label: '', items }]
     const groups: { type: OmniSearchResult['type']; label: string; items: OmniSearchResult[] }[] = []
     for (const type of GROUP_ORDER) {
       const items_for_type = items.filter(i => i.type === type)
@@ -74,11 +98,16 @@ export function useOmniSearch() {
   })
 
   function open() {
+    if (isOpen.value) return
+    openPalettePack()
     isOpen.value = true
     selectedIndex.value = 0
   }
 
   function close() {
+    closePalettePack()
+    correctedQuery.value = null
+    loading.value = false
     activeQueryToken += 1
     isOpen.value = false
     query.value = ''
@@ -91,6 +120,7 @@ export function useOmniSearch() {
   }
 
   function setQuery(q: string) {
+    correctedQuery.value = null
     activeQueryToken += 1
     query.value = q
     selectedIndex.value = 0
@@ -116,6 +146,11 @@ export function useOmniSearch() {
     selectedIndex.value = next
   }
 
+  function highlight(index: number) {
+    interactionToken += 1
+    selectedIndex.value = index
+  }
+
   /** Select the currently highlighted item — returns the route or null. */
   function select(): string | null {
     const item = visibleItems.value[selectedIndex.value]
@@ -137,19 +172,22 @@ export function useOmniSearch() {
   async function runQuery(q: string) {
     const token = ++activeQueryToken
     const generation = profileGeneration
+    const current = () => token === activeQueryToken && generation === profileGeneration
     loading.value = true
     try {
-      const [skills, courses, catalog, classrooms] = await Promise.all([
+      const substringRequest = Promise.all([
         invoke<SkillInfo[]>('list_skills', { search: q }).catch(() => []),
         invoke<Course[]>('list_courses').catch(() => []),
         invoke<CatalogEntry[]>('search_catalog', { query: q, limit: CANDIDATE_LIMIT }).catch(() => []),
         invoke<Classroom[]>('classroom_list').catch(() => []),
       ])
 
-      if (token !== activeQueryToken || generation !== profileGeneration) return
+      const keywordRequest = invoke<KeywordHit[]>('keyword_search', { query: q }).catch(() => [])
+      const [skills, courses, catalog, classrooms] = await substringRequest
+      if (!current()) return
 
       const lower = q.toLowerCase()
-      const merged: OmniSearchResult[] = [
+      const substrings: OmniSearchResult[] = [
         ...skills.slice(0, CANDIDATE_LIMIT).map(skillToResult),
         ...courses
           .filter(c => matchesCourse(c, lower))
@@ -162,21 +200,58 @@ export function useOmniSearch() {
           .map(classroomToResult),
       ]
 
-      const limit = (items: OmniSearchResult[]) => GROUP_ORDER.flatMap(type => items.filter(item => item.type === type).slice(0, PER_DOMAIN_LIMIT))
-      results.value = limit(merged)
+      // Publish the existing search as soon as it finishes, even if the index is unavailable.
+      ranked.value = false
+      results.value = limitByDomain(substrings, PER_DOMAIN_LIMIT)
       selectedIndex.value = 0
+      loading.value = false
       const interaction = interactionToken
-      // Local results stay usable while the optional provider runs. A keyboard
-      // interaction freezes their order for this query.
+      const hits = await keywordRequest
+      if (!current()) return
+
+      const keywords = localResults(hits, substrings, courses, classrooms)
+      const seenRoutes = new Set<string>()
+      const merged = keywords.length ? [...keywords, ...substrings].filter(item => {
+        if (seenRoutes.has(item.route)) return false
+        seenRoutes.add(item.route)
+        return true
+      }) : substrings
+      let candidates = limitByDomain(merged, CANDIDATE_LIMIT)
+      if (interaction === interactionToken && keywords.length) {
+        ranked.value = true
+        results.value = limitByDomain(candidates, PER_DOMAIN_LIMIT)
+      }
+      if (await meaningPreviewEnabled()) {
+        if (!current()) return
+        const meaning = await invoke<MeaningResults>('meaning_search', {
+          query: q,
+          substrings: substrings.map(item => ({
+            kind: item.type, id: item.id.slice(item.type.length + 1), title: item.title,
+          })),
+        }).catch(() => null)
+        if (!current()) return
+        if (meaning?.used_meaning) {
+          candidates = limitByDomain(localResults(meaning.hits, substrings, courses, classrooms), CANDIDATE_LIMIT)
+          if (interaction === interactionToken) {
+            ranked.value = true
+            results.value = limitByDomain(candidates, PER_DOMAIN_LIMIT)
+            correctedQuery.value = meaning.corrected_query
+          }
+        }
+      }
+      if (!current()) return
+      // Keep the existing optional check separate. Keyboard navigation freezes the visible order.
       void invoke<Record<string, DecisionJudgment>>('decision_search', {
-        query: q, candidates: merged.map(item => ({ id: item.id, title: item.title, description: item.subtitle ?? '' })),
+        query: q, candidates: candidates.map(item => ({ id: item.id, title: item.title, description: item.subtitle ?? '' })),
       }).then(ranks => {
-        if (token !== activeQueryToken || generation !== profileGeneration || interaction !== interactionToken || query.value.trim() !== q) return
+        if (!current() || interaction !== interactionToken || query.value.trim() !== q || !Object.keys(ranks).length) return
         const score = (item: OmniSearchResult) => ranks[item.id]?.probabilities.relevant ?? 0
-        if (Object.keys(ranks).length) results.value = limit([...merged].sort((a, b) => score(b) - score(a)))
+        const rescored = [...candidates].sort((a, b) => score(b) - score(a))
+        const ordered = ranked.value ? rescored : GROUP_ORDER.flatMap(type => rescored.filter(item => item.type === type))
+        results.value = limitByDomain(ordered, PER_DOMAIN_LIMIT)
       }).catch(() => { /* Keep local results when disabled, uncertain, or unavailable. */ })
     } finally {
-      if (token === activeQueryToken && generation === profileGeneration) loading.value = false
+      if (current()) loading.value = false
     }
   }
 
@@ -186,6 +261,11 @@ export function useOmniSearch() {
     results: readonly(results),
     loading: readonly(loading),
     selectedIndex: readonly(selectedIndex),
+    correctedQuery: readonly(correctedQuery),
+    packOffer,
+    installOfferedPack,
+    dismissPackOffer,
+    highlight,
     visibleItems,
     groupedItems,
     recents: readonly(recents),
@@ -196,6 +276,43 @@ export function useOmniSearch() {
     select,
     selectAt,
   }
+}
+
+function limitByDomain(items: OmniSearchResult[], limit: number): OmniSearchResult[] {
+  const counts = new Map<OmniSearchResult['type'], number>()
+  return items.filter(item => {
+    const n = counts.get(item.type) ?? 0
+    if (n >= limit) return false
+    counts.set(item.type, n + 1)
+    return true
+  })
+}
+
+function localResults(
+  hits: LocalHit[], substrings: OmniSearchResult[], courses: Course[], classrooms: Classroom[],
+): OmniSearchResult[] {
+  const byId = new Map(substrings.map(item => [item.id, item]))
+  const byCourse = new Map(courses.map(course => [course.id, course]))
+  const byClassroom = new Map(classrooms.map(room => [room.id, room]))
+  const items: OmniSearchResult[] = []
+  for (const hit of hits) {
+    const id = hit.kind + ':' + hit.id
+    let item = byId.get(id)
+    if (!item) {
+      if (hit.kind === 'skill' || hit.kind === 'catalog') {
+        const path = hit.kind === 'skill' ? '/skills/' : '/courses/'
+        item = { id, type: hit.kind, title: hit.title, route: path + hit.id }
+      } else if (hit.kind === 'course') {
+        const course = byCourse.get(hit.id)
+        if (course) item = courseToResult(course)
+      } else {
+        const room = byClassroom.get(hit.id)
+        if (room) item = classroomToResult(room)
+      }
+    }
+    if (item) items.push(hit.layer === 'meaning' ? { ...item, meaning: true } : item)
+  }
+  return items
 }
 
 // ── Mappers ────────────────────────────────────────────────────────
@@ -340,12 +457,15 @@ export async function initOmniRecentsFromSettings(): Promise<void> {
 function addRecent(item: OmniSearchResult) {
   const generation = profileGeneration
   const existing = recents.value.filter(r => r.id !== item.id)
-  const next = [item, ...existing].slice(0, MAX_RECENTS)
+  const { meaning: _meaning, ...recent } = item
+  const next = [recent, ...existing].slice(0, MAX_RECENTS)
   recents.value = next
   saveRecents(next, generation)
 }
 
 onProfileLocked(() => {
+  closePalettePack()
+  correctedQuery.value = null
   profileGeneration += 1
   activeQueryToken += 1
   if (debounceTimer) clearTimeout(debounceTimer)

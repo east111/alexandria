@@ -56,6 +56,9 @@ pub struct StudioConnection {
     pub model: String,
     pub location: String,
     pub capability: String,
+    /// The author has identified this particular model as accepting image input.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub supports_images: bool,
     pub enabled: bool,
     #[serde(default)]
     pub has_key: bool,
@@ -163,6 +166,45 @@ pub struct StudioRunStep {
     pub output: Option<String>,
 }
 
+/// The kinds of draft an author can ask for (see [`crate::drafts`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DraftKind {
+    /// A short summary of a text lesson with its key terms.
+    Summary,
+    /// A practice quiz for a text lesson, kept as a new quiz after it.
+    Quiz,
+    /// Three hints, from a nudge to almost the answer, for one question of
+    /// a practice quiz.
+    HintLadder,
+    /// Revision flashcards for a text lesson, kept at its end.
+    Flashcards,
+    ImageDescription,
+}
+
+/// What marks a run as a draft: its kind, and whether a person has approved
+/// the machine-made text. Unreviewed text shows as "Machine-made · review".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DraftMeta {
+    pub kind: DraftKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_index: Option<usize>,
+    pub reviewed: bool,
+    /// The author changed the text before keeping it.
+    #[serde(default)]
+    pub edited: bool,
+    /// Canonical author edits for the reviewed panel. The step retains the model reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewed_output: Option<serde_json::Value>,
+    /// The part of the element the draft is for, when it is not the whole
+    /// element: a question's id for a hint ladder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
+    /// The element a kept draft created (a kept quiz), which Undo removes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_element_id: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StudioRun {
     pub id: String,
@@ -178,6 +220,9 @@ pub struct StudioRun {
     pub error: Option<String>,
     pub created_at: String,
     pub applied_fingerprint: Option<String>,
+    /// Set when this run is an author's draft ([`crate::drafts`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<DraftMeta>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

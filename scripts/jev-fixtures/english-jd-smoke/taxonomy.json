@@ -1,0 +1,1206 @@
+{
+  "schema_version": 1,
+  "network_id": "preprod",
+  "revision": "bundled-v3",
+  "provenance": "alexandria-bundled",
+  "skills": [
+    {
+      "skill_id": "skill_accessibility",
+      "name": "Web Accessibility",
+      "description": "Implement WCAG guidelines and ARIA patterns",
+      "bloom_level": "evaluate",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_anti_corruption_mechanisms",
+      "name": "Anti-Corruption Mechanisms",
+      "description": "Design and evaluate transparency mechanisms that reduce corruption",
+      "bloom_level": "analyze",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_arrays",
+      "name": "Arrays & Strings",
+      "description": "Implement and manipulate array-based data structures",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_asymmetric",
+      "name": "Asymmetric Encryption",
+      "description": "Use RSA, elliptic curves, and key exchange protocols",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_auth",
+      "name": "Authentication & Authorization",
+      "description": "Implement JWT, OAuth 2.0, and role-based access control",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_big_o",
+      "name": "Big-O Analysis",
+      "description": "Analyze time and space complexity of algorithms",
+      "bloom_level": "analyze",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_change_management",
+      "name": "Leading Change",
+      "description": "Plan and lead a change so people understand why, know what to do, and adopt it",
+      "bloom_level": "create",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_ci_cd",
+      "name": "CI/CD Pipelines",
+      "description": "Configure automated build, test, and deploy pipelines",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_civic_tech_and_data",
+      "name": "Civic Tech & Open Data",
+      "description": "Use open data and civic-tech tools for accountability and public interest research",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_civil_rights_frameworks",
+      "name": "Civil & Political Rights",
+      "description": "Apply national bills of rights and international covenants to concrete situations",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_coaching",
+      "name": "Coaching & Mentoring",
+      "description": "Help people solve their own problems and grow, using questions before answers",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_colonial_legacy_analysis",
+      "name": "Colonial Legacy Analysis",
+      "description": "Analyse how colonial institutions shape modern borders, law, and economies",
+      "bloom_level": "analyze",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_color_theory",
+      "name": "Color Theory",
+      "description": "Apply color harmony, contrast, and accessibility standards",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_combinatorics",
+      "name": "Combinatorics",
+      "description": "Solve counting problems using permutations and combinations",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_community_organizing",
+      "name": "Community Organising",
+      "description": "Plan and run local civic campaigns on a small budget",
+      "bloom_level": "create",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_concurrency",
+      "name": "Concurrency & Synchronization",
+      "description": "Use locks, semaphores, and message passing to prevent data races",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_conflict_resolution",
+      "name": "Conflict Resolution",
+      "description": "Turn disagreements into decisions by separating positions from interests",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_constitutional_literacy",
+      "name": "Constitutional Literacy",
+      "description": "Read a national constitution and identify who holds which power",
+      "bloom_level": "understand",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_cpp",
+      "name": "C++",
+      "description": "Write correct C++ using functions, control flow, and the STL",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_db_design",
+      "name": "Database Design",
+      "description": "Normalize schemas, design indexes, and manage migrations",
+      "bloom_level": "create",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_decision_making",
+      "name": "Decision Making",
+      "description": "Make and explain decisions under uncertainty, choosing who decides and how",
+      "bloom_level": "evaluate",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_deep_learning",
+      "name": "Deep Learning",
+      "description": "Design deep architectures: RNNs, transformers, GANs",
+      "bloom_level": "create",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_delegation",
+      "name": "Delegation",
+      "description": "Hand off work with a clear outcome, the authority to act, and check-ins matched to experience",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_derivatives",
+      "name": "Derivatives",
+      "description": "Compute derivatives and apply differentiation rules",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_design_systems",
+      "name": "Design Systems",
+      "description": "Build and maintain reusable component libraries and tokens",
+      "bloom_level": "create",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_distributions",
+      "name": "Probability Distributions",
+      "description": "Work with common distributions (normal, binomial, Poisson, etc.)",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_dns",
+      "name": "DNS",
+      "description": "Explain DNS resolution, record types, and caching",
+      "bloom_level": "remember",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_docker",
+      "name": "Docker & Containers",
+      "description": "Build container images, compose services, and manage registries",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_dp",
+      "name": "Dynamic Programming",
+      "description": "Solve optimization problems using memoization and tabulation",
+      "bloom_level": "analyze",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_effective_meetings",
+      "name": "Running Effective Meetings",
+      "description": "Plan and facilitate meetings with a clear purpose, the right people, and recorded decisions",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_eigenvalues",
+      "name": "Eigenvalues & Eigenvectors",
+      "description": "Compute eigenvalues/eigenvectors and apply spectral decomposition",
+      "bloom_level": "analyze",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_election_integrity",
+      "name": "Election Integrity",
+      "description": "Identify and document irregularities in election administration",
+      "bloom_level": "evaluate",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_embeddings",
+      "name": "Word Embeddings",
+      "description": "Use Word2Vec, GloVe, and contextual embeddings",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_english_alphabet",
+      "name": "English Alphabet & Phonics",
+      "description": "Read and write the 26 letters in capital and small form and link common spelling patterns to their sounds",
+      "bloom_level": "remember",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_english_articles",
+      "name": "English Articles",
+      "description": "Choose between a, an, the and no article in everyday sentences",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_english_conversation",
+      "name": "Everyday English Conversation",
+      "description": "Hold short spoken conversations: introductions, requests, directions, phone calls and shopping",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_english_prepositions",
+      "name": "English Prepositions",
+      "description": "Use prepositions of time and place such as in, on and at before the noun they describe",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_english_pronunciation",
+      "name": "English Pronunciation",
+      "description": "Pronounce English sounds, word stress and weak vowels clearly enough to be understood",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_english_reading",
+      "name": "Reading Simple English",
+      "description": "Read and understand short everyday texts such as signs, forms, messages and simple stories",
+      "bloom_level": "understand",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_english_sentence_structure",
+      "name": "English Sentence Structure",
+      "description": "Build statements, questions and negatives in subject-verb-object order with the right form of be and do",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_english_tenses",
+      "name": "English Verb Tenses",
+      "description": "Use present, past and future forms, including continuous and present perfect, to talk about time",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_english_vocabulary",
+      "name": "Everyday English Vocabulary",
+      "description": "Understand and use core everyday words: greetings, numbers, dates, family, food, work and travel",
+      "bloom_level": "remember",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_english_writing",
+      "name": "Writing Everyday English",
+      "description": "Write clear, correctly punctuated messages, short emails and paragraphs",
+      "bloom_level": "create",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_etl",
+      "name": "ETL Pipelines",
+      "description": "Design and implement extract-transform-load workflows",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_federalism_vs_centralism",
+      "name": "Federalism vs Centralism",
+      "description": "Compare federal and unitary state structures and their trade-offs",
+      "bloom_level": "analyze",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_filesystems",
+      "name": "File Systems",
+      "description": "Describe file system structures, journaling, and I/O scheduling",
+      "bloom_level": "understand",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_firewalls",
+      "name": "Firewalls & IDS",
+      "description": "Configure firewall rules and intrusion detection systems",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_functional",
+      "name": "Functional Programming",
+      "description": "Apply FP concepts: immutability, higher-order functions, monads",
+      "bloom_level": "understand",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_giving_feedback",
+      "name": "Giving Feedback",
+      "description": "Give specific, timely, behaviour-focused feedback, both positive and corrective",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_goal_setting",
+      "name": "Goal Setting & OKRs",
+      "description": "Turn a direction into measurable objectives and key results a team can own",
+      "bloom_level": "create",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_graph_theory",
+      "name": "Graph Theory",
+      "description": "Prove properties of graphs, trees, and network flows",
+      "bloom_level": "analyze",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_graphql",
+      "name": "GraphQL",
+      "description": "Design and implement GraphQL schemas, resolvers, and subscriptions",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_graphs",
+      "name": "Graph Algorithms",
+      "description": "Implement BFS, DFS, shortest paths, and spanning trees",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_greedy",
+      "name": "Greedy Algorithms",
+      "description": "Design greedy strategies and prove correctness",
+      "bloom_level": "analyze",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_hash_crypto",
+      "name": "Cryptographic Hashing",
+      "description": "Apply SHA-256, BLAKE2, and hash-based data structures",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_hashing",
+      "name": "Hash Tables",
+      "description": "Implement hash maps with collision resolution strategies",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_hiring_interviews",
+      "name": "Hiring & Interviewing",
+      "description": "Define a role, run structured interviews, and decide on evidence rather than impressions",
+      "bloom_level": "evaluate",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_html_css",
+      "name": "HTML & CSS",
+      "description": "Write semantic HTML and responsive CSS layouts",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_http",
+      "name": "HTTP & REST",
+      "description": "Design and consume RESTful APIs using HTTP methods and status codes",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_human_rights_advocacy",
+      "name": "Human Rights Advocacy",
+      "description": "Use UN, regional, and NGO instruments to advocate for human rights",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_ia",
+      "name": "Information Architecture",
+      "description": "Organize content structures, navigation, and labeling systems",
+      "bloom_level": "create",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_inference",
+      "name": "Statistical Inference",
+      "description": "Perform hypothesis testing, confidence intervals, and estimation",
+      "bloom_level": "analyze",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_integrals",
+      "name": "Integration",
+      "description": "Evaluate definite and indefinite integrals using standard techniques",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_javascript",
+      "name": "JavaScript",
+      "description": "Write modern ES6+ JavaScript for browser and server environments",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_judicial_independence",
+      "name": "Judicial Independence",
+      "description": "Assess appointment, tenure, and funding structures that protect (or erode) courts",
+      "bloom_level": "evaluate",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_k8s",
+      "name": "Kubernetes",
+      "description": "Deploy and manage containerized apps on Kubernetes clusters",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_limits",
+      "name": "Limits & Continuity",
+      "description": "Evaluate limits and determine continuity of functions",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_linked_lists",
+      "name": "Linked Lists",
+      "description": "Implement singly and doubly linked list operations",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_logic",
+      "name": "Propositional & Predicate Logic",
+      "description": "Construct and evaluate logical propositions and proofs",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_matrices",
+      "name": "Matrix Operations",
+      "description": "Multiply, invert, and decompose matrices",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_media_literacy_political",
+      "name": "Political Media Literacy",
+      "description": "Distinguish reporting, opinion, propaganda, and manufactured consensus",
+      "bloom_level": "evaluate",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_memory",
+      "name": "Memory Management",
+      "description": "Explain paging, virtual memory, and memory allocation",
+      "bloom_level": "understand",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_ml_eval",
+      "name": "Model Evaluation",
+      "description": "Apply cross-validation, metrics, and bias-variance analysis",
+      "bloom_level": "evaluate",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_multivariable",
+      "name": "Multivariable Calculus",
+      "description": "Compute partial derivatives, gradients, and multiple integrals",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_neural_nets",
+      "name": "Neural Networks",
+      "description": "Build and train feedforward and convolutional neural networks",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_one_on_ones",
+      "name": "One-on-One Meetings",
+      "description": "Run regular one-on-ones that build trust, surface problems early, and support growth",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_performance_reviews",
+      "name": "Performance Reviews",
+      "description": "Assess performance fairly against stated expectations and evidence, and agree next steps",
+      "bloom_level": "evaluate",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_press_freedom",
+      "name": "Press Freedom",
+      "description": "Evaluate legal and practical threats to an independent press",
+      "bloom_level": "evaluate",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_prioritization",
+      "name": "Prioritization",
+      "description": "Decide what to do now, later, or never by weighing impact, effort, and urgency",
+      "bloom_level": "evaluate",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_probability",
+      "name": "Probability Fundamentals",
+      "description": "Compute probabilities using axioms, Bayes theorem, and distributions",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_processes",
+      "name": "Processes & Threads",
+      "description": "Manage process lifecycle, threading models, and scheduling",
+      "bloom_level": "understand",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_public_accountability",
+      "name": "Public Accountability",
+      "description": "Use audit reports, RTI requests, and oversight bodies to hold officials accountable",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_public_finance_literacy",
+      "name": "Public Finance Literacy",
+      "description": "Read a national or municipal budget and track where tax money goes",
+      "bloom_level": "understand",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_python",
+      "name": "Python",
+      "description": "Write idiomatic Python for scripting, data, and web development",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_react",
+      "name": "React",
+      "description": "Build component-based UIs with React hooks and state management",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_regression",
+      "name": "Regression Analysis",
+      "description": "Build and interpret linear and logistic regression models",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_rest_api",
+      "name": "REST API Design",
+      "description": "Design resource-oriented APIs with proper status codes and auth",
+      "bloom_level": "create",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_rust",
+      "name": "Rust Programming",
+      "description": "Write safe, concurrent Rust code using ownership and lifetimes",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_separation_of_powers",
+      "name": "Separation of Powers",
+      "description": "Distinguish executive, legislative, and judicial functions in a real system",
+      "bloom_level": "analyze",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_sets",
+      "name": "Set Theory",
+      "description": "Apply set operations, relations, and functions",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_signatures",
+      "name": "Digital Signatures",
+      "description": "Implement and verify Ed25519 and ECDSA signatures",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_sorting",
+      "name": "Sorting Algorithms",
+      "description": "Implement and compare comparison and non-comparison sorts",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_sql",
+      "name": "SQL",
+      "description": "Write complex queries with joins, subqueries, and window functions",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_stacks_queues",
+      "name": "Stacks & Queues",
+      "description": "Implement LIFO and FIFO data structures and their applications",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_stakeholder_comm",
+      "name": "Stakeholder Communication",
+      "description": "Keep the people affected by your team's work informed, aligned, and able to raise concerns",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_streaming",
+      "name": "Stream Processing",
+      "description": "Build real-time data pipelines with event streaming platforms",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_supervised",
+      "name": "Supervised Learning",
+      "description": "Train and evaluate classification and regression models",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_svd",
+      "name": "Singular Value Decomposition",
+      "description": "Compute and interpret SVD for dimensionality reduction",
+      "bloom_level": "analyze",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_symmetric",
+      "name": "Symmetric Encryption",
+      "description": "Apply AES, ChaCha20, and block cipher modes of operation",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_tcp_ip",
+      "name": "TCP/IP Stack",
+      "description": "Explain the TCP/IP model layers and protocol interactions",
+      "bloom_level": "understand",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_tls",
+      "name": "TLS & Certificate Management",
+      "description": "Configure TLS, manage certificates, and diagnose handshake issues",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_tokenization",
+      "name": "Text Preprocessing",
+      "description": "Tokenize, normalize, and vectorize text data",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_transformers",
+      "name": "Transformer Architecture",
+      "description": "Explain and implement self-attention and transformer models",
+      "bloom_level": "analyze",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_trees",
+      "name": "Trees & BSTs",
+      "description": "Implement binary trees, BSTs, and tree traversal algorithms",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_typescript",
+      "name": "TypeScript",
+      "description": "Build type-safe applications with TypeScript and its type system",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_typography",
+      "name": "Typography",
+      "description": "Select and pair typefaces, set scales, and manage readability",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_unsupervised",
+      "name": "Unsupervised Learning",
+      "description": "Apply clustering, dimensionality reduction, and anomaly detection",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_user_research",
+      "name": "User Research",
+      "description": "Plan and conduct user interviews, surveys, and usability tests",
+      "bloom_level": "evaluate",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_vectors",
+      "name": "Vectors & Spaces",
+      "description": "Perform vector operations and reason about vector spaces",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_voting_systems",
+      "name": "Voting Systems",
+      "description": "Compare plurality, proportional, and ranked-choice electoral systems",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_vue",
+      "name": "Vue.js",
+      "description": "Build reactive UIs with Vue 3 Composition API and SFCs",
+      "bloom_level": "apply",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_wireframing",
+      "name": "Wireframing & Prototyping",
+      "description": "Create low and high-fidelity wireframes and interactive prototypes",
+      "bloom_level": "create",
+      "aliases": []
+    },
+    {
+      "skill_id": "skill_zk",
+      "name": "Zero-Knowledge Proofs",
+      "description": "Explain ZK-SNARKs, ZK-STARKs, and their applications",
+      "bloom_level": "understand",
+      "aliases": []
+    }
+  ],
+  "prerequisites": [
+    {
+      "skill_id": "skill_accessibility",
+      "prerequisite_id": "skill_html_css"
+    },
+    {
+      "skill_id": "skill_anti_corruption_mechanisms",
+      "prerequisite_id": "skill_public_accountability"
+    },
+    {
+      "skill_id": "skill_asymmetric",
+      "prerequisite_id": "skill_symmetric"
+    },
+    {
+      "skill_id": "skill_auth",
+      "prerequisite_id": "skill_rest_api"
+    },
+    {
+      "skill_id": "skill_change_management",
+      "prerequisite_id": "skill_decision_making"
+    },
+    {
+      "skill_id": "skill_change_management",
+      "prerequisite_id": "skill_stakeholder_comm"
+    },
+    {
+      "skill_id": "skill_ci_cd",
+      "prerequisite_id": "skill_docker"
+    },
+    {
+      "skill_id": "skill_civil_rights_frameworks",
+      "prerequisite_id": "skill_constitutional_literacy"
+    },
+    {
+      "skill_id": "skill_coaching",
+      "prerequisite_id": "skill_one_on_ones"
+    },
+    {
+      "skill_id": "skill_colonial_legacy_analysis",
+      "prerequisite_id": "skill_constitutional_literacy"
+    },
+    {
+      "skill_id": "skill_combinatorics",
+      "prerequisite_id": "skill_sets"
+    },
+    {
+      "skill_id": "skill_community_organizing",
+      "prerequisite_id": "skill_voting_systems"
+    },
+    {
+      "skill_id": "skill_concurrency",
+      "prerequisite_id": "skill_processes"
+    },
+    {
+      "skill_id": "skill_conflict_resolution",
+      "prerequisite_id": "skill_giving_feedback"
+    },
+    {
+      "skill_id": "skill_db_design",
+      "prerequisite_id": "skill_sql"
+    },
+    {
+      "skill_id": "skill_deep_learning",
+      "prerequisite_id": "skill_neural_nets"
+    },
+    {
+      "skill_id": "skill_delegation",
+      "prerequisite_id": "skill_one_on_ones"
+    },
+    {
+      "skill_id": "skill_derivatives",
+      "prerequisite_id": "skill_limits"
+    },
+    {
+      "skill_id": "skill_design_systems",
+      "prerequisite_id": "skill_color_theory"
+    },
+    {
+      "skill_id": "skill_design_systems",
+      "prerequisite_id": "skill_typography"
+    },
+    {
+      "skill_id": "skill_distributions",
+      "prerequisite_id": "skill_probability"
+    },
+    {
+      "skill_id": "skill_dns",
+      "prerequisite_id": "skill_tcp_ip"
+    },
+    {
+      "skill_id": "skill_dp",
+      "prerequisite_id": "skill_arrays"
+    },
+    {
+      "skill_id": "skill_dp",
+      "prerequisite_id": "skill_big_o"
+    },
+    {
+      "skill_id": "skill_eigenvalues",
+      "prerequisite_id": "skill_matrices"
+    },
+    {
+      "skill_id": "skill_election_integrity",
+      "prerequisite_id": "skill_voting_systems"
+    },
+    {
+      "skill_id": "skill_embeddings",
+      "prerequisite_id": "skill_tokenization"
+    },
+    {
+      "skill_id": "skill_embeddings",
+      "prerequisite_id": "skill_vectors"
+    },
+    {
+      "skill_id": "skill_english_articles",
+      "prerequisite_id": "skill_english_sentence_structure"
+    },
+    {
+      "skill_id": "skill_english_conversation",
+      "prerequisite_id": "skill_english_pronunciation"
+    },
+    {
+      "skill_id": "skill_english_conversation",
+      "prerequisite_id": "skill_english_sentence_structure"
+    },
+    {
+      "skill_id": "skill_english_prepositions",
+      "prerequisite_id": "skill_english_sentence_structure"
+    },
+    {
+      "skill_id": "skill_english_pronunciation",
+      "prerequisite_id": "skill_english_alphabet"
+    },
+    {
+      "skill_id": "skill_english_reading",
+      "prerequisite_id": "skill_english_alphabet"
+    },
+    {
+      "skill_id": "skill_english_reading",
+      "prerequisite_id": "skill_english_vocabulary"
+    },
+    {
+      "skill_id": "skill_english_sentence_structure",
+      "prerequisite_id": "skill_english_vocabulary"
+    },
+    {
+      "skill_id": "skill_english_tenses",
+      "prerequisite_id": "skill_english_sentence_structure"
+    },
+    {
+      "skill_id": "skill_english_writing",
+      "prerequisite_id": "skill_english_alphabet"
+    },
+    {
+      "skill_id": "skill_english_writing",
+      "prerequisite_id": "skill_english_articles"
+    },
+    {
+      "skill_id": "skill_english_writing",
+      "prerequisite_id": "skill_english_tenses"
+    },
+    {
+      "skill_id": "skill_etl",
+      "prerequisite_id": "skill_sql"
+    },
+    {
+      "skill_id": "skill_federalism_vs_centralism",
+      "prerequisite_id": "skill_constitutional_literacy"
+    },
+    {
+      "skill_id": "skill_filesystems",
+      "prerequisite_id": "skill_memory"
+    },
+    {
+      "skill_id": "skill_firewalls",
+      "prerequisite_id": "skill_tcp_ip"
+    },
+    {
+      "skill_id": "skill_functional",
+      "prerequisite_id": "skill_python"
+    },
+    {
+      "skill_id": "skill_graph_theory",
+      "prerequisite_id": "skill_logic"
+    },
+    {
+      "skill_id": "skill_graph_theory",
+      "prerequisite_id": "skill_sets"
+    },
+    {
+      "skill_id": "skill_graphql",
+      "prerequisite_id": "skill_rest_api"
+    },
+    {
+      "skill_id": "skill_graphs",
+      "prerequisite_id": "skill_stacks_queues"
+    },
+    {
+      "skill_id": "skill_graphs",
+      "prerequisite_id": "skill_trees"
+    },
+    {
+      "skill_id": "skill_greedy",
+      "prerequisite_id": "skill_big_o"
+    },
+    {
+      "skill_id": "skill_greedy",
+      "prerequisite_id": "skill_sorting"
+    },
+    {
+      "skill_id": "skill_hash_crypto",
+      "prerequisite_id": "skill_symmetric"
+    },
+    {
+      "skill_id": "skill_hashing",
+      "prerequisite_id": "skill_arrays"
+    },
+    {
+      "skill_id": "skill_http",
+      "prerequisite_id": "skill_tcp_ip"
+    },
+    {
+      "skill_id": "skill_human_rights_advocacy",
+      "prerequisite_id": "skill_civil_rights_frameworks"
+    },
+    {
+      "skill_id": "skill_inference",
+      "prerequisite_id": "skill_distributions"
+    },
+    {
+      "skill_id": "skill_integrals",
+      "prerequisite_id": "skill_derivatives"
+    },
+    {
+      "skill_id": "skill_javascript",
+      "prerequisite_id": "skill_html_css"
+    },
+    {
+      "skill_id": "skill_judicial_independence",
+      "prerequisite_id": "skill_separation_of_powers"
+    },
+    {
+      "skill_id": "skill_k8s",
+      "prerequisite_id": "skill_docker"
+    },
+    {
+      "skill_id": "skill_linked_lists",
+      "prerequisite_id": "skill_arrays"
+    },
+    {
+      "skill_id": "skill_matrices",
+      "prerequisite_id": "skill_vectors"
+    },
+    {
+      "skill_id": "skill_memory",
+      "prerequisite_id": "skill_processes"
+    },
+    {
+      "skill_id": "skill_ml_eval",
+      "prerequisite_id": "skill_inference"
+    },
+    {
+      "skill_id": "skill_ml_eval",
+      "prerequisite_id": "skill_supervised"
+    },
+    {
+      "skill_id": "skill_multivariable",
+      "prerequisite_id": "skill_integrals"
+    },
+    {
+      "skill_id": "skill_neural_nets",
+      "prerequisite_id": "skill_derivatives"
+    },
+    {
+      "skill_id": "skill_neural_nets",
+      "prerequisite_id": "skill_supervised"
+    },
+    {
+      "skill_id": "skill_performance_reviews",
+      "prerequisite_id": "skill_giving_feedback"
+    },
+    {
+      "skill_id": "skill_performance_reviews",
+      "prerequisite_id": "skill_goal_setting"
+    },
+    {
+      "skill_id": "skill_press_freedom",
+      "prerequisite_id": "skill_civil_rights_frameworks"
+    },
+    {
+      "skill_id": "skill_prioritization",
+      "prerequisite_id": "skill_goal_setting"
+    },
+    {
+      "skill_id": "skill_public_accountability",
+      "prerequisite_id": "skill_public_finance_literacy"
+    },
+    {
+      "skill_id": "skill_react",
+      "prerequisite_id": "skill_javascript"
+    },
+    {
+      "skill_id": "skill_regression",
+      "prerequisite_id": "skill_distributions"
+    },
+    {
+      "skill_id": "skill_rest_api",
+      "prerequisite_id": "skill_http"
+    },
+    {
+      "skill_id": "skill_separation_of_powers",
+      "prerequisite_id": "skill_constitutional_literacy"
+    },
+    {
+      "skill_id": "skill_signatures",
+      "prerequisite_id": "skill_asymmetric"
+    },
+    {
+      "skill_id": "skill_signatures",
+      "prerequisite_id": "skill_hash_crypto"
+    },
+    {
+      "skill_id": "skill_sorting",
+      "prerequisite_id": "skill_arrays"
+    },
+    {
+      "skill_id": "skill_sorting",
+      "prerequisite_id": "skill_big_o"
+    },
+    {
+      "skill_id": "skill_stacks_queues",
+      "prerequisite_id": "skill_arrays"
+    },
+    {
+      "skill_id": "skill_stacks_queues",
+      "prerequisite_id": "skill_linked_lists"
+    },
+    {
+      "skill_id": "skill_streaming",
+      "prerequisite_id": "skill_etl"
+    },
+    {
+      "skill_id": "skill_supervised",
+      "prerequisite_id": "skill_matrices"
+    },
+    {
+      "skill_id": "skill_supervised",
+      "prerequisite_id": "skill_regression"
+    },
+    {
+      "skill_id": "skill_svd",
+      "prerequisite_id": "skill_eigenvalues"
+    },
+    {
+      "skill_id": "skill_tls",
+      "prerequisite_id": "skill_asymmetric"
+    },
+    {
+      "skill_id": "skill_tls",
+      "prerequisite_id": "skill_hash_crypto"
+    },
+    {
+      "skill_id": "skill_transformers",
+      "prerequisite_id": "skill_embeddings"
+    },
+    {
+      "skill_id": "skill_transformers",
+      "prerequisite_id": "skill_neural_nets"
+    },
+    {
+      "skill_id": "skill_trees",
+      "prerequisite_id": "skill_linked_lists"
+    },
+    {
+      "skill_id": "skill_trees",
+      "prerequisite_id": "skill_stacks_queues"
+    },
+    {
+      "skill_id": "skill_typescript",
+      "prerequisite_id": "skill_javascript"
+    },
+    {
+      "skill_id": "skill_unsupervised",
+      "prerequisite_id": "skill_matrices"
+    },
+    {
+      "skill_id": "skill_unsupervised",
+      "prerequisite_id": "skill_probability"
+    },
+    {
+      "skill_id": "skill_vue",
+      "prerequisite_id": "skill_javascript"
+    },
+    {
+      "skill_id": "skill_wireframing",
+      "prerequisite_id": "skill_ia"
+    },
+    {
+      "skill_id": "skill_wireframing",
+      "prerequisite_id": "skill_user_research"
+    },
+    {
+      "skill_id": "skill_zk",
+      "prerequisite_id": "skill_asymmetric"
+    }
+  ],
+  "digest": "cf308111296ecf792e7cb32b6eec78dacdb0cad0b064145144053e05ebe12348"
+}

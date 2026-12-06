@@ -1,4 +1,18 @@
 {
+  "developer": {
+    "localDecisions": "仅使用本地判断",
+    "localDecisionsHelp": "使用 Alexandria 的内置规则生成建议、排列搜索结果并执行审核。此设备上的当前个人资料将不再调用 Jev。"
+  },
+  "searchPack": {
+    "title": "设备端搜索包",
+    "downloading": "正在下载…",
+    "damaged": "下载文件已损坏",
+    "wrongRevision": "版本已过期",
+    "metered": "要通过此按流量计费的连接下载 {size} 吗？",
+    "unknownCost": "无法确定此网络的数据费用。要下载 {size} 吗？",
+    "useData": "使用计费流量",
+    "error": "无法访问搜索包。请重试。"
+  },
   "nav": {
     "heading": "设置",
     "searchPlaceholder": "搜索设置…",

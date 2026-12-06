@@ -22,7 +22,9 @@
     "more": "Plus",
     "practiceTitle": "Entraîne-toi sur ce que tu apprends",
     "review": "Vérifier avant d'envoyer",
-    "reviewHint": "Montre ce que le chat envoie, et à quel fournisseur, avant le premier message de chaque chat et quand cela change."
+    "reviewHint": "Montre ce que le chat envoie, et à quel fournisseur, avant le premier message de chaque chat et quand cela change.",
+    "autoTitles": "Nommer les chats automatiquement",
+    "autoTitlesHint": "Après la première réponse, demande au même modèle un nom court pour le chat. Une petite requête de plus ; rien d'autre n'est envoyé."
   },
   "modes": {
     "ask": "Demander",
@@ -104,6 +106,7 @@
     "unverifiedHint": "Cette référence ne fait pas partie des sources envoyées avec la question.",
     "sourceHint": "Ouvrir la leçon citée",
     "usage": "{input} en entrée · {output} en sortie",
+    "cachedInput": "{cached} en cache",
     "interruptedTitle": "Réponse interrompue",
     "interruptedBody": "La réponse s'est arrêtée avant la fin. Le fournisseur a peut-être déjà compté la demande.",
     "failedTitle": "Pas de réponse",
@@ -189,7 +192,12 @@
       "compatible": "Compatible OpenAI",
       "anthropic": "Anthropic Messages"
     },
-    "modelPlaceholderAnthropic": "claude-opus-5-5"
+    "modelPlaceholderAnthropic": "claude-opus-5-5",
+    "listModels": "Afficher les modèles disponibles",
+    "suggestedLabel": "Suggéré",
+    "suggestedReason": "Adapté au tutorat quotidien et au chat ; coûte moins cher",
+    "useSuggested": "Utiliser",
+    "availableModels": "Modèles disponibles"
   },
   "paused": "Le chat est en pause pendant les évaluations. Ton brouillon est enregistré et revient quand tu as fini.",
   "practice": {

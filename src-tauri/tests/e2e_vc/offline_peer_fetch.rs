@@ -14,8 +14,7 @@
 //!   4. B fetches H from P over iroh — A is gone, no gateway is used.
 //!   5. B's bytes equal the original.
 //!
-//! Nodes talk over loopback: `endpoint.addr()` carries direct socket addresses,
-//! so `connect` establishes a direct QUIC path without depending on relays.
+//! Each peer dials the provider’s bound QUIC port on loopback.
 
 use app_lib::content_store::content::{self, parse_hash};
 use app_lib::content_store::fetch;
@@ -30,6 +29,18 @@ async fn start_node() -> (ContentNode, TempDir) {
     (node, tmp)
 }
 
+async fn loopback_addr(node: &ContentNode) -> iroh::EndpointAddr {
+    let endpoint = node.endpoint().await.expect("running peer endpoint");
+    let port = endpoint
+        .bound_sockets()
+        .into_iter()
+        .find(|addr| addr.is_ipv4())
+        .expect("bound IPv4 socket")
+        .port();
+    iroh::EndpointAddr::new(endpoint.id())
+        .with_ip_addr((std::net::Ipv4Addr::LOCALHOST, port).into())
+}
+
 #[tokio::test]
 async fn blob_survives_origin_offline_via_pinner() {
     // ── 1. A stores content ────────────────────────────────────────────────
@@ -38,10 +49,7 @@ async fn blob_survives_origin_offline_via_pinner() {
     let added = content::add_bytes(&node_a, &data).await.expect("A add");
     let hash = parse_hash(&added.hash).expect("valid hash");
 
-    let addr_a = node_a
-        .endpoint_addr()
-        .await
-        .expect("A has an address once running");
+    let addr_a = loopback_addr(&node_a).await;
 
     // ── 2. Pinner P replicates H from A over iroh ──────────────────────────
     let (pinner, _tmp_p) = start_node().await;
@@ -54,7 +62,7 @@ async fn blob_survives_origin_offline_via_pinner() {
             .expect("P has-check"),
         "pinner must hold the blob after replication"
     );
-    let addr_p = pinner.endpoint_addr().await.expect("P address");
+    let addr_p = loopback_addr(&pinner).await;
 
     // ── 3. Origin A goes offline ───────────────────────────────────────────
     node_a.shutdown().await.expect("A shutdown");

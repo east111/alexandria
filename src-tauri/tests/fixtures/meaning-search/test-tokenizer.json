@@ -1,0 +1,25 @@
+{
+  "version": "1.0",
+  "truncation": null,
+  "padding": null,
+  "added_tokens": [],
+  "normalizer": null,
+  "pre_tokenizer": {
+    "type": "Whitespace"
+  },
+  "post_processor": null,
+  "decoder": null,
+  "model": {
+    "type": "WordLevel",
+    "vocab": {
+      "[UNK]": 0,
+      "query": 1,
+      "passage": 2,
+      ":": 3,
+      "Geometry": 4,
+      "Shapes": 5,
+      "Biology": 6
+    },
+    "unk_token": "[UNK]"
+  }
+}

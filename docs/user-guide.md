@@ -109,3 +109,10 @@ or delete the app data directory above by hand.
 - **Unencrypted database.** The app refuses to open an unencrypted legacy
   `alexandria.db` and shows an error rather than touching it. Move that file
   aside (or delete it) and run onboarding again.
+
+## Authoring in Studio
+
+When you keep a three-step hint ladder for a question in a quiz you wrote, the
+published course includes that practice question, its self-check answer and the
+hints you approved. Learners can reveal the hints one at a time offline. The
+other questions in the quiz and your author-only notes stay in the draft.

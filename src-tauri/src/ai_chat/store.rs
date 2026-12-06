@@ -42,6 +42,10 @@ pub type Result<T> = std::result::Result<T, StoreError>;
 pub struct ChatThread {
     pub id: String,
     pub title: String,
+    /// `placeholder` (cut from the first message), `automatic` (named by the
+    /// model after the first exchange) or `typed`. A typed title is never
+    /// replaced.
+    pub title_origin: String,
     pub mode: String,
     pub connection_id: Option<String>,
     pub model_id: Option<String>,
@@ -79,6 +83,9 @@ pub struct ChatMessage {
     pub location: Option<String>,
     pub input_tokens: Option<i64>,
     pub output_tokens: Option<i64>,
+    /// The part of `input_tokens` the provider read from its prompt cache,
+    /// when it said.
+    pub cached_input_tokens: Option<i64>,
     pub sources: Vec<SourceRef>,
     pub created_at: String,
     pub completed_at: Option<String>,
@@ -95,8 +102,7 @@ pub struct ChatBinding {
     pub created_at: String,
 }
 
-const THREAD_COLUMNS: &str =
-    "id, title, mode, connection_id, model_id, revision, reviewed_scope, created_at, updated_at";
+const THREAD_COLUMNS: &str = "id, title, mode, connection_id, model_id, revision, reviewed_scope, created_at, updated_at, title_origin";
 
 fn thread_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ChatThread> {
     Ok(ChatThread {
@@ -109,10 +115,11 @@ fn thread_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ChatThread> {
         reviewed_scope: r.get(6)?,
         created_at: r.get(7)?,
         updated_at: r.get(8)?,
+        title_origin: r.get(9)?,
     })
 }
 
-const MESSAGE_COLUMNS: &str = "id, thread_id, position, role, reply_to, version, content, status, error, connection_id, connection_name, model_id, location, input_tokens, output_tokens, sources_json, created_at, completed_at";
+const MESSAGE_COLUMNS: &str = "id, thread_id, position, role, reply_to, version, content, status, error, connection_id, connection_name, model_id, location, input_tokens, output_tokens, sources_json, created_at, completed_at, cached_input_tokens";
 
 fn message_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ChatMessage> {
     let sources: String = r.get(15)?;
@@ -132,6 +139,7 @@ fn message_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ChatMessage> {
         location: r.get(12)?,
         input_tokens: r.get(13)?,
         output_tokens: r.get(14)?,
+        cached_input_tokens: r.get(18)?,
         sources: serde_json::from_str(&sources).unwrap_or_default(),
         created_at: r.get(16)?,
         completed_at: r.get(17)?,
@@ -189,14 +197,39 @@ pub fn rename_thread(conn: &Connection, id: &str, title: &str, now: &str) -> Res
     if title.chars().count() > MAX_TITLE_CHARS {
         return Err(StoreError::Invalid("title is too long".into()));
     }
+    // Clearing the title hands naming back to the placeholder.
+    let origin = if title.is_empty() {
+        "placeholder"
+    } else {
+        "typed"
+    };
     let changed = conn.execute(
-        "UPDATE chat_threads SET title = ?2, updated_at = ?3 WHERE id = ?1",
-        params![id, title, now],
+        "UPDATE chat_threads SET title = ?2, title_origin = ?4, updated_at = ?3 WHERE id = ?1",
+        params![id, title, now, origin],
     )?;
     if changed == 0 {
         return Err(StoreError::NotFound);
     }
     thread(conn, id)
+}
+
+/// Gives a thread its automatic title, unless the person typed one first.
+/// Returns the thread when the title was written.
+pub fn set_automatic_title(
+    conn: &Connection,
+    id: &str,
+    title: &str,
+    now: &str,
+) -> Result<Option<ChatThread>> {
+    let changed = conn.execute(
+        "UPDATE chat_threads SET title = ?2, title_origin = 'automatic', updated_at = ?3
+          WHERE id = ?1 AND title_origin = 'placeholder'",
+        params![id, title, now],
+    )?;
+    if changed == 0 {
+        return Ok(None);
+    }
+    thread(conn, id).map(Some)
 }
 
 pub fn set_thread_model(
@@ -851,6 +884,7 @@ pub struct Finish<'a> {
     pub error: Option<&'a str>,
     pub input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
+    pub cached_input_tokens: Option<u64>,
     pub now: &'a str,
 }
 
@@ -875,7 +909,8 @@ pub fn finish_run_in(conn: &Connection, finish: &Finish<'_>) -> Result<bool> {
     }
     conn.execute(
         "UPDATE chat_messages
-            SET content = ?2, status = ?3, error = ?4, input_tokens = ?5, output_tokens = ?6, completed_at = ?7
+            SET content = ?2, status = ?3, error = ?4, input_tokens = ?5, output_tokens = ?6,
+                completed_at = ?7, cached_input_tokens = ?8
           WHERE id = ?1",
         params![
             finish.assistant_message_id,
@@ -884,7 +919,8 @@ pub fn finish_run_in(conn: &Connection, finish: &Finish<'_>) -> Result<bool> {
             finish.error,
             finish.input_tokens.map(|v| v as i64),
             finish.output_tokens.map(|v| v as i64),
-            finish.now
+            finish.now,
+            finish.cached_input_tokens.map(|v| v as i64)
         ],
     )?;
     Ok(true)
@@ -1671,6 +1707,7 @@ mod tests {
                 error: None,
                 input_tokens: None,
                 output_tokens: None,
+                cached_input_tokens: None,
                 now: NOW,
             },
         )
@@ -1836,6 +1873,7 @@ mod tests {
                 error: None,
                 input_tokens: Some(40),
                 output_tokens: None,
+                cached_input_tokens: Some(32),
                 now: NOW,
             }
         )
@@ -1845,6 +1883,7 @@ mod tests {
         assert_eq!(answer.model_id.as_deref(), Some("llama3.1:8b"));
         assert_eq!(answer.input_tokens, Some(40));
         assert_eq!(answer.output_tokens, None);
+        assert_eq!(answer.cached_input_tokens, Some(32));
         // A completed message is not rewritten by a late checkpoint.
         checkpoint(&conn, "a1", "late").unwrap();
         assert_eq!(
@@ -1892,6 +1931,7 @@ mod tests {
                 error: None,
                 input_tokens: None,
                 output_tokens: None,
+                cached_input_tokens: None,
                 now: NOW,
             },
         )
@@ -1940,6 +1980,7 @@ mod tests {
                 error: None,
                 input_tokens: None,
                 output_tokens: None,
+                cached_input_tokens: None,
                 now: NOW
             }
         )

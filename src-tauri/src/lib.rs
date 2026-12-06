@@ -27,7 +27,11 @@ pub mod interview_panel;
 #[cfg(test)]
 mod json_limit_boundaries;
 pub mod launch_window;
+pub use alexandria_studio::keyword_search;
 pub mod learning_records;
+pub mod model_packs;
+#[cfg(test)]
+mod model_payload_tests;
 pub mod net;
 pub mod network_profile;
 pub mod notifications;
@@ -43,6 +47,7 @@ pub mod sentinel;
 pub mod settings;
 pub mod speech;
 pub mod studio;
+pub mod studio_drafts;
 pub mod tutoring;
 pub(crate) mod vocabulary;
 
@@ -1507,7 +1512,14 @@ pub fn run() {
             // and runs from `start_active_profile` once the DB is open.
 
             diag::log("managing app state in Tauri");
+            app.manage(model_packs::SearchPackStore::new(
+                app_dir.join("search-models"),
+                model_packs::registry::SEARCH_PACK,
+            ));
             app.manage(app_state);
+            if cfg!(feature = "meaning-search-preview") {
+                model_packs::meaning::start_worker(app.handle().clone());
+            }
             // Banner click-through, the Android channel and the push plugin's
             // events. After `manage`: a tap handler reaches the profile's
             // database through the managed state.
@@ -1707,6 +1719,10 @@ pub fn run() {
             commands::settings::set_setting,
             commands::settings::reset_setting,
             // Pronunciation-check language packs (device-wide)
+            commands::search_pack::search_pack_status,
+            commands::search_pack::search_pack_install,
+            commands::search_pack::search_pack_cancel,
+            commands::search_pack::search_pack_remove,
             commands::speech::speech_packs_list,
             commands::speech::speech_pack_install,
             commands::speech::speech_pack_remove,
@@ -1865,6 +1881,7 @@ pub fn run() {
             commands::ai_chat::chat_get_draft,
             commands::ai_chat::chat_save_draft,
             commands::ai_chat::chat_list_models,
+            commands::ai_chat::chat_preview_models,
             commands::ai_chat::chat_prepare_message,
             commands::ai_chat::chat_start_run,
             commands::ai_chat::chat_cancel_run,
@@ -1919,6 +1936,12 @@ pub fn run() {
             commands::studio::studio_stop_run,
             commands::studio::studio_apply_run,
             commands::studio::studio_undo_run,
+            commands::studio::studio_prepare_draft,
+            commands::studio::studio_send_draft,
+            commands::studio::studio_keep_draft,
+            commands::studio::studio_discard_draft,
+            commands::studio::studio_list_lesson_images,
+            commands::studio::studio_list_drafts,
             commands::instructor::instructor_overview,
             commands::instructor::instructor_course_learners,
             commands::instructor::instructor_inbox,
@@ -2040,6 +2063,9 @@ pub fn run() {
             commands::taxonomy::list_subject_fields,
             commands::taxonomy::list_subjects,
             commands::taxonomy::list_skills,
+            commands::keyword_search::keyword_search,
+            commands::meaning_search::meaning_search,
+            commands::meaning_search::claim_search_pack_offer,
             commands::taxonomy::get_skill,
             commands::taxonomy::list_skill_graph_edges,
             commands::taxonomy::list_skill_graph_relations,

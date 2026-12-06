@@ -22,6 +22,7 @@ interface Question {
   points?: number
   correct_index?: number
   correct_indices?: number[]
+  hints?: string[]
 }
 
 const multi = () => props.element.element_type === 'objective_multi_mcq'
@@ -213,6 +214,13 @@ async function save() {
         >
           {{ $t('instructor.editors.quiz.addOption') }}
         </button>
+      </div>
+
+      <div v-if="q.hints?.length" class="space-y-1.5 border-t border-border/60 pt-3 ps-6" data-quiz-editor-hints>
+        <p class="text-xs font-medium text-muted-foreground">{{ $t('instructor.editors.quiz.hintsHeading') }}</p>
+        <ol class="space-y-1 text-xs text-muted-foreground list-decimal ps-4">
+          <li v-for="(hint, hi) in q.hints" :key="hi">{{ hint }}</li>
+        </ol>
       </div>
     </div>
 

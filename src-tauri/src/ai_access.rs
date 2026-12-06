@@ -35,6 +35,7 @@
 //! error once (`alexandria_studio::access::run_error`).
 
 use alexandria_ai::endpoint::Location;
+use alexandria_learning_contracts::model_tasks::{KeyOwner, ModelTask, Tier};
 use alexandria_studio::model::{StudioConnection, StudioDocument};
 use alexandria_studio::provider as studio_provider;
 use rusqlite::{Connection, OptionalExtension};
@@ -107,6 +108,33 @@ pub fn may_use(conn: &Connection, connection: &StudioConnection) -> Result<(), A
     }
 }
 
+/// The two destinations an app model task can actually use.
+pub(crate) enum Destination<'a> {
+    Connection(&'a StudioConnection),
+    DecisionService,
+}
+
+/// Authorize the row at the selected destination, before resolving it or
+/// reading its credential. A deployment-held key is never available here.
+pub(crate) fn may_send(
+    db: &Connection,
+    task: ModelTask,
+    destination: Destination<'_>,
+) -> Result<(), AccessDenied> {
+    let row = task.row();
+    if matches!(row.key_owner, KeyOwner::Person | KeyOwner::Author) {
+        match (row.tier, destination) {
+            (Tier::Decision, Destination::DecisionService) => return may_use_remote_service(db),
+            (Tier::Cheap | Tier::Strong, Destination::Connection(c)) => return may_use(db, c),
+            (Tier::Local, Destination::Connection(c)) if !remote(c)? => return may_use(db, c),
+            _ => {}
+        }
+    }
+    Err(AccessDenied::Invalid(
+        "This task cannot use this destination".into(),
+    ))
+}
+
 /// May the profile's holder set `connection` up at all: the refusals no
 /// guardian approval can lift. A teen may connect a remote model that is not
 /// adults-only and then needs a guardian's approval to use it.
@@ -160,6 +188,9 @@ pub enum Surface {
     /// and starting a turn, practice attempts, hints and reveals, and
     /// allowing a proposal. Flagged.
     ChatModel,
+    /// The automatic title asked after a chat's first exchange: refused,
+    /// not flagged, since the learner did not ask for it.
+    ChatTitle,
     /// Every other chat command that reads or changes chat state: threads,
     /// attachments, models, memory, notes, approvals. Refused with
     /// [`AccessDenied::AttemptInProgress`], not flagged.
@@ -182,6 +213,7 @@ impl Surface {
         match self {
             Surface::ChatModel | Surface::Tutor => Some("in_app_assistant_during_attempt"),
             Surface::ChatState
+            | Surface::ChatTitle
             | Surface::LateAnswer
             | Surface::StudioRun
             | Surface::CourseNotes => None,
@@ -324,6 +356,42 @@ pub fn request_approval(
 }
 
 #[cfg(test)]
+pub(crate) fn test_connection(
+    conn: &Connection,
+    id: &str,
+    location: &str,
+    endpoint: &str,
+    window: Option<u32>,
+) {
+    let revision = alexandria_studio::store::connection(conn, id)
+        .map(|d| d.revision)
+        .unwrap_or(0);
+    alexandria_studio::store::save_connection(
+        conn,
+        &StudioDocument {
+            id: id.into(),
+            revision,
+            value: StudioConnection {
+                id: id.into(),
+                name: "Ollama".into(),
+                endpoint: endpoint.into(),
+                model: "llama3.1:8b".into(),
+                location: location.into(),
+                capability: "text".into(),
+                supports_images: false,
+                enabled: true,
+                has_key: false,
+                context_tokens: window,
+                protocol: Default::default(),
+                auth: Default::default(),
+            },
+        },
+        Some("sk-secret"),
+    )
+    .unwrap();
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::ai_chat::turn::fixtures::*;
@@ -442,6 +510,7 @@ mod tests {
                 model: "m".into(),
                 location: "cloud".into(),
                 capability: "text".into(),
+                supports_images: false,
                 enabled: true,
                 has_key: false,
                 context_tokens: None,
@@ -584,6 +653,7 @@ mod tests {
             (Surface::ChatModel, true),
             (Surface::Tutor, true),
             (Surface::ChatState, false),
+            (Surface::ChatTitle, false),
             (Surface::LateAnswer, false),
             (Surface::StudioRun, false),
             (Surface::CourseNotes, false),
@@ -628,6 +698,31 @@ mod tests {
         assert!(refused.starts_with("under_13"), "{refused}");
         born_years_ago(&conn, 15);
         start(&conn, &prepared, "q3").unwrap();
+    }
+
+    #[test]
+    fn a_chat_turn_follows_the_age_rules_and_the_attempt_gate_before_anything_is_sent() {
+        let conn = db();
+        thread(&conn);
+        let openai = "https://api.openai.com/v1";
+        connection(&conn, "c1", "cloud", openai, None);
+        // Under 13 a hosted model is refused before a request is prepared.
+        born_years_ago(&conn, 11);
+        let refused = prepare(&conn, "Hello").unwrap_err();
+        assert!(refused.starts_with("under_13"), "{refused}");
+        // 13 to 17: the guardian's approval for this endpoint decides.
+        born_years_ago(&conn, 15);
+        let refused = prepare(&conn, "Hello").unwrap_err();
+        assert!(refused.starts_with("guardian_required"), "{refused}");
+        link_guardian(&conn);
+        let asked = ask(&conn, "c1").unwrap();
+        assert!(decide(&conn, &asked.id, openai, GuardianAnswer::Allow));
+        let prepared = prepare(&conn, "Hello").unwrap();
+        // An attempt that starts after the review refuses the send, flagged.
+        attempt(&conn, "attempt");
+        let refused = start(&conn, &prepared, "q1").unwrap_err();
+        assert!(refused.starts_with("assessment_active"), "{refused}");
+        assert!(flagged(&conn, "attempt"));
     }
 
     #[test]

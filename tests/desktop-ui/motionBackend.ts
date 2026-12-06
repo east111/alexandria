@@ -13,7 +13,7 @@ import type { SettingEntry } from '@/composables/useSettings'
  * Unknown commands are recorded, then
  * answered with an empty list (`list_*`, `*_list`) or null.
  */
-export function motionBackend(theme: 'light' | 'dark' = 'light') {
+export function motionBackend(theme: 'light' | 'dark' = 'light', developerBuild = false, previewPack: string | null = null) {
   const course = (id: string, title: string, kind: 'course' | 'tutorial'): Course => ({
     id, title, kind, description: 'Fixture learning content', author_address: 'stake-instructor', author_name: 'Fixture instructor',
     content_cid: null, thumbnail_cid: null, thumbnail_svg: null, tags: null, skill_ids: ['skill-sorting'],
@@ -44,6 +44,9 @@ export function motionBackend(theme: 'light' | 'dark' = 'light') {
     key, scope, category: '', label: key, description: '', kind, default_value: value, current_value: value, is_default: true,
   })
   const settings: SettingEntry[] = [
+    ...(previewPack ? [entry('ui.search_pack_offer_seen', 'device', 'bool', 'false')] : []),
+    ...(developerBuild ? [entry('dev.local_decisions_only', 'device', 'bool', 'false')] : []),
+    entry('chat.auto_titles', 'sync', 'bool', 'true'),
     entry('learner.targets', 'sync', 'json', JSON.stringify(goals)),
     entry('ui.theme', 'sync', 'string', theme),
     entry('ui.sidebar_collapsed', 'sync', 'bool', 'false'),
@@ -56,13 +59,13 @@ export function motionBackend(theme: 'light' | 'dark' = 'light') {
   const connection: StudioDocument<StudioConnection> = { id: 'connection-fixture', revision: 1, value: {
     id: 'connection-fixture', name: 'Fixture model', endpoint: 'http://127.0.0.1:11434', model: 'fixture-model',
     location: 'local', capability: 'text', enabled: true, has_key: false } }
-  const thread: ChatThread = { id: 'thread-fixture', title: 'Sorting', mode: 'ask', connection_id: connection.id, model_id: null,
+  const thread: ChatThread = { id: 'thread-fixture', title: 'Sorting', title_origin: 'typed', mode: 'ask', connection_id: connection.id, model_id: null,
     revision: 1, reviewed_scope: null, created_at: '2026-11-04', updated_at: '2026-11-04' }
   const chatMessages: ChatMessage[] = []
   const chatMessage = (role: ChatMessage['role'], content: string, replyTo: string | null): ChatMessage => ({
     id: `message-${chatMessages.length + 1}`, thread_id: thread.id, position: chatMessages.length, role, reply_to: replyTo, version: 1,
     content, status: 'complete', error: null, connection_id: connection.id, connection_name: 'Fixture model', model_id: 'fixture-model',
-    location: 'device', input_tokens: null, output_tokens: null, sources: [], created_at: '2026-11-04', completed_at: '2026-11-04',
+    location: 'device', input_tokens: null, output_tokens: null, cached_input_tokens: null, sources: [], created_at: '2026-11-04', completed_at: '2026-11-04',
   })
   const prepared = (text: string): ChatPreparedMessage => ({ prepare_id: `prepare-${text.length}`, digest: 'fixture', expires_at: '2026-11-05',
     destination: { connection_id: connection.id, connection_name: 'Fixture model', location: 'device', host: '127.0.0.1', model_id: 'fixture-model' },
@@ -71,7 +74,10 @@ export function motionBackend(theme: 'light' | 'dark' = 'light') {
   for (const topic of ['bubble sort', 'insertion sort', 'merge sort']) {
     const question = chatMessage('user', `How does ${topic} work?`, null)
     chatMessages.push(question)
-    chatMessages.push(chatMessage('assistant', `${topic} compares neighbouring items. `.repeat(12), question.id))
+    // The last answer reports usage with a cached part, as a provider with
+    // prompt caching does; the others report none.
+    const usage = topic === 'merge sort' ? { input_tokens: 2006, output_tokens: 300, cached_input_tokens: 1920 } : {}
+    chatMessages.push({ ...chatMessage('assistant', `${topic} compares neighbouring items. `.repeat(12), question.id), ...usage })
   }
   let pendingQuestion = ''
 
@@ -135,12 +141,38 @@ export function motionBackend(theme: 'light' | 'dark' = 'light') {
     classroom_list_members: [{ classroom_id: classroom.id, stake_address: 'stake-instructor', role: 'owner', display_name: 'Fixture instructor', joined_at: '2026-11-01' }],
     studio_get_course: { id: 'studio-course-sorting', revision: 1, value: { audience: '', prerequisites: '', outcome: '', initial_prompt: '',
       sources: [], tutor: { enabled: false, guidance: 'socratic', initial_prompt: '' } } },
-    studio_list_lesson_feedback: [], get_course_completion_policy: null,
+    studio_list_lesson_feedback: [], studio_list_drafts: [], get_course_completion_policy: null,
     guardian_list_links: [child], guardian_get_child_activity: [], guardian_sync_now: 0,
   }
 
+  let searchPackReady = previewPack === 'ready'
+
   async function invoke(command: string, args?: Record<string, unknown>): Promise<unknown> {
     switch (command) {
+      case 'dev_seed_catalog': return { enabled: developerBuild, resources: [] }
+      case 'keyword_search': return args?.query === 'sort alg' ? [
+        { kind: 'course', id: courses[0]!.id, title: courses[0]!.title },
+        { kind: 'skill', id: skills[0]!.id, title: skills[0]!.name },
+      ] : []
+      case 'meaning_search': {
+        const match = searchPackReady && args?.query === 'Sroting'
+        const hits = match ? [{ kind: 'skill', id: skills[0]!.id, title: 'Sorting', layer: 'meaning' }] : []
+        return { hits, used_meaning: match, corrected_query: match ? 'Sorting' : null }
+      }
+      case 'claim_search_pack_offer': {
+        const seen = settings.find(item => item.key === 'ui.search_pack_offer_seen')
+        if (!seen || searchPackReady || seen.current_value === 'true') return null
+        seen.current_value = 'true'
+        return 135_137_323
+      }
+      case 'search_pack_status': return { state: searchPackReady ? 'ready' : 'absent', size_bytes: 135_137_323 }
+      case 'search_pack_install':
+        if (!args?.allowMetered) return previewPack === 'unknown-cost' ? 'unknown_cost' : 'needs_consent'
+        searchPackReady = true
+        return 'installed'
+      case 'search_pack_remove':
+        searchPackReady = false
+        return null
       case 'list_settings': return structuredClone(settings)
       case 'set_setting': {
         const found = settings.find(item => item.key === args?.key)

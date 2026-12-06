@@ -24,41 +24,48 @@ pub enum WeightsFormat {
     Safetensors,
 }
 
-/// One file a model needs, pinned by content.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ModelFile {
-    /// File name inside the model's directory.
-    pub name: &'static str,
-    /// Download URL, pinned to an immutable revision.
-    pub url: &'static str,
-    /// Exact size in bytes.
-    pub size: u64,
-    /// Lower-case hex SHA-256 of the file.
-    pub sha256: &'static str,
-}
+pub use crate::model_packs::registry::ModelFile;
+use crate::model_packs::registry::{self as pins, PackSpec};
 
-/// A Whisper model: one shared download used by one or more language packs.
+/// Whisper loader settings for a pinned pack shared by its languages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ModelSpec {
-    /// Directory name under `speech-models/`, stable across releases.
-    pub id: &'static str,
-    /// Human label for settings ("Whisper tiny.en, 8-bit").
+    pub pack: &'static PackSpec<'static, 3>,
     pub label: &'static str,
-    /// English-only models take no language or task tokens in the prompt.
     pub english_only: bool,
     pub format: WeightsFormat,
-    pub config: ModelFile,
-    pub tokenizer: ModelFile,
-    pub weights: ModelFile,
+    pub config: &'static ModelFile,
+    pub tokenizer: &'static ModelFile,
+    pub weights: &'static ModelFile,
 }
 
 impl ModelSpec {
-    pub fn files(&self) -> [&ModelFile; 3] {
-        [&self.config, &self.tokenizer, &self.weights]
+    const fn new(
+        pack: &'static PackSpec<'static, 3>,
+        label: &'static str,
+        english_only: bool,
+        format: WeightsFormat,
+    ) -> Self {
+        let [config, tokenizer, weights] = pack.files;
+        Self {
+            pack,
+            label,
+            english_only,
+            format,
+            config,
+            tokenizer,
+            weights,
+        }
     }
+    pub fn files(&self) -> [&'static ModelFile; 3] {
+        self.pack.files
+    }
+}
 
-    pub fn size_bytes(&self) -> u64 {
-        self.files().iter().map(|file| file.size).sum()
+impl std::ops::Deref for ModelSpec {
+    type Target = PackSpec<'static, 3>;
+    fn deref(&self) -> &Self::Target {
+        self.pack
     }
 }
 
@@ -98,80 +105,26 @@ const LMZ: &str =
 const OPENAI_BASE_EN: &str =
     "https://huggingface.co/openai/whisper-base.en/resolve/911407f4214e0e1d82085af863093ec0b66f9cd6";
 
-pub const WHISPER_TINY_EN_Q8: ModelSpec = ModelSpec {
-    id: "whisper-tiny-en-q8",
-    label: "Whisper tiny.en (8-bit)",
-    english_only: true,
-    format: WeightsFormat::Gguf,
-    config: ModelFile {
-        name: "config.json",
-        url: "https://huggingface.co/lmz/candle-whisper/resolve/02d8350e5402f18725eadb6101b4963d181b0b5e/config-tiny-en.json",
-        size: 1937,
-        sha256: "b5366317df280f79e6cc366f259f379674f81a8721d458acf2e00680ccb10b1d",
-    },
-    tokenizer: ModelFile {
-        name: "tokenizer.json",
-        url: "https://huggingface.co/lmz/candle-whisper/resolve/02d8350e5402f18725eadb6101b4963d181b0b5e/tokenizer-tiny-en.json",
-        size: 2405679,
-        sha256: "5eb60cec1e77aeeb6869a2bb5a8e01a84c3fe5d072d75369343021fe6f5310d0",
-    },
-    weights: ModelFile {
-        name: "model.gguf",
-        url: "https://huggingface.co/lmz/candle-whisper/resolve/02d8350e5402f18725eadb6101b4963d181b0b5e/model-tiny-en-q80.gguf",
-        size: 41841216,
-        sha256: "07997efe0b8d3577fc45d9b307ef578a01346f4088a5da4bd92377aaa3f72986",
-    },
-};
+pub const WHISPER_TINY_EN_Q8: ModelSpec = ModelSpec::new(
+    &pins::WHISPER_TINY_EN_Q8,
+    "Whisper tiny.en (8-bit)",
+    true,
+    WeightsFormat::Gguf,
+);
 
-pub const WHISPER_TINY_Q8: ModelSpec = ModelSpec {
-    id: "whisper-tiny-q8",
-    label: "Whisper tiny multilingual (8-bit)",
-    english_only: false,
-    format: WeightsFormat::Gguf,
-    config: ModelFile {
-        name: "config.json",
-        url: "https://huggingface.co/lmz/candle-whisper/resolve/02d8350e5402f18725eadb6101b4963d181b0b5e/config-tiny.json",
-        size: 1983,
-        sha256: "ffdccec4f3211f4c63310f2b7098f309fe70f3952cedc5e4d11e43f5b2379b98",
-    },
-    tokenizer: ModelFile {
-        name: "tokenizer.json",
-        url: "https://huggingface.co/lmz/candle-whisper/resolve/02d8350e5402f18725eadb6101b4963d181b0b5e/tokenizer-tiny.json",
-        size: 2480452,
-        sha256: "dfc530298b6fbed1a97c6472c575b026453706e2a204c7f7038f2c9d208b0759",
-    },
-    weights: ModelFile {
-        name: "model.gguf",
-        url: "https://huggingface.co/lmz/candle-whisper/resolve/02d8350e5402f18725eadb6101b4963d181b0b5e/model-tiny-q80.gguf",
-        size: 41841632,
-        sha256: "edcc907db61aef092f1244dc1e53c55056b472be343e9bbb4dc12ebd4740392f",
-    },
-};
+pub const WHISPER_TINY_Q8: ModelSpec = ModelSpec::new(
+    &pins::WHISPER_TINY_Q8,
+    "Whisper tiny multilingual (8-bit)",
+    false,
+    WeightsFormat::Gguf,
+);
 
-pub const WHISPER_BASE_EN: ModelSpec = ModelSpec {
-    id: "whisper-base-en",
-    label: "Whisper base.en",
-    english_only: true,
-    format: WeightsFormat::Safetensors,
-    config: ModelFile {
-        name: "config.json",
-        url: "https://huggingface.co/openai/whisper-base.en/resolve/911407f4214e0e1d82085af863093ec0b66f9cd6/config.json",
-        size: 1937,
-        sha256: "160c1df40a60d4ef5a6014d536fd845c33aabfd1f318458ac7f87cfe91ebbe76",
-    },
-    tokenizer: ModelFile {
-        name: "tokenizer.json",
-        url: "https://huggingface.co/openai/whisper-base.en/resolve/911407f4214e0e1d82085af863093ec0b66f9cd6/tokenizer.json",
-        size: 2405679,
-        sha256: "5eb60cec1e77aeeb6869a2bb5a8e01a84c3fe5d072d75369343021fe6f5310d0",
-    },
-    weights: ModelFile {
-        name: "model.safetensors",
-        url: "https://huggingface.co/openai/whisper-base.en/resolve/911407f4214e0e1d82085af863093ec0b66f9cd6/model.safetensors",
-        size: 290401888,
-        sha256: "d4dd5542fd6a1d35639e21384238f3bfe6c557c849d392b5905d33ee29e71db5",
-    },
-};
+pub const WHISPER_BASE_EN: ModelSpec = ModelSpec::new(
+    &pins::WHISPER_BASE_EN,
+    "Whisper base.en",
+    true,
+    WeightsFormat::Safetensors,
+);
 
 pub const MODELS: &[ModelSpec] = &[WHISPER_TINY_EN_Q8, WHISPER_TINY_Q8, WHISPER_BASE_EN];
 
@@ -185,7 +138,7 @@ const fn multilingual(
         code,
         name,
         native_name,
-        model_id: WHISPER_TINY_Q8.id,
+        model_id: WHISPER_TINY_Q8.pack.id,
         checks: code,
         whisper_lang: Some(code),
         limited_accuracy,
@@ -203,7 +156,7 @@ pub const LANGUAGES: &[LanguageSpec] = &[
         code: "en",
         name: "English",
         native_name: "English",
-        model_id: WHISPER_TINY_EN_Q8.id,
+        model_id: WHISPER_TINY_EN_Q8.pack.id,
         checks: "en",
         whisper_lang: None,
         limited_accuracy: false,
@@ -212,7 +165,7 @@ pub const LANGUAGES: &[LanguageSpec] = &[
         code: "en-enhanced",
         name: "Enhanced English",
         native_name: "English",
-        model_id: WHISPER_BASE_EN.id,
+        model_id: WHISPER_BASE_EN.pack.id,
         checks: "en",
         whisper_lang: None,
         limited_accuracy: false,

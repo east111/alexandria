@@ -22,7 +22,9 @@
     "more": "More",
     "practiceTitle": "Practise what you're learning",
     "review": "Review before sending",
-    "reviewHint": "Show what chat sends, and to which provider, before the first message of a chat and whenever that changes."
+    "reviewHint": "Show what chat sends, and to which provider, before the first message of a chat and whenever that changes.",
+    "autoTitles": "Name chats automatically",
+    "autoTitlesHint": "After the first answer, ask the same model for a short name for the chat. One small extra request; nothing else is sent."
   },
   "modes": {
     "ask": "Ask",
@@ -104,6 +106,7 @@
     "unverifiedHint": "This reference is not one of the sources sent with the question.",
     "sourceHint": "Open the cited lesson",
     "usage": "{input} in · {output} out",
+    "cachedInput": "{cached} cached",
     "interruptedTitle": "Response interrupted",
     "interruptedBody": "The answer stopped before it finished. The provider may already have counted the request.",
     "failedTitle": "No answer",
@@ -189,7 +192,12 @@
       "compatible": "OpenAI-compatible",
       "anthropic": "Anthropic Messages"
     },
-    "modelPlaceholderAnthropic": "claude-opus-5-5"
+    "modelPlaceholderAnthropic": "claude-opus-5-5",
+    "listModels": "List available models",
+    "suggestedLabel": "Suggested",
+    "suggestedReason": "Good for everyday tutoring and chat; costs less",
+    "useSuggested": "Use",
+    "availableModels": "Available models"
   },
   "paused": "Chat is paused during assessments. Your draft is saved and comes back when you finish.",
   "practice": {

@@ -30,27 +30,33 @@ impl SettingsStore {
     /// Read a typed setting, falling back to the registry default.
     /// Never errors — corrupt rows yield the default + a log line.
     pub fn get<T: SettingValue + 'static>(conn: &Connection, key: SettingKey<T>) -> T {
-        match conn
+        Self::try_get(conn, &key).unwrap_or_else(|err| {
+            log::warn!("settings: failed to read {}: {err}", key.key);
+            (key.default)()
+        })
+    }
+
+    /// Use the registry default only for an absent override. Callers making
+    /// disclosure decisions must be able to refuse an unreadable setting.
+    pub fn try_get<T: SettingValue + 'static>(
+        conn: &Connection,
+        key: &SettingKey<T>,
+    ) -> Result<T, SettingsError> {
+        let stored: Option<String> = conn
             .query_row(
                 "SELECT value FROM app_settings WHERE key = ?1",
                 params![key.key],
-                |row| row.get::<_, String>(0),
+                |row| row.get(0),
             )
-            .optional()
-        {
-            Ok(Some(s)) => T::from_setting_string(&s).unwrap_or_else(|| {
-                log::warn!(
-                    "settings: {} stored as invalid `{}` for type {} — falling back to default",
-                    key.key,
-                    s,
-                    T::kind()
-                );
-                (key.default)()
-            }),
-            Ok(None) => (key.default)(),
-            Err(e) => {
-                log::warn!("settings: failed to read {}: {e}", key.key);
-                (key.default)()
+            .optional()?;
+        match stored {
+            None => Ok((key.default)()),
+            Some(value) => {
+                T::from_setting_string(&value).ok_or_else(|| SettingsError::InvalidValue {
+                    key: key.key.to_string(),
+                    kind: T::kind(),
+                    value,
+                })
             }
         }
     }

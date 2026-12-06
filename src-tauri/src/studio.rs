@@ -6,7 +6,7 @@
 //! grants, and aborts every job. The Studio, decisions and assistant broker
 //! commands read and update it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 
@@ -19,6 +19,7 @@ pub struct StudioRuntime {
     pub broker_gate: tokio::sync::RwLock<()>,
     pub epoch: AtomicU64,
     pub blocked: AtomicBool,
+    draft_sends: Mutex<HashSet<(u64, String)>>,
     pub jobs: Mutex<HashMap<String, (i64, tauri::async_runtime::JoinHandle<()>)>>,
 }
 
@@ -31,12 +32,28 @@ impl Default for StudioRuntime {
             broker_gate: tokio::sync::RwLock::new(()),
             epoch: AtomicU64::new(0),
             blocked: AtomicBool::new(true),
+            draft_sends: Mutex::default(),
             jobs: Mutex::new(HashMap::new()),
         }
     }
 }
 
 impl StudioRuntime {
+    /// Hold this until the reply is recorded. Dropping a cancelled command also
+    /// releases its reservation, so it can be retried without restarting.
+    pub fn reserve_draft(&self, epoch: u64, id: &str) -> Result<DraftSend<'_>, String> {
+        let key = (epoch, id.to_owned());
+        if !self
+            .draft_sends
+            .lock()
+            .map_err(|_| "storage_error")?
+            .insert(key.clone())
+        {
+            return Err(alexandria_studio::Error::Conflict.to_string());
+        }
+        Ok(DraftSend { runtime: self, key })
+    }
+
     pub fn activate(&self) {
         self.epoch.fetch_add(1, Ordering::SeqCst);
         self.blocked.store(false, Ordering::SeqCst);
@@ -55,5 +72,33 @@ impl StudioRuntime {
                 job.abort();
             }
         }
+    }
+}
+
+pub struct DraftSend<'a> {
+    runtime: &'a StudioRuntime,
+    key: (u64, String),
+}
+
+impl Drop for DraftSend<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut sends) = self.runtime.draft_sends.lock() {
+            sends.remove(&self.key);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_image_draft_has_one_request_in_flight_per_profile() {
+        let runtime = StudioRuntime::default();
+        let first = runtime.reserve_draft(0, "image-a").unwrap();
+        assert!(runtime.reserve_draft(0, "image-a").is_err());
+        assert!(runtime.reserve_draft(0, "image-b").is_ok());
+        drop(first);
+        assert!(runtime.reserve_draft(0, "image-a").is_ok());
     }
 }

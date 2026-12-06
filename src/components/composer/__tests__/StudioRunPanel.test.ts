@@ -46,6 +46,23 @@ describe('instructor approval boundary', () => {
     expect(invoke).toHaveBeenCalledWith('studio_apply_run', { runId: 'run', revision: 1, text: 'Instructor correction' })
     expect(wrapper.emitted('applied')).toHaveLength(1)
   })
+  it('reviews finished output automatically and clears a stale editing prompt', async () => {
+    invoke.mockImplementation(async (command: string, args: { draft?: string }) => {
+      if (command === 'studio_get_run') return fixture('review')
+      if (command === 'studio_get_course') return { revision: 3 }
+      if (command === 'decision_content_review') return args.draft === 'Generated draft' ? { worked_example: { value: 'needs_review' } } : {}
+      throw new Error(command)
+    })
+    const wrapper = render()
+    await flushPromises()
+    expect(invoke).toHaveBeenCalledWith('decision_content_review', { courseId: 'course', revision: 3, draft: 'Generated draft' })
+    expect(wrapper.text()).toContain('Consider adding a worked example')
+    await wrapper.get('textarea').setValue('Revised draft')
+    await flushPromises()
+    expect(invoke).toHaveBeenCalledWith('decision_content_review', { courseId: 'course', revision: 3, draft: 'Revised draft' })
+    expect(wrapper.text()).not.toContain('Consider adding a worked example')
+    expect(wrapper.emitted('applied')).toBeUndefined()
+  })
   it('keeps the proposal editable when a stale revision conflicts', async () => {
     invoke.mockResolvedValue(fixture('review'))
     const wrapper = render(); await flushPromises()
