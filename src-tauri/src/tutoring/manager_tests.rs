@@ -299,6 +299,16 @@ async fn a_call_records_its_kind_and_refuses_reentry_as_another_kind() {
     assert!(manager.is_active().await);
     assert!(manager.media().session_running());
 
+    let status = manager.status().await.unwrap();
+    assert!(
+        !status.video_enabled && !status.audio_enabled,
+        "create starts private"
+    );
+    assert_eq!(manager.media().capturing(), (false, false));
+    assert!(manager.toggle_audio(true).await.unwrap());
+    #[cfg(tutoring_video)]
+    assert!(manager.toggle_video(true).await.unwrap());
+    assert_eq!(manager.media().capturing(), (cfg!(tutoring_video), true));
     let (kind, context, status, room) = session_row(&records, &id);
     assert_eq!(kind, "interview_panel");
     assert_eq!(context.as_deref(), Some("int-7"));
@@ -309,6 +319,7 @@ async fn a_call_records_its_kind_and_refuses_reentry_as_another_kind() {
     );
 
     manager.leave_room(&records).await.expect("leave");
+    assert_eq!(manager.media().capturing(), (false, false));
     assert!(!manager.is_active().await);
     assert!(!manager.media().session_running());
     let occupied: Option<i64> = records.with(|db| {
@@ -350,8 +361,18 @@ async fn a_call_records_its_kind_and_refuses_reentry_as_another_kind() {
         )
         .await
         .expect("same kind rejoins");
+    let status = manager.status().await.unwrap();
+    assert!(
+        !status.video_enabled && !status.audio_enabled,
+        "join starts private"
+    );
     assert!(manager.is_active().await);
+    assert_eq!(manager.media().capturing(), (false, false));
+    assert!(manager.toggle_audio(true).await.unwrap());
+    #[cfg(tutoring_video)]
+    assert!(manager.toggle_video(true).await.unwrap());
     manager.shutdown().await.expect("cleanup");
+    assert_eq!(manager.media().capturing(), (false, false));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -362,24 +383,23 @@ async fn chat_transcript_and_names_reach_the_other_device_and_never_echo() {
     let (guest, guest_events) = manager();
     let (host_records, guest_records) = (MemoryRecords::migrated(), MemoryRecords::migrated());
 
+    let mut panel = request("Host", CallKind::InterviewPanel, Some("int-1"));
+    panel.devices.start_microphone_off = false;
     let ticket = host
-        .create_room(
-            request("Host", CallKind::InterviewPanel, Some("int-1")),
-            host_node.network(),
-            &host_records,
-        )
+        .create_room(panel, host_node.network(), &host_records)
         .await
         .expect("host creates");
+    #[cfg(tutoring_video)]
+    assert!(host.toggle_video(true).await.unwrap());
     // The candidate joins with the ticket the panel published.
+    let mut candidate = request("Guest", CallKind::InterviewCandidate, Some("int-1"));
+    candidate.devices.start_microphone_off = false;
     guest
-        .join_room(
-            request("Guest", CallKind::InterviewCandidate, Some("int-1")),
-            &ticket,
-            guest_node.network(),
-            &guest_records,
-        )
+        .join_room(candidate, &ticket, guest_node.network(), &guest_records)
         .await
         .expect("guest joins");
+    #[cfg(tutoring_video)]
+    assert!(guest.toggle_video(true).await.unwrap());
 
     // The chat topic forms its neighbours once the room has met the peer,
     // so keep saying hello until it lands.
@@ -669,6 +689,10 @@ async fn device_events_and_route_changes_reach_the_running_call() {
         Some("void")
     );
 
+    assert!(manager.toggle_audio(true).await.unwrap());
+    #[cfg(tutoring_video)]
+    assert!(manager.toggle_video(true).await.unwrap());
+
     // A route change, an interruption and a trip to the background leave
     // the call running and answering.
     for event in [
@@ -893,6 +917,7 @@ async fn only_a_camera_taken_for_the_background_comes_back() {
         )
         .await
         .expect("create");
+    assert!(manager.toggle_video(true).await.unwrap());
     assert!(manager.status().await.unwrap().video_enabled);
 
     // The app takes the camera for the background and gives it back.
@@ -947,6 +972,7 @@ async fn audio_resumes_without_waiting_for_the_camera_to_come_back() {
         )
         .await
         .expect("create");
+    assert!(manager.toggle_video(true).await.unwrap());
     manager.media().raise(MediaEvent::AppBackgrounded);
     wait_for_status(&manager, Duration::from_secs(2), |s| !s.video_enabled).await;
 

@@ -51,6 +51,7 @@ alexandria-plugin-screens = { path = "../crates/alexandria-plugin-screens" }
 serde_json = "1.0"
 
 [dependencies]
+tempfile = "3"
 # Loads a local .env (dev) so BLOCKFROST_PROJECT_ID etc. are available; no-op in
 # a packaged build where no .env is present.
 dotenvy = "0.15"
@@ -340,7 +341,6 @@ tauri-plugin-haptics = "~2.3.3"
 [dev-dependencies]
 rusqlite = { version = "0.38", features = ["hooks"] }
 tokio = { version = "1", features = ["test-util"] }
-tempfile = "3"
 # Synthetic App Attest certificate chains and Play Integrity tokens for the
 # attestation tests.
 alexandria-verify = { path = "../crates/alexandria-verify", features = ["attestation", "test-support"] }

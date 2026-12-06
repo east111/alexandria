@@ -3,6 +3,7 @@ import type {
   Goal, GoalTemplate, GuardianLinkInfo, GuardianWardRequest, Identity, InterviewBundle, SkillInfo, StudioConnection, StudioDocument, TutoringSessionInfo,
   TutoringSessionStatus,
 } from '@/types'
+import { familyPlannerFixture } from './familyPlannerFixture'
 import type { SettingEntry } from '@/composables/useSettings'
 
 /**
@@ -91,6 +92,8 @@ export function motionBackend({ inCall = true, theme = 'light', locale = 'en', i
     entry('ui.sidebar_collapsed', 'sync', 'bool', 'false'),
     entry('user.language', 'sync', 'string', locale),
     entry('ui.sidebar_sections', 'sync', 'json', '{}'),
+    entry('guardian.start_screen', 'sync', 'string', 'notebooks'),
+    entry('guardian.high_contrast', 'device', 'bool', 'false'),
     entry('notifications.enabled', 'sync', 'bool', 'true'),
     entry('ui.haptics', 'device', 'bool', 'true'),
     ...motion ? [entry('ui.motion', 'device', 'string', motion)] : [],
@@ -123,7 +126,7 @@ export function motionBackend({ inCall = true, theme = 'light', locale = 'en', i
   let pendingQuestion = ''
 
   // A live tutoring call this device is in, with the camera off.
-  const call: TutoringSessionStatus = { session_id: 'session-fixture', session_title: 'Sorting help', ticket: 'ticket-fixture',
+  const call: TutoringSessionStatus = { requires_guardian: false, session_id: 'session-fixture', session_title: 'Sorting help', ticket: 'ticket-fixture',
     peers: [], video_enabled: false, audio_enabled: true, screen_sharing: false, camera_name: null, started_at: Date.now() }
   const callInfo: TutoringSessionInfo = { id: call.session_id, title: call.session_title, ticket: call.ticket, status: 'active',
     created_at: '2026-11-04', ended_at: null, kind: callKind, context_id: callKind === 'tutoring' ? null : 'interview-fixture' }
@@ -149,7 +152,8 @@ export function motionBackend({ inCall = true, theme = 'light', locale = 'en', i
 
   // One linked child, who asked to use a remote model.
   const child: GuardianLinkInfo = { id: 'link-fixture', side: 'guardian', peer_did: 'did:fixture:child-learner-0001', peer_display_name: 'Asha',
-    status: 'active', child_birthdate: '2015-03-01', created_at: '2026-11-01', last_sync_at: '2026-11-04T08:00:00Z' }
+    status: 'active', child_birthdate: '2015-03-01', created_at: '2026-11-01', last_sync_at: '2026-11-04T08:00:00Z',
+    linked_from: '2026-11-01', paused_at: null, resume_from: null, link_label: 'linked_adult' }
   const aiRequests: GuardianWardRequest[] = [{ id: 'ai-request-fixture', link_id: child.id, ward_name: 'Asha', kind: 'ai_connection',
     payload: { kind: 'ai_connection', connection_name: 'Study helper', endpoint: 'https://models.example/v1', model: 'helper-small' },
     status: 'pending', by_other: false, by_name: null, requested_at: '2026-11-04', expires_at: null, received_at: '2026-11-04',
@@ -194,6 +198,10 @@ export function motionBackend({ inCall = true, theme = 'light', locale = 'en', i
     studio_get_course: { id: 'studio-course-sorting', revision: 1, value: { audience: '', prerequisites: '', outcome: '', initial_prompt: '',
       sources: [], tutor: { enabled: false, guidance: 'socratic', initial_prompt: '' } } },
     studio_list_lesson_feedback: [], studio_list_drafts: [], get_course_completion_policy: null,
+    family_planner_week: familyPlannerFixture(),
+    guardian_list_local_notebooks: [], guardian_list_activity_items: [],
+    safety_inbox: [], safety_family_available: false,
+    guardian_get_notebook: { display_name: 'Asha', cover: { cover_preset: 'paper_fox', cover_image: null, cover_story: '', accent_color: 'copper', chart_pattern: 'solid' }, highlight: null, last_received_at: null, recommendation: null },
     guardian_list_links: [child], guardian_get_child_activity: [], guardian_sync_now: 0,
   }
 

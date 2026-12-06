@@ -228,6 +228,8 @@ impl<'a> ParticipantAudio<'a> {
 /// Status of the active session.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionStatus {
+    pub requires_guardian: bool,
+    pub invitation: Option<String>,
     pub session_id: String,
     pub session_title: String,
     pub ticket: String,
@@ -322,6 +324,8 @@ pub(super) struct ActiveSession<M: MediaDevices> {
     /// Which start of the platform media this session owns; see
     /// [`Core::generation`].
     generation: u64,
+    invitation: Option<String>,
+    requires_guardian: bool,
     kind: CallKind,
     seat_authority: Option<interview_consent::SeatAuthority>,
     session_title: String,
@@ -572,7 +576,8 @@ impl<M: MediaDevices> CallManager<M> {
         let ticket = ticket.to_string();
         records
             .run("tutoring.join.check-kind", move |db| {
-                call_kind::check_join_kind(db.conn(), &ticket, kind)
+                call_kind::check_join_kind(db.conn(), &ticket, kind)?;
+                super::safety::check(db.conn(), &ticket).map_err(|e| e.to_string())
             })
             .await
     }
@@ -624,6 +629,11 @@ impl<M: MediaDevices> CallManager<M> {
             classroom_call,
         } = request;
         let result = async {
+            let requires_guardian = records
+                .run("tutoring.room.supervision", |db| {
+                    super::safety::protected(db.conn()).map_err(|e| e.to_string())
+                })
+                .await?;
             let endpoint = &network.endpoint;
             let our_node_id = endpoint.id().to_string();
             let home_relay = endpoint.addr().relay_urls().next().map(|u| u.to_string());
@@ -632,7 +642,29 @@ impl<M: MediaDevices> CallManager<M> {
                 Some(ticket) => ticket
                     .parse::<RoomTicket>()
                     .map_err(|e| format!("invalid room ticket: {e}"))?,
-                None => RoomTicket::generate(),
+                None => {
+                    let host = endpoint.id();
+                    let plan = records
+                        .run("tutoring.host.approval", move |db| {
+                            let plan = super::safety::planned_host_ticket(db.conn(), host)
+                                .map_err(|e| e.to_string())?;
+                            if let Some(ticket) = &plan {
+                                super::safety::check(db.conn(), ticket)
+                                    .map_err(|e| e.to_string())?;
+                            }
+                            Ok(plan)
+                        })
+                        .await?;
+                    match plan {
+                        Some(ticket) => {
+                            let mut ticket: RoomTicket =
+                                ticket.parse().map_err(|_| "invalid host plan")?;
+                            ticket.bootstrap.clear();
+                            ticket
+                        }
+                        None => RoomTicket::generate(),
+                    }
+                }
             };
             // On the candidate's side the interview's panel is whoever
             // published the room ticket the organisation handed over: its
@@ -651,7 +683,9 @@ impl<M: MediaDevices> CallManager<M> {
             .await
             .map_err(|limit| format!("Room::new timed out after {}s", limit.as_secs()))?
             .map_err(|e| format!("failed to {} room: {e}", verb.trim_end_matches("_room")))?;
-            let ticket_str = room.ticket().to_string();
+            let ticket_str = join_ticket
+                .map(str::to_owned)
+                .unwrap_or_else(|| room.ticket().to_string());
             crate::diag::log(&format!("{verb}: room open"));
 
             let audio = core.open_audio(&devices).await;
@@ -666,10 +700,6 @@ impl<M: MediaDevices> CallManager<M> {
             room.publish(BROADCAST_NAME, broadcast.producer())
                 .await
                 .map_err(|e| format!("failed to publish broadcast: {e}"))?;
-            crate::diag::log(&format!(
-                "{verb}: published audio={has_audio} video={has_video}"
-            ));
-
             let (events, handle) = room.split();
             let self_preview_task = core.start_self_preview(&mut broadcast);
 
@@ -739,6 +769,8 @@ impl<M: MediaDevices> CallManager<M> {
                 panel_presence: None,
                 session_id: session_id.clone(),
                 generation,
+                invitation: join_ticket.map(str::to_owned),
+                requires_guardian,
                 session_title: title.clone(),
                 handle,
                 broadcast,
@@ -786,7 +818,7 @@ impl<M: MediaDevices> CallManager<M> {
             }
 
             log::info!(
-                "tutoring: room {} — audio={has_audio}, video={has_video}, ticket={}...",
+                "tutoring: room {} — ticket={}...",
                 if join_ticket.is_some() {
                     "joined"
                 } else {
@@ -838,6 +870,11 @@ impl<M: MediaDevices> CallManager<M> {
                         context_id.as_deref(),
                     )?;
                     super::presence::register(&tx, &session_id, &ticket_str)?;
+                    tx.execute(
+                        "DELETE FROM safety_host_plan WHERE id=1 AND ticket=?1",
+                        [&ticket_str],
+                    )
+                    .map_err(|e| e.to_string())?;
                     if let Some(row) = &classroom_call {
                         call_kind::record_classroom_call(
                             &tx,
@@ -931,7 +968,7 @@ impl<M: MediaDevices> CallManager<M> {
     async fn stop_room(&self, require_active: bool, only: Option<&str>) -> Result<(), String> {
         let core = &self.core;
         crate::diag::log("leave: waiting for the session lock");
-        let session = {
+        let mut session = {
             let mut inner = core.inner.lock().await;
             if let Some(only) = only {
                 if inner.as_ref().map(|s| s.session_id.as_str()) != Some(only) {
@@ -947,7 +984,12 @@ impl<M: MediaDevices> CallManager<M> {
         core.voice.set_listening(false);
         core.voice.set_muted(false);
         crate::diag::log("leave: session taken, stopping media");
-        if let Some(session) = session.as_ref() {
+        if let Some(session) = session.as_mut() {
+            session.broadcast.set_audio_muted(true);
+            let _ = session.broadcast.set_audio(None);
+            session.mic_input.take();
+            #[cfg(tutoring_video)]
+            let _ = session.broadcast.set_video(None);
             if let Some(preview) = &session.self_preview_task {
                 preview.abort();
             }
@@ -1090,6 +1132,11 @@ impl<M: MediaDevices> CallManager<M> {
             }
         } else {
             session.broadcast.set_audio_muted(true);
+            session
+                .broadcast
+                .set_audio(None)
+                .map_err(|e| e.to_string())?;
+            session.mic_input.take();
             session.audio_enabled = false;
         }
         self.core.voice.set_muted(!session.audio_enabled);
@@ -1419,6 +1466,8 @@ impl<M: MediaDevices> CallManager<M> {
         let inner = self.core.inner.lock().await;
         let session = inner.as_ref().filter(|_| self.core.tasks.is_open())?;
         Some(SessionStatus {
+            requires_guardian: session.requires_guardian,
+            invitation: session.invitation.clone(),
             session_id: session.session_id.clone(),
             session_title: session.session_title.clone(),
             ticket: session.handle.ticket().to_string(),

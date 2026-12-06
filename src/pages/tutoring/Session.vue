@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRoute, useRouter } from 'vue-router'
+import { useLocalApi } from '@/composables/useLocalApi'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { useTutoringRoom } from '@/composables/useTutoringRoom'
 import { useInterviewCheck } from '@/composables/useInterviewCheck'
 import { useCandidateChoices } from '@/composables/useCandidateChoices'
@@ -16,7 +17,6 @@ import CallStatusStrip from '@/components/live/shell/CallStatusStrip.vue'
 import SharedIntegrityReport from '@/components/integrity/SharedIntegrityReport.vue'
 import QrCodeDisplay from '@/components/tutoring/QrCodeDisplay.vue'
 import { AppAlert, AppButton, AppModal } from '@/components/ui'
-import { useLocalApi } from '@/composables/useLocalApi'
 import { useProfiles } from '@/composables/useProfiles'
 import type { SentIntegrityReport } from '@/composables/useInterviewCheck'
 import type { DeviceList, HiringRecord, InterviewConsentChoices } from '@/types'
@@ -84,6 +84,8 @@ const choicesError = ref<string | null>(null)
 
 const sessionId = computed(() => route.params.id as string)
 const ticketCopied = ref(false)
+let previewGeneration = 0
+const blockFailed = ref(false)
 const showLeaveConfirm = ref(false)
 const showChecks = ref(false)
 const showDiagnostics = ref(false)
@@ -136,7 +138,11 @@ watch(() => lastError.value, () => {
 })
 
 const isActive = computed(() => sessionStatus.value?.session_id === sessionId.value)
-useAndroidBack(() => isActive.value, () => { showLeaveConfirm.value = true })
+function requestLeave() {
+  if (sessionStatus.value?.requires_guardian) void handleLeave()
+  else showLeaveConfirm.value = true
+}
+useAndroidBack(() => isActive.value, requestLeave)
 const sessionRecord = computed(() => sessions.value.find(s => s.id === sessionId.value))
 // What this call is for. An interview or classroom call shows on this
 // screen too, but offers no invite and leads back to its own home.
@@ -222,9 +228,10 @@ async function startSelfPreview() {
   if (selfStream.value) return
   const cameraName = cameraNameNow.value
   try {
+    const generation = previewGeneration
     const stream = await openCameraPreview(cameraName)
     if (!stream) return
-    if (selfStream.value || cameraNameNow.value !== cameraName) {
+    if (generation !== previewGeneration || selfStream.value || cameraNameNow.value !== cameraName) {
       for (const track of stream.getTracks()) track.stop()
       return
     }
@@ -237,6 +244,7 @@ async function startSelfPreview() {
 }
 
 function stopSelfPreview() {
+  previewGeneration++
   const stream = selfStream.value
   if (!stream) return
   for (const track of stream.getTracks()) track.stop()
@@ -418,6 +426,17 @@ async function copyTicket() {
   }
 }
 
+function stopLocalCapture() {
+  stopSelfPreview()
+  stopCheckCamera()
+  speech.stop()
+}
+onBeforeRouteLeave(async () => {
+  if (isActive.value && sessionStatus.value?.requires_guardian) {
+    stopLocalCapture()
+    await leaveRoom()
+  }
+})
 function openChoices() {
   const current = candidateChoices.choices.value
   choiceDraft.value = {
@@ -462,12 +481,20 @@ function withdrawChecks() {
   void applyChoices({ transcript: choiceDraft.value.transcript, integrity: false, camera: false, voice: false })
 }
 
-async function handleLeave() {
+async function handleLeave(block = false) {
+  const ticket = sessionStatus.value?.invitation
+  stopLocalCapture()
   showLeaveConfirm.value = false
   try {
     // The panel ending the room can finish the check first.
     const hadCheck = checkRunning.value
-    await leaveRoom()
+    const leaving = leaveRoom()
+    if (block && ticket) {
+      try { await invoke('safety_block_invitation', { ticket }) }
+      catch { blockFailed.value = true }
+    }
+    await leaving
+    if (blockFailed.value) return
     candidateChoices.clear()
     if (isCandidate.value) {
       left.value = true
@@ -668,6 +695,7 @@ function peerInitials(nodeId: string): string {
       </template>
 
       <template #controls="{ openPanel, phone }">
+        <button v-if="sessionStatus?.requires_guardian && sessionStatus.invitation" class="min-h-12 min-w-12 text-sm underline" @click="handleLeave(true)">{{ t('guardian.safety.leaveBlock') }}</button>
         <LiveSessionControls
           :compact="phone"
           :actions="phone ? surface.phone : surface.desktop"
@@ -686,7 +714,7 @@ function peerInitials(nodeId: string): string {
           @toggle-audio="handleToggleAudio"
           @toggle-video="handleToggleVideo"
           @toggle-screen-share="handleToggleScreenShare"
-          @end="showLeaveConfirm = true"
+          @end="requestLeave"
         />
       </template>
 
@@ -775,6 +803,8 @@ function peerInitials(nodeId: string): string {
       </div>
     </main>
 
+    <p v-if="blockFailed" role="alert">{{ t('guardian.safety.failed') }}</p>
+
     <!-- Error bar (dismissible) -->
     <div v-if="lastError && !dismissedError" class="flex shrink-0 items-center gap-2 border-t border-destructive/30 bg-destructive/5 px-4 py-1">
       <span class="flex-1 text-xs text-destructive">{{ lastError }}</span>
@@ -788,7 +818,7 @@ function peerInitials(nodeId: string): string {
       <template #footer>
         <div class="flex justify-end gap-2">
           <AppButton class="min-h-11" variant="outline" @click="showLeaveConfirm = false">{{ $t('tutoring.leave.stay') }}</AppButton>
-          <AppButton class="min-h-11" variant="danger" @click="handleLeave">{{ $t('tutoring.leave.confirm') }}</AppButton>
+          <AppButton class="min-h-11" variant="danger" @click="handleLeave()">{{ $t('tutoring.leave.confirm') }}</AppButton>
         </div>
       </template>
     </AppModal>

@@ -220,6 +220,8 @@ pub fn cloud_copy(
         K::ClassroomCallStarted
         | K::ClassroomJoinRequested
         | K::CredentialIssued
+        | K::GuardianLearningUpdate
+        | K::GuardianSafetyAlert
         | K::GuardianRequest
         | K::GuardianApprovalRequested
         | K::GuardianApprovalAllowed
@@ -352,6 +354,23 @@ pub fn for_guardian_linked(link_id: &str, guardian_display_name: Option<&str>) -
     .route("/settings/guardian")
     .dedupe(format!("guardian_link:{link_id}"))
     .payload(serde_json::json!({ "link_id": link_id }))
+}
+
+/// Record one discreet alert when an authorised delivery changed the recipient's notebook.
+pub(crate) fn guardian_learning_update(
+    conn: &Connection,
+    link: &str,
+    rows: i64,
+) -> Result<Option<Recorded>, String> {
+    if rows == 0 {
+        return Ok(None);
+    }
+    record_if_enabled(
+        conn,
+        &NewNotification::new(NotificationKind::GuardianLearningUpdate, "", "")
+            .route(format!("/guardian/child/{link}")),
+    )
+    .map_err(|e| e.to_string())
 }
 
 /// A ward asked this (guardian) profile to allow something. Names nobody:

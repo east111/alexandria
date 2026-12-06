@@ -245,6 +245,18 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
     (65, "meaning_search_vectors", include_str!("meaning_search.sql")),
     (66, "enrollment_bookmarks", include_str!("enrollment_bookmarks.sql")),
     (67, "authenticated_interview_choices", include_str!("authenticated_interview_choices.sql")),
+    // Family learning and per-recipient guardian access: paused links and
+    // fresh-start watermarks, outbound delivery queue, per-attempt assessment
+    // disclosures, one-time selective shares, sanitized activity items, child
+    // notebook identities, offline family planner, observations, goals,
+    // private saved questions, and child safety tables.
+    (68, "guardian_family_learning", include_str!("guardian_family_learning.sql")),
+    (69, "guardian_notebook_covers", include_str!("guardian_notebook_covers.sql")),
+    (70, "safety_delivery", include_str!("safety_delivery.sql")),
+    (71, "guardian_link_offers", include_str!("guardian_link_offers.sql")),
+    (72, "guardian_assessment_breakdown", include_str!("guardian_assessment_breakdown.sql")),
+    (73, "family_planner_receipts", include_str!("family_planner_receipts.sql")),
+    (74, "guardian_offer_identity", include_str!("guardian_offer_identity.sql")),
 ];
 
 const MIGRATION_060_INTERVIEW_CONSENT_PROVENANCE: &str = r#"

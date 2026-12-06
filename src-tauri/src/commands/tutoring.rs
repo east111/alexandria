@@ -58,24 +58,15 @@ pub(crate) async fn network(state: &State<'_, AppState>) -> Result<Network, Stri
     })
 }
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Default)]
 pub struct InitialMedia {
     camera: bool,
     microphone: bool,
 }
 
-impl Default for InitialMedia {
-    fn default() -> Self {
-        Self {
-            camera: true,
-            microphone: true,
-        }
-    }
-}
-
 /// Create a new tutoring room (host).
 ///
-/// Starts camera + mic capture, creates a gossip topic, and returns
+/// Starts with both capture devices off, creates a gossip topic, and returns
 /// a serialized room ticket that others can use to join.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
@@ -444,4 +435,28 @@ pub async fn tutoring_diagnostics(
     state: State<'_, AppState>,
 ) -> Result<Option<crate::tutoring::manager::SessionDiagnostics>, String> {
     Ok(state.tutoring.diagnostics().await)
+}
+
+#[tauri::command]
+pub async fn tutoring_host_invitation(
+    state: State<'_, AppState>,
+) -> Result<Option<String>, String> {
+    let endpoint = state
+        .content_node
+        .endpoint()
+        .await
+        .ok_or("network unavailable")?
+        .id();
+    state
+        .db_executor
+        .execute(
+            DatabaseWorkload::Learner,
+            state.profile_lease(),
+            "tutoring.host.invitation",
+            move |db| {
+                crate::tutoring::safety::planned_host_ticket(db.conn(), endpoint)
+                    .map_err(|e| e.to_string())
+            },
+        )
+        .await
 }

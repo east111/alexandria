@@ -152,6 +152,13 @@ These keys back the skill-graph surfaces and the reputation home surface (see
 | `learner.targets` | sync | json | `Goal[]` the user is working toward. Each goal carries `kind`, optional `source_key` / `source_url`, `resolution_provenance`, and `taxonomy_version` — resolved from the bundled `goal_templates` (exam/curriculum/job-role) or on-device job-description parsing. |
 | `identity.local_did` | device | string | Cached `did:key` of the active profile, written by `get_local_did`. Lets the swarm event loop (no keystore access) answer `graph-fetch` requests for its own owner. Internal — not user-facing. |
 
+## Guardian notebook settings
+
+| Key | Scope | Kind | Default | Use |
+|---|---|---|---|---|
+| `guardian.start_screen` | sync | string | `notebooks` | Opens the guardian home at `notebooks` or `planner`. Changing tabs leaves this preference intact. |
+| `guardian.high_contrast` | device | boolean | `false` | Strengthens notebook card text and outlines the covers and chart patterns on this device. |
+
 ## Where settings used to live
 
 Before this work, preferences were scattered:

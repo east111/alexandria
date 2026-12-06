@@ -1258,6 +1258,10 @@ const elementHostContext = computed<ElementHostContext | null>(() => {
           </div>
 
           <!-- The learner's notes on this course (none during assessments) -->
+          <router-link v-if="currentElement && !isAssessment && !sentinelStarted" class="block px-2 py-2 text-primary underline"
+            :to="{ name: 'learner-notebook', query: { course: courseId, element: currentElement.id } }">
+            {{ $t('learn.notebook.openLesson') }}
+          </router-link>
           <CourseNotesSection
             v-if="enrollment && !isAssessment && !sentinelStarted"
             :course-id="courseId"
@@ -1819,6 +1823,10 @@ const elementHostContext = computed<ElementHostContext | null>(() => {
                   </div>
                 </div>
               </div>
+              <router-link v-if="currentElement && !isAssessment && !sentinelStarted" class="block px-4 py-2 text-primary underline"
+                :to="{ name: 'learner-notebook', query: { course: courseId, element: currentElement.id } }">
+                {{ $t('learn.notebook.openLesson') }}
+              </router-link>
               <CourseNotesSection
                 v-if="enrollment && !isAssessment && !sentinelStarted"
                 class="px-4 pb-4"

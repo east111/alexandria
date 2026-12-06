@@ -1,13 +1,24 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { phoneTabs } from '@/layouts/phoneNavigation'
 import { useHaptics } from '@/composables/useHaptics'
 import { useI18n } from 'vue-i18n'
 import { useRouter, useRoute } from 'vue-router'
 
+import { useAccountStatus } from '@/composables/useAccountStatus'
+
+const { isParent } = useAccountStatus()
 const { t } = useI18n()
 const router = useRouter()
 const route = useRoute()
 const haptics = useHaptics()
+const tabs = computed(() => {
+  if (!isParent.value) return phoneTabs
+  return [phoneTabs[0], {
+    labelKey: 'nav.primary.myChildren' as const, path: '/guardian',
+    icon: 'M12 6C8 4 5 4 2 5v14c3-1 6-1 10 1 4-2 7-2 10-1V5c-3-1-6-1-10 1Zm0 0v14',
+  }, ...phoneTabs.slice(1)]
+})
 
 function isActive(path: string) {
   return route.path === path || route.path.startsWith(path + '/')
@@ -26,7 +37,7 @@ function navigate(path: string) {
   <div class="hide-with-keyboard md:hidden relative z-40 shrink-0">
     <nav class="flex items-stretch border-t border-border bg-card safe-area-bottom">
       <button
-        v-for="tab in phoneTabs"
+        v-for="tab in tabs"
         :key="tab.path"
         class="tab-item pressable selection-indicator flex flex-1 min-w-0 flex-col items-center justify-center pt-2 pb-1"
         :class="isActive(tab.path) ? 'text-primary' : 'text-muted-foreground'"

@@ -1852,12 +1852,13 @@ mod tests {
         );
 
         // Guardian activity snapshot contains nothing about reading positions either.
+        phone.conn().execute(
+            "INSERT INTO guardian_links(id, side, peer_did, shared_key, status, linked_from)
+             VALUES ('reading-test', 'ward', 'did:key:guardian', zeroblob(32), 'active', '2020-01-01 00:00:00')",
+            [],
+        ).unwrap();
         let guardian_snapshot =
-            crate::p2p::guardian::build_activity_snapshot(phone.conn()).unwrap();
-        assert!(guardian_snapshot
-            .tables
-            .iter()
-            .all(|(table, _)| table != "reading_positions"));
+            crate::p2p::guardian::build_recipient_payload(phone.conn(), "reading-test").unwrap();
         let guardian_json = serde_json::to_string(&guardian_snapshot).unwrap();
         assert!(!guardian_json.contains("reading_positions"));
         assert!(!guardian_json.contains("scroll_top"));

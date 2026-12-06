@@ -1,7 +1,7 @@
-// ============================================
+// =====================================
 // Alexandria v2 — Shared TypeScript Types
 // Generated from Rust domain structs (src-tauri/src/domain/)
-// ============================================
+// =====================================
 
 import type { ChatLocation, ConnectionLocation, ProposalKind, Protocol } from '@/generated/chat-vocab'
 import type { NotificationKind, NotificationSource, PushErrorCode } from '@/generated/notification-vocab'
@@ -64,6 +64,7 @@ export interface AccountStatus {
   birthdate: string | null
   is_minor: boolean
   /** 'active' | 'pending_guardian' (minor awaiting guardian link). */
+  reopen_after_activation?: boolean
   activation_state: string
 }
 
@@ -102,7 +103,12 @@ export type Avatar =
   | { kind: 'image'; value: { hash: string } }
   | { kind: 'identicon' }
 
+export type ProfileUnlockMode = 'password' | 'age_appropriate_pin' | 'adult_assisted'
+
 export interface ProfileSummary {
+  management_mode?: 'self_managed' | 'adult_managed'
+  unlock_mode?: ProfileUnlockMode
+  local_child?: boolean
   id: string
   network_id: string
   display_name: string
@@ -2023,6 +2029,8 @@ export interface TutoringPeer {
 }
 
 export interface TutoringSessionStatus {
+  requires_guardian: boolean
+  invitation?: string | null
   session_id: string
   session_title: string
   ticket: string
@@ -3142,10 +3150,10 @@ export interface DerivedSkillState {
   computed_at: string
 }
 
-// ============================================================
+// =====================================================
 // Community plugin system — Phase 1
 // See docs/plugins.md
-// ============================================================
+// =====================================================
 
 /** Capabilities a plugin can declare. Only these are recognized at the
  *  protocol level in v1; adding more requires a host release. */
@@ -3282,7 +3290,9 @@ export interface InstalledPlugin {
   enabled: boolean
 }
 
-// ---- Guardian links (parental oversight) ----
+// ---- Guardian links (parental oversight & per-recipient family access) ----
+
+export type GuardianLinkStatus = 'pending' | 'active' | 'paused' | 'revoked'
 
 export interface GuardianLinkInfo {
   id: string
@@ -3290,10 +3300,152 @@ export interface GuardianLinkInfo {
   side: 'ward' | 'guardian'
   peer_did: string
   peer_display_name: string | null
-  status: 'pending' | 'active' | 'revoked'
+  status: GuardianLinkStatus
   child_birthdate: string | null
   created_at: string
   last_sync_at: string | null
+  linked_from: string | null
+  paused_at: string | null
+  resume_from: string | null
+  link_label: string
+}
+
+export interface PauseNoticePreview {
+  link_id: string
+  recipient_name: string
+  notice_text: string
+  effective_at: string
+  already_delivered_count: number
+  pending_discard_count: number
+  reason_stays_private: boolean
+}
+
+export type AssessmentDisclosureScope =
+  | 'none'
+  | 'outcome_only'
+  | 'outcome_and_feedback'
+  | 'outcome_and_evidence'
+
+export interface AssessmentDisclosureInput {
+  share_breakdown?: boolean
+  link_id: string
+  disclosure_scope: AssessmentDisclosureScope
+  preview_summary?: string
+}
+
+export interface AssessmentDisclosurePreview {
+  share_breakdown?: boolean
+  link_id: string
+  recipient_name: string
+  link_status: GuardianLinkStatus
+  disclosure_scope: AssessmentDisclosureScope
+  will_share: boolean
+  example_summary: string
+  locked: boolean
+}
+
+export interface AssessmentDisclosureRecord {
+  id: string
+  attempt_id: string
+  link_id: string
+  disclosure_scope: AssessmentDisclosureScope
+  is_practice: boolean
+  preview_summary: string
+  locked_at: string
+}
+
+export type OneTimeShareItemKind =
+  | 'drawing'
+  | 'note'
+  | 'attempt'
+  | 'work_sample'
+  | 'activity_response'
+
+export type ShareHelpStyle =
+  | 'let_me_try_first'
+  | 'work_it_out_with_me'
+  | 'just_showing'
+
+export interface OneTimeShareInput {
+  recipient_link_ids: string[]
+  item_kind: OneTimeShareItemKind
+  source_id?: string | null
+  title: string
+  summary: string
+  learner_words?: string | null
+  help_style?: ShareHelpStyle | null
+  attachment_cid?: string | null
+}
+
+export interface ShareRecipientSummary {
+  link_id: string
+  display_name: string
+  status: GuardianLinkStatus
+}
+
+export interface OneTimeSharePreview {
+  recipients: ShareRecipientSummary[]
+  excluded_recipients: ShareRecipientSummary[]
+  item_kind: OneTimeShareItemKind
+  title: string
+  summary: string
+  learner_words: string | null
+  help_style: ShareHelpStyle | null
+  attachment_cid: string | null
+}
+
+export interface GuardianShareRecord {
+  id: string
+  share_group_id: string
+  link_id: string
+  item_kind: OneTimeShareItemKind
+  source_id: string | null
+  title: string
+  summary: string
+  learner_words: string | null
+  help_style: ShareHelpStyle | null
+  attachment_cid: string | null
+  delivery_status: 'waiting_for_connection' | 'delivered' | 'seen' | 'recipient_unavailable' | 'discarded'
+  created_at: string
+  delivered_at: string | null
+  seen_at: string | null
+}
+
+export interface GuardianActivityItemRecord {
+  id: string
+  link_id: string
+  idempotency_key: string
+  item_kind: string
+  source_entity_id: string
+  title: string
+  summary: string
+  evidence_level:
+    | 'summary'
+    | 'score_only'
+    | 'feedback'
+    | 'evidence'
+    | 'shared_item'
+    | 'notice'
+    | 'help_request'
+  data: Record<string, unknown>
+  occurred_at: string
+  received_at: string
+  seen_at: string | null
+}
+
+export interface GuardianOutboxRecord {
+  id: string
+  link_id: string
+  idempotency_key: string
+  item_kind: string
+  source_entity_id: string | null
+  status: 'queued' | 'held' | 'delivered' | 'discarded'
+  auth_state: 'authorized' | 'uncertain' | 'revoked' | 'paused'
+  attempts: number
+  last_error: string | null
+  created_at: string
+  updated_at: string
+  delivered_at: string | null
 }
 
 // ---- Instructor dashboard ----
@@ -3519,6 +3671,8 @@ export interface ServedQuestion {
 }
 
 export interface StartedAttempt {
+  private_retry?: boolean
+  audience_locked?: boolean
   attempt_id: string
   skill_id: string
   pass_threshold: number
@@ -4412,6 +4566,68 @@ export interface NotificationOpen {
   route: string
 }
 
+export interface SafetyEndpoint {
+  addresses: string[]
+  did: string
+  peer: string
+}
+export interface SafetyHelpView {
+  can_provision: boolean
+  endpoint: SafetyEndpoint | null
+  contacts: { id: string; name: string; kind: 'family' | 'verified_independent' }[]
+  untested: SafetyHelpView['contacts']
+  requests: { id: string; route: string; recipient: string; status: 'waiting_for_connection' | 'delivered' | 'seen' | 'recipient_unavailable' }[]
+}
+export interface SafetyInboxItem {
+  sender: string
+  route: string
+  id: string
+  seen: boolean
+  received_at: string
+}
+
+export interface NotebookCover {
+  cover_preset: 'paper_fox' | 'garden' | 'stars'
+  cover_image: string | null
+  cover_story: string
+  accent_color: 'copper' | 'teal' | 'violet'
+  chart_pattern: 'solid' | 'striped' | 'dotted'
+}
+
+export interface GuardianNotebook {
+  display_name: string | null
+  cover: NotebookCover
+  highlight: GuardianActivityItemRecord | null
+  last_received_at: string | null
+  recommendation: {
+    activity: 'paper_strips' | 'review_together'
+    evidence: GuardianActivityItemRecord
+  } | null
+}
+
+export interface LocalNotebook {
+  child_key: string
+  display_name: string
+  cover: NotebookCover
+}
+
+export interface SavedRecallQuestion {
+  id: string
+  question_text: string
+  course_id: string | null
+  element_id: string | null
+  lesson_title: string
+}
+
+export interface NotebookWork {
+  id: string
+  kind: 'note' | 'attempt' | 'lesson' | 'activity'
+  title: string
+  body: string | null
+  score: number | null
+}
+
+export type * from './familyPlanner'
 export interface SearchPackStatus {
   state: 'absent' | 'downloading' | 'ready' | 'damaged' | 'wrong_revision'
   size_bytes: number

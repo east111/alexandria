@@ -1,7 +1,7 @@
 # User guide: profiles, onboarding and your data
 
 Status: live
-Updated: 2026-12-04
+Updated: 2026-12-06
 
 How to set up Alexandria for the first time, share a device between several
 people, and find or remove your data. How profiles are isolated internally is
@@ -54,6 +54,36 @@ services down and starts the next one's; any live tutoring session ends.
 
 To use the same identity on another device, restore the recovery phrase into a
 new profile on that device. It appears to the network as a separate peer.
+
+## My notebook
+
+In your learner profile, open **My Learning** and choose **My notebook**.
+To save a recall question, choose **Open my notebook for this lesson** from
+a lesson outside an assessment. It opens the same notebook with that lesson
+selected. Write your question under **Ask me again** and choose **Save**.
+Later, try answering aloud, reopen the lesson by its title, and choose **Keep
+for next time** or **Retire question**. Recall questions stay on this device.
+Anyone who can unlock your profile here can read them.
+
+Under **Show my work**, choose one saved note, earlier attempt score, drawing,
+or response to a lesson or family activity. For example, choose **Ask for help**
+on a lesson and add the words you want the adult to see. Select the linked
+adults by name, choose **Preview for each adult**, and check each preview.
+Choose **Send to selected adults** to queue that one item for those adults.
+
+Under **Who can see this?**, choose **Pause updates** beside one adult to
+preview their notice and the number of pending routine updates to discard.
+Confirm to stop routine updates and queue the pause notice for that adult.
+Your optional reason stays on this device. The adult keeps earlier deliveries,
+and you can still select them for a one-time share.
+**Resume updates** queues a notice and starts routine updates for new work
+only. Other adults keep their own settings.
+
+If you have linked adults, **Who can see this?** appears before the first
+question of an enrolled quiz or assessment. Review the example result. Clear
+any adult you want to leave out, then choose **Continue** to lock the audience
+for that attempt. Individual answers, personal practice and retries stay out
+of routine updates.
 
 ## Where your data is stored
 

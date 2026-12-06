@@ -173,6 +173,25 @@ pub mod keys {
     use super::{JsonSetting, Scope, SettingKey};
 
     // ── UI / appearance ────────────────────────────────────────
+    pub const GUARDIAN_START_SCREEN: SettingKey<String> = SettingKey {
+        key: "guardian.start_screen",
+        scope: Scope::Sync,
+        allowed_values: Some(&["notebooks", "planner"]),
+        category: "Guardian",
+        label: "Guardian start screen",
+        description: "Open the notebooks or the week planner.",
+        default: || "notebooks".into(),
+    };
+    pub const GUARDIAN_HIGH_CONTRAST: SettingKey<bool> = SettingKey {
+        key: "guardian.high_contrast",
+        scope: Scope::Device,
+        allowed_values: None,
+        category: "Guardian",
+        label: "High contrast notebooks",
+        description: "Use stronger outlines and chart patterns on this device.",
+        default: || false,
+    };
+
     pub const UI_THEME: SettingKey<String> = SettingKey {
         key: "ui.theme",
         scope: Scope::Sync,
@@ -713,6 +732,8 @@ pub fn all_entries(
     }
 
     vec![
+        entry!(GUARDIAN_START_SCREEN),
+        entry!(GUARDIAN_HIGH_CONTRAST),
         entry!(UI_THEME),
         entry!(UI_MOTION),
         entry!(UI_HAPTICS),
@@ -792,6 +813,8 @@ pub fn lookup(key: &str) -> Option<KeyMeta> {
             }
         };
     }
+    check!(GUARDIAN_START_SCREEN);
+    check!(GUARDIAN_HIGH_CONTRAST);
     check!(UI_THEME);
     check!(UI_MOTION);
     check!(UI_HAPTICS);
@@ -1028,6 +1051,44 @@ mod tests {
     fn lookup_unknown_key_returns_none() {
         assert!(lookup_meta("totally.made_up").is_none());
         assert!(lookup_meta("ui.theme").is_some());
+    }
+
+    #[test]
+    fn guardian_start_screen_and_high_contrast_are_registered() {
+        let overrides = std::collections::HashMap::new();
+        let entries = all_entries(&overrides);
+
+        let start = entries
+            .iter()
+            .find(|e| e.key == "guardian.start_screen")
+            .expect("guardian.start_screen is registered");
+        assert_eq!(start.default_value, "notebooks");
+        assert_eq!(start.current_value, "notebooks");
+        assert_eq!(start.scope, Scope::Sync);
+        assert_eq!(
+            lookup_meta("guardian.start_screen"),
+            Some((Scope::Sync, "string"))
+        );
+        assert_eq!(
+            lookup("guardian.start_screen").and_then(|meta| meta.allowed_values),
+            Some(&["notebooks", "planner"][..])
+        );
+
+        let contrast = entries
+            .iter()
+            .find(|e| e.key == "guardian.high_contrast")
+            .expect("guardian.high_contrast is registered");
+        assert_eq!(contrast.default_value, "false");
+        assert_eq!(contrast.current_value, "false");
+        assert_eq!(contrast.scope, Scope::Device);
+        assert_eq!(
+            lookup_meta("guardian.high_contrast"),
+            Some((Scope::Device, "bool"))
+        );
+        assert_eq!(
+            lookup("guardian.high_contrast").and_then(|meta| meta.allowed_values),
+            None
+        );
     }
 
     #[test]
