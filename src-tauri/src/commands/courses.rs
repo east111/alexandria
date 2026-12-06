@@ -1713,7 +1713,10 @@ mod tests {
                 assert!(error.starts_with("unreviewed_drafts"), "{kind:?}: {error}");
                 assert!(error.contains("Warehouse induction"), "{kind:?}: {error}");
                 // Preparing it locally for the author's own enrolment is not publishing.
-                assert!(author.prepare(false).await.is_ok());
+                author
+                    .prepare(false)
+                    .await
+                    .expect("local preparation during review");
 
                 {
                     let db = author.db.lock().unwrap();
@@ -1726,8 +1729,8 @@ mod tests {
                     )
                     .unwrap();
                 }
-                author.prepare(true).await.expect("publishes once reviewed");
             }
+            author.prepare(true).await.expect("publishes once reviewed");
             author.node.shutdown().await.unwrap();
         }
 
