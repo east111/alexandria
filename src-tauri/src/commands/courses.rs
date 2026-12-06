@@ -1489,7 +1489,7 @@ mod tests {
                         .trim();
                 let html = format!(r#"<img src="{png}"><p>A red lever</p>"#);
                 conn.execute("UPDATE course_elements SET element_type='text',content_inline=?1 WHERE id='element-package'", [html]).unwrap();
-                crate::ai_chat::turn::fixtures::connection(
+                crate::ai_access::test_connection(
                     conn,
                     "vision",
                     "local",
@@ -1638,7 +1638,7 @@ mod tests {
                 let db = author.db.lock().unwrap();
                 let conn = db.conn();
                 conn.execute("UPDATE course_elements SET element_type='text',content_inline='Fractions name parts of a whole.' WHERE id='element-package'", []).unwrap();
-                crate::ai_chat::turn::fixtures::connection(
+                crate::ai_access::test_connection(
                     conn,
                     "local",
                     "local",

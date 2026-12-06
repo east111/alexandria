@@ -902,7 +902,7 @@ pub(crate) fn resolve_draft(
 #[cfg(test)]
 pub(crate) mod fixtures {
     use super::*;
-    use alexandria_studio::model::StudioDocument;
+    pub(crate) use crate::ai_access::test_connection as connection;
     use std::sync::Arc;
 
     pub(crate) fn db() -> Connection {
@@ -931,41 +931,6 @@ pub(crate) mod fixtures {
         )
         .unwrap();
         connection(conn, "c1", "local", "http://127.0.0.1:11434/v1", None);
-    }
-
-    pub(crate) fn connection(
-        conn: &Connection,
-        id: &str,
-        location: &str,
-        endpoint: &str,
-        window: Option<u32>,
-    ) {
-        let revision = studio_store::connection(conn, id)
-            .map(|d| d.revision)
-            .unwrap_or(0);
-        studio_store::save_connection(
-            conn,
-            &StudioDocument {
-                id: id.into(),
-                revision,
-                value: StudioConnection {
-                    id: id.into(),
-                    name: "Ollama".into(),
-                    endpoint: endpoint.into(),
-                    model: "llama3.1:8b".into(),
-                    location: location.into(),
-                    capability: "text".into(),
-                    supports_images: false,
-                    enabled: true,
-                    has_key: false,
-                    context_tokens: window,
-                    protocol: Default::default(),
-                    auth: Default::default(),
-                },
-            },
-            Some("sk-secret"),
-        )
-        .unwrap();
     }
 
     /// Sets the profile's birthdate `years` years and a day before today.
