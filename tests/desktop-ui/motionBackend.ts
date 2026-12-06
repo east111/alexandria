@@ -136,7 +136,7 @@ export function motionBackend() {
     classroom_list_members: [{ classroom_id: classroom.id, stake_address: 'stake-instructor', role: 'owner', display_name: 'Fixture instructor', joined_at: '2026-11-01' }],
     studio_get_course: { id: 'studio-course-sorting', revision: 1, value: { audience: '', prerequisites: '', outcome: '', initial_prompt: '',
       sources: [], tutor: { enabled: false, guidance: 'socratic', initial_prompt: '' } } },
-    studio_list_lesson_feedback: [], get_course_completion_policy: null,
+    studio_list_lesson_feedback: [], studio_list_drafts: [], get_course_completion_policy: null,
     guardian_list_links: [child], guardian_get_child_activity: [], guardian_sync_now: 0,
   }
 
