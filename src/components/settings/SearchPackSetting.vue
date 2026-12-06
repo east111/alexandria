@@ -5,11 +5,11 @@ import { AppButton, AppSpinner } from '@/components/ui'
 import { useLocalApi } from '@/composables/useLocalApi'
 import type { SearchPackStatus } from '@/types'
 
-type InstallOutcome = 'installed' | 'needs_consent' | 'cancelled'
+type InstallOutcome = 'installed' | 'needs_consent' | 'unknown_cost' | 'cancelled'
 const { invoke } = useLocalApi()
 const { t, locale } = useI18n()
 const pack = ref<SearchPackStatus>()
-const needsConsent = ref(false)
+const consent = ref<'needs_consent' | 'unknown_cost' | null>(null)
 const installing = ref(false)
 const stopping = ref(false)
 const failed = ref(false)
@@ -36,11 +36,11 @@ async function refresh() {
 
 async function install(allowMetered: boolean) {
   failed.value = false
-  needsConsent.value = false
+  consent.value = null
   installing.value = true
   try {
     const outcome = await invoke<InstallOutcome>('search_pack_install', { allowMetered })
-    needsConsent.value = outcome === 'needs_consent'
+    consent.value = outcome === 'needs_consent' || outcome === 'unknown_cost' ? outcome : null
   } catch {
     failed.value = true
   } finally {
@@ -78,14 +78,14 @@ onBeforeUnmount(() => { mounted = false; clearTimeout(timer) })
           <span v-else-if="pack.state === 'ready'"> · {{ t('speech.packs.installed') }}</span>
           <span v-else-if="pack.state === 'damaged'"> · {{ t('settings.searchPack.damaged') }}</span>
           <span v-else-if="pack.state === 'wrong_revision'"> · {{ t('settings.searchPack.wrongRevision') }}</span>
-          <p v-if="needsConsent" role="status" class="mt-1 text-muted-foreground">{{ t('settings.searchPack.metered', { size }) }}</p>
+          <p v-if="consent" role="status" class="mt-1 text-muted-foreground">{{ consent === 'unknown_cost' ? t('settings.searchPack.unknownCost', { size }) : t('settings.searchPack.metered', { size }) }}</p>
         </div>
         <AppButton v-if="downloading" variant="outline" size="sm" :loading="stopping" @click="stop(true)">
           {{ t('common.actions.cancel') }}
         </AppButton>
-        <template v-else-if="needsConsent">
-          <AppButton variant="outline" size="sm" @click="needsConsent = false">{{ t('common.actions.cancel') }}</AppButton>
-          <AppButton size="sm" @click="install(true)">{{ t('settings.searchPack.useData') }}</AppButton>
+        <template v-else-if="consent">
+          <AppButton variant="outline" size="sm" @click="consent = null">{{ t('common.actions.cancel') }}</AppButton>
+          <AppButton size="sm" @click="install(true)">{{ consent === 'unknown_cost' ? t('speech.packs.download') : t('settings.searchPack.useData') }}</AppButton>
         </template>
         <template v-else>
           <AppButton v-if="pack.state !== 'absent'" variant="outline" size="sm" :loading="stopping" @click="stop(false)">

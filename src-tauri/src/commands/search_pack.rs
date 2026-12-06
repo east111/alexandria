@@ -14,7 +14,7 @@ pub async fn search_pack_install(
 ) -> Result<InstallOutcome, String> {
     let client = model_packs::download::download_client().map_err(|e| e.to_string())?;
     store
-        .install(&client, allow_metered, crate::net::is_metered)
+        .install(&client, allow_metered, crate::net::search_pack_metered)
         .await
         .map_err(|e| e.to_string())
 }

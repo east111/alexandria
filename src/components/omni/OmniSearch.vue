@@ -263,6 +263,7 @@ watch(isOpen, async (val) => {
             <section v-if="packOffer" ref="offerRef" class="flex flex-wrap items-center gap-2 border-t border-border px-4 py-3" :aria-label="t('settings.searchPack.title')">
               <p role="status" class="grow basis-52 text-sm text-foreground">
                 <template v-if="packOffer.stage === 'metered'">{{ t('settings.searchPack.metered', { size: offerSize }) }}</template>
+                <template v-else-if="packOffer.stage === 'unknown_cost'">{{ t('settings.searchPack.unknownCost', { size: offerSize }) }}</template>
                 <template v-else-if="packOffer.stage === 'installing'">{{ t('settings.searchPack.downloading') }}</template>
                 <template v-else>{{ t('omni.packOffer', { size: offerSize }) }}</template>
               </p>

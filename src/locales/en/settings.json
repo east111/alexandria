@@ -9,6 +9,7 @@
     "damaged": "Damaged download",
     "wrongRevision": "Outdated version",
     "metered": "Download {size} on this metered connection?",
+    "unknownCost": "This network’s data cost is unknown. Download {size}?",
     "useData": "Use metered data",
     "error": "Couldn’t access the search pack. Please try again."
   },

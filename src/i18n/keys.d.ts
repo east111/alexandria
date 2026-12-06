@@ -4056,6 +4056,7 @@ export type MessageKey =
   | 'settings.searchPack.error'
   | 'settings.searchPack.metered'
   | 'settings.searchPack.title'
+  | 'settings.searchPack.unknownCost'
   | 'settings.searchPack.useData'
   | 'settings.searchPack.wrongRevision'
   | 'settings.security.accountTitle'

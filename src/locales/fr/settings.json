@@ -9,6 +9,7 @@
     "damaged": "Téléchargement endommagé",
     "wrongRevision": "Version obsolète",
     "metered": "Télécharger {size} avec cette connexion limitée ?",
+    "unknownCost": "Le coût des données sur ce réseau est inconnu. Télécharger {size} ?",
     "useData": "Utiliser les données",
     "error": "Impossible d’accéder au pack de recherche. Réessayez."
   },

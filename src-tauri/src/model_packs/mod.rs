@@ -33,6 +33,7 @@ pub struct PackStatus {
 pub enum InstallOutcome {
     Installed,
     NeedsConsent,
+    UnknownCost,
     Cancelled,
 }
 
@@ -99,7 +100,7 @@ impl SearchPackStore {
         &self,
         client: &reqwest::Client,
         allow_metered: bool,
-        is_metered: impl Fn() -> bool,
+        metered: impl FnOnce() -> Option<bool> + Send + 'static,
     ) -> anyhow::Result<InstallOutcome> {
         let cancel = CancellationToken::new();
         let registration = {
@@ -117,8 +118,12 @@ impl SearchPackStore {
         if cancel.is_cancelled() {
             return Ok(InstallOutcome::Cancelled);
         }
-        if !allow_metered && is_metered() {
-            return Ok(InstallOutcome::NeedsConsent);
+        if !allow_metered {
+            match tokio::task::spawn_blocking(metered).await? {
+                Some(false) => {}
+                Some(true) => return Ok(InstallOutcome::NeedsConsent),
+                None => return Ok(InstallOutcome::UnknownCost),
+            }
         }
         let stage = self.directory.stage()?;
         for file in self.pack.files {

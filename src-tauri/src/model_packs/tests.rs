@@ -35,10 +35,15 @@ async fn metered_install_waits_for_explicit_consent_before_fetch_or_storage() {
     let root = tempfile::tempdir().unwrap();
     let store = SearchPackStore::new(root.path().into(), FIXTURE);
     let outcome = store
-        .install(&reqwest::Client::new(), false, || true)
+        .install(&reqwest::Client::new(), false, || Some(true))
         .await
         .unwrap();
     assert_eq!(outcome, InstallOutcome::NeedsConsent);
+    let unknown = store
+        .install(&reqwest::Client::new(), false, || None)
+        .await
+        .unwrap();
+    assert_eq!(unknown, InstallOutcome::UnknownCost);
     assert_eq!(store.status().await.unwrap().state, PackState::Absent);
     assert_eq!(root.path().read_dir().unwrap().count(), 0);
 }
@@ -84,7 +89,7 @@ async fn failed_second_file_leaves_no_pack_and_retry_installs_both_files() {
     let store = SearchPackStore::new(root.path().into(), pack);
     let client = reqwest::Client::new();
     for body in ["ab", "xyz", "abc"] {
-        let result = exercise(store.install(&client, true, || true), async {
+        let result = exercise(store.install(&client, true, || Some(true)), async {
             respond(&listener, "abc").await;
             respond(&listener, body).await;
         })
@@ -109,11 +114,11 @@ async fn cancel_or_remove_during_a_stalled_download_waits_for_cleanup() {
         let (listener, pack) = server().await;
         let store = SearchPackStore::new(root.path().into(), pack);
         let client = reqwest::Client::new();
-        let result = exercise(store.install(&client, false, || false), async {
+        let result = exercise(store.install(&client, false, || Some(false)), async {
             respond(&listener, "abc").await;
             let (_stalled, _) = listener.accept().await.unwrap();
             assert_eq!(store.status().await.unwrap().state, PackState::Downloading);
-            assert!(store.install(&client, true, || true).await.is_err());
+            assert!(store.install(&client, true, || Some(true)).await.is_err());
             if remove {
                 store.remove().await.unwrap();
             } else {
@@ -144,7 +149,7 @@ async fn interrupted_replacement_restores_previous_pack_and_retry_failure_preser
     );
     let client = reqwest::Client::new();
     let result = exercise(
-        store.install(&client, false, || false),
+        store.install(&client, false, || Some(false)),
         respond(&listener, "bad"),
     )
     .await;

@@ -167,7 +167,7 @@ export function motionBackend(theme: 'light' | 'dark' = 'light', developerBuild 
       }
       case 'search_pack_status': return { state: searchPackReady ? 'ready' : 'absent', size_bytes: 135_137_323 }
       case 'search_pack_install':
-        if (!args?.allowMetered) return 'needs_consent'
+        if (!args?.allowMetered) return previewPack === 'unknown-cost' ? 'unknown_cost' : 'needs_consent'
         searchPackReady = true
         return 'installed'
       case 'search_pack_remove':

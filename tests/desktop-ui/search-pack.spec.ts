@@ -1,5 +1,19 @@
 import { expect, test } from '@playwright/test'
 
+test('an unknown network cost leaves the download decision with the learner', async ({ page }) => {
+  await page.goto('/tests/desktop-ui/?screen=system-settings&path=/settings/system&previewPack=unknown-cost')
+  const pack = page.getByRole('region', { name: 'On-device search pack' })
+  const download = pack.getByRole('button', { name: 'Download', exact: true })
+  await download.click()
+  await expect(pack).toContainText('This network’s data cost is unknown. Download 135.1 MB?')
+  await pack.getByRole('button', { name: 'Cancel' }).click()
+  await expect(pack).not.toContainText('Installed')
+  await download.click()
+  await expect(pack).toContainText('data cost is unknown')
+  await download.click()
+  await expect(pack).toContainText('Installed')
+})
+
 for (const [width, height, theme] of [[360, 800, 'light'], [390, 844, 'dark'], [1280, 800, 'light']] as const) {
   test(`manage a metered search pack at ${width}px in ${theme} mode`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: theme })

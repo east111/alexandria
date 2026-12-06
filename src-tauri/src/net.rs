@@ -2,10 +2,9 @@
 //!
 //! A connection is metered when the platform says data costs the user:
 //! mobile data or a hotspot on Android (`ConnectivityManager`), an expensive
-//! or Low Data Mode path on iOS (Network.framework's path monitor). Desktop
-//! connections always count as unmetered. Plugin downloads wait for an
-//! unmetered connection above a size threshold, and phones serve plugin
-//! files to peers only while unmetered.
+//! or Low Data Mode path on Apple devices. The search pack also consults the
+//! Windows cost profile or Linux NetworkManager before downloading. Phones
+//! defer large plugin downloads and serve plugin files only while unmetered.
 
 /// True on a phone or tablet build.
 pub const fn is_phone() -> bool {
@@ -13,25 +12,71 @@ pub const fn is_phone() -> bool {
 }
 
 /// Begin watching the connection where the platform reports it by
-/// callback (iOS), so the first answer is ready before it is needed.
+/// callback (iOS and macOS), so the first answer is ready before it is needed.
 /// Elsewhere this does nothing.
 pub fn start() {
     imp::start();
 }
 
-/// Whether the current connection is metered. When the platform cannot
-/// answer (no connection, an error, or iOS before its first report) the
-/// answer is "metered", the cautious choice for both uses.
+/// The plugin policy restricts mobile connections when their cost is
+/// metered or unknown. Desktop plugin transfers are unrestricted.
 pub fn is_metered() -> bool {
-    imp::is_metered()
+    is_phone() && search_pack_metered().unwrap_or(true)
 }
 
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+/// None means this device cannot establish the cost. A pack transfer needs
+/// explicit permission in that case.
+pub fn search_pack_metered() -> Option<bool> {
+    imp::metered()
+}
+
+#[cfg(target_os = "windows")]
+mod imp {
+    use windows::Networking::Connectivity::{NetworkCostType, NetworkInformation};
+    pub fn start() {}
+    pub fn metered() -> Option<bool> {
+        let cost = NetworkInformation::GetInternetConnectionProfile()
+            .ok()?
+            .GetConnectionCost()
+            .ok()?;
+        if cost.Roaming().ok()?
+            || cost.OverDataLimit().ok()?
+            || cost.BackgroundDataUsageRestricted().ok()?
+        {
+            return Some(true);
+        }
+        match cost.NetworkCostType().ok()? {
+            NetworkCostType::Unrestricted => Some(false),
+            NetworkCostType::Fixed | NetworkCostType::Variable => Some(true),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
 mod imp {
     pub fn start() {}
-
-    pub fn is_metered() -> bool {
-        false
+    pub fn metered() -> Option<bool> {
+        let output = std::process::Command::new("busctl")
+            .args([
+                "--system",
+                "--timeout=1s",
+                "get-property",
+                "org.freedesktop.NetworkManager",
+                "/org/freedesktop/NetworkManager",
+                "org.freedesktop.NetworkManager",
+                "Metered",
+            ])
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        match std::str::from_utf8(&output.stdout).ok()?.trim() {
+            "u 1" | "u 3" => Some(true),
+            "u 2" | "u 4" => Some(false),
+            _ => None,
+        }
     }
 }
 
@@ -41,11 +86,8 @@ mod imp {
 
     pub fn start() {}
 
-    pub fn is_metered() -> bool {
-        query().unwrap_or_else(|e| {
-            log::warn!("metered check failed, assuming metered: {e}");
-            true
-        })
+    pub fn metered() -> Option<bool> {
+        query().ok()
     }
 
     /// `ConnectivityManager.isActiveNetworkMetered()`, through the
@@ -79,7 +121,7 @@ mod imp {
     }
 }
 
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", target_os = "macos"))]
 mod imp {
     //! Network.framework's C API, called directly: a path monitor on a
     //! global dispatch queue records each new path's cost in an atomic.
@@ -103,6 +145,7 @@ mod imp {
         fn nw_path_monitor_set_queue(monitor: *mut c_void, queue: *mut c_void);
         fn nw_path_monitor_set_update_handler(monitor: *mut c_void, handler: &PathHandler);
         fn nw_path_monitor_start(monitor: *mut c_void);
+        fn nw_path_get_status(path: *mut c_void) -> i32;
         fn nw_path_is_expensive(path: *mut c_void) -> bool;
         fn nw_path_is_constrained(path: *mut c_void) -> bool;
     }
@@ -116,6 +159,11 @@ mod imp {
             let handler = block2::RcBlock::new(|path: *mut c_void| {
                 // SAFETY: Network.framework passes a valid path object that
                 // lives for the duration of this callback.
+                if unsafe { nw_path_get_status(path) } != 1 {
+                    // nw_path_status_satisfied
+                    STATE.store(UNKNOWN, Ordering::Relaxed);
+                    return;
+                }
                 let metered = unsafe { nw_path_is_expensive(path) || nw_path_is_constrained(path) };
                 STATE.store(if metered { METERED } else { UNMETERED }, Ordering::Relaxed);
             });
@@ -135,9 +183,13 @@ mod imp {
         });
     }
 
-    pub fn is_metered() -> bool {
+    pub fn metered() -> Option<bool> {
         start();
-        STATE.load(Ordering::Relaxed) != UNMETERED
+        match STATE.load(Ordering::Relaxed) {
+            UNMETERED => Some(false),
+            METERED => Some(true),
+            _ => None,
+        }
     }
 }
 
