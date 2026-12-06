@@ -9,8 +9,8 @@ Status: live
 > it with `--check` to see whether this file is stale.
 
 **Engine**: SQLCipher (rusqlite, `bundled-sqlcipher`) — each profile is its own encrypted database, opened with `PRAGMA key`.
-**Schema**: 67 migrations from a baseline, family `alexandria.profile`, epoch 1.
-**Objects**: 165 tables, 143 indexes, 2 views, 28 triggers.
+**Schema**: 74 migrations from a baseline, family `alexandria.profile`, epoch 1.
+**Objects**: 185 tables, 153 indexes, 2 views, 31 triggers.
 
 ---
 
@@ -90,6 +90,13 @@ and requires a database's history to be an exact prefix of this list:
 65. `meaning_search_vectors`
 66. `enrollment_bookmarks`
 67. `authenticated_interview_choices`
+68. `guardian_family_learning`
+69. `guardian_notebook_covers`
+70. `safety_delivery`
+71. `guardian_link_offers`
+72. `guardian_assessment_breakdown`
+73. `family_planner_receipts`
+74. `guardian_offer_identity`
 
 A database is stamped with its schema family before any normal query runs:
 
@@ -189,7 +196,22 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `activation_state` TEXT NOT NULL default `'active'`
 - `account_roles` TEXT NOT NULL default `'["learner"]'`
 
-### Guardianship (6)
+### Guardianship (13)
+
+#### `guardian_activity_items`
+
+- `id` TEXT PK
+- `link_id` TEXT NOT NULL → `guardian_links.id`
+- `idempotency_key` TEXT NOT NULL
+- `item_kind` TEXT NOT NULL
+- `source_entity_id` TEXT NOT NULL
+- `title` TEXT NOT NULL default `''`
+- `summary` TEXT NOT NULL default `''`
+- `evidence_level` TEXT NOT NULL default `'summary'`
+- `payload_json` TEXT NOT NULL
+- `occurred_at` TEXT NOT NULL
+- `received_at` TEXT NOT NULL default `datetime('now')`
+- `seen_at` TEXT
 
 #### `guardian_activity_rows`
 
@@ -221,22 +243,89 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `decided_at` TEXT
 - `dismissed` INTEGER NOT NULL default `0` — the ward dismissed the notice of its outcome
 
+#### `guardian_assessment_disclosures`
+
+- `id` TEXT PK
+- `attempt_id` TEXT NOT NULL
+- `link_id` TEXT NOT NULL → `guardian_links.id`
+- `disclosure_scope` TEXT NOT NULL
+- `is_practice` INTEGER NOT NULL default `0`
+- `preview_summary` TEXT NOT NULL default `''`
+- `locked_at` TEXT NOT NULL default `datetime('now')`
+- `share_breakdown` INTEGER NOT NULL default `0`
+- `graded_items` INTEGER
+- `full_credit_items` INTEGER
+
+#### `guardian_attempt_audiences`
+
+- `attempt_id` TEXT PK
+
+#### `guardian_child_identities`
+
+- `child_key` TEXT PK
+- `link_id` TEXT → `guardian_links.id`
+- `local_profile_id` TEXT
+- `display_name` TEXT NOT NULL
+- `cover_preset` TEXT NOT NULL default `'paper_fox'`
+- `cover_image_cid` TEXT
+- `cover_story` TEXT NOT NULL default `''`
+- `accent_color` TEXT NOT NULL default `'copper'`
+- `chart_pattern` TEXT NOT NULL default `'solid'`
+- `updated_at` TEXT NOT NULL default `datetime('now')`
+- `cover_image` TEXT
+- `cover_revision` TEXT
+
 #### `guardian_links`
 
 - `id` TEXT PK
 - `side` TEXT NOT NULL
 - `peer_did` TEXT NOT NULL
 - `peer_stake_address` TEXT
-- `peer_peer_id` TEXT — libp2p PeerId once known
+- `peer_peer_id` TEXT
 - `peer_display_name` TEXT
-- `shared_key` BLOB NOT NULL — 32-byte AEAD key (profile DB is vault-scoped)
+- `shared_key` BLOB NOT NULL
 - `status` TEXT NOT NULL
-- `guardian_vc_id` TEXT — parent-issued RoleCredential(role='guardian')
-- `invite_code_hash` TEXT — guardian side: for retrying Link while pending
-- `child_birthdate` TEXT — guardian side only, from sealed payload
+- `guardian_vc_id` TEXT
+- `revoke_pending` INTEGER NOT NULL default `0`
+- `access_revision` INTEGER NOT NULL default `0`
+- `invite_code_hash` TEXT
+- `child_birthdate` TEXT
 - `created_at` TEXT NOT NULL default `datetime('now')`
 - `updated_at` TEXT NOT NULL default `datetime('now')`
 - `last_sync_at` TEXT
+- `linked_from` TEXT
+- `boundary_items` TEXT
+- `paused_at` TEXT
+- `resume_from` TEXT
+- `pause_reason_private` TEXT
+- `link_label` TEXT NOT NULL default `'linked_adult'`
+- `offer_adult_name` TEXT
+
+#### `guardian_observations`
+
+- `id` TEXT PK
+- `child_key` TEXT NOT NULL
+- `activity_id` TEXT → `family_activities.id`
+- `observed_on` TEXT NOT NULL
+- `body` TEXT NOT NULL
+- `created_at` TEXT NOT NULL default `datetime('now')`
+- `updated_at` TEXT NOT NULL default `datetime('now')`
+
+#### `guardian_outbox`
+
+- `id` TEXT PK
+- `link_id` TEXT NOT NULL → `guardian_links.id`
+- `idempotency_key` TEXT NOT NULL
+- `item_kind` TEXT NOT NULL
+- `source_entity_id` TEXT
+- `payload_json` TEXT NOT NULL
+- `status` TEXT NOT NULL default `'queued'`
+- `auth_state` TEXT NOT NULL default `'authorized'`
+- `attempts` INTEGER NOT NULL default `0`
+- `last_error` TEXT
+- `created_at` TEXT NOT NULL default `datetime('now')`
+- `updated_at` TEXT NOT NULL default `datetime('now')`
+- `delivered_at` TEXT
 
 #### `guardian_pending_invites`
 
@@ -244,6 +333,29 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `shared_key` BLOB NOT NULL
 - `expires_at` TEXT NOT NULL
 - `created_at` TEXT NOT NULL default `datetime('now')`
+- `offer_id` TEXT
+- `offer_name` TEXT
+- `offer_did` TEXT
+- `offer_digest` TEXT
+- `confirmed` INTEGER NOT NULL default `0`
+
+#### `guardian_shares`
+
+- `id` TEXT PK
+- `share_group_id` TEXT NOT NULL
+- `link_id` TEXT NOT NULL → `guardian_links.id`
+- `item_kind` TEXT NOT NULL
+- `source_id` TEXT
+- `title` TEXT NOT NULL
+- `summary` TEXT NOT NULL default `''`
+- `learner_words` TEXT
+- `help_style` TEXT
+- `attachment_cid` TEXT
+- `payload_json` TEXT NOT NULL
+- `delivery_status` TEXT NOT NULL default `'waiting_for_connection'`
+- `created_at` TEXT NOT NULL default `datetime('now')`
+- `delivered_at` TEXT
+- `seen_at` TEXT
 
 #### `guardian_ward_requests`
 
@@ -260,6 +372,138 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `answer` TEXT — this guardian's latest answer
 - `delivered` INTEGER NOT NULL default `0` — that answer reached the ward
 - `received_at` TEXT NOT NULL
+- `decided_at` TEXT
+
+### Family planner (4)
+
+#### `family_activities`
+
+- `id` TEXT PK
+- `title` TEXT NOT NULL
+- `description` TEXT NOT NULL default `''`
+- `scheduled_day` TEXT NOT NULL
+- `duration_minutes` INTEGER NOT NULL default `15`
+- `materials_json` TEXT NOT NULL default `'[]'`
+- `status` TEXT NOT NULL default `'planned'`
+- `evidence_ref` TEXT
+- `guardian_guide` TEXT
+- `created_at` TEXT NOT NULL default `datetime('now')`
+- `updated_at` TEXT NOT NULL default `datetime('now')`
+- `ended_at` TEXT
+
+#### `family_activity_participants`
+
+- `activity_id` TEXT PK → `family_activities.id`
+- `child_key` TEXT PK
+- `display_order` INTEGER NOT NULL default `0`
+- `role_title` TEXT NOT NULL default `''`
+- `role_prompt` TEXT NOT NULL default `''`
+- `completion_state` TEXT NOT NULL default `'open'`
+- `learner_response` TEXT
+- `learner_note` TEXT
+- `responded_at` TEXT
+- `updated_at` TEXT NOT NULL default `datetime('now')`
+
+#### `family_goals`
+
+- `id` TEXT PK
+- `child_key` TEXT NOT NULL
+- `title` TEXT NOT NULL
+- `description` TEXT NOT NULL default `''`
+- `skill_ids_json` TEXT NOT NULL default `'[]'`
+- `authorship` TEXT NOT NULL
+- `proposed_by` TEXT NOT NULL
+- `learner_accepted` INTEGER NOT NULL default `0`
+- `guardian_accepted` INTEGER NOT NULL default `0`
+- `is_private` INTEGER NOT NULL default `0`
+- `status` TEXT NOT NULL default `'active'`
+- `created_at` TEXT NOT NULL default `datetime('now')`
+- `updated_at` TEXT NOT NULL default `datetime('now')`
+
+#### `family_planner_receipts`
+
+- `child_key` TEXT PK
+- `id` TEXT PK
+
+### Child safety (8)
+
+#### `blocked_hosts`
+
+- `host_id` TEXT PK
+- `host_display_name` TEXT
+- `reason` TEXT
+- `blocked_at` TEXT NOT NULL default `datetime('now')`
+
+#### `safety_appointments`
+
+- `slot` TEXT PK
+- `revision` INTEGER NOT NULL
+- `policy_retired` INTEGER NOT NULL default `0`
+- `document` TEXT NOT NULL
+- `side` TEXT NOT NULL
+- `authority_key` BLOB NOT NULL
+- `recipient_key` BLOB NOT NULL
+
+#### `safety_contacts`
+
+- `id` TEXT PK
+- `contact_kind` TEXT NOT NULL
+- `display_name` TEXT NOT NULL
+- `organisation_name` TEXT
+- `peer_did` TEXT
+- `peer_id` TEXT
+- `link_id` TEXT → `guardian_links.id`
+- `managed_by` TEXT NOT NULL
+- `verified` INTEGER NOT NULL default `0`
+- `delivery_tested` INTEGER NOT NULL default `0`
+- `delivery_tested_at` TEXT
+- `available` INTEGER NOT NULL default `1`
+- `external_help_guidance` TEXT
+- `created_at` TEXT NOT NULL default `datetime('now')`
+- `updated_at` TEXT NOT NULL default `datetime('now')`
+
+#### `safety_family_availability`
+
+- `link_id` TEXT PK → `guardian_links.id`
+- `available` INTEGER NOT NULL
+
+#### `safety_help_requests`
+
+- `id` TEXT PK
+- `contact_id` TEXT NOT NULL → `safety_contacts.id`
+- `recipient_kind` TEXT NOT NULL
+- `link_id` TEXT → `guardian_links.id`
+- `message_text` TEXT NOT NULL
+- `delivery_status` TEXT NOT NULL default `'waiting_for_connection'`
+- `is_simulated_pilot` INTEGER NOT NULL default `0`
+- `created_at` TEXT NOT NULL default `datetime('now')`
+- `delivered_at` TEXT
+- `seen_at` TEXT
+- `stopped_at` TEXT
+
+#### `safety_host_plan`
+
+- `id` INTEGER PK
+- `ticket` TEXT NOT NULL
+
+#### `safety_inbox`
+
+- `route` TEXT PK
+- `request_id` TEXT PK
+- `sender` TEXT NOT NULL
+- `message` TEXT NOT NULL
+- `received_at` TEXT NOT NULL default `CURRENT_TIMESTAMP`
+- `seen_at` TEXT
+
+#### `tutor_room_approvals`
+
+- `id` TEXT PK
+- `room_id` TEXT
+- `host_id` TEXT NOT NULL
+- `host_display_name` TEXT
+- `link_id` TEXT → `guardian_links.id`
+- `status` TEXT NOT NULL default `'pending'`
+- `requested_at` TEXT NOT NULL default `datetime('now')`
 - `decided_at` TEXT
 
 ### Palette search (3)
@@ -337,7 +581,7 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `signature` TEXT — Ed25519 signature
 - `applied_at` TEXT NOT NULL default `datetime('now')`
 
-### Courses and learning (11)
+### Courses and learning (12)
 
 #### `catalog`
 
@@ -456,6 +700,19 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `course_document_version` INTEGER
 - `completion_policy_json` TEXT
 - `last_element_id` TEXT
+
+#### `learner_saved_questions`
+
+- `id` TEXT PK
+- `question_text` TEXT NOT NULL
+- `lesson_ref` TEXT
+- `course_id` TEXT
+- `element_id` TEXT
+- `recall_due_at` TEXT
+- `last_recalled_at` TEXT
+- `status` TEXT NOT NULL default `'active'`
+- `created_at` TEXT NOT NULL default `datetime('now')`
+- `updated_at` TEXT NOT NULL default `datetime('now')`
 
 #### `reading_positions`
 
@@ -2124,7 +2381,7 @@ WHERE d.kind <> 'classroom' OR (r.status = 'active' AND EXISTS (
 ));
 ```
 
-Triggers: `chat_message_search_delete`, `chat_message_search_insert`, `chat_message_search_update`, `completion_request_existing_journal`, `completion_request_journal_handoff`, `invalidate_meaning_vector`, `keyword_catalog_delete`, `keyword_catalog_insert`, `keyword_catalog_update`, `keyword_classroom_delete`, `keyword_classroom_insert`, `keyword_classroom_update`, `keyword_course_delete`, `keyword_course_insert`, `keyword_course_update`, `keyword_document_delete`, `keyword_document_insert`, `keyword_document_update`, `keyword_skill_delete`, `keyword_skill_insert`, `keyword_skill_update`, `package_element_never_graded`, `package_element_never_skill_tagged`, `package_element_no_grading_insert`, `package_element_no_grading_update`, `reading_position_on_completed_insert`, `reading_position_on_completed_update`, `snapshot_submission_checkpoint`.
+Triggers: `chat_message_search_delete`, `chat_message_search_insert`, `chat_message_search_update`, `completion_request_existing_journal`, `completion_request_journal_handoff`, `guardian_access_revision`, `guardian_freeze_adaptive_audience`, `guardian_freeze_attempt_audience`, `invalidate_meaning_vector`, `keyword_catalog_delete`, `keyword_catalog_insert`, `keyword_catalog_update`, `keyword_classroom_delete`, `keyword_classroom_insert`, `keyword_classroom_update`, `keyword_course_delete`, `keyword_course_insert`, `keyword_course_update`, `keyword_document_delete`, `keyword_document_insert`, `keyword_document_update`, `keyword_skill_delete`, `keyword_skill_insert`, `keyword_skill_update`, `package_element_never_graded`, `package_element_never_skill_tagged`, `package_element_no_grading_insert`, `package_element_no_grading_update`, `reading_position_on_completed_insert`, `reading_position_on_completed_update`, `snapshot_submission_checkpoint`.
 
 ---
 
@@ -2197,9 +2454,16 @@ erDiagram
     course_elements ||--o{ element_submissions : element_id
     enrollments ||--o{ enrollment_bookmarks : id
     courses ||--o{ enrollments : course_id
+    family_activities ||--o{ family_activity_participants : activity_id
+    guardian_links ||--o{ guardian_activity_items : link_id
     guardian_links ||--o{ guardian_activity_rows : link_id
     guardian_links ||--o{ guardian_approval_deliveries : link_id
     guardian_approval_requests ||--o{ guardian_approval_deliveries : request_id
+    guardian_links ||--o{ guardian_assessment_disclosures : link_id
+    guardian_links ||--o{ guardian_child_identities : link_id
+    family_activities ||--o{ guardian_observations : activity_id
+    guardian_links ||--o{ guardian_outbox : link_id
+    guardian_links ||--o{ guardian_shares : link_id
     guardian_links ||--o{ guardian_ward_requests : link_id
     integrity_snapshots ||--o{ integrity_evidence : snapshot_id
     integrity_sessions ||--o{ integrity_evidence : session_id
@@ -2242,6 +2506,10 @@ erDiagram
     credentials ||--o{ reputation_snapshots : credential_id
     courses ||--o{ role_assessments : course_id
     organizations ||--o{ role_assessments : org_id
+    guardian_links ||--o{ safety_contacts : link_id
+    guardian_links ||--o{ safety_family_availability : link_id
+    guardian_links ||--o{ safety_help_requests : link_id
+    safety_contacts ||--o{ safety_help_requests : contact_id
     skills ||--o{ skill_prerequisites : prerequisite_id
     skills ||--o{ skill_prerequisites : skill_id
     skills ||--o{ skill_relations : related_skill_id
@@ -2251,6 +2519,7 @@ erDiagram
     courses ||--o{ studio_tutor_threads : course_id
     subject_fields ||--o{ subjects : subject_field_id
     devices ||--o{ sync_state : device_id
+    guardian_links ||--o{ tutor_room_approvals : link_id
     cmi5_statements ||--o{ unit_statement_outbox : statement_id
     course_elements ||--o{ video_chapters : element_id
 ```

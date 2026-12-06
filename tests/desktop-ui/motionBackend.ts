@@ -200,6 +200,7 @@ export function motionBackend({ inCall = true, theme = 'light', locale = 'en', i
     studio_list_lesson_feedback: [], studio_list_drafts: [], get_course_completion_policy: null,
     family_planner_week: familyPlannerFixture(),
     guardian_list_local_notebooks: [], guardian_list_activity_items: [],
+    safety_inbox: [], safety_family_available: false,
     guardian_get_notebook: { display_name: 'Asha', cover: { cover_preset: 'paper_fox', cover_image: null, cover_story: '', accent_color: 'copper', chart_pattern: 'solid' }, highlight: null, last_received_at: null, recommendation: null },
     guardian_list_links: [child], guardian_get_child_activity: [], guardian_sync_now: 0,
   }

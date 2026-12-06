@@ -230,8 +230,8 @@ fn the_schema_keeps_what_the_runtime_reads() {
     assert!(names(db.conn(), "view")
         .iter()
         .any(|v| v == "current_reputation_assertions"));
-    // Three integrity triggers, three keeping chat search in step, and four
-    // refusing to grade a package element, plus sixteen maintaining palette search and two clearing reading positions and three enforcing guardian access.
+    // Integrity (3), chat search (3), package grading (4), palette search (16),
+    // reading positions (2), and guardian access and assessment audiences (3).
     assert_eq!(names(db.conn(), "trigger").len(), 31);
 }
 
@@ -1075,21 +1075,38 @@ fn guardian_family_learning_tables_columns_and_sync_isolation() {
 
 #[test]
 fn guardian_family_learning_migration_preserves_existing_links_and_children() {
+    use crate::guardian_approval::{self as approvals, ApprovalPayload, GuardianAnswer, Outgoing};
+
     let db = Database::open_in_memory().unwrap();
     db.run_migrations_from(&MIGRATIONS[..67]).unwrap();
-    db.conn()
-        .execute_batch(
-            "INSERT INTO guardian_links (id, side, peer_did, shared_key, status, created_at)
-             VALUES ('l-pre', 'guardian', 'did:key:zChild', X'0102030405060708090a0b0c0d0e0f100102030405060708090a0b0c0d0e0f10', 'active', '2026-10-01 12:00:00');
-             INSERT INTO guardian_activity_rows (link_id, table_name, entity_id, payload_json, updated_at)
-             VALUES ('l-pre', 'enrollments', 'en1', '{\"id\":\"en1\"}', '2026-10-01 12:05:00');
-             INSERT INTO guardian_ward_requests (id, link_id, kind, payload_json, binding, requested_at, status, answer, received_at)
-             VALUES ('req1','l-pre','record_destination','{}','digest','2026-10-01','approved','allow','2026-10-01');
-             INSERT INTO guardian_approval_requests (id,kind,subject,payload_json,binding,status,requested_at)
-             VALUES ('req2','org_grant','example','{}','digest2','pending','2026-10-01');
-             INSERT INTO guardian_approval_deliveries VALUES ('req2','l-pre','pending');",
-        )
-        .unwrap();
+    let conn = db.conn();
+    conn.execute_batch(
+        "INSERT INTO guardian_links (id, side, peer_did, shared_key, status, created_at)
+         VALUES ('l-pre', 'guardian', 'did:key:zChild', zeroblob(32), 'active', '2026-10-01 12:00:00'),
+                ('my-adult', 'ward', 'did:key:zParent', zeroblob(32), 'active', '2026-10-01 12:00:00');
+         INSERT INTO guardian_activity_rows (link_id, table_name, entity_id, payload_json, updated_at)
+         VALUES ('l-pre', 'enrollments', 'en1', '{}', '2026-10-01 12:05:00');",
+    ).unwrap();
+    let now = chrono::Utc::now();
+    let request = approvals::ask(
+        conn,
+        "study-model",
+        ApprovalPayload::AiConnection {
+            connection_name: "Study model".into(),
+            endpoint: "https://models.example/v1".into(),
+            model: "study".into(),
+        },
+        None,
+        now,
+    )
+    .unwrap();
+    let Outgoing::Request(message) = approvals::outgoing(conn, "my-adult").unwrap().remove(0)
+    else {
+        panic!("missing pending request");
+    };
+    approvals::mark_sent(conn, "my-adult", &request.id, request.status).unwrap();
+    approvals::receive_request(conn, "l-pre", &message).unwrap();
+    assert!(approvals::answer(conn, "l-pre", &request.id, GuardianAnswer::Allow, now).unwrap());
 
     assert_eq!(
         super::run_migrations_on_connection(db.conn()).unwrap(),
@@ -1118,15 +1135,11 @@ fn guardian_family_learning_migration_preserves_existing_links_and_children() {
         .unwrap();
     assert_eq!(row_count, 1);
 
-    let req_count: i64 = db
-        .conn()
-        .query_row(
-            "SELECT COUNT(*) FROM guardian_ward_requests w JOIN guardian_approval_deliveries d USING(link_id) WHERE w.link_id='l-pre' AND w.answer='allow' AND d.request_id='req2' AND d.status='pending'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(req_count, 1);
+    assert!(approvals::outgoing(conn, "my-adult").unwrap().is_empty());
+    let answers = approvals::undelivered(conn, "l-pre").unwrap();
+    assert_eq!(answers.len(), 1);
+    assert_eq!(answers[0].request_id, request.id);
+    assert_eq!(answers[0].answer, GuardianAnswer::Allow);
 }
 
 #[test]
