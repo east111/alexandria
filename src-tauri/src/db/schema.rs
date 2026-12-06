@@ -206,6 +206,13 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
     // bare signature, and says whether this device issues it or holds a copy
     // received by gossip or fetch. See `crate::credentials::status_list`.
     (56, "status_list_documents", include_str!("status_list_documents.sql")),
+    // The last scorecard a panelist sent to Cloud for this seat, and when it
+    // arrived, so the review keeps showing it across reloads and offline.
+    (
+        57,
+        "interview_panel_sent_scorecard",
+        MIGRATION_057_INTERVIEW_PANEL_SENT_SCORECARD,
+    ),
     // What the search palette remembers, on this device only. See
     // `crate::search_history`.
     (58, "search_history", include_str!("search_history.sql")),
@@ -213,6 +220,15 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
     // reopens it on any of their devices: the column travels with the
     // enrolment rows device sync already sends. No new synced table.
     (59, "enrollment_last_lesson", "ALTER TABLE enrollments ADD COLUMN last_element_id TEXT;"),
+    // Each interview participant answers their own choices on their own
+    // device: voice checks join the recorded choices, with where they were
+    // given (own device or a hand-over on the interviewer's), the panel
+    // member id devices share, and which participant is this device.
+    (
+        60,
+        "interview_consent_provenance",
+        MIGRATION_060_INTERVIEW_CONSENT_PROVENANCE,
+    ),
     // How much of a chat answer's input the provider read from its prompt
     // cache, when it said. See `crate::ai_chat::store`.
     (61, "chat_message_cached_input", "ALTER TABLE chat_messages ADD COLUMN cached_input_tokens INTEGER;"),
@@ -228,6 +244,18 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
     (64, "ranked_keyword_search", alexandria_studio::keyword_search::SCHEMA),
     (65, "meaning_search_vectors", include_str!("meaning_search.sql")),
 ];
+
+const MIGRATION_060_INTERVIEW_CONSENT_PROVENANCE: &str = r#"
+ALTER TABLE interview_participants ADD COLUMN consent_voice INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE interview_participants ADD COLUMN consent_source TEXT CHECK (consent_source IS NULL OR consent_source IN ('own_device', 'hand_over'));
+ALTER TABLE interview_participants ADD COLUMN member_id TEXT;
+ALTER TABLE interview_participants ADD COLUMN this_device INTEGER NOT NULL DEFAULT 0;
+"#;
+
+const MIGRATION_057_INTERVIEW_PANEL_SENT_SCORECARD: &str = r#"
+ALTER TABLE interview_sessions ADD COLUMN sent_scorecard_json TEXT CHECK (sent_scorecard_json IS NULL OR json_valid(sent_scorecard_json));
+ALTER TABLE interview_sessions ADD COLUMN sent_scorecard_at TEXT;
+"#;
 
 pub(crate) const MIGRATION_018_CALL_KINDS: &str = r#"
 ALTER TABLE tutoring_sessions ADD COLUMN kind TEXT NOT NULL DEFAULT 'tutoring'

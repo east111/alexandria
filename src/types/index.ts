@@ -2018,6 +2018,8 @@ export interface TutoringPeer {
   display_name: string | null
   broadcasts: string[]
   connected: boolean
+  mic_on?: boolean | null
+  speaking?: boolean | null
 }
 
 export interface TutoringSessionStatus {
@@ -2027,6 +2029,7 @@ export interface TutoringSessionStatus {
   peers: TutoringPeer[]
   video_enabled: boolean
   audio_enabled: boolean
+  self_speaking?: boolean
   screen_sharing: boolean
   /** The camera peers see, by the system's name for it; null when the camera is off or the screen is shared. */
   camera_name?: string | null
@@ -2087,6 +2090,26 @@ export type InterviewSignal =
   | { live_segment: { segment_id: string } }
 
 /** `tutoring:interview-signal`: a signal from another participant in the call. */
+/** Whose interview choices a room-channel message carries. */
+export type InterviewConsentSubject = 'candidate' | { panelist: { member_id: string } }
+
+/** One participant's interview choices. Camera and voice checks are part of the integrity check. */
+export interface InterviewConsentChoices {
+  transcript: boolean
+  integrity: boolean
+  camera: boolean
+  voice: boolean
+}
+
+/** A participant's choices as their own device announced them; `sender` is the signing node. */
+export interface InterviewConsentMessage {
+  sender: string
+  sender_name: string | null
+  subject: InterviewConsentSubject
+  choices: InterviewConsentChoices
+  timestamp: number
+}
+
 export interface InterviewSignalMessage {
   sender: string
   sender_name: string | null
@@ -2166,9 +2189,19 @@ export interface InterviewParticipant {
   consent_video_recording: boolean
   consent_sentinel: boolean
   consent_camera: boolean
+  /** Voice checks in the participant's integrity check. */
+  consent_voice: boolean
   consented_at: string | null
   revoked_at: string | null
+  /** Where the recorded choices were given; null until they answer. */
+  consent_source: InterviewConsentSource | null
+  /** The organisation's id for a panel member, shared by the panel's devices. */
+  member_id: string | null
+  /** The participant this device answers for itself. */
+  this_device: boolean
 }
+
+export type InterviewConsentSource = 'own_device' | 'hand_over'
 
 export interface InterviewCriterion {
   id: string
@@ -2215,6 +2248,36 @@ export interface InterviewFollowup {
   created_at: string
 }
 
+export interface InterviewScorecardRating {
+  coverage: InterviewCriterionStatus
+  criterion: string
+  rating: number | null
+}
+
+export interface InterviewSentScorecard {
+  ratings: InterviewScorecardRating[]
+  recommendation: 'strong_yes' | 'yes' | 'no' | 'strong_no'
+  notes: string
+  sent_at: string
+}
+
+export interface InterviewPanelSeat {
+  organization: string
+  sent_scorecard: InterviewSentScorecard | null
+}
+
+/** A seat on an organisation's interview panel held on this device (`interview_panel_seats`). */
+export interface HeldPanelSeat {
+  /** The local interview session the seat is attached to; its lobby is `/panel/{session_id}`. */
+  session_id: string
+  organization: string
+  title: string
+  status: InterviewStatus
+  created_at: string
+  ended_at: string | null
+  scorecard_sent_at: string | null
+}
+
 export interface InterviewBundle {
   session: InterviewSession
   participants: InterviewParticipant[]
@@ -2222,6 +2285,7 @@ export interface InterviewBundle {
   transcript: InterviewTranscriptSegment[]
   notes: InterviewNote[]
   followups: InterviewFollowup[]
+  panel_seat?: InterviewPanelSeat | null
 }
 
 export interface CreateInterviewRequest {
@@ -2252,6 +2316,7 @@ export interface InterviewConsentRequest {
   consent_video_recording: boolean
   consent_sentinel: boolean
   consent_camera: boolean
+  consent_voice: boolean
 }
 
 export interface AppendInterviewTranscriptRequest {

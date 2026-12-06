@@ -255,6 +255,15 @@ const router = createRouter({
       component: () => import('@/pages/interviews/Review.vue'),
       meta: { layout: 'app' },
     },
+    // The candidate's interviews: invitations, the next interview, offers,
+    // panel seats held here and answers sent. No Instructor mode: anyone can
+    // be invited. Distinct from the interviewer's `/interviews` list.
+    {
+      path: '/my-interviews',
+      name: 'candidate-interviews',
+      component: () => import('@/pages/interviews/Mine.vue'),
+      meta: { layout: 'app' },
+    },
     // The candidate's way into an interview held in Alexandria.
     {
       path: '/interview-room/:id',

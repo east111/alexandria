@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { useTutoringRoom } from '@/composables/useTutoringRoom'
+import { useInterviews } from '@/composables/useInterviews'
 import { usePlatform } from '@/composables/usePlatform'
 import { useMode } from '@/composables/useMode'
 import { useAccountStatus } from '@/composables/useAccountStatus'
@@ -22,8 +24,19 @@ import { isFullScreenTaskRoute, isImmersiveRoute as isImmersive } from './shellR
 // internal layout and scrolling; full-screen tasks (the player and calls)
 // also drop the top bar and tab bar at phone width.
 const route = useRoute()
+const { isMobilePlatform, platform } = usePlatform()
+// The tab-bar layout, including a phone rotated onto its long edge.
+const phoneViewport = window.matchMedia('(width < 768px), (width < 1024px) and (height < 768px) and (orientation: landscape)')
+const phone = ref(phoneViewport.matches)
+function updatePhone() { phone.value = phoneViewport.matches }
+phoneViewport.addEventListener('change', updatePhone)
+onUnmounted(() => phoneViewport.removeEventListener('change', updatePhone))
+// A tiled desktop window still needs its top bar for dragging. In a browser
+// without a native platform, keep the responsive phone preview.
+const fullScreenTask = computed(() =>
+  (isMobilePlatform || platform === 'unknown') && phone.value && isFullScreenTaskRoute(route.name),
+)
 const isImmersiveRoute = computed(() => isImmersive(route.name))
-const isTaskRoute = computed(() => isFullScreenTaskRoute(route.name))
 const routeContent = ref<HTMLElement | null>(null)
 const settleRoute = useSettleIn()
 watch(() => route.path, () => {
@@ -35,15 +48,23 @@ watch(() => route.path, () => {
 // (`ui.sidebar_collapsed`, scope=sync) so it propagates to the
 // user's other devices.
 const collapsedSetting = useSetting<boolean>('ui.sidebar_collapsed')
+const { activeInterview } = useInterviews()
+const { sessionStatus } = useTutoringRoom()
+const inInterviewCall = computed(() => {
+  const session = activeInterview.value?.session
+  if (session?.status !== 'live') return false
+  const onCallPage = (route.name === 'interview-session' || route.name === 'panel-session') && session.id === route.params.id
+  return onCallPage || (!!sessionStatus.value && sessionStatus.value.session_id === session.tutoring_session_id)
+})
+const callSidebarOverride = ref<boolean | null>(null)
+watch(inInterviewCall, () => { callSidebarOverride.value = null })
 const sidebarCollapsed = computed({
-  get: () => collapsedSetting.ref.value ?? false,
+  get: () => inInterviewCall.value ? callSidebarOverride.value ?? true : collapsedSetting.ref.value ?? false,
   set: (v: boolean) => {
-    void collapsedSetting.set(v)
+    if (inInterviewCall.value) callSidebarOverride.value = v
+    else void collapsedSetting.set(v)
   },
 })
-const { isMobilePlatform, platform } = usePlatform()
-// A tiled desktop window still needs its top bar as a drag strip.
-const isDesktopWindow = !isMobilePlatform && platform !== 'unknown'
 
 // Mode/role drive the accent strip on the shell (see main.css
 // `[data-mode]` / `[data-role]`) so the active surface is obvious.
@@ -59,14 +80,13 @@ function toggleSidebar() {
 
 <template>
   <div
-    class="flex flex-col h-full overflow-hidden bg-background safe-area-top safe-area-lr"
+    class="flex flex-col h-full overflow-hidden bg-background"
+    :class="fullScreenTask && route.name !== 'learn' ? 'full-screen-task' : 'safe-area-top safe-area-lr'"
     :data-mode="mode === 'instructor' ? 'instructor' : undefined"
     :data-role="isParent ? 'parent' : undefined"
   >
-    <!-- Topbar — spans full width above everything; gone on phones during a full-screen task -->
-    <div class="shrink-0" :class="{ 'hidden md:block': isTaskRoute && !isDesktopWindow }">
-      <AppTopBar :sidebar-collapsed="sidebarCollapsed" @toggle-sidebar="toggleSidebar" />
-    </div>
+    <!-- Topbar — spans full width above everything -->
+    <AppTopBar v-if="!fullScreenTask" :sidebar-collapsed="sidebarCollapsed" @toggle-sidebar="toggleSidebar" />
 
     <!-- Machine-translation review notice for unreviewed locales -->
     <UnreviewedLocaleBanner />
@@ -74,7 +94,7 @@ function toggleSidebar() {
     <!-- Below topbar: sidebar + content side by side -->
     <div class="flex flex-1 overflow-hidden">
       <!-- Sidebar — hidden on mobile -->
-      <div v-if="!isMobilePlatform" class="hidden md:flex relative h-full">
+      <div v-if="!isMobilePlatform && !fullScreenTask" class="hidden md:flex relative h-full">
         <AppSidebar
           :collapsed="sidebarCollapsed"
           @toggle="toggleSidebar"
@@ -84,7 +104,7 @@ function toggleSidebar() {
       <!-- Content area -->
       <!-- Scrolling pages end with room for the chat button. Immersive routes
            and full-screen tasks fill the area without bottom tab padding. -->
-      <main class="flex-1 min-w-0 min-h-0" :class="[isImmersiveRoute ? 'overflow-hidden' : 'overflow-y-auto', { 'mobile-content-padding': !isImmersiveRoute && !isTaskRoute }]">
+      <main class="flex-1 min-w-0 min-h-0" :class="[isImmersiveRoute ? 'overflow-hidden' : 'overflow-y-auto', { 'mobile-content-padding': !isImmersiveRoute && !fullScreenTask }]">
         <div ref="routeContent" :key="route.name === 'learn' ? route.path : undefined" :class="isImmersiveRoute ? 'h-full min-h-0 flex flex-col' : 'px-4 pt-6 pb-8 sm:px-6 lg:px-8'">
           <slot />
         </div>
@@ -92,15 +112,15 @@ function toggleSidebar() {
 
       <!-- Global chat: mounted once beside the routed page, so a thread and
            its draft survive navigation. Unmounted during assessments. -->
-      <GlobalChatHost />
+      <GlobalChatHost v-if="!fullScreenTask" />
     </div>
 
-    <AppBottomBar />
+    <AppBottomBar v-if="!fullScreenTask" />
 
     <TutoringPiP />
 
-    <!-- Bottom tab bar — phones only, in flow below the content; none during a full-screen task -->
-    <MobileTabBar v-if="!isTaskRoute" />
+    <!-- Bottom tab bar — visible only on mobile -->
+    <MobileTabBar v-if="!fullScreenTask" />
 
     <!-- Global omni search palette (Cmd+K / Ctrl+K / "/") -->
     <OmniSearch />
@@ -110,3 +130,11 @@ function toggleSidebar() {
     <LeaveCourseOffer />
   </div>
 </template>
+
+<style scoped>
+.full-screen-task {
+  padding: var(--sat, env(safe-area-inset-top)) var(--sar, env(safe-area-inset-right))
+    var(--sab, env(safe-area-inset-bottom)) var(--sal, env(safe-area-inset-left));
+}
+:root.keyboard-open .full-screen-task { padding-bottom: 0; }
+</style>

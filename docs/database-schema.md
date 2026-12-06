@@ -9,7 +9,7 @@ Status: live
 > it with `--check` to see whether this file is stale.
 
 **Engine**: SQLCipher (rusqlite, `bundled-sqlcipher`) — each profile is its own encrypted database, opened with `PRAGMA key`.
-**Schema**: 63 migrations from a baseline, family `alexandria.profile`, epoch 1.
+**Schema**: 65 migrations from a baseline, family `alexandria.profile`, epoch 1.
 **Objects**: 164 tables, 143 indexes, 2 views, 28 triggers.
 
 ---
@@ -79,8 +79,10 @@ and requires a database's history to be an exact prefix of this list:
 54. `guardian_approval_subjects`
 55. `unit_statement_outbox`
 56. `status_list_documents`
+57. `interview_panel_sent_scorecard`
 58. `search_history`
 59. `enrollment_last_lesson`
+60. `interview_consent_provenance`
 61. `chat_message_cached_input`
 62. `chat_title_origin`
 63. `reading_positions`
@@ -1294,6 +1296,10 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `consented_at` TEXT
 - `revoked_at` TEXT
 - `created_at` TEXT NOT NULL default `datetime('now')`
+- `consent_voice` INTEGER NOT NULL default `0`
+- `consent_source` TEXT
+- `member_id` TEXT
+- `this_device` INTEGER NOT NULL default `0`
 
 #### `interview_sessions`
 
@@ -1320,6 +1326,8 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `cloud_panelist_id` TEXT
 - `cloud_panel_token` TEXT
 - `cloud_org` TEXT
+- `sent_scorecard_json` TEXT
+- `sent_scorecard_at` TEXT
 
 #### `interview_transcript_segments`
 
