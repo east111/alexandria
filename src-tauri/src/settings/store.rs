@@ -277,40 +277,41 @@ mod tests {
     }
 
     #[test]
-    fn set_raw_holds_skill_graph_view_to_web_simple_or_detailed() {
+    fn set_raw_holds_skill_graph_view_to_simple_or_detailed() {
         let db = db();
-        let err = SettingsStore::set_raw(db.conn(), "ui.skill_graph_view", "fancy").unwrap_err();
-        assert!(matches!(err, SettingsError::InvalidValue { .. }));
+        // "web" was a third view once; Simple is that view now.
+        for value in ["fancy", "web"] {
+            let err = SettingsStore::set_raw(db.conn(), "ui.skill_graph_view", value).unwrap_err();
+            assert!(matches!(err, SettingsError::InvalidValue { .. }));
+        }
         assert_eq!(
             SettingsStore::get(db.conn(), keys::UI_SKILL_GRAPH_VIEW),
             "simple"
         );
 
-        SettingsStore::set_raw(db.conn(), "ui.skill_graph_view", "detailed").unwrap();
-        assert_eq!(
-            SettingsStore::get(db.conn(), keys::UI_SKILL_GRAPH_VIEW),
-            "detailed"
-        );
-
-        SettingsStore::set_raw(db.conn(), "ui.skill_graph_view", "web").unwrap();
-        assert_eq!(
-            SettingsStore::get(db.conn(), keys::UI_SKILL_GRAPH_VIEW),
-            "web"
-        );
+        for value in ["detailed", "simple"] {
+            SettingsStore::set_raw(db.conn(), "ui.skill_graph_view", value).unwrap();
+            assert_eq!(
+                SettingsStore::get(db.conn(), keys::UI_SKILL_GRAPH_VIEW),
+                value
+            );
+        }
     }
 
     #[test]
-    fn set_raw_holds_skill_graph_expanded_view_to_web_simple_or_detailed() {
+    fn set_raw_holds_skill_graph_expanded_view_to_simple_or_detailed() {
         let db = db();
-        let err =
-            SettingsStore::set_raw(db.conn(), "ui.skill_graph_expanded_view", "fancy").unwrap_err();
-        assert!(matches!(err, SettingsError::InvalidValue { .. }));
+        for value in ["fancy", "web"] {
+            let err = SettingsStore::set_raw(db.conn(), "ui.skill_graph_expanded_view", value)
+                .unwrap_err();
+            assert!(matches!(err, SettingsError::InvalidValue { .. }));
+        }
         assert_eq!(
             SettingsStore::get(db.conn(), keys::UI_SKILL_GRAPH_EXPANDED_VIEW),
-            "web"
+            "simple"
         );
 
-        for value in ["simple", "detailed", "web"] {
+        for value in ["detailed", "simple"] {
             SettingsStore::set_raw(db.conn(), "ui.skill_graph_expanded_view", value).unwrap();
             assert_eq!(
                 SettingsStore::get(db.conn(), keys::UI_SKILL_GRAPH_EXPANDED_VIEW),
@@ -327,12 +328,13 @@ mod tests {
         SettingsStore::set_raw(db.conn(), "ui.skill_graph_view", "detailed").unwrap();
         assert_eq!(
             SettingsStore::get(db.conn(), keys::UI_SKILL_GRAPH_EXPANDED_VIEW),
-            "web"
+            "simple"
         );
 
-        SettingsStore::set_raw(db.conn(), "ui.skill_graph_expanded_view", "simple").unwrap();
+        SettingsStore::set_raw(db.conn(), "ui.skill_graph_expanded_view", "detailed").unwrap();
+        SettingsStore::set_raw(db.conn(), "ui.skill_graph_view", "simple").unwrap();
         assert_eq!(
-            SettingsStore::get(db.conn(), keys::UI_SKILL_GRAPH_VIEW),
+            SettingsStore::get(db.conn(), keys::UI_SKILL_GRAPH_EXPANDED_VIEW),
             "detailed"
         );
     }
@@ -430,14 +432,14 @@ mod tests {
         let applied = SettingsStore::apply_sync_row(
             db.conn(),
             "ui.skill_graph_view",
-            "web",
+            "simple",
             "2999-01-01T00:00:00",
         )
         .unwrap();
         assert!(applied);
         assert_eq!(
             SettingsStore::get(db.conn(), keys::UI_SKILL_GRAPH_VIEW),
-            "web"
+            "simple"
         );
     }
 

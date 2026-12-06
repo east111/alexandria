@@ -273,6 +273,70 @@ pre,
 }
 
 /* ============================================
+   Window drag strip — controls sit above it
+   ============================================ */
+
+/* `WindowDragStrip` is a clear band (z-index 1) over the top 48 pixels of a
+   screen with no top bar. Controls in that screen (the set Tauri's drag script
+   treats as clickable) are lifted above it, so the strip never takes their
+   presses. In @layer base, so a utility or component rule that positions a
+   control keeps its own position. A control inside an element that makes its
+   own stacking context (transform, opacity, backdrop filter, z-index) cannot
+   rise above the strip: keep such elements out of these screens' controls, or
+   lift the element itself.
+
+   A field drawn with a decoration beside it (a `relative` box holding the
+   control and an `absolute` prefix, suffix or icon, as in `AppInput`) is
+   lifted as one box instead, so the decoration keeps painting over its
+   control. Such a box makes its own stacking context: a menu opened inside it
+   stacks within the box. */
+@layer base {
+  :where(.window-drag-strip ~ *) :where(a, button, input, select, textarea, label, summary, [contenteditable]:not([contenteditable="false"]), [tabindex]:not([tabindex="-1"]), [role="button"], [role="link"], [role="menuitem"], [role="tab"], [role="checkbox"], [role="radio"], [role="switch"], [role="option"]) {
+    position: relative;
+    z-index: 2;
+  }
+
+  :where(.window-drag-strip ~ *) :where(.relative:has(> .absolute):has(> :is(a, button, input, select, textarea, label, summary, [contenteditable]:not([contenteditable="false"]), [tabindex]:not([tabindex="-1"]), [role="button"], [role="link"], [role="menuitem"], [role="tab"], [role="checkbox"], [role="radio"], [role="switch"], [role="option"]))) {
+    z-index: 2;
+  }
+
+  :where(.window-drag-strip ~ *) :where(.relative:has(> .absolute)) > :where(a, button, input, select, textarea, label, summary, [contenteditable]:not([contenteditable="false"]), [tabindex]:not([tabindex="-1"]), [role="button"], [role="link"], [role="menuitem"], [role="tab"], [role="checkbox"], [role="radio"], [role="switch"], [role="option"]) {
+    position: static;
+    z-index: auto;
+  }
+}
+
+/* WebView2 uses native caption hit testing. Match Tauri's interactive
+   elements here too, including controls rendered by child components. */
+.topbar--windows {
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+
+.topbar--windows :is(
+  a, button, input, select, textarea, label, summary,
+  [contenteditable]:not([contenteditable="false"]), [tabindex]:not([tabindex="-1"]),
+  [role="button"], [role="link"], [role="menuitem"], [role="tab"],
+  [role="checkbox"], [role="radio"], [role="switch"], [role="option"],
+  [data-tauri-drag-region="false"]
+) {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+/* Layers teleported out of the app (dialog scrims and cards, search, sheets,
+   tooltips) paint over the top bar. WebView2 applies caption regions in
+   document order, so each layer and everything in it opts out: a press on a
+   scrim, a dialog or its close button over the bar never moves the window. */
+body > :not(#app),
+body > :not(#app) *,
+[data-modal-layer],
+[data-modal-layer] * {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+/* ============================================
    Mobile / iOS — Touch handling & Safe Areas
    ============================================ */
 

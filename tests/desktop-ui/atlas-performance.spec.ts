@@ -74,9 +74,9 @@ test('a 1,500-skill atlas pans without a main-thread task over 50 ms', async ({ 
   expect(report('pan', tasks, testInfo)).toBeLessThanOrEqual(LONG_TASK_BUDGET_MS)
 })
 
-test('a 1,500-skill Web view pans and zooms without a main-thread task over 50 ms', async ({ page, browser, browserName }, testInfo) => {
+test('a 1,500-skill Simple view pans and zooms without a main-thread task over 50 ms', async ({ page, browser, browserName }, testInfo) => {
   test.skip(browserName !== 'chromium', 'Main-thread task timing comes from a Chromium trace.')
-  await page.goto('/tests/desktop-ui/?screen=personal-atlas&view=web&scenario=scale')
+  await page.goto('/tests/desktop-ui/?screen=personal-atlas&view=simple&scenario=scale')
   await page.getByRole('tab', { name: 'My Graph', exact: true }).click()
   const atlas = page.locator('.fixture-page .atlas')
   await expect(atlas.getByRole('heading', { name: /1,?500 loaded skills/ })).toBeVisible()
@@ -85,7 +85,7 @@ test('a 1,500-skill Web view pans and zooms without a main-thread task over 50 m
   await map.scrollIntoViewIfNeeded()
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
   const box = await map.boundingBox()
-  if (!box) throw new Error('The Web map has no box')
+  if (!box) throw new Error('The Simple map has no box')
   // A fitted camera leaves a margin, so a corner is background: dragging it pans.
   const corner = { x: box.x + 8, y: box.y + 8 }
   const startCamera = await map.getAttribute('data-camera')
@@ -107,5 +107,5 @@ test('a 1,500-skill Web view pans and zooms without a main-thread task over 50 m
     await page.evaluate(() => new Promise<void>(resolve => setTimeout(resolve, 600)))
   })
   expect(await map.getAttribute('data-camera')).not.toBe(startCamera)
-  expect(report('Web pan', tasks, testInfo)).toBeLessThanOrEqual(LONG_TASK_BUDGET_MS)
+  expect(report('Simple pan', tasks, testInfo)).toBeLessThanOrEqual(LONG_TASK_BUDGET_MS)
 })

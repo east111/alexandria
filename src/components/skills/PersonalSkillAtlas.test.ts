@@ -18,7 +18,7 @@ function button(name: string, root: ParentNode = document) {
 }
 async function click(name: string, root: ParentNode = document) { button(name, root).click(); await flushPromises() }
 /** Whether the view switch inside `root` shows this view as active. */
-function showing(view: 'Web' | 'Simple' | 'Detailed', root: ParentNode = document) {
+function showing(view: 'Simple' | 'Detailed', root: ParentNode = document) {
   return button(view, root).getAttribute('aria-pressed') === 'true'
 }
 /** The skills page (the modal is teleported outside it). */
@@ -52,15 +52,16 @@ const EXPANDED_KEY = 'ui.skill_graph_expanded_view'
 type Backend = Awaited<ReturnType<typeof setup>>['backend']
 const stored = (backend: Backend, profile: string, key: string) => backend.settingsOf(profile).find(entry => entry.key === key)
 
-it('opens the page in Simple and the expanded graph in Web for a profile that never chose', async () => {
+it('opens the page and the expanded graph in Simple for a profile that never chose', async () => {
   const { atlas } = await setup()
   await click('My Graph')
   expect(showing('Simple', page())).toBe(true)
-  expect(page().querySelector('input[type="search"]')).toBeNull()
+  // Simple has search, and the skill map's dots carry the presenter's names.
+  expect(page().querySelector('input[type="search"]')).not.toBeNull()
+  expect(button('Big-O Analysis, earned, Bloom level 2 Understand', map(page())).querySelector('.web-dot')).not.toBeNull()
   atlas.setModalOpen(true)
   await flushPromises()
-  expect(showing('Web', dialog())).toBe(true)
-  // Web keeps search, and the skill map's dots carry the presenter's names.
+  expect(showing('Simple', dialog())).toBe(true)
   expect(dialog().querySelector('input[type="search"]')).not.toBeNull()
   expect(button('Big-O Analysis, earned, Bloom level 2 Understand', map(dialog())).querySelector('.web-dot')).not.toBeNull()
 })
@@ -77,21 +78,22 @@ it('opens each surface in its own remembered view', async () => {
 it('remembers a switch on one surface without moving the other', async () => {
   const { atlas, backend } = await setup()
   await click('My Graph')
-  await click('Web', page())
-  expect(showing('Web', page())).toBe(true)
-  expect(stored(backend, 'profile-a', PAGE_KEY)?.current_value).toBe('web')
+  await click('Detailed', page())
+  expect(showing('Detailed', page())).toBe(true)
+  expect(stored(backend, 'profile-a', PAGE_KEY)?.current_value).toBe('detailed')
   expect(stored(backend, 'profile-a', EXPANDED_KEY)?.is_default).toBe(true)
   atlas.setModalOpen(true)
   await flushPromises()
-  expect(showing('Web', dialog())).toBe(true)
+  expect(showing('Simple', dialog())).toBe(true)
   await click('Detailed', dialog())
-  expect(stored(backend, 'profile-a', EXPANDED_KEY)?.current_value).toBe('detailed')
-  expect(showing('Web', page())).toBe(true)
-  expect(stored(backend, 'profile-a', PAGE_KEY)?.current_value).toBe('web')
+  await click('Simple', dialog())
+  expect(stored(backend, 'profile-a', EXPANDED_KEY)?.current_value).toBe('simple')
+  expect(showing('Detailed', page())).toBe(true)
+  expect(stored(backend, 'profile-a', PAGE_KEY)?.current_value).toBe('detailed')
 })
 
 it('returns the next profile to its own remembered views after a lock', async () => {
-  const { profiles, router, backend, atlas } = await setup({ views: { 'profile-b': 'detailed' }, expandedViews: { 'profile-b': 'simple' } })
+  const { profiles, router, backend, atlas } = await setup({ views: { 'profile-b': 'detailed' }, expandedViews: { 'profile-b': 'detailed' } })
   const { clearSettingsCache } = await import('@/composables/useSettings')
   await click('My Graph')
   expect(showing('Simple', page())).toBe(true)
@@ -105,9 +107,9 @@ it('returns the next profile to its own remembered views after a lock', async ()
   expect(showing('Detailed', page())).toBe(true)
   atlas.setModalOpen(true)
   await flushPromises()
-  expect(showing('Simple', dialog())).toBe(true)
-  await click('Web', dialog())
-  expect(stored(backend, 'profile-b', EXPANDED_KEY)?.current_value).toBe('web')
+  expect(showing('Detailed', dialog())).toBe(true)
+  await click('Simple', dialog())
+  expect(stored(backend, 'profile-b', EXPANDED_KEY)?.current_value).toBe('simple')
   expect(stored(backend, 'profile-a', PAGE_KEY)?.is_default).toBe(true)
   expect(stored(backend, 'profile-a', EXPANDED_KEY)?.is_default).toBe(true)
 })
@@ -126,11 +128,11 @@ it('keeps each surface\'s view through Open skill and return', async () => {
   await flushPromises()
   atlas.setModalOpen(true)
   await flushPromises()
-  // The expanded graph opens in Web, and selecting a dot opens the same inspector.
+  // The expanded graph opens in Simple, and selecting a dot opens the same inspector.
   await click('Big-O Analysis, earned, Bloom level 2 Understand', map(dialog()))
   await click('Open skill', dialog())
   await click('Back to all skills')
-  expect(showing('Web', dialog())).toBe(true)
+  expect(showing('Simple', dialog())).toBe(true)
   expect(dialog().querySelector('[aria-label="Skill inspector"]')?.textContent).toContain('Big-O Analysis')
 })
 
