@@ -383,24 +383,19 @@ async fn chat_transcript_and_names_reach_the_other_device_and_never_echo() {
     let (guest, guest_events) = manager();
     let (host_records, guest_records) = (MemoryRecords::migrated(), MemoryRecords::migrated());
 
+    let mut panel = request("Host", CallKind::InterviewPanel, Some("int-1"));
+    panel.devices.start_microphone_off = false;
     let ticket = host
-        .create_room(
-            request("Host", CallKind::InterviewPanel, Some("int-1")),
-            host_node.network(),
-            &host_records,
-        )
+        .create_room(panel, host_node.network(), &host_records)
         .await
         .expect("host creates");
     #[cfg(tutoring_video)]
     assert!(host.toggle_video(true).await.unwrap());
     // The candidate joins with the ticket the panel published.
+    let mut candidate = request("Guest", CallKind::InterviewCandidate, Some("int-1"));
+    candidate.devices.start_microphone_off = false;
     guest
-        .join_room(
-            request("Guest", CallKind::InterviewCandidate, Some("int-1")),
-            &ticket,
-            guest_node.network(),
-            &guest_records,
-        )
+        .join_room(candidate, &ticket, guest_node.network(), &guest_records)
         .await
         .expect("guest joins");
     #[cfg(tutoring_video)]
