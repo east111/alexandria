@@ -9,8 +9,8 @@ Status: live
 > it with `--check` to see whether this file is stale.
 
 **Engine**: SQLCipher (rusqlite, `bundled-sqlcipher`) — each profile is its own encrypted database, opened with `PRAGMA key`.
-**Schema**: 58 migrations from a baseline, family `alexandria.profile`, epoch 1.
-**Objects**: 160 tables, 141 indexes, 1 view, 12 triggers.
+**Schema**: 59 migrations from a baseline, family `alexandria.profile`, epoch 1.
+**Objects**: 161 tables, 141 indexes, 1 view, 12 triggers.
 
 ---
 
@@ -81,6 +81,7 @@ and requires a database's history to be an exact prefix of this list:
 56. `status_list_documents`
 59. `enrollment_last_lesson`
 63. `reading_positions`
+66. `enrollment_bookmarks`
 
 A database is stamped with its schema family before any normal query runs:
 
@@ -306,7 +307,7 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `signature` TEXT — Ed25519 signature
 - `applied_at` TEXT NOT NULL default `datetime('now')`
 
-### Courses and learning (10)
+### Courses and learning (11)
 
 #### `catalog`
 
@@ -406,6 +407,12 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `element_id` TEXT PK → `course_elements.id`
 - `skill_id` TEXT PK → `skills.id`
 - `weight` REAL NOT NULL default `1.0`
+
+#### `enrollment_bookmarks`
+
+- `id` TEXT PK → `enrollments.id`
+- `element_id` TEXT
+- `updated_at` TEXT NOT NULL
 
 #### `enrollments`
 
@@ -2114,6 +2121,7 @@ erDiagram
     course_elements ||--o{ element_skill_tags : element_id
     enrollments ||--o{ element_submissions : enrollment_id
     course_elements ||--o{ element_submissions : element_id
+    enrollments ||--o{ enrollment_bookmarks : id
     courses ||--o{ enrollments : course_id
     guardian_links ||--o{ guardian_activity_rows : link_id
     guardian_links ||--o{ guardian_approval_deliveries : link_id
