@@ -60,6 +60,8 @@ pub fn request(model: &str, question: &str, answer: &str) -> ChatRequest {
         ],
         max_output_tokens: MAX_OUTPUT_TOKENS,
         temperature: None,
+        output_schema: None,
+        cache_prefix: 0,
     }
 }
 
@@ -179,6 +181,8 @@ mod tests {
             messages,
             max_output_tokens,
             temperature,
+            output_schema,
+            cache_prefix,
         } = request(
             "small-model",
             "What is Bayes' rule?",
@@ -187,6 +191,8 @@ mod tests {
         assert_eq!(model, "small-model");
         assert_eq!(max_output_tokens, 24);
         assert_eq!(temperature, None);
+        assert_eq!(output_schema, None);
+        assert_eq!(cache_prefix, 0);
         assert_eq!(messages.len(), 2);
         assert_eq!(messages[0].role, Role::System);
         assert_eq!(

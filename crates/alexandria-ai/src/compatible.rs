@@ -3,8 +3,12 @@
 //! Most local runtimes (Ollama, LM Studio, vLLM, llama.cpp) and many hosted
 //! APIs speak this protocol. Only the fields every implementation agrees on
 //! are sent: `model`, `messages`, `stream`, `max_tokens`, and optionally
-//! `temperature`. Usage and finish reasons are read when present and left
-//! empty when not; nothing is invented.
+//! `temperature` and a strict JSON-schema `response_format` (servers that do
+//! not implement it accept and ignore it, so callers validate the answer).
+//! The protocol has no cache marker, so [`ChatRequest::cache_prefix`] changes
+//! nothing that is sent; providers that cache prompts do it on their own.
+//! Usage (including cached input) and finish reasons are read when present
+//! and left empty when not; nothing is invented.
 
 use std::fmt;
 
@@ -158,6 +162,12 @@ impl Compatible {
         if let Some(t) = request.temperature {
             body["temperature"] = json!(t);
         }
+        if let Some(output) = &request.output_schema {
+            body["response_format"] = json!({
+                "type": "json_schema",
+                "json_schema": {"name": output.name, "schema": output.schema, "strict": true},
+            });
+        }
         let bytes = serde_json::to_vec(&body).map_err(|_| Error::Malformed)?;
         if bytes.len() > self.limits.max_request_bytes {
             return Err(Error::Invalid("This request is too large to send".into()));
@@ -289,8 +299,14 @@ fn usage_from(value: &Value) -> Option<Usage> {
     let usage = value.get("usage").filter(|u| u.is_object())?;
     let input = usage.get("prompt_tokens").and_then(Value::as_u64);
     let output = usage.get("completion_tokens").and_then(Value::as_u64);
+    // Part of `prompt_tokens`; providers with automatic prompt caching
+    // report it here, others leave it out.
+    let cached = usage
+        .pointer("/prompt_tokens_details/cached_tokens")
+        .and_then(Value::as_u64);
     (input.is_some() || output.is_some()).then_some(Usage {
         input_tokens: input,
         output_tokens: output,
+        cached_input_tokens: cached,
     })
 }

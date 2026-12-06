@@ -3624,7 +3624,15 @@ export interface StudioStep { id: string; role: string; connection_id: string | 
 export interface StudioWorkflow { id: string; name: string; initial_prompt: string; steps: StudioStep[] }
 export interface StudioDocument<T> { id: string; revision: number; value: T }
 export interface StudioRunStep { role: string; connection: StudioConnection; effective_prompt: string; output: string | null }
-export interface StudioRun { id: string; course_id: string; element_id: string; workflow_name: string; workflow_revision: number; target_fingerprint: string; original_content: string | null; context: string; status: string; steps: StudioRunStep[]; error: string | null; created_at: string; applied_fingerprint: string | null }
+export interface StudioRun { id: string; course_id: string; element_id: string; workflow_name: string; workflow_revision: number; target_fingerprint: string; original_content: string | null; context: string; status: string; steps: StudioRunStep[]; error: string | null; created_at: string; applied_fingerprint: string | null; draft?: DraftMeta | null }
+/** Mirrors `DraftKind` in `crates/alexandria-studio/src/model.rs`. */
+export type DraftKind = 'summary'
+/** Mirrors `DraftMeta`: a run that is an author's draft; unreviewed text is machine-made. */
+export interface DraftMeta { kind: DraftKind; reviewed: boolean; edited: boolean }
+/** Mirrors `Summary` in `crates/alexandria-studio/src/drafts.rs`. */
+export interface DraftSummary { summary: string; key_terms: { term: string; definition: string }[] }
+/** Mirrors `DraftLabels`: the headings a kept draft is written under. */
+export interface DraftLabels { summary_heading: string; key_terms_heading: string }
 export interface TutorMessage { role: 'learner' | 'tutor'; text: string; created_at: string }
 export interface TutorThread { id: string; course_id: string; element_id: string; connection_id: string; messages: TutorMessage[] }
 export interface TutorReply { thread: TutorThread; provider_location: 'local' | 'cloud' }
@@ -3635,7 +3643,7 @@ export interface ChatSearchHit { thread: ChatThread; message_id: string | null; 
 /** `title_origin`: `placeholder` (cut from the first message), `automatic` (named after the first exchange) or `typed`; a typed title is never replaced. */
 export interface ChatThread { id: string; title: string; title_origin: 'placeholder' | 'automatic' | 'typed'; mode: 'ask' | 'learn' | 'practice'; connection_id: string | null; model_id: string | null; revision: number; reviewed_scope: string | null; created_at: string; updated_at: string }
 export interface ChatSourceRef { id: string; kind: 'lesson' | 'goal'; label: string; course_id: string; element_id: string }
-export interface ChatMessage { id: string; thread_id: string; position: number; role: 'user' | 'assistant'; reply_to: string | null; version: number; content: string; status: ChatMessageStatus; error: string | null; connection_id: string | null; connection_name: string | null; model_id: string | null; location: ChatLocation | null; input_tokens: number | null; output_tokens: number | null; sources: ChatSourceRef[]; created_at: string; completed_at: string | null }
+export interface ChatMessage { id: string; thread_id: string; position: number; role: 'user' | 'assistant'; reply_to: string | null; version: number; content: string; status: ChatMessageStatus; error: string | null; connection_id: string | null; connection_name: string | null; model_id: string | null; location: ChatLocation | null; input_tokens: number | null; output_tokens: number | null; cached_input_tokens: number | null; sources: ChatSourceRef[]; created_at: string; completed_at: string | null }
 export interface ChatBinding { id: string; thread_id: string; kind: 'lesson' | 'goal'; course_id: string; element_id: string; label: string; created_at: string }
 export interface ChatPracticeAttempt { answer: string; correct: boolean; assisted: boolean; created_at: string }
 export interface ChatPracticeView { id: string; message_id: string; skill: string; kind: 'numeric' | 'multiple_choice' | 'short_text'; prompt: string; options: string[]; hints: string[]; hints_total: number; revealed: boolean; solved: boolean; solved_independently: boolean; answer: string | null; explanation: string | null; attempts: ChatPracticeAttempt[] }
@@ -3712,7 +3720,7 @@ export interface ChatStartedRun { run_id: string; thread_id: string; user_messag
 export type ChatEvent = { run_id: string; thread_id: string; seq: number } & (
   | { kind: 'run_started' }
   | { kind: 'text_delta'; text: string }
-  | { kind: 'usage_updated'; input_tokens: number | null; output_tokens: number | null }
+  | { kind: 'usage_updated'; input_tokens: number | null; output_tokens: number | null; cached_input_tokens: number | null }
   | { kind: 'run_completed'; finish: string }
   | { kind: 'run_failed'; error: string; partial: boolean }
   | { kind: 'run_cancelled'; error: string | null }

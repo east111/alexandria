@@ -70,6 +70,7 @@ pub enum ChatEventBody {
     UsageUpdated {
         input_tokens: Option<u64>,
         output_tokens: Option<u64>,
+        cached_input_tokens: Option<u64>,
     },
     RunCompleted {
         finish: String,
@@ -344,6 +345,7 @@ impl<Sink: EventSink> Events<Sink> {
         self.emit(ChatEventBody::UsageUpdated {
             input_tokens: usage.input_tokens,
             output_tokens: usage.output_tokens,
+            cached_input_tokens: usage.cached_input_tokens,
         });
     }
 }
@@ -618,6 +620,7 @@ async fn record(
                     error: error.as_deref(),
                     input_tokens: usage.and_then(|u| u.input_tokens),
                     output_tokens: usage.and_then(|u| u.output_tokens),
+                    cached_input_tokens: usage.and_then(|u| u.cached_input_tokens),
                     now: &now(),
                 },
             )
@@ -702,6 +705,7 @@ mod tests {
                     usage: Some(Usage {
                         input_tokens: Some(40),
                         output_tokens: Some(3),
+                        cached_input_tokens: None,
                     }),
                     finish: FinishReason::Stop,
                 }),
@@ -1394,14 +1398,26 @@ mod tests {
         });
         let started = harness.begin("Why?");
         let message_id = started.run.assistant_message.id.clone();
-        harness.drive_provider(started).await;
+        let events = harness.drive_provider(started).await;
+        let usage = events
+            .iter()
+            .find(|e| e["kind"] == "usage_updated")
+            .unwrap();
+        assert_eq!(
+            (&usage["input_tokens"], &usage["cached_input_tokens"]),
+            (&serde_json::json!(40), &serde_json::json!(10))
+        );
 
         let saved = harness.conn(|c| store::message(c, &message_id).unwrap());
         assert_eq!(saved.status, "complete");
         assert_eq!(saved.content, "Rare events.");
         assert_eq!(
-            (saved.input_tokens, saved.output_tokens),
-            (Some(40), Some(3))
+            (
+                saved.input_tokens,
+                saved.output_tokens,
+                saved.cached_input_tokens
+            ),
+            (Some(40), Some(3), Some(10))
         );
         let raw = seen.await.unwrap();
         let head = raw[..raw.find("\r\n\r\n").unwrap()].to_ascii_lowercase();
@@ -1409,12 +1425,20 @@ mod tests {
         assert!(head.contains("x-api-key: sk-ant-test"));
         let body: serde_json::Value =
             serde_json::from_str(&raw[raw.find("\r\n\r\n").unwrap() + 4..]).unwrap();
+        let [system] = body["system"].as_array().unwrap().as_slice() else {
+            panic!("one system block: {}", body["system"]);
+        };
         assert!(
-            body["system"]
+            system["text"]
                 .as_str()
                 .unwrap()
                 .contains("<<<SOURCE id=\"S1\""),
             "instructions and sources are the system prompt"
+        );
+        assert_eq!(
+            system["cache_control"],
+            serde_json::json!({"type": "ephemeral"}),
+            "and the cached prefix"
         );
         let messages = body["messages"].as_array().unwrap();
         assert_eq!(messages.last().unwrap()["role"], "user");

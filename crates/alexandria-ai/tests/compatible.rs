@@ -32,6 +32,8 @@ fn request() -> ChatRequest {
         messages: vec![Message::system("Be brief."), Message::user("Hello")],
         max_output_tokens: 256,
         temperature: None,
+        output_schema: None,
+        cache_prefix: 0,
     }
 }
 
@@ -58,6 +60,7 @@ async fn streams_deltas_across_split_utf8_and_reports_usage() {
     let usage = Usage {
         input_tokens: Some(12),
         output_tokens: Some(4),
+        cached_input_tokens: None,
     };
     assert_eq!(completion.usage, Some(usage));
     assert_eq!(
@@ -321,7 +324,8 @@ async fn non_streamed_completion_and_empty_answers() {
         completion.usage,
         Some(Usage {
             input_tokens: Some(3),
-            output_tokens: None
+            output_tokens: None,
+            cached_input_tokens: None,
         })
     );
 
@@ -385,4 +389,86 @@ async fn an_unreachable_endpoint_was_never_accepted() {
         .unwrap_err();
     assert_eq!(error, Error::Unreachable);
     assert!(!error.may_have_been_accepted());
+}
+
+fn schema() -> alexandria_ai::OutputSchema {
+    alexandria_ai::OutputSchema {
+        name: "summary".into(),
+        schema: serde_json::json!({
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["summary"],
+            "properties": {"summary": {"type": "string"}}
+        }),
+    }
+}
+
+#[tokio::test]
+async fn an_output_schema_is_sent_as_a_strict_json_schema_response_format() {
+    let reply =
+        r#"{"choices":[{"message":{"content":"{\"summary\":\"s\"}"},"finish_reason":"stop"}]}"#;
+    let (base, seen) = serve(Reply::json("200 OK", "", reply)).await;
+    let mut req = request();
+    req.output_schema = Some(schema());
+    adapter(&base, None).await.complete(&req).await.unwrap();
+    let raw = seen.await.unwrap();
+    let body: serde_json::Value =
+        serde_json::from_str(&raw[raw.find("\r\n\r\n").unwrap() + 4..]).unwrap();
+    assert_eq!(
+        body["response_format"],
+        serde_json::json!({
+            "type": "json_schema",
+            "json_schema": {"name": "summary", "schema": schema().schema, "strict": true}
+        })
+    );
+}
+
+#[tokio::test]
+async fn without_an_output_schema_no_response_format_is_sent() {
+    let reply = r#"{"choices":[{"message":{"content":"Hi"},"finish_reason":"stop"}]}"#;
+    let (base, seen) = serve(Reply::json("200 OK", "", reply)).await;
+    adapter(&base, None)
+        .await
+        .complete(&request())
+        .await
+        .unwrap();
+    let raw = seen.await.unwrap();
+    assert!(!raw.contains("response_format"), "{raw}");
+}
+
+/// The body a request puts on the wire, and its usage.
+async fn sent(request: &ChatRequest, reply: &str) -> (String, Option<Usage>) {
+    let (base, seen) = serve(Reply::json("200 OK", "", reply)).await;
+    let completion = adapter(&base, None).await.complete(request).await.unwrap();
+    let raw = seen.await.unwrap();
+    (
+        raw[raw.find("\r\n\r\n").unwrap() + 4..].to_owned(),
+        completion.usage,
+    )
+}
+
+#[tokio::test]
+async fn a_cache_prefix_sends_the_same_bytes_and_cached_input_is_read_when_reported() {
+    let reported = r#"{"choices":[{"message":{"content":"Hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":2006,"completion_tokens":300,"prompt_tokens_details":{"cached_tokens":1920}}}"#;
+    let (plain, usage) = sent(&request(), reported).await;
+    let mut prefixed = request();
+    prefixed.cache_prefix = 1;
+    let (with_prefix, _) = sent(&prefixed, reported).await;
+    assert_eq!(with_prefix, plain, "no marker exists in this protocol");
+    assert_eq!(
+        usage,
+        Some(Usage {
+            input_tokens: Some(2006),
+            output_tokens: Some(300),
+            cached_input_tokens: Some(1920),
+        })
+    );
+
+    let silent = r#"{"choices":[{"message":{"content":"Hi"}}],"usage":{"prompt_tokens":5,"completion_tokens":1}}"#;
+    let (_, usage) = sent(&request(), silent).await;
+    assert_eq!(
+        usage.unwrap().cached_input_tokens,
+        None,
+        "nothing is invented"
+    );
 }

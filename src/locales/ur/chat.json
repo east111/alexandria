@@ -106,6 +106,7 @@
     "unverifiedHint": "یہ حوالہ سوال کے ساتھ بھیجے گئے ماخذ میں سے نہیں ہے۔",
     "sourceHint": "حوالہ دیا گیا سبق کھولیں",
     "usage": "{input} اندر · {output} باہر",
+    "cachedInput": "{cached} کیش سے",
     "interruptedTitle": "جواب رک گیا",
     "interruptedBody": "جواب مکمل ہونے سے پہلے رک گیا۔ ہو سکتا ہے فراہم کنندہ نے درخواست پہلے ہی گن لی ہو۔",
     "failedTitle": "کوئی جواب نہیں",

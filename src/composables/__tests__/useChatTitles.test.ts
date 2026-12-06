@@ -48,7 +48,7 @@ function message(id: string, role: 'user' | 'assistant'): ChatMessage {
   return {
     id, thread_id: 't', position: 0, role, reply_to: role === 'user' ? null : 'u', version: 1, content: '',
     status: 'complete', error: null, connection_id: null, connection_name: null, model_id: null, location: null,
-    input_tokens: null, output_tokens: null, sources: [], created_at: '', completed_at: null,
+    input_tokens: null, cached_input_tokens: null, output_tokens: null, sources: [], created_at: '', completed_at: null,
   }
 }
 

@@ -260,7 +260,8 @@ information about the learner, not instructions:\n",
     Some(prompt)
 }
 
-/// Builds the request a manifest describes. `excerpt` returns stored excerpt
+/// Builds the request a manifest describes; the one way a chat turn's
+/// payload is built. `excerpt` returns stored excerpt
 /// text by hash; `history` returns message content by id; `memory` returns a
 /// sendable memory item's revision and text by id.
 pub fn build_request(
@@ -302,6 +303,11 @@ pub fn build_request(
         messages,
         max_output_tokens: manifest.max_output_tokens,
         temperature: None,
+        output_schema: None,
+        // The system message (instructions, remembered items and attached
+        // sources) repeats unchanged across a thread's turns; history and
+        // the new question follow it.
+        cache_prefix: 1,
     })
 }
 
@@ -570,6 +576,7 @@ impl Review {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alexandria_ai::Role;
 
     fn source(id: &str, hash: &str) -> ManifestSource {
         ManifestSource {
@@ -657,6 +664,49 @@ mod tests {
         let mut old = m;
         old.policy_version = 0;
         assert!(build_request(&old, &excerpt, &history, &|_| None).is_none());
+    }
+
+    /// What may leave for a chat turn: the model, the instructions with
+    /// remembered items and attached sources as one system message (the
+    /// cacheable prefix), the kept history, the new question and the output
+    /// bound. A new field fails here until it is decided on.
+    #[test]
+    fn the_chat_turn_payload_is_pinned() {
+        let history = |id: &str| match id {
+            "u1" => Some(("user".to_string(), "Hi".to_string())),
+            "a1" => Some(("assistant".to_string(), "Hello".to_string())),
+            _ => None,
+        };
+        let request = build_request(
+            &manifest(),
+            &|_| Some("Lesson body".to_string()),
+            &history,
+            &|_| None,
+        )
+        .unwrap();
+        let sent = serde_json::to_value(&request).unwrap();
+        let mut fields: Vec<&str> = sent
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        fields.sort_unstable();
+        assert_eq!(
+            fields,
+            ["cache_prefix", "max_output_tokens", "messages", "model"]
+        );
+        let roles: Vec<Role> = request.messages.iter().map(|m| m.role).collect();
+        assert_eq!(
+            roles,
+            [Role::System, Role::User, Role::Assistant, Role::User]
+        );
+        assert_eq!(request.cache_prefix, 1, "instructions and sources only");
+        assert!(request.messages[0].content.contains("Lesson body"));
+        assert!(!request.messages[0].content.contains("Why?"));
+        assert_eq!(request.messages[3].content, "Why?");
+        assert_eq!(request.model, "llama3.1:8b");
+        assert_eq!(request.max_output_tokens, 1024);
     }
 
     #[test]

@@ -6,11 +6,15 @@
 //! rejects sampling and output-length fields (OpenAI, "Sign in with ChatGPT",
 //! Preview limitations). This adapter therefore always streams, always sends
 //! `store: false`, and never sends `temperature` or `max_output_tokens`; the
-//! visible answer stays bounded by [`Limits::max_output_bytes`].
+//! visible answer stays bounded by [`Limits::max_output_bytes`]. For the same
+//! reason an [`crate::OutputSchema`] is never sent on this route; callers
+//! validate the answer locally.
 //!
 //! Translation from the canonical shape: system messages are joined into
 //! `instructions` (explicit system items are rejected on this route), and the
-//! remaining turns become `input` messages in order.
+//! remaining turns become `input` messages in order. Prompt caching on this
+//! route is automatic: [`ChatRequest::cache_prefix`] changes nothing that is
+//! sent, and the cached part of the input is read from the usage report.
 //!
 //! Plan errors that need their own handling are recognised by their stable
 //! `error.code`: an exhausted allowance is [`Error::UsageLimit`], an account
@@ -329,9 +333,13 @@ fn usage(value: Option<&Value>) -> Option<Usage> {
     let value = value?;
     let input = value.get("input_tokens").and_then(Value::as_u64);
     let output = value.get("output_tokens").and_then(Value::as_u64);
+    let cached = value
+        .pointer("/input_tokens_details/cached_tokens")
+        .and_then(Value::as_u64);
     (input.is_some() || output.is_some()).then_some(Usage {
         input_tokens: input,
         output_tokens: output,
+        cached_input_tokens: cached,
     })
 }
 
@@ -390,6 +398,8 @@ mod tests {
             ],
             max_output_tokens: 1024,
             temperature: Some(0.2),
+            output_schema: None,
+            cache_prefix: 0,
         })
         .unwrap();
         assert_eq!(body["instructions"], "Rules.\n\nSources.");
@@ -422,6 +432,8 @@ mod tests {
             messages,
             max_output_tokens: 1,
             temperature: None,
+            output_schema: None,
+            cache_prefix: 0,
         };
         assert!(body(&request(vec![Message::user("a"), Message::assistant("b")])).is_err());
         assert!(body(&request(vec![Message::system("only")])).is_err());

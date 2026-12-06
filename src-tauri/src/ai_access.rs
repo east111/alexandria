@@ -636,6 +636,31 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_turn_follows_the_age_rules_and_the_attempt_gate_before_anything_is_sent() {
+        let conn = db();
+        thread(&conn);
+        let openai = "https://api.openai.com/v1";
+        connection(&conn, "c1", "cloud", openai, None);
+        // Under 13 a hosted model is refused before a request is prepared.
+        born_years_ago(&conn, 11);
+        let refused = prepare(&conn, "Hello").unwrap_err();
+        assert!(refused.starts_with("under_13"), "{refused}");
+        // 13 to 17: the guardian's approval for this endpoint decides.
+        born_years_ago(&conn, 15);
+        let refused = prepare(&conn, "Hello").unwrap_err();
+        assert!(refused.starts_with("guardian_required"), "{refused}");
+        link_guardian(&conn);
+        let asked = ask(&conn, "c1").unwrap();
+        assert!(decide(&conn, &asked.id, openai, GuardianAnswer::Allow));
+        let prepared = prepare(&conn, "Hello").unwrap();
+        // An attempt that starts after the review refuses the send, flagged.
+        attempt(&conn, "attempt");
+        let refused = start(&conn, &prepared, "q1").unwrap_err();
+        assert!(refused.starts_with("assessment_active"), "{refused}");
+        assert!(flagged(&conn, "attempt"));
+    }
+
+    #[test]
     fn a_learner_hears_the_final_reason_before_being_asked_to_link_a_guardian() {
         let conn = db();
         connection(&conn, "c1", "cloud", "https://api.openai.com/v1", None);

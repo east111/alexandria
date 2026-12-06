@@ -84,20 +84,19 @@ const FORBIDDEN_TABLES: [&str; 19] = [
 /// allowed when parallel streams reserve numbers; names and versions may
 /// never be reused.
 #[test]
-fn the_baseline_comes_first_and_migrations_are_ordered() {
+fn the_baseline_comes_first_and_migrations_only_increase() {
     let (version, name, _) = MIGRATIONS[0];
     assert_eq!(version, 1);
     assert_eq!(
         name, "baseline",
         "the baseline must not reuse the old chain's name for version 1"
     );
+    // Numbers are allocated per stream of work, so a branch may skip the
+    // numbers other streams hold; they still only go up.
     let mut names = std::collections::HashSet::new();
-    let mut previous = 0_i64;
+    let mut previous = 0;
     for (version, name, _) in MIGRATIONS {
-        assert!(
-            *version > previous,
-            "migration version {version} ({name}) must be greater than {previous}"
-        );
+        assert!(*version > previous, "migration {version} is out of order");
         previous = *version;
         assert!(names.insert(*name), "migration name {name} is reused");
     }
@@ -639,7 +638,10 @@ fn with_provisional_notifications(db: Database) -> Database {
 #[test]
 fn provisional_notifications_upgrade_preserves_data_and_backfills_call_kinds() {
     let db = provisional_notification_database();
-    assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 39);
+    assert_eq!(
+        super::run_migrations_on_connection(db.conn()).unwrap(),
+        MIGRATIONS.len() - 18
+    );
     assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 0);
     let saved: (
         String,
@@ -781,6 +783,7 @@ fn provisional_notifications_upgrade_preserves_data_and_backfills_call_kinds() {
             (54, "guardian_approval_subjects".into()),
             (55, "unit_statement_outbox".into()),
             (56, "status_list_documents".into()),
+            (61, "chat_message_cached_input".into()),
             (62, "chat_title_origin".into())
         ]
     );
@@ -829,7 +832,7 @@ fn notifications_migrate_fresh_and_current_main_without_changing_existing_calls(
         }
         assert_eq!(
             super::run_migrations_on_connection(db.conn()).unwrap(),
-            57 - prior_version
+            MIGRATIONS.len() - prior_version
         );
         assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 0);
         db.conn().execute_batch(
@@ -915,7 +918,10 @@ fn provisional_notifications_failed_upgrade_reopens_and_retries_atomically() {
     db.conn()
         .execute_batch("DROP TRIGGER fail_upgrade")
         .unwrap();
-    assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 39);
+    assert_eq!(
+        super::run_migrations_on_connection(db.conn()).unwrap(),
+        MIGRATIONS.len() - 18
+    );
     assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 0);
 }
 

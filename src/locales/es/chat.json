@@ -106,6 +106,7 @@
     "unverifiedHint": "Esta referencia no es una de las fuentes enviadas con la pregunta.",
     "sourceHint": "Abrir la lección citada",
     "usage": "{input} de entrada · {output} de salida",
+    "cachedInput": "{cached} en caché",
     "interruptedTitle": "Respuesta interrumpida",
     "interruptedBody": "La respuesta se detuvo antes de terminar. Es posible que el proveedor ya haya contado la solicitud.",
     "failedTitle": "Sin respuesta",

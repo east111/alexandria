@@ -213,6 +213,8 @@ fn confirm_request(model: &str, question: &serde_json::Value) -> ChatRequest {
         messages: vec![Message::system(CONFIRM_PROMPT), Message::user(payload)],
         max_output_tokens: MAX_OUTPUT_TOKENS,
         temperature: None,
+        output_schema: None,
+        cache_prefix: 0,
     }
 }
 
@@ -412,6 +414,8 @@ pub(crate) fn plan_db(
             messages: vec![Message::system(SYSTEM_PROMPT), Message::user(payload)],
             max_output_tokens: MAX_OUTPUT_TOKENS,
             temperature: None,
+            output_schema: None,
+            cache_prefix: 0,
         };
         requests.push(PlannedProbe {
             ordinal,
