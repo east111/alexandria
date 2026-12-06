@@ -1,6 +1,6 @@
 # Spike: which on-device search model, if any
 
-Triage: ready-for-human
+Triage: done
 Type: task
 Repos: alexandria
 Part of: docs/small-models-spec.md
@@ -28,7 +28,7 @@ Also commit the relevance judgement set, split into a held-out set and a develop
 - [x] Notes hold the report: one answer per question, with the measurement behind each number and the device or platform it was taken on.
 - [x] The report states whether a candidate meets the ship rule (works on all five platforms) and names the checkpoint, revision, file sizes and hashes for ticket 04; or says that none does.
 - [x] The judgement set is committed with a held-out and a development split, covering all nine app languages, with the three query kinds labelled.
-- [ ] The owner's approval of the report is recorded as a dated note before this ticket is set to done. If no candidate meets the ship rule, the owner decides what happens to tickets 04, 06 and 07; ticket 05 can still ship.
+- [x] The owner's approval of the report is recorded as a dated note before this ticket is set to done. If no candidate meets the ship rule, the owner decides what happens to tickets 04, 06 and 07; ticket 05 can still ship.
 
 ## Pointers
 
@@ -152,10 +152,14 @@ Development top-five hits were the same with each platform's own passages and wi
 
 **Measurement code.** The research scaffolding (runners, probes, reproduction notes and the per-locale, per-kind retrieval metrics) stays in the private research commits `b456fb2f`, `5122a236`, `16213fc8` and the 2026-12-06 commit, and off the default branch, as this ticket requires. No model weights, ONNX files or binaries are committed. What ticket 06 needs goes into product code instead: a parity test (scalar-left subtraction and one development query against a stored reference vector, cosine ≥ 0.99) and the scorer, re-implemented as a Rust test over the committed judgement fixtures.
 
-**Owner decisions needed.**
+**Questions submitted for owner review.**
 
 1. Approve this report and its recommendation: multilingual-e5-small INT8 at the pinned revision, through tract 0.22.6, with ready-made skill vectors.
 2. Accept simulator, emulator and VM evidence as meeting the five-platform ship rule, with phone latency, memory, battery and heat measured in ticket 08 before ticket 07 rolls out. The alternative is to require a physical-phone run before tickets 04 and 06 start.
 3. Approve the two dependency changes ticket 06 makes: `tract-onnx` 0.21 → 0.22 (also used by Sentinel) and the pure-Rust `tokenizers` crate.
 4. Decide whether the research commits are kept, for example pushed as a branch. They are not merged.
 5. The independent native-speaker review of the judgement set, noted on 2026-12-05, is still open.
+
+### 2026-12-06 implementation approval
+
+The owner approved the pinned multilingual-e5-small INT8 pack, tract 0.22.6, the pure-Rust tokenizer and precomputed skill vectors. The five-platform results in this report meet the implementation gate for tickets 04–07. Ticket 08 must record performance on a physical phone, including latency, memory use, battery use and thermal behaviour, before semantic results roll out. Independent native-speaker review of the judgements remains outstanding. The reproduction harness stays on its private local research branch.
