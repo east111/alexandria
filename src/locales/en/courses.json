@@ -160,7 +160,10 @@
     "shortAnswerPlaceholder": "Type your answer…",
     "previous": "Previous",
     "next": "Next",
-    "submitQuiz": "Submit Quiz"
+    "submitQuiz": "Submit Quiz",
+    "showHint": "Show hint",
+    "nextHint": "Next hint ({shown} of {total})",
+    "hintStep": "Hint {step} of {total}:"
   },
   "mcq": {
     "parseError": "Couldn't read this question. ({error})",

@@ -787,14 +787,40 @@ pub fn undo_run(conn: &Connection, id: &str, expected: i64) -> Result<StudioDocu
     if doc.revision != expected || doc.value.status != "applied" {
         return Err(Error::Conflict);
     }
-    let target = authoring_target(&tx, &doc.value.course_id, &doc.value.element_id)?;
-    if Some(fingerprint(&target)?) != doc.value.applied_fingerprint {
-        return Err(Error::Conflict);
+    if let Some(kept_id) = doc
+        .value
+        .draft
+        .as_ref()
+        .and_then(|meta| meta.kept_element_id.clone())
+    {
+        let created =
+            authoring_target(&tx, &doc.value.course_id, &kept_id).map_err(|_| Error::Conflict)?;
+        if Some(fingerprint(&created)?) != doc.value.applied_fingerprint {
+            return Err(Error::Conflict);
+        }
+        let (chapter_id, position): (String, i64) = tx.query_row(
+            "SELECT chapter_id, position FROM course_elements WHERE id=?1",
+            [&kept_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        tx.execute("DELETE FROM course_elements WHERE id=?1", [&kept_id])?;
+        tx.execute(
+            "UPDATE course_elements SET position = position - 1 WHERE chapter_id=?1 AND position > ?2",
+            params![chapter_id, position],
+        )?;
+        if let Some(meta) = doc.value.draft.as_mut() {
+            meta.kept_element_id = None;
+        }
+    } else {
+        let target = authoring_target(&tx, &doc.value.course_id, &doc.value.element_id)?;
+        if Some(fingerprint(&target)?) != doc.value.applied_fingerprint {
+            return Err(Error::Conflict);
+        }
+        tx.execute(
+            "UPDATE course_elements SET content_inline=?1,content_cid=NULL WHERE id=?2",
+            params![doc.value.original_content, doc.value.element_id],
+        )?;
     }
-    tx.execute(
-        "UPDATE course_elements SET content_inline=?1,content_cid=NULL WHERE id=?2",
-        params![doc.value.original_content, doc.value.element_id],
-    )?;
     doc.value.status = "undone".into();
     let saved = put(&tx, "run", id, expected, &doc.value)?;
     tx.commit()?;

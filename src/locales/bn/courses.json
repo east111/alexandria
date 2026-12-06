@@ -142,7 +142,10 @@
     "shortAnswerPlaceholder": "আপনার উত্তর লিখুন…",
     "previous": "পূর্ববর্তী",
     "next": "পরবর্তী",
-    "submitQuiz": "কুইজ জমা দিন"
+    "submitQuiz": "কুইজ জমা দিন",
+    "showHint": "ইঙ্গিত দেখুন",
+    "nextHint": "পরবর্তী ইঙ্গিত ({total}-এর {shown})",
+    "hintStep": "ইঙ্গিত {step}/{total}:"
   },
   "mcq": {
     "parseError": "এই প্রশ্নটি পড়া যায়নি। ({error})",

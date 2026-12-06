@@ -142,7 +142,10 @@
     "shortAnswerPlaceholder": "మీ సమాధానాన్ని టైప్ చేయండి…",
     "previous": "మునుపటి",
     "next": "తదుపరి",
-    "submitQuiz": "క్విజ్‌ను సమర్పించు"
+    "submitQuiz": "క్విజ్‌ను సమర్పించు",
+    "showHint": "సూచన చూపించు",
+    "nextHint": "తదుపరి సూచన ({total}లో {shown})",
+    "hintStep": "సూచన {step}/{total}:"
   },
   "mcq": {
     "parseError": "ఈ ప్రశ్నను చదవలేకపోయాం. ({error})",

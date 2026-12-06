@@ -174,7 +174,8 @@
       "errNeedQuestion": "Ajoutez au moins une question.",
       "errNoPrompt": "La question {number} n'a pas d'énoncé.",
       "errTooFewOptions": "La question {number} a besoin d'au moins deux options.",
-      "errNoCorrect": "La question {number} n'a aucune bonne réponse marquée."
+      "errNoCorrect": "La question {number} n'a aucune bonne réponse marquée.",
+      "hintsHeading": "Indices"
     },
     "text": {
       "heading": "Corps de la leçon (Markdown)",
@@ -419,7 +420,63 @@
         "local": "sur cet appareil",
         "private_network": "sur votre réseau",
         "cloud": "hébergé"
-      }
+      },
+      "draftForLesson": "Brouillon pour la leçon",
+      "draftHints": "Rédiger des indices",
+      "draftType": "Type de brouillon",
+      "kinds": {
+        "summary": "Résumé avec termes clés",
+        "quiz": "Quiz d’entraînement",
+        "hint_ladder": "Indices en trois étapes",
+        "flashcards": "Cartes mémoire"
+      },
+      "setupTitles": {
+        "summary": "Rédiger un résumé avec les termes clés",
+        "quiz": "Rédiger un quiz d’entraînement",
+        "hint_ladder": "Rédiger trois indices progressifs",
+        "flashcards": "Rédiger des cartes mémoire"
+      },
+      "setupHelps": {
+        "summary": "Un modèle que vous avez configuré rédige un court résumé et les termes clés de cette leçon. Rien n'entre dans la leçon tant que vous ne l'avez pas conservé.",
+        "quiz": "Un modèle que vous avez configuré rédige des questions à choix unique à partir de cette leçon. Rien n'entre dans le cours tant que vous ne l'avez pas conservé.",
+        "hint_ladder": "Un modèle que vous avez configuré rédige trois indices progressifs pour une question. Rien n'entre dans le quiz tant que vous ne l'avez pas conservé.",
+        "flashcards": "Un modèle que vous avez configuré rédige des cartes mémoire de révision pour cette leçon. Rien n'entre dans la leçon tant que vous ne l'avez pas conservé."
+      },
+      "sendsQuestionTo": "Envoie cette question, ses options et sa réponse à {name} ({location}, {host}).",
+      "noQuestionsForHints": "Ajoutez et enregistrez au moins une question avant de demander des indices.",
+      "panelTitles": {
+        "summary": "Brouillon de résumé",
+        "quiz": "Brouillon de quiz",
+        "hint_ladder": "Brouillon d’indices",
+        "flashcards": "Brouillon de cartes mémoire"
+      },
+      "keepHelps": {
+        "summary": "Conserver ajoute le résumé et les termes clés à la fin de la leçon.",
+        "quiz": "Conserver ajoute un quiz d’entraînement juste après cette leçon.",
+        "hint_ladder": "Conserver attache ces trois indices à la question. Le cours publié inclut cette question d’entraînement, sa réponse et les indices.",
+        "flashcards": "Conserver ajoute ces cartes mémoire à la fin de la leçon."
+      },
+      "keptMessages": {
+        "summary": "Ajouté à la fin de la leçon.",
+        "quiz": "Ajouté comme quiz d’entraînement après cette leçon.",
+        "hint_ladder": "Attaché à la question.",
+        "flashcards": "Ajouté à la fin de la leçon."
+      },
+      "quizTitle": "Quiz : {lesson}",
+      "question": "Question",
+      "questionNumber": "Question {number}",
+      "addQuestion": "Ajouter une question",
+      "removeQuestion": "Retirer la question {number}",
+      "optionNumber": "Option {number}",
+      "correctOption": "Correcte",
+      "addOption": "Ajouter une option",
+      "removeOption": "Retirer l’option {number}",
+      "hintStep": "Indice {step}",
+      "flashcards": "Cartes mémoire",
+      "cardFront": "Recto",
+      "cardBack": "Verso",
+      "addCard": "Ajouter une carte",
+      "removeCard": "Retirer {front}"
     }
   }
 }
