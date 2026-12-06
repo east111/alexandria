@@ -24,7 +24,7 @@ for (const viewport of PHONES) {
         }
       }
       await bar.getByRole('button', { name: 'Open search' }).click()
-      await expect(page.getByRole('dialog', { name: 'Search' }).getByRole('textbox')).toBeFocused()
+      await expect(page.getByRole('dialog', { name: 'Search' }).getByRole('combobox', { name: 'Search' })).toBeFocused()
     })
 
     test(`account menu offers Forward and theme (${viewport.width}, ${theme})`, async ({ page }) => {

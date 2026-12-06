@@ -188,7 +188,7 @@ onMounted(load)
   <template v-if="policy?.enabled">
     <AppButton
       type="button"
-      :class="inFooter ? 'footer-tutor' : 'fixed bottom-20 end-4 z-40 shadow-lg md:bottom-20 md:end-6'"
+      :class="inFooter ? 'footer-tutor' : 'floating-tutor bottom-20 end-4 z-40 shadow-lg md:end-6'"
       :variant="inFooter ? 'secondary' : 'primary'"
       :title="inFooter ? t('learn.player.tutorOpen') : undefined"
       :aria-label="t('learn.player.tutorOpen')"
@@ -295,5 +295,6 @@ onMounted(load)
 </template>
 
 <style scoped>
+.floating-tutor { position: fixed; }
 .footer-tutor { width: 44px; height: 44px; padding: 0; }
 </style>

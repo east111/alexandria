@@ -85,8 +85,7 @@ for (const viewport of PHONES) {
         const micButton = page.locator('main button[title*="microphone" i], main button[title*="mute" i], main button[title*="Mic" i]').first()
         await expect(micButton).toBeVisible()
         // Call stage sits between the call header and the bottom control bar.
-        const callRoot = routeRoot(page)
-        const stage = callRoot.locator('> div').nth(1).locator('> div > div').first()
+        const stage = page.locator('.stage-region')
         await expect(stage).toBeVisible()
         const chrome = await chromeAround(page, stage)
         expect(chrome.total, `call chrome on ${path}`).toBeLessThanOrEqual(118)
