@@ -13,7 +13,7 @@ vi.mock('vue-router', () => ({
 it.each([true, false])('leaves on the first action and blocks the original inviter only when chosen (%s)', async block => {
   mocks.invoke.mockReset().mockImplementation(async (command: string) => {
     if (command === 'tutoring_status') return {
-      session_id: 'room', session_title: 'Fixture', invitation: 'original-host-ticket',
+      requires_guardian: true, session_id: 'room', session_title: 'Fixture', invitation: 'original-host-ticket',
       ticket: 'local-share-ticket', audio_enabled: false, video_enabled: false, peers: [], started_at: Date.now(),
     }
     if (command === 'tutoring_list_sessions') return [{ id: 'room', title: 'Fixture', kind: 'tutoring' }]

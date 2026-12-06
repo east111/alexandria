@@ -126,7 +126,7 @@ export function motionBackend({ inCall = true, theme = 'light', locale = 'en', i
   let pendingQuestion = ''
 
   // A live tutoring call this device is in, with the camera off.
-  const call: TutoringSessionStatus = { session_id: 'session-fixture', session_title: 'Sorting help', ticket: 'ticket-fixture',
+  const call: TutoringSessionStatus = { requires_guardian: false, session_id: 'session-fixture', session_title: 'Sorting help', ticket: 'ticket-fixture',
     peers: [], video_enabled: false, audio_enabled: true, screen_sharing: false, camera_name: null, started_at: Date.now() }
   const callInfo: TutoringSessionInfo = { id: call.session_id, title: call.session_title, ticket: call.ticket, status: 'active',
     created_at: '2026-11-04', ended_at: null, kind: callKind, context_id: callKind === 'tutoring' ? null : 'interview-fixture' }

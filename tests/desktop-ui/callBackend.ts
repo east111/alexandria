@@ -147,7 +147,7 @@ export function callBackend(scenario: CallScenario) {
   // The camera is published but has no system name, so the page keeps the
   // room's self frame and never opens a camera preview of its own.
   const status = (): TutoringSessionStatus => ({
-    session_id: roomId, session_title: room.title, ticket: 'ticket-fixture', peers: peers(),
+    session_id: roomId, session_title: room.title, ticket: 'ticket-fixture', requires_guardian: false, peers: peers(),
     video_enabled: self.video, audio_enabled: self.micOn, self_speaking: self.speaking, screen_sharing: false, camera_name: null, started_at: startedAt,
   })
   const kinds = { own: 'interview_assistant', panel: 'interview_panel', candidate: 'interview_candidate', tutoring: 'tutoring' } as const

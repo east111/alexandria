@@ -228,6 +228,7 @@ impl<'a> ParticipantAudio<'a> {
 /// Status of the active session.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionStatus {
+    pub requires_guardian: bool,
     pub invitation: Option<String>,
     pub session_id: String,
     pub session_title: String,
@@ -324,6 +325,7 @@ pub(super) struct ActiveSession<M: MediaDevices> {
     /// [`Core::generation`].
     generation: u64,
     invitation: Option<String>,
+    requires_guardian: bool,
     kind: CallKind,
     seat_authority: Option<interview_consent::SeatAuthority>,
     session_title: String,
@@ -627,6 +629,11 @@ impl<M: MediaDevices> CallManager<M> {
             classroom_call,
         } = request;
         let result = async {
+            let requires_guardian = records
+                .run("tutoring.room.supervision", |db| {
+                    super::safety::protected(db.conn()).map_err(|e| e.to_string())
+                })
+                .await?;
             let endpoint = &network.endpoint;
             let our_node_id = endpoint.id().to_string();
             let home_relay = endpoint.addr().relay_urls().next().map(|u| u.to_string());
@@ -763,6 +770,7 @@ impl<M: MediaDevices> CallManager<M> {
                 session_id: session_id.clone(),
                 generation,
                 invitation: join_ticket.map(str::to_owned),
+                requires_guardian,
                 session_title: title.clone(),
                 handle,
                 broadcast,
@@ -1458,6 +1466,7 @@ impl<M: MediaDevices> CallManager<M> {
         let inner = self.core.inner.lock().await;
         let session = inner.as_ref().filter(|_| self.core.tasks.is_open())?;
         Some(SessionStatus {
+            requires_guardian: session.requires_guardian,
             invitation: session.invitation.clone(),
             session_id: session.session_id.clone(),
             session_title: session.session_title.clone(),

@@ -2029,6 +2029,7 @@ export interface TutoringPeer {
 }
 
 export interface TutoringSessionStatus {
+  requires_guardian: boolean
   invitation?: string | null
   session_id: string
   session_title: string

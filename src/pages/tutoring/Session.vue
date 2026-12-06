@@ -138,7 +138,11 @@ watch(() => lastError.value, () => {
 })
 
 const isActive = computed(() => sessionStatus.value?.session_id === sessionId.value)
-useAndroidBack(() => isActive.value, () => { showLeaveConfirm.value = true })
+function requestLeave() {
+  if (sessionStatus.value?.requires_guardian) void handleLeave()
+  else showLeaveConfirm.value = true
+}
+useAndroidBack(() => isActive.value, requestLeave)
 const sessionRecord = computed(() => sessions.value.find(s => s.id === sessionId.value))
 // What this call is for. An interview or classroom call shows on this
 // screen too, but offers no invite and leads back to its own home.
@@ -428,7 +432,7 @@ function stopLocalCapture() {
   speech.stop()
 }
 onBeforeRouteLeave(async () => {
-  if (isActive.value) {
+  if (isActive.value && sessionStatus.value?.requires_guardian) {
     stopLocalCapture()
     await leaveRoom()
   }
@@ -691,7 +695,7 @@ function peerInitials(nodeId: string): string {
       </template>
 
       <template #controls="{ openPanel, phone }">
-        <button v-if="callKind === 'tutoring' && sessionStatus?.invitation" class="min-h-11 text-sm underline" @click="handleLeave(true)">{{ t('guardian.safety.leaveBlock') }}</button>
+        <button v-if="sessionStatus?.requires_guardian && sessionStatus.invitation" class="min-h-12 min-w-12 text-sm underline" @click="handleLeave(true)">{{ t('guardian.safety.leaveBlock') }}</button>
         <LiveSessionControls
           :compact="phone"
           :actions="phone ? surface.phone : surface.desktop"
@@ -710,7 +714,7 @@ function peerInitials(nodeId: string): string {
           @toggle-audio="handleToggleAudio"
           @toggle-video="handleToggleVideo"
           @toggle-screen-share="handleToggleScreenShare"
-          @end="callKind === 'tutoring' ? handleLeave() : showLeaveConfirm = true"
+          @end="requestLeave"
         />
       </template>
 
