@@ -547,6 +547,11 @@ Private encrypted sync between devices sharing the same mnemonic:
 - Append-only merge for evidence records
 - SQL injection prevention via table name allowlist
 
+Paired devices share the last lesson opened in a course. Each device stores its
+own scroll offset for a text lesson in the active profile and restores it after
+the lesson layout is ready. Completing the lesson clears its local offset,
+including when the completion arrives from a paired device.
+
 See [Protocol Specification](protocol-specification.md) for full wire formats.
 
 ---
