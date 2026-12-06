@@ -424,7 +424,44 @@ pub fn merge_lww_rows(
                 match local_updated {
                     Some(local_ts) => {
                         // LWW: remote wins if strictly newer
-                        if row.updated_at > local_ts {
+                        let mut take_remote = row.updated_at > local_ts;
+                        if table_name == "enrollments" {
+                            // A pre-bookmark-clock peer also advanced updated_at for navigation.
+                            // Only an explicit restart starts a later active enrolment.
+                            if let (Some(status), Some(started)) =
+                                (data["status"].as_str(), data["enrolled_at"].as_str())
+                            {
+                                let (local_status, local_start): (String, String) = conn
+                                    .query_row(
+                                        "SELECT status, enrolled_at FROM enrollments WHERE id=?1",
+                                        [&row.row_id],
+                                        |r| Ok((r.get(0)?, r.get(1)?)),
+                                    )
+                                    .map_err(|e| e.to_string())?;
+                                if (status == "active") != (local_status == "active") {
+                                    take_remote = started > local_start.as_str()
+                                        || (started == local_start && status != "active");
+                                }
+                            }
+                        }
+                        if table_name == "enrollment_bookmarks" && row.updated_at == local_ts {
+                            let local: Option<String> = conn
+                                .query_row(
+                                    "SELECT element_id FROM enrollment_bookmarks WHERE id=?1",
+                                    [&row.row_id],
+                                    |r| r.get(0),
+                                )
+                                .map_err(|e| e.to_string())?;
+                            // A restart clears the bookmark. For simultaneous opens on two
+                            // devices choose the same lesson whichever snapshot arrives first.
+                            if let Some(local) = local {
+                                take_remote = data["element_id"].is_null()
+                                    || data["element_id"]
+                                        .as_str()
+                                        .is_some_and(|remote| remote > local.as_str());
+                            }
+                        }
+                        if take_remote {
                             apply_row_update(conn, table_name, &row.row_id, data)?;
                             merged += 1;
                         }
@@ -661,6 +698,7 @@ fn sanitize_table_name(name: &str) -> Result<&str, String> {
     // be referenced during sync operations
     const ALLOWED: &[&str] = &[
         "enrollments",
+        "enrollment_bookmarks",
         "element_progress",
         "course_notes",
         "course_enrollments",
@@ -900,8 +938,15 @@ pub fn local_stake_address(conn: &Connection) -> Result<Option<String>, String> 
 fn table_rows_as_sync(conn: &Connection, table: &str) -> Result<Vec<SyncRow>, String> {
     use rusqlite::types::ValueRef;
     let safe = sanitize_table_name(table)?;
+    // Older paired apps read the bookmark on the enrolment row. Its update
+    // time still describes the enrolment alone.
+    let projection = if safe == "enrollments" {
+        "*, (SELECT b.element_id FROM enrollment_bookmarks b WHERE b.id=enrollments.id) AS last_element_id"
+    } else {
+        "*"
+    };
     let mut stmt = conn
-        .prepare(&format!("SELECT * FROM {safe}"))
+        .prepare(&format!("SELECT {projection} FROM {safe}"))
         .map_err(|e| e.to_string())?;
     let col_names: Vec<String> = stmt
         .column_names()
@@ -986,16 +1031,58 @@ impl SyncApplied {
 /// Unknown tables are skipped (defence against a malformed/hostile
 /// payload).
 pub fn apply_sync_payload(conn: &Connection, payload: &SyncPayload) -> Result<SyncApplied, String> {
-    let settings = settings_apply_inbound(conn, &payload.settings)?;
-    let mut rows = 0i64;
-    for (table, table_rows) in &payload.tables {
-        if !SYNCABLE_TABLES.contains(&table.as_str()) {
-            log::warn!("sync: ignoring non-syncable table '{table}' from peer");
-            continue;
+    crate::db::with_transaction(conn, || {
+        let settings = settings_apply_inbound(conn, &payload.settings)?;
+        let mut rows = 0i64;
+        for (table, table_rows) in &payload.tables {
+            if !SYNCABLE_TABLES.contains(&table.as_str()) {
+                log::warn!("sync: ignoring non-syncable table '{table}' from peer");
+                continue;
+            }
+            rows += merge_lww_rows(conn, table, table_rows)?;
         }
-        rows += merge_lww_rows(conn, table, table_rows)?;
-    }
-    Ok(SyncApplied { rows, settings })
+        if !payload
+            .tables
+            .iter()
+            .any(|(table, _)| table == "enrollment_bookmarks")
+        {
+            // A legacy sender carries the bookmark and its only clock on the enrolment.
+            if let Some((_, enrollments)) = payload
+                .tables
+                .iter()
+                .find(|(table, _)| table == "enrollments")
+            {
+                for row in enrollments {
+                    if let Some(data) = &row.data {
+                        let Some(started) = data["enrolled_at"].as_str() else {
+                            continue;
+                        };
+                        let Some(element) = data.get("last_element_id") else {
+                            continue;
+                        };
+                        // A legacy empty bookmark is meaningful on restart. Ordinary status
+                        // changes on another device must leave separately saved progress alone.
+                        let bookmark = element.as_str();
+                        if bookmark.is_none()
+                            && (!element.is_null()
+                                || data["status"] != "active"
+                                || started != row.updated_at)
+                        {
+                            continue;
+                        }
+                        rows += conn.execute(
+                        "INSERT INTO enrollment_bookmarks(id, element_id, updated_at)
+                         SELECT id, ?2, ?3 FROM enrollments WHERE id=?1 AND enrolled_at=?4
+                         ON CONFLICT(id) DO UPDATE SET element_id=excluded.element_id, updated_at=excluded.updated_at
+                         WHERE excluded.updated_at > enrollment_bookmarks.updated_at",
+                        params![row.row_id, bookmark, row.updated_at, started],
+                    ).map_err(|e| e.to_string())? as i64;
+                    }
+                }
+            }
+        }
+        Ok(SyncApplied { rows, settings })
+    })
 }
 
 /// Count of rows carried in a payload (settings + all table rows) —
@@ -1570,7 +1657,7 @@ mod tests {
             .unwrap();
         db.conn()
             .execute(
-                "INSERT INTO enrollments (id, course_id, status, updated_at) VALUES ('enr_1', 'c1', 'active', ?1)",
+                "INSERT INTO enrollments (id, course_id, status, enrolled_at, updated_at) VALUES ('enr_1', 'c1', 'active', '2026-11-30 00:00:00', ?1)",
                 params![updated_at],
             )
             .unwrap();
@@ -1583,7 +1670,7 @@ mod tests {
         crate::enrollment::record_last_lesson(db, "enr_1", lesson).unwrap();
         db.conn()
             .execute(
-                "UPDATE enrollments SET updated_at = ?1 WHERE id = 'enr_1'",
+                "UPDATE enrollment_bookmarks SET updated_at = ?1 WHERE id = 'enr_1'",
                 params![at],
             )
             .unwrap();
@@ -1612,9 +1699,9 @@ mod tests {
         let (_, rows) = sent
             .tables
             .iter()
-            .find(|(table, _)| table == "enrollments")
+            .find(|(table, _)| table == "enrollment_bookmarks")
             .unwrap();
-        assert_eq!(rows[0].data.as_ref().unwrap()["last_element_id"], "l3");
+        assert_eq!(rows[0].data.as_ref().unwrap()["element_id"], "l3");
         sync(&phone, &laptop);
         assert_eq!(resumes_at(&laptop), "l3");
 
@@ -1630,6 +1717,76 @@ mod tests {
         assert_eq!(resumes_at(&phone), "l1");
         sync(&phone, &laptop);
         assert_eq!(resumes_at(&laptop), "l1");
+    }
+
+    #[test]
+    fn opening_a_lesson_offline_and_completing_elsewhere_preserves_both_in_either_order() {
+        for bookmark_first in [true, false] {
+            let phone = device_with_enrolment("2026-12-01 09:00:00");
+            let laptop = device_with_enrolment("2026-12-01 09:00:00");
+            open_lesson(&phone, "l3", "2026-12-01 11:00:00");
+            laptop.conn().execute(
+                "UPDATE enrollments SET status='completed', completed_at='2026-12-01 10:00:00', updated_at='2026-12-01 10:00:00' WHERE id='enr_1'", []
+            ).unwrap();
+            let bookmark = build_sync_payload(phone.conn()).unwrap();
+            let completion = build_sync_payload(laptop.conn()).unwrap();
+            if bookmark_first {
+                apply_sync_payload(laptop.conn(), &bookmark).unwrap();
+                apply_sync_payload(phone.conn(), &completion).unwrap();
+            } else {
+                apply_sync_payload(phone.conn(), &completion).unwrap();
+                apply_sync_payload(laptop.conn(), &bookmark).unwrap();
+            }
+            for device in [&phone, &laptop] {
+                assert_eq!(
+                    device
+                        .conn()
+                        .query_row("SELECT status FROM enrollments", [], |r| r
+                            .get::<_, String>(0))
+                        .unwrap(),
+                    "completed"
+                );
+                assert_eq!(resumes_at(device), "l3");
+            }
+        }
+    }
+
+    #[test]
+    fn legacy_bookmark_arriving_after_completion_preserves_both_until_an_explicit_restart() {
+        let old = device_with_enrolment("2026-12-01 11:00:00");
+        let local = device_with_enrolment("2026-12-01 10:00:00");
+        local
+            .conn()
+            .execute(
+                "UPDATE enrollments SET status='completed', completed_at=updated_at",
+                [],
+            )
+            .unwrap();
+        let mut legacy = build_sync_payload(old.conn()).unwrap();
+        legacy.tables.retain(|(table, _)| table == "enrollments");
+        let data = legacy.tables[0].1[0].data.as_mut().unwrap();
+        data["last_element_id"] = "l3".into();
+        apply_sync_payload(local.conn(), &legacy).unwrap();
+        let status = || {
+            local
+                .conn()
+                .query_row("SELECT status FROM enrollments", [], |r| {
+                    r.get::<_, String>(0)
+                })
+                .unwrap()
+        };
+        assert_eq!(status(), "completed");
+        assert_eq!(resumes_at(&local), "l3");
+        let restart = "2026-12-02 12:00:00";
+        let row = &mut legacy.tables[0].1[0];
+        row.updated_at = restart.into();
+        let data = row.data.as_mut().unwrap();
+        data["updated_at"] = restart.into();
+        data["enrolled_at"] = restart.into();
+        data["last_element_id"] = serde_json::Value::Null;
+        apply_sync_payload(local.conn(), &legacy).unwrap();
+        assert_eq!(status(), "active");
+        assert_eq!(resumes_at(&local), "l1");
     }
 
     #[test]

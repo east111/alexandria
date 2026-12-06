@@ -177,7 +177,8 @@ fn get(db: &crate::db::Database, id: &str) -> Result<Option<Enrollment>, Enrollm
 
 /// The columns [`enrollment_from_row`] reads, in its order.
 const ENROLLMENT_COLUMNS: &str = "id, course_id, course_document_cid, course_document_version, \
-     completion_policy_json, enrolled_at, completed_at, status, updated_at, last_element_id";
+     completion_policy_json, enrolled_at, completed_at, status, updated_at, \
+     (SELECT b.element_id FROM enrollment_bookmarks b WHERE b.id = enrollments.id)";
 
 fn enrollment_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Enrollment> {
     Ok(Enrollment {
@@ -249,6 +250,7 @@ pub fn restart(
              enrolled_at = datetime('now'), updated_at = datetime('now') WHERE id = ?1",
         params![enrollment_id],
     )?;
+    write_bookmark(&tx, enrollment_id, None)?;
     tx.commit()?;
     get(db, enrollment_id)?.ok_or(EnrollmentError::NotEnrolled)
 }
@@ -278,7 +280,7 @@ pub fn resume_lesson(
         .conn()
         .query_row(
             &format!(
-                "SELECT id, last_element_id FROM enrollments WHERE course_id = ?1 \
+                "SELECT id, (SELECT b.element_id FROM enrollment_bookmarks b WHERE b.id = enrollments.id) FROM enrollments WHERE course_id = ?1 \
                  ORDER BY {LAST_ACTIVITY} DESC LIMIT 1"
             ),
             params![course_id],
@@ -327,8 +329,7 @@ fn course_lessons(
 }
 
 /// Records the lesson the learner opened as the enrolment's last lesson.
-/// A change bumps `updated_at`, so enrolment sync carries it to the
-/// learner's other devices and the newer write wins there. Refused for a
+/// The bookmark has its own sync timestamp. Refused for a
 /// lesson outside the enrolment's course.
 pub fn record_last_lesson(
     db: &crate::db::Database,
@@ -350,12 +351,23 @@ pub fn record_last_lesson(
     {
         return Err(EnrollmentError::NotInCourse);
     }
-    db.conn().execute(
-        "UPDATE enrollments SET last_element_id = ?2, updated_at = datetime('now') \
-         WHERE id = ?1 AND last_element_id IS NOT ?2",
-        params![enrollment_id, element_id],
-    )?;
+    write_bookmark(db.conn(), enrollment_id, Some(element_id))?;
     Ok(())
+}
+
+fn write_bookmark(
+    conn: &rusqlite::Connection,
+    enrollment_id: &str,
+    element_id: Option<&str>,
+) -> rusqlite::Result<usize> {
+    conn.execute(
+        "INSERT INTO enrollment_bookmarks(id, element_id, updated_at)
+         VALUES (?1, ?2, strftime('%Y-%m-%d %H:%M:%f','now'))
+         ON CONFLICT(id) DO UPDATE SET element_id=excluded.element_id,
+             updated_at=max(excluded.updated_at, strftime('%Y-%m-%d %H:%M:%f', enrollment_bookmarks.updated_at, '+0.001 seconds'))
+         WHERE element_id IS NOT excluded.element_id",
+        params![enrollment_id, element_id],
+    )
 }
 
 /// Saves how far down a text lesson the learner has read on this device.
@@ -1199,7 +1211,7 @@ mod tests {
     }
 
     #[test]
-    fn recording_the_last_lesson_bumps_the_enrolment_for_sync() {
+    fn recording_the_last_lesson_preserves_the_enrolment_clock() {
         let db = test_db();
         let enrollment_id = course_with_three_lessons(&db);
         db.conn()
@@ -1211,7 +1223,7 @@ mod tests {
         record_last_lesson(&db, &enrollment_id, "l2").unwrap();
         let row = list(&db, None).unwrap().remove(0);
         assert_eq!(row.last_element_id.as_deref(), Some("l2"));
-        assert!(row.updated_at.as_str() > "2000-01-01 00:00:00");
+        assert_eq!(row.updated_at, "2000-01-01 00:00:00");
 
         assert!(matches!(
             record_last_lesson(&db, &enrollment_id, "elsewhere"),
