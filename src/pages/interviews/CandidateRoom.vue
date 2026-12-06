@@ -108,7 +108,9 @@ async function join(automatic = false) {
   if (!active || joining.value || !ticket.value || needsChoice.value) return
   joining.value = true
   error.value = null
-  let runCheck = checkAsked.value && checkChoice.value === 'run'
+  let runCheck = false
+  let joined = false
+  let handedOff = false
   try {
     // Discovery and a cached ticket are prompts, never permission to join.
     const current = await panelApi.candidateRoom(cloud.value, interviewId.value)
@@ -131,20 +133,14 @@ async function join(automatic = false) {
         microphone: checkMicrophone.value,
       })
     }
-    if (!active || (automatic && !autoJoin.value)) {
-      if (runCheck) await interviewCheck.abandon()
-      return
-    }
+    if (!active || (automatic && !autoJoin.value)) return
     const room = await tutoring.joinRoom(ticket.value, undefined, undefined, deviceChoice.camera, deviceChoice.mic, deviceChoice.speaker, {
       kind: 'interview_candidate',
       contextId: interviewId.value,
       media: { ...media.value },
     })
-    if (!active) {
-      await tutoring.leaveRoom()
-      if (runCheck) await interviewCheck.abandon()
-      return
-    }
+    joined = true
+    if (!active) return
     // The panel records the candidate's choices only from this device.
     await candidateChoices.announce({
       transcript: allowTranscript.value,
@@ -157,15 +153,20 @@ async function join(automatic = false) {
     // once the call is up.
     if (runCheck) await interviewCheck.listen()
     if (!active) return
-    await router.push(`/interview-call/${room.id}?cloud=${encodeURIComponent(cloud.value)}`)
+    const failure = await router.push(`/interview-call/${room.id}?cloud=${encodeURIComponent(cloud.value)}`)
+    handedOff = !failure
   } catch (cause) {
     autoJoin.value = false
     ticket.value = null
     if (active && !timer) timer = window.setInterval(() => void check(), POLL_MS)
-    if (runCheck) await interviewCheck.abandon()
     error.value = errorMessage(cause)
   } finally {
-    joining.value = false
+    try {
+      if (!handedOff && joined) await tutoring.leaveRoom()
+    } finally {
+      joining.value = false
+      if (!handedOff && runCheck) await interviewCheck.abandon()
+    }
   }
 }
 

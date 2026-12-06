@@ -138,6 +138,15 @@ for (const how of ['the panel ends the room', 'the candidate leaves'] as const) 
   })
 }
 
+for (const checks of [false, true]) {
+  test(`leaving the minimized candidate call opens its closing card with checks ${checks}`, async ({ page }) => {
+    await openCall(page, { seat: 'candidate', checks })
+    await page.evaluate(() => (window as unknown as { callFixture: { navigate: (path: string) => Promise<void> } }).callFixture.navigate('/elsewhere'))
+    await page.getByTestId('mini-call').getByRole('button', { name: 'Leave', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'The interview has ended' })).toBeVisible()
+  })
+}
+
 test('after the integrity check the closing card shows what was shared', async ({ page }) => {
   await openCall(page, { seat: 'candidate', checks: true })
   await page.evaluate(() => (window as unknown as { callFixture: { endRoom: () => void } }).callFixture.endRoom())

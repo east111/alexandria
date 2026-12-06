@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
   query: {} as Record<string, string>,
   joinRoom: vi.fn(),
+  leaveRoom: vi.fn(),
   listDevices: vi.fn(),
   push: vi.fn(),
   begin: vi.fn(),
@@ -19,7 +20,7 @@ const unsent = ref<{ interviewId: string; cloud: string; sessionId: string } | n
 const sendError = ref<string | null>(null)
 vi.mock('@/composables/useLocalApi', () => ({ useLocalApi: () => ({ invoke: (cmd: string, ...args: unknown[]) => cmd === 'hiring_history' ? Promise.resolve([]) : mocks.invoke(cmd, ...args) }) }))
 vi.mock('@/composables/useTutoringRoom', () => ({
-  useTutoringRoom: () => ({ joinRoom: mocks.joinRoom, listDevices: mocks.listDevices }),
+  useTutoringRoom: () => ({ joinRoom: mocks.joinRoom, leaveRoom: mocks.leaveRoom, listDevices: mocks.listDevices }),
 }))
 vi.mock('@/composables/useInterviewCheck', () => ({
   useInterviewCheck: () => ({
@@ -131,6 +132,23 @@ describe('CandidateRoom', () => {
     // Voice checks (when chosen) listen to the call's own stream, so after joining.
     expect(mocks.joinRoom.mock.invocationCallOrder[0]!).toBeLessThan(mocks.listen.mock.invocationCallOrder[0]!)
     expect(mocks.push).toHaveBeenCalledWith(`/interview-call/room-7?cloud=${encodeURIComponent('http://127.0.0.1:8787')}`)
+  })
+
+  it('leaves the room and stops the check when the candidate exits during voice setup', async () => {
+    let finish!: () => void
+    mocks.listen.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve }))
+    mocks.invoke.mockResolvedValue({ ticket: 'ticket', integrityCheck: true })
+    const wrapper = mountRoom()
+    await flushPromises()
+    await wrapper.get('[data-testid=check-run]').setValue(true)
+    await wrapper.get('[data-testid=join-interview]').trigger('click')
+    await flushPromises()
+    wrapper.unmount()
+    finish()
+    await flushPromises()
+    expect(mocks.leaveRoom).toHaveBeenCalledTimes(1)
+    expect(mocks.abandon).toHaveBeenCalledTimes(1)
+    expect(mocks.push).not.toHaveBeenCalled()
   })
 
   it('passes the voice-check choice to the check', async () => {

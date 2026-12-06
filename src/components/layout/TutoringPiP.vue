@@ -5,8 +5,9 @@ import { useRoute, useRouter } from 'vue-router'
 import { usePlatform } from '@/composables/usePlatform'
 import { useTutoringRoom } from '@/composables/useTutoringRoom'
 import { useInterviewCheck } from '@/composables/useInterviewCheck'
+import { useCandidateChoices } from '@/composables/useCandidateChoices'
 import { useSentinel } from '@/composables/useSentinel'
-import { callHome, callScreen, callWording } from '@/utils/callKinds'
+import { callHome, callScreen, callWording, type CallRecord } from '@/utils/callKinds'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -26,6 +27,7 @@ const {
   sessions,
 } = useTutoringRoom()
 const interviewCheck = useInterviewCheck()
+const candidateChoices = useCandidateChoices()
 const sentinel = useSentinel()
 
 // The call's own record says what it is for, and so where it lives.
@@ -89,13 +91,16 @@ async function handleToggleAudio() {
  * back while the call goes on.
  */
 async function handleLeave() {
-  const call = callRecord.value ?? { id: sessionId.value }
+  const call: CallRecord = callRecord.value ?? { id: sessionId.value }
   const onCallScreen = route.path === callScreen(call) || route.path.startsWith('/tutoring')
   try {
     await leaveRoom()
     const next = await interviewCheck.finish()
     if (sentinel.isActive.value) await sentinel.stop()
-    if (next) await router.push(next)
+    if (call.kind === 'interview_candidate') {
+      candidateChoices.clear()
+      await router.push({ path: callScreen(call), query: { ...(next ? router.resolve(next).query : {}), left: '1' } })
+    } else if (next) await router.push(next)
     else if (onCallScreen) await router.push(callHome(call))
   } catch {
     // Error is surfaced through the shared tutoring state.

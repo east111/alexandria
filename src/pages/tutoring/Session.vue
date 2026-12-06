@@ -338,7 +338,7 @@ watch(sessionEnded, (ended) => {
 })
 
 // The candidate's interview is over once they leave or the panel ends it.
-const left = ref(false)
+const left = ref(route.query.left === '1' && !isActive.value)
 const closing = computed(() => isCandidate.value && (left.value || sessionEnded.value))
 const shared = ref<SentIntegrityReport[]>([])
 const unsentHere = computed(() => !!interviewId.value && interviewCheck.unsent.value?.interviewId === interviewId.value)
