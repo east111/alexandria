@@ -43,6 +43,7 @@ export function motionBackend({ inCall = true, theme = 'light', locale = 'en', i
   const elements: Element[] = ['Bubble sort', 'Insertion sort', 'Merge sort'].map((title, position) => ({
     id: `reading-${position + 1}`, chapter_id: 'chapter-sorting', title, element_type: 'text',
     content_inline: `<p>${title} compares neighbouring items and moves the larger one along.</p>`
+      + '<pre><code>compare(left, right)</code></pre>'
       + Array.from({ length: 14 }, (_, n) => paragraph(title, n + 1)).join('')
       + '<p>Read more in <a href="https://example.org/further-reading">further reading</a>.</p>',
     content_cid: null, position, duration_seconds: null,
@@ -76,6 +77,7 @@ export function motionBackend({ inCall = true, theme = 'light', locale = 'en', i
     entry('learner.targets', 'sync', 'json', JSON.stringify(goals)),
     entry('ui.active_mode', 'device', 'string', instructor ? 'instructor' : 'learner'),
     entry('ui.theme', 'sync', 'string', theme),
+    entry('ui.sidebar_collapsed', 'sync', 'bool', 'false'),
     entry('user.language', 'sync', 'string', locale),
     entry('ui.sidebar_sections', 'sync', 'json', '{}'),
     entry('notifications.enabled', 'sync', 'bool', 'true'),
@@ -166,7 +168,7 @@ export function motionBackend({ inCall = true, theme = 'light', locale = 'en', i
     get_account_status: { roles: ['learner', 'instructor'], activation_state: 'active', is_minor: false },
     get_local_did: 'did:fixture:motion', 'plugin:event|listen': 1, hydrate_catalog_courses: 0,
     list_courses: courses, list_enrollments: enrollments, list_skills: skills, list_goal_templates: templates,
-    get_progress: [], get_course_completion_status: { ready: false, missing_elements: [], required_count: 0, preview: null },
+    get_reputation: [], get_progress: [], get_course_completion_status: { ready: false, missing_elements: [], required_count: 0, preview: null },
     assessment_plan_goal: { steps: [] }, instructor_inbox: [], search_catalog: [], decision_search: {},
     chat_status: { assessment_active: false }, chat_get_draft: '',
     get_wallet_info: { stake_address: 'stake-instructor', payment_address: 'payment-fixture', has_mnemonic_backup: true },

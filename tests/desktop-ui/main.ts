@@ -1,3 +1,4 @@
+import './platformStub'
 import { createApp, h } from 'vue'
 import { createMemoryHistory, createWebHashHistory, createRouter, RouterView } from 'vue-router'
 import { i18n, setActiveLocale } from '@/i18n'
@@ -62,6 +63,7 @@ if (isAppLocale(requestedLocale)) {
   document.documentElement.dir = directionOf(requestedLocale)
 }
 const screen = params.get('screen')
+const usesAppLayout = screen === 'app-layout' || screen === 'main-app'
 if (screen === 'motion') {
   const { default: MotionFixture } = await import('./MotionFixture.vue')
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: MotionFixture }] })
@@ -126,10 +128,10 @@ if (screen === 'motion') {
     path: () => router.currentRoute.value.fullPath,
     openLink: (url: string) => useDeepLinks().openLink(url),
   } })
-} else if (screen === 'motion-surfaces' || screen === 'app-layout') {
+} else if (screen === 'motion-surfaces' || usesAppLayout) {
   // `motion-surfaces`: the step 2 motion surfaces in a slim test frame.
-  // `app-layout`: the same pages and the call routes inside the real
-  // `AppLayout` (top bar, tab bar, chat host), for the phone chrome specs.
+  // `app-layout` and `main-app`: the same pages and the call routes inside the real
+  // `AppLayout` (top bar, tab bar, chat host), for the phone chrome and window drag specs.
   // Both run over `motionBackend` and take `?path=` (default `/home`);
   // `?call=off` leaves this device out of the fixture's live call;
   // `?motion=system|reduced|off` stores and applies a motion preference.
@@ -157,6 +159,7 @@ if (screen === 'motion') {
   }
   Object.defineProperty(window, '__TAURI_EVENT_PLUGIN_INTERNALS__', { value: { unregisterListener: () => {} } })
   Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: {
+    metadata: { currentWindow: { label: 'main' } },
     invoke: async (command: string, args?: Record<string, unknown>) => {
       if (args?.event === 'back-button') {
         if (command === 'plugin:app|register_listener') {
@@ -191,13 +194,13 @@ if (screen === 'motion') {
   if (motion) (await import('@/composables/useMotion')).initMotion()
   const page = { render: () => h('p', 'Fixture page') }
   // Route names match the app router's: the shell keys its layout rules on them.
-  const history = screen === 'app-layout' ? createWebHashHistory() : createMemoryHistory()
+  const history = usesAppLayout ? createWebHashHistory() : createMemoryHistory()
   const router = createRouter({ history, routes: [
     { path: '/home', name: 'home', component: () => import('@/pages/Home.vue') },
     { path: '/goals', component: () => import('@/pages/goals/Index.vue') },
     { path: '/courses', name: 'courses', component: () => import('@/pages/courses/Index.vue') },
     // The shell's routes beyond the motion surfaces: the course page and every call.
-    ...screen === 'app-layout' ? [
+    ...usesAppLayout ? [
       { path: '/courses/:id', name: 'course-detail', component: () => import('@/pages/courses/Detail.vue') },
       { path: '/interview-call/:id', name: 'interview-call', component: () => import('@/pages/tutoring/Session.vue') },
       { path: '/interviews/:id', name: 'interview-session', component: () => import('@/pages/interviews/Session.vue') },
@@ -219,7 +222,7 @@ if (screen === 'motion') {
     { path: '/:pathMatch(.*)*', component: page },
   ] })
   await router.push(initialPath)
-  if (screen === 'app-layout') {
+  if (usesAppLayout) {
     const { default: AppLayout } = await import('@/layouts/AppLayout.vue')
     createApp({ render: () => h(AppLayout, null, { default: () => h(RouterView) }) }).use(i18n).use(router).mount('#app')
   } else {
@@ -375,6 +378,16 @@ if (screen === 'motion') {
 } else if (screen === 'confirm-dialog') {
   const { default: ConfirmDialogFixture } = await import('./ConfirmDialogFixture.vue')
   createApp(ConfirmDialogFixture).use(i18n).mount('#app')
+} else if (screen === 'lock') {
+  // The lock screen App.vue shows while a profile locks; `?lock=failed` the
+  // state after cleanup failed, with its retry button.
+  const { default: AppLockScreen } = await import('@/components/auth/AppLockScreen.vue')
+  const state = params.get('lock') === 'failed' ? 'failed' : 'locking'
+  createApp({ render: () => h(AppLockScreen, { state }) }).use(i18n).mount('#app')
+} else if (screen === 'startup') {
+  // The startup screen App.vue shows until the boot route is resolved.
+  const { default: AppStartupStatus } = await import('@/components/auth/AppStartupStatus.vue')
+  createApp(AppStartupStatus).use(i18n).mount('#app')
 } else if (screen === 'skill-atlas') {
   // Keep the props-only fixture free of unrelated page lifecycle and global CSS.
   const { default: SkillAtlasFixture } = await import('./SkillAtlasFixture.vue')
