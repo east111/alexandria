@@ -85,7 +85,7 @@ function toggleSidebar() {
       <!-- Scrolling pages end with room for the chat button. Immersive routes
            and full-screen tasks fill the area without bottom tab padding. -->
       <main class="flex-1 min-w-0 min-h-0" :class="[isImmersiveRoute ? 'overflow-hidden' : 'overflow-y-auto', { 'mobile-content-padding': !isImmersiveRoute && !isTaskRoute }]">
-        <div ref="routeContent" :class="isImmersiveRoute ? 'h-full min-h-0 flex flex-col' : 'px-4 pt-6 pb-8 sm:px-6 lg:px-8'">
+        <div ref="routeContent" :key="route.name === 'learn' ? route.path : undefined" :class="isImmersiveRoute ? 'h-full min-h-0 flex flex-col' : 'px-4 pt-6 pb-8 sm:px-6 lg:px-8'">
           <slot />
         </div>
       </main>

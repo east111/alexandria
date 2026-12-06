@@ -1,5 +1,13 @@
 import { expect, test } from '@playwright/test'
-import { openShell, PHONES } from './appShellHelpers'
+import { navigateShell, openShell, PHONES } from './appShellHelpers'
+
+test('a citation into another course replaces the open lesson', async ({ page }) => {
+  await openShell(page, '/learn/course-sorting?element=reading-1')
+  await expect(page.getByRole('heading', { name: 'Bubble sort', exact: true })).toBeVisible()
+  await navigateShell(page, '/learn/tutorial-recursion?element=video-recursion')
+  await expect(page.getByRole('heading', { name: 'The base case', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Bubble sort', exact: true })).toHaveCount(0)
+})
 
 test('Next twice keeps one player history entry and names the third lesson', async ({ page }) => {
   await openShell(page, '/courses/course-sorting', { viewport: PHONES[0] })
