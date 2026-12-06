@@ -12,7 +12,7 @@ Spec: Shared → Jev stays the decision tier; Testing Decisions → Offline eval
 - Record 1.14 responses for the decisions crate's existing evaluation manifest and contract-test cases, saved as fixtures. Run the contract tests and the offline evaluator (`examples/evaluate.rs`) against them and against the saved 1.13 responses, and record both reports in this ticket's Notes.
 - Only if 1.14 passes: change `MODEL` in `crates/alexandria-decisions` to `jev-1.14.0`. The crate still rejects a reply naming any other model.
 - In the same change, refresh the vendored `alexandria-decisions` (and `alexandria-learning-contracts`, if it differs) in Cloud and monitoring from the app's crates, with each repo's vendor manifest or checksums updated. Three pull requests, merged together.
-- Task approvals for assist, request limits and deadlines do not change. Interface copy stays **Optional AI checks**, **AI provider API key** and **Check with AI**.
+- Task approvals for assist, request limits and deadlines do not change. The feature uses its normal action with the configured key and processing permissions.
 - Propose, do not make, the doc edits that name the pin: the app's `jev-integration.md`, Cloud's `jev-contracts.md` and monitoring's `jev-integration.md`.
 
 ## Acceptance criteria

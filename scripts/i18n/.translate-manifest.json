@@ -2460,7 +2460,17 @@
     "chat.actions.errors.assessmentItem": "f01452ef8d13",
     "chat.actions.errors.generic": "0613f7bc8751",
     "chat.actions.goal.search": "b5f040d2e18e",
-    "chat.actions.goal.searchEmpty": "a4b1c4fd1fb4"
+    "chat.actions.goal.searchEmpty": "a4b1c4fd1fb4",
+    "instructor.studio.draftSource": "f3e11ff71d3f",
+    "instructor.studio.draftOutcome": "f7b76c5368b0",
+    "instructor.studio.draftPrerequisites": "32dfe3b2e2e4",
+    "instructor.studio.draftExample": "30c01551a1ff",
+    "instructor.studio.tutorSource": "0df8d35a60be",
+    "instructor.studio.tutorPrerequisite": "bce2761a27c6",
+    "instructor.studio.tutorOutside": "ea91615ed664",
+    "instructor.studio.tutorAssessment": "ee00256609cb",
+    "instructor.studio.decisionTitle": "861edba00547",
+    "instructor.studio.decisionDisclosure": "dc9d3bebad6b"
   },
   "es": {
     "classrooms.index.title": "f1649526e859",
@@ -4923,7 +4933,17 @@
     "chat.actions.errors.assessmentItem": "f01452ef8d13",
     "chat.actions.errors.generic": "0613f7bc8751",
     "chat.actions.goal.search": "b5f040d2e18e",
-    "chat.actions.goal.searchEmpty": "a4b1c4fd1fb4"
+    "chat.actions.goal.searchEmpty": "a4b1c4fd1fb4",
+    "instructor.studio.draftSource": "f3e11ff71d3f",
+    "instructor.studio.draftOutcome": "f7b76c5368b0",
+    "instructor.studio.draftPrerequisites": "32dfe3b2e2e4",
+    "instructor.studio.draftExample": "30c01551a1ff",
+    "instructor.studio.tutorSource": "0df8d35a60be",
+    "instructor.studio.tutorPrerequisite": "bce2761a27c6",
+    "instructor.studio.tutorOutside": "ea91615ed664",
+    "instructor.studio.tutorAssessment": "ee00256609cb",
+    "instructor.studio.decisionTitle": "861edba00547",
+    "instructor.studio.decisionDisclosure": "dc9d3bebad6b"
   },
   "fr": {
     "classrooms.index.title": "f1649526e859",
@@ -7386,7 +7406,17 @@
     "chat.actions.errors.assessmentItem": "f01452ef8d13",
     "chat.actions.errors.generic": "0613f7bc8751",
     "chat.actions.goal.search": "b5f040d2e18e",
-    "chat.actions.goal.searchEmpty": "a4b1c4fd1fb4"
+    "chat.actions.goal.searchEmpty": "a4b1c4fd1fb4",
+    "instructor.studio.draftSource": "f3e11ff71d3f",
+    "instructor.studio.draftOutcome": "f7b76c5368b0",
+    "instructor.studio.draftPrerequisites": "32dfe3b2e2e4",
+    "instructor.studio.draftExample": "30c01551a1ff",
+    "instructor.studio.tutorSource": "0df8d35a60be",
+    "instructor.studio.tutorPrerequisite": "bce2761a27c6",
+    "instructor.studio.tutorOutside": "ea91615ed664",
+    "instructor.studio.tutorAssessment": "ee00256609cb",
+    "instructor.studio.decisionTitle": "861edba00547",
+    "instructor.studio.decisionDisclosure": "dc9d3bebad6b"
   },
   "hi": {
     "classrooms.index.title": "f1649526e859",
@@ -9849,7 +9879,17 @@
     "chat.actions.errors.assessmentItem": "f01452ef8d13",
     "chat.actions.errors.generic": "0613f7bc8751",
     "chat.actions.goal.search": "b5f040d2e18e",
-    "chat.actions.goal.searchEmpty": "a4b1c4fd1fb4"
+    "chat.actions.goal.searchEmpty": "a4b1c4fd1fb4",
+    "instructor.studio.draftSource": "f3e11ff71d3f",
+    "instructor.studio.draftOutcome": "f7b76c5368b0",
+    "instructor.studio.draftPrerequisites": "32dfe3b2e2e4",
+    "instructor.studio.draftExample": "30c01551a1ff",
+    "instructor.studio.tutorSource": "0df8d35a60be",
+    "instructor.studio.tutorPrerequisite": "bce2761a27c6",
+    "instructor.studio.tutorOutside": "ea91615ed664",
+    "instructor.studio.tutorAssessment": "ee00256609cb",
+    "instructor.studio.decisionTitle": "861edba00547",
+    "instructor.studio.decisionDisclosure": "dc9d3bebad6b"
   },
   "ur": {
     "classrooms.index.title": "f1649526e859",
@@ -12312,7 +12352,17 @@
     "chat.actions.errors.assessmentItem": "f01452ef8d13",
     "chat.actions.errors.generic": "0613f7bc8751",
     "chat.actions.goal.search": "b5f040d2e18e",
-    "chat.actions.goal.searchEmpty": "a4b1c4fd1fb4"
+    "chat.actions.goal.searchEmpty": "a4b1c4fd1fb4",
+    "instructor.studio.draftSource": "f3e11ff71d3f",
+    "instructor.studio.draftOutcome": "f7b76c5368b0",
+    "instructor.studio.draftPrerequisites": "32dfe3b2e2e4",
+    "instructor.studio.draftExample": "30c01551a1ff",
+    "instructor.studio.tutorSource": "0df8d35a60be",
+    "instructor.studio.tutorPrerequisite": "bce2761a27c6",
+    "instructor.studio.tutorOutside": "ea91615ed664",
+    "instructor.studio.tutorAssessment": "ee00256609cb",
+    "instructor.studio.decisionTitle": "861edba00547",
+    "instructor.studio.decisionDisclosure": "dc9d3bebad6b"
   },
   "te": {
     "classrooms.index.title": "f1649526e859",
@@ -14775,7 +14825,17 @@
     "chat.actions.errors.assessmentItem": "f01452ef8d13",
     "chat.actions.errors.generic": "0613f7bc8751",
     "chat.actions.goal.search": "b5f040d2e18e",
-    "chat.actions.goal.searchEmpty": "a4b1c4fd1fb4"
+    "chat.actions.goal.searchEmpty": "a4b1c4fd1fb4",
+    "instructor.studio.draftSource": "f3e11ff71d3f",
+    "instructor.studio.draftOutcome": "f7b76c5368b0",
+    "instructor.studio.draftPrerequisites": "32dfe3b2e2e4",
+    "instructor.studio.draftExample": "30c01551a1ff",
+    "instructor.studio.tutorSource": "0df8d35a60be",
+    "instructor.studio.tutorPrerequisite": "bce2761a27c6",
+    "instructor.studio.tutorOutside": "ea91615ed664",
+    "instructor.studio.tutorAssessment": "ee00256609cb",
+    "instructor.studio.decisionTitle": "861edba00547",
+    "instructor.studio.decisionDisclosure": "dc9d3bebad6b"
   },
   "mr": {
     "classrooms.index.title": "f1649526e859",
@@ -17238,7 +17298,17 @@
     "chat.actions.errors.assessmentItem": "f01452ef8d13",
     "chat.actions.errors.generic": "0613f7bc8751",
     "chat.actions.goal.search": "b5f040d2e18e",
-    "chat.actions.goal.searchEmpty": "a4b1c4fd1fb4"
+    "chat.actions.goal.searchEmpty": "a4b1c4fd1fb4",
+    "instructor.studio.draftSource": "f3e11ff71d3f",
+    "instructor.studio.draftOutcome": "f7b76c5368b0",
+    "instructor.studio.draftPrerequisites": "32dfe3b2e2e4",
+    "instructor.studio.draftExample": "30c01551a1ff",
+    "instructor.studio.tutorSource": "0df8d35a60be",
+    "instructor.studio.tutorPrerequisite": "bce2761a27c6",
+    "instructor.studio.tutorOutside": "ea91615ed664",
+    "instructor.studio.tutorAssessment": "ee00256609cb",
+    "instructor.studio.decisionTitle": "861edba00547",
+    "instructor.studio.decisionDisclosure": "dc9d3bebad6b"
   },
   "bn": {
     "classrooms.index.title": "f1649526e859",
@@ -19701,6 +19771,16 @@
     "chat.actions.errors.assessmentItem": "f01452ef8d13",
     "chat.actions.errors.generic": "0613f7bc8751",
     "chat.actions.goal.search": "b5f040d2e18e",
-    "chat.actions.goal.searchEmpty": "a4b1c4fd1fb4"
+    "chat.actions.goal.searchEmpty": "a4b1c4fd1fb4",
+    "instructor.studio.draftSource": "f3e11ff71d3f",
+    "instructor.studio.draftOutcome": "f7b76c5368b0",
+    "instructor.studio.draftPrerequisites": "32dfe3b2e2e4",
+    "instructor.studio.draftExample": "30c01551a1ff",
+    "instructor.studio.tutorSource": "0df8d35a60be",
+    "instructor.studio.tutorPrerequisite": "bce2761a27c6",
+    "instructor.studio.tutorOutside": "ea91615ed664",
+    "instructor.studio.tutorAssessment": "ee00256609cb",
+    "instructor.studio.decisionTitle": "861edba00547",
+    "instructor.studio.decisionDisclosure": "dc9d3bebad6b"
   }
 }

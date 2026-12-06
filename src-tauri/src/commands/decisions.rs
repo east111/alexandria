@@ -13,13 +13,31 @@ use crate::AppState;
 
 use super::studio::with_db;
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DecisionSettings {
     pub mode: Mode,
     pub cloud_allowed: bool,
     pub tasks: Vec<Task>,
     #[serde(default)]
     pub retain_learning_shadow: bool,
+}
+
+impl Default for DecisionSettings {
+    fn default() -> Self {
+        Self {
+            mode: Mode::Assist,
+            cloud_allowed: true,
+            tasks: vec![
+                Task::JobDescription,
+                Task::LearningGoal,
+                Task::DocumentClaim,
+                Task::StudioReview,
+                Task::Search,
+                Task::Tutor,
+            ],
+            retain_learning_shadow: false,
+        }
+    }
 }
 
 fn settings(
@@ -205,12 +223,16 @@ async fn prepare(state: &AppState, task: Task) -> Result<(Client, i64), String> 
                 return Ok(Plan::Cached(client.clone(), doc.revision));
             }
         }
+        let api_key = store::secret(db, "jev")?.unwrap_or_default();
+        if api_key.trim().is_empty() {
+            return Err(Error::Unavailable("No provider key configured".into()));
+        }
         Ok(Plan::Build {
             config: Config {
                 mode: doc.value.mode,
                 cloud_allowed: true,
                 assist_approved: approved,
-                api_key: store::secret(db, "jev")?.unwrap_or_default(),
+                api_key,
                 ..Default::default()
             },
             epoch,
@@ -482,13 +504,10 @@ pub async fn decision_search(
         .collect()
 }
 
-/// Checking a tutor answer sends the lesson and the last exchange to the
-/// decision service. Only the tutor's "check" button sends it, so during an
-/// attempt it is refused and flagged like asking the tutor; under 13 it is
-/// refused like any remote model.
+/// Background review is skipped during an assessment without attributing
+/// an integrity event to the learner.
 fn tutor_review_allowed(db: &rusqlite::Connection) -> Result<(), Error> {
-    crate::ai_access::no_attempt_in_progress(db, crate::ai_access::Surface::Tutor)
-        .map_err(alexandria_studio::access::run_error)?;
+    alexandria_studio::gate::require_no_assessment(db)?;
     crate::ai_access::may_use_remote_service(db).map_err(alexandria_studio::access::run_error)?;
     Ok(())
 }
@@ -620,7 +639,21 @@ mod tests {
             tutor_review_allowed(&conn),
             Err(Error::AssessmentActive)
         ));
-        assert!(flagged(&conn, "attempt"));
+        assert!(!flagged(&conn, "attempt"));
+    }
+
+    #[test]
+    fn new_profiles_select_automatic_suggestions_and_preserve_saved_opt_outs() {
+        let defaults = DecisionSettings::default();
+        assert_eq!(defaults.mode, Mode::Assist);
+        assert!(defaults.cloud_allowed);
+        assert_eq!(defaults.tasks.len(), 6);
+        assert!(!defaults.retain_learning_shadow);
+        let saved: DecisionSettings =
+            serde_json::from_str(r#"{"mode":"off","cloud_allowed":false,"tasks":[]}"#).unwrap();
+        assert_eq!(saved.mode, Mode::Off);
+        assert!(!saved.cloud_allowed);
+        assert!(saved.tasks.is_empty());
     }
 
     fn db() -> crate::db::Database {
