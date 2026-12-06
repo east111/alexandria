@@ -219,22 +219,22 @@ pub mod keys {
     pub const UI_SKILL_GRAPH_VIEW: SettingKey<String> = SettingKey {
         key: "ui.skill_graph_view",
         scope: Scope::Sync,
-        allowed_values: Some(&["web", "simple", "detailed"]),
+        allowed_values: Some(&["simple", "detailed"]),
         category: "Appearance",
         label: "Skill graph view",
-        description: "Web, simple or detailed. The skills page opens in the last view you chose.",
+        description: "Simple or detailed. The skills page opens in the last view you chose.",
         default: || "simple".to_string(),
     };
 
     pub const UI_SKILL_GRAPH_EXPANDED_VIEW: SettingKey<String> = SettingKey {
         key: "ui.skill_graph_expanded_view",
         scope: Scope::Sync,
-        allowed_values: Some(&["web", "simple", "detailed"]),
+        allowed_values: Some(&["simple", "detailed"]),
         category: "Appearance",
         label: "Expanded skill graph view",
-        description: "Web, simple or detailed. The graph expanded from the sidebar opens \
+        description: "Simple or detailed. The graph expanded from the sidebar opens \
                       in the last view you chose there.",
-        default: || "web".to_string(),
+        default: || "simple".to_string(),
     };
 
     pub const UI_ACTIVE_MODE: SettingKey<String> = SettingKey {
@@ -897,7 +897,7 @@ mod tests {
         assert_eq!(lookup_meta("ui.haptics"), Some((Scope::Device, "bool")));
     }
 
-    /// The skills page's remembered graph view (Web, Simple or Detailed)
+    /// The skills page's remembered graph view (Simple or Detailed)
     /// follows the learner across devices and starts on Simple.
     #[test]
     fn skill_graph_view_is_a_synced_preference_defaulting_to_simple() {
@@ -917,7 +917,7 @@ mod tests {
         // The closed value set lives on the key definition.
         assert_eq!(
             lookup("ui.skill_graph_view").and_then(|meta| meta.allowed_values),
-            Some(&["web", "simple", "detailed"][..])
+            Some(&["simple", "detailed"][..])
         );
         assert_eq!(
             lookup("ui.theme").and_then(|meta| meta.allowed_values),
@@ -926,17 +926,17 @@ mod tests {
     }
 
     /// The graph expanded from the sidebar remembers its own view, with
-    /// the same closed value set as the skills page but starting on Web.
+    /// the same closed value set and default as the skills page.
     #[test]
-    fn skill_graph_expanded_view_is_a_synced_preference_defaulting_to_web() {
+    fn skill_graph_expanded_view_is_a_synced_preference_defaulting_to_simple() {
         let overrides = std::collections::HashMap::new();
         let entries = all_entries(&overrides);
         let view = entries
             .iter()
             .find(|e| e.key == "ui.skill_graph_expanded_view")
             .expect("ui.skill_graph_expanded_view is registered");
-        assert_eq!(view.default_value, "web");
-        assert_eq!(view.current_value, "web");
+        assert_eq!(view.default_value, "simple");
+        assert_eq!(view.current_value, "simple");
         assert_eq!(view.scope, Scope::Sync);
         assert_eq!(
             lookup_meta("ui.skill_graph_expanded_view"),
@@ -944,7 +944,7 @@ mod tests {
         );
         assert_eq!(
             lookup("ui.skill_graph_expanded_view").and_then(|meta| meta.allowed_values),
-            Some(&["web", "simple", "detailed"][..])
+            Some(&["simple", "detailed"][..])
         );
     }
 

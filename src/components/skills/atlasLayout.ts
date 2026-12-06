@@ -77,3 +77,32 @@ export function atlasLayout(model: AtlasModel) {
   })
   return { positions, regions }
 }
+
+/** Where a node's element sits on the canvas. */
+export interface NodeBox { x: number; y: number; width: number; height: number }
+
+type Edge = AtlasModel['edges'][number]
+
+/** An edge's curve and where it ends, for its arrowhead. */
+export interface EdgeShape { edge: Edge; path: string; x2: number; y2: number }
+
+/** Length of an arrowhead along its edge, plain and highlighted. */
+export const EDGE_HEAD_LENGTH = 10
+export const ACTIVE_EDGE_HEAD_LENGTH = 14
+
+/** One drawn set of edges: their curves and their heads, each one path. */
+export interface EdgePathSet { path: string; heads: string }
+export interface EdgePaths { plain: EdgePathSet; active: EdgePathSet }
+
+/** Sorts edges into plain and active sets, each drawn as two paths. */
+export function edgePaths(shapes: readonly EdgeShape[], active: (edge: Edge) => boolean,
+  head: (shape: EdgeShape, length: number) => string): EdgePaths {
+  const parts = { plain: { paths: [] as string[], heads: [] as string[] }, active: { paths: [] as string[], heads: [] as string[] } }
+  for (const shape of shapes) {
+    const lit = active(shape.edge), set = lit ? parts.active : parts.plain
+    set.paths.push(shape.path)
+    set.heads.push(head(shape, lit ? ACTIVE_EDGE_HEAD_LENGTH : EDGE_HEAD_LENGTH))
+  }
+  const joined = (set: { paths: string[]; heads: string[] }): EdgePathSet => ({ path: set.paths.join(' '), heads: set.heads.join(' ') })
+  return { plain: joined(parts.plain), active: joined(parts.active) }
+}

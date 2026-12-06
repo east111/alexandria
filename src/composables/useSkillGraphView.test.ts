@@ -14,7 +14,7 @@ const EXPANDED_KEY = 'ui.skill_graph_expanded_view'
 function viewEntry(key: string, value: string): SettingEntry {
   return {
     key, scope: 'sync', category: 'Appearance', label: 'Skill graph view',
-    description: '', kind: 'string', default_value: key === PAGE_KEY ? 'simple' : 'web', current_value: value, is_default: false,
+    description: '', kind: 'string', default_value: 'simple', current_value: value, is_default: false,
   }
 }
 
@@ -37,43 +37,46 @@ beforeEach(() => {
 })
 
 describe('useSkillGraphView', () => {
-  it('reads each surface\'s own default when its setting is missing: Simple for the page, Web for the expanded graph', async () => {
+  it('reads Simple on every surface when its setting is missing', async () => {
     const { useSkillGraphView } = await loaded()
     expect(useSkillGraphView('page').value).toBe('simple')
-    expect(useSkillGraphView('modal').value).toBe('web')
+    expect(useSkillGraphView('modal').value).toBe('simple')
   })
 
-  it('reads each surface\'s remembered view and narrows unknown values to that surface\'s default', async () => {
-    stored = [viewEntry(PAGE_KEY, 'web'), viewEntry(EXPANDED_KEY, 'detailed')]
+  it('reads each surface\'s remembered view and narrows unknown values to Simple', async () => {
+    stored = [viewEntry(PAGE_KEY, 'simple'), viewEntry(EXPANDED_KEY, 'detailed')]
     let accessor = (await loaded()).useSkillGraphView
-    expect(accessor('page').value).toBe('web')
+    expect(accessor('page').value).toBe('simple')
     expect(accessor('modal').value).toBe('detailed')
-    stored = [viewEntry(PAGE_KEY, 'fancy'), viewEntry(EXPANDED_KEY, 'Web')]
+    // "web" named a third view once; Simple is that view now.
+    stored = [viewEntry(PAGE_KEY, 'fancy'), viewEntry(EXPANDED_KEY, 'web')]
     accessor = (await loaded()).useSkillGraphView
     expect(accessor('page').value).toBe('simple')
-    expect(accessor('modal').value).toBe('web')
+    expect(accessor('modal').value).toBe('simple')
   })
 
   it('writes the chosen view to that surface\'s key only', async () => {
-    stored = [viewEntry(PAGE_KEY, 'simple'), viewEntry(EXPANDED_KEY, 'web')]
+    stored = [viewEntry(PAGE_KEY, 'simple'), viewEntry(EXPANDED_KEY, 'simple')]
     const { useSkillGraphView } = await loaded()
     const page = useSkillGraphView('page'), expanded = useSkillGraphView('modal')
     expanded.value = 'detailed'
     await vi.waitFor(() => expect(expanded.value).toBe('detailed'))
     expect(mocks.invoke).toHaveBeenCalledWith('set_setting', { key: EXPANDED_KEY, value: 'detailed' })
     expect(page.value).toBe('simple')
-    page.value = 'web'
-    await vi.waitFor(() => expect(page.value).toBe('web'))
-    expect(mocks.invoke).toHaveBeenCalledWith('set_setting', { key: PAGE_KEY, value: 'web' })
-    expect(expanded.value).toBe('detailed')
+    page.value = 'detailed'
+    await vi.waitFor(() => expect(page.value).toBe('detailed'))
+    expect(mocks.invoke).toHaveBeenCalledWith('set_setting', { key: PAGE_KEY, value: 'detailed' })
+    expanded.value = 'simple'
+    await vi.waitFor(() => expect(expanded.value).toBe('simple'))
+    expect(page.value).toBe('detailed')
   })
 })
 
 describe('isSkillGraphView', () => {
-  it('accepts only the three views', async () => {
+  it('accepts only the two views', async () => {
     const { isSkillGraphView } = await import('./useSkillGraphView')
-    for (const value of ['web', 'simple', 'detailed']) expect(isSkillGraphView(value)).toBe(true)
-    for (const value of ['Web', 'Simple', 'fancy', '', null, undefined, 1, {}]) {
+    for (const value of ['simple', 'detailed']) expect(isSkillGraphView(value)).toBe(true)
+    for (const value of ['web', 'Simple', 'fancy', '', null, undefined, 1, {}]) {
       expect(isSkillGraphView(value)).toBe(false)
     }
   })
