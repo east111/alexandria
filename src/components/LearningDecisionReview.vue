@@ -40,7 +40,6 @@ function add(id: string) {
     <p v-if="error" role="status" class="text-sm text-muted-foreground">{{ error }}</p>
     <p v-if="result && !result.record" role="status" class="text-sm">{{ t('instructor.studio.decisionShadowComplete') }}</p>
     <template v-if="result?.record">
-      <p class="text-xs text-muted-foreground">{{ result.record.model }} · {{ result.record.rubric_version }}</p>
       <div v-for="decision in result.record.decisions" :key="decision.skill_id" class="space-y-2 border-t border-border pt-2 text-sm">
         <p><strong>{{ result.names[decision.skill_id] }}</strong> · {{ decision.relation.value }} · {{ decision.bloom.value }} · {{ Math.round(decision.relation.confidence * 100) }}%</p>
         <blockquote v-if="result.evidence[decision.skill_id]" class="border-l-2 border-border pl-3">{{ result.evidence[decision.skill_id] }}</blockquote>
