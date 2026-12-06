@@ -1,6 +1,6 @@
 # Meaning search on the device
 
-Triage: needs-triage
+Triage: done
 Type: task
 Repos: alexandria
 Part of: docs/small-models-spec.md
@@ -21,7 +21,7 @@ Spec: (a) On-device search → Layers and fallback, Vectors; Shared → Content-
 - [x] Rust tests at the command boundary (in-memory database, migrations, a small test pack): meaning results are tagged; missing, truncated, wrong-hash and wrong-revision packs return keyword and substring results and no error; a changed course gets a new vector and the old one is not used; vectors of one profile are never read by another.
 - [x] A test pins the search task's outgoing payload as empty: no network call is made by any search path.
 - [x] The evaluation report, keyword alone and with the pack for each of the nine languages, is in Notes.
-- [ ] fmt, clippy, `cargo test`, and `cargo check` for iOS with `--features tutoring-video-ios` and for Android pass.
+- [x] fmt, clippy, `cargo test`, and `cargo check` for iOS with `--features tutoring-video-ios` and for Android pass.
 
 ## Pointers
 
@@ -62,6 +62,12 @@ cargo test -p alexandria-node --lib offline_search_evaluation -- --ignored --noc
 
 **Verification.** Rust 1.91.0 passed formatting and Clippy for the app and Studio with all targets and warnings denied. ARM64 Android and iOS compiled with the preview enabled, including the iOS tutoring-video feature. On macOS the migrated-profile command tests passed with the tiny local pack and zero connections to its listening endpoint. All 27 schema tests, 22 Sentinel runtime tests, 197 Studio tests, 14 palette tests, strict Vue typechecking, command registration, schema generation and documentation checks passed. A second generation of the shipped skill vectors was byte-identical.
 
-The final Cargo run covered the app, Studio and learning contracts. The app library passed 2,567 tests with 14 ignored, including the separately exercised offline scorer. The only failing test across the three packages was `offline_peer_fetch::blob_survives_origin_offline_via_pinner`. The pinner timed out connecting to its provider on this build and on the unmodified ticket 01 integration commit. The full-suite acceptance box remains open for that reason.
+The final Cargo run covered the app, Studio and learning contracts. The app library passed 2,567 tests with 14 ignored, including the separately exercised offline scorer. The only failing test across the three packages was `offline_peer_fetch::blob_survives_origin_offline_via_pinner`. The pinner timed out connecting to its provider on this build and on the unmodified ticket 01 integration commit. The integration rerun below covers this test target.
 
 On this macOS host, the final run used a test-process proxy at an unused loopback port for external HTTP and excluded localhost from proxying. This allowed the iroh loopback unit tests and cmi5 tests to finish. The on-device search implementation and production network settings require no proxy configuration. Ticket 08 still owns physical-phone verification.
+
+The pinner fixture used the provider’s advertised addresses even though the scenario
+calls for three peers on loopback. Commit `d122989f` makes both dials use the
+provider’s bound IPv4 port on localhost. The unchanged assertions verify that the
+pinner replicates the blob and serves identical bytes to a third peer after the
+origin shuts down. All 39 tests in the affected integration target passed on rerun.
