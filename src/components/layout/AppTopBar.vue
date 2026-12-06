@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter, useRoute } from 'vue-router'
-import { getCurrentWindow } from '@tauri-apps/api/window'
+import { windowDragRegion } from '@/utils/windowDragRegion'
 
 import { getVersion } from '@tauri-apps/api/app'
 import { AppBadge } from '@/components/ui'
@@ -52,7 +52,7 @@ const { status: p2pStatus, startPolling } = useP2P()
 const { displayName, lockProfile, activeProfile } = useProfiles()
 const { isInstructorMode, toggleMode, canSwitchModes } = useMode()
 const { isInstructor, isParent } = useAccountStatus()
-const { isMobilePlatform, isMac } = usePlatform()
+const { isMobilePlatform, isMac, platform } = usePlatform()
 const omniSearch = useOmniSearch()
 const { shortcuts, registerAction } = useKeyboardShortcuts()
 const shortcutsHelpOpen = ref(false)
@@ -96,27 +96,6 @@ function syncNavButtons() {
   const state = (window.history.state ?? {}) as { back?: string | null; forward?: string | null }
   canGoBack.value = Boolean(state.back)
   canGoForward.value = Boolean(state.forward)
-}
-
-// Global shortcuts dispatched by useKeyboardShortcuts — see registerAction
-// calls above.
-
-/** Programmatic window drag for the topbar. CSS `app-region: drag` is also
- *  set on `.topbar`, but because child divs (search wrapper) fill all
- *  space, the native CSS approach alone doesn't give the user enough
- *  surface to grab. This handler fires for clicks that land on non-button
- *  areas (the search wrapper gap, the left/right padding). */
-async function onTopbarMouseDown(e: MouseEvent) {
-  if (e.button !== 0) return
-  if (isMobilePlatform) return
-  const target = e.target as HTMLElement | null
-  if (!target) return
-  if (target.closest('button, input, select, a, [role="option"]')) return
-  const inTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
-  if (!inTauri) return
-  try {
-    await getCurrentWindow().startDragging()
-  } catch { /* non-critical */ }
 }
 
 onMounted(() => {
@@ -229,7 +208,11 @@ const avatarEmoji = computed(() => {
 </script>
 
 <template>
-  <header :class="['topbar', isMac ? 'topbar--macos' : '']" @mousedown="onTopbarMouseDown">
+  <header
+    class="topbar"
+    :class="{ 'topbar--macos': isMac, 'topbar--windows': platform === 'windows' }"
+    v-bind="windowDragRegion"
+  >
     <!-- Left: Sidebar toggle -->
     <div class="topbar-left">
       <!-- Sidebar toggle (desktop only) -->
@@ -309,13 +292,11 @@ const avatarEmoji = computed(() => {
     </div>
 
     <!-- Center: Omni-search trigger -->
-    <div class="topbar-search-wrapper" data-no-drag>
+    <div class="topbar-search-wrapper">
       <button
         type="button"
         class="topbar-search topbar-search--button"
-        data-no-drag
         :aria-label="$t('nav.topbar.openSearch')"
-        @mousedown.stop
         @click="openOmniSearch"
       >
         <svg class="topbar-search-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -382,7 +363,7 @@ const avatarEmoji = computed(() => {
       </div>
 
       <!-- Theme toggle dropdown -->
-      <div ref="themeMenuRef" class="theme-toggle desktop-control relative">
+      <div ref="themeMenuRef" class="desktop-control relative">
         <button
           class="topbar-icon-btn"
           aria-haspopup="listbox"
@@ -405,7 +386,7 @@ const avatarEmoji = computed(() => {
           leave-from-class="transform scale-100 opacity-100"
           leave-to-class="transform scale-95 opacity-0"
         >
-          <div v-if="themeMenuOpen" class="absolute end-0 mt-2 w-36 origin-top-right rounded-lg border border-border bg-card shadow-lg z-50">
+          <div v-if="themeMenuOpen" data-tauri-drag-region="false" class="absolute end-0 mt-2 w-36 origin-top-right rounded-lg border border-border bg-card shadow-lg z-50">
             <div class="p-1">
               <button
                 v-for="opt in themeOptions"
@@ -451,7 +432,7 @@ const avatarEmoji = computed(() => {
           leave-from-class="transform scale-100 opacity-100"
           leave-to-class="transform scale-95 opacity-0"
         >
-          <div v-if="userMenuOpen" class="account-dropdown absolute end-0 mt-2 w-56 origin-top-right rounded-xl border border-border bg-card shadow-lg z-50">
+          <div v-if="userMenuOpen" data-tauri-drag-region="false" class="account-dropdown absolute end-0 mt-2 w-56 origin-top-right rounded-xl border border-border bg-card shadow-lg z-50">
             <!-- User info header -->
             <div class="border-b border-border px-4 py-3">
               <!-- Wraps the role badge under the name rather than squeezing
@@ -585,10 +566,6 @@ const avatarEmoji = computed(() => {
   background: var(--app-background);
   gap: 0.5rem;
   flex-shrink: 0;
-  /* Native window drag — Tauri recognises this CSS property and treats
-     the region as a title bar. Interactive children opt out below. */
-  -webkit-app-region: drag;
-  app-region: drag;
 }
 
 .topbar--macos {
@@ -672,15 +649,6 @@ const avatarEmoji = computed(() => {
   transition: color var(--duration-fast), background var(--duration-fast);
 }
 
-.topbar button,
-.topbar input,
-.topbar [role='option'],
-.topbar .user-menu,
-.topbar .theme-toggle {
-  -webkit-app-region: no-drag;
-  app-region: no-drag;
-}
-
 .topbar-icon-btn:hover {
   color: var(--app-foreground);
   background: color-mix(in srgb, var(--app-muted) 50%, transparent);
@@ -690,7 +658,6 @@ const avatarEmoji = computed(() => {
 .topbar-icon-btn:disabled {
   opacity: 0.42;
   cursor: default;
-  pointer-events: none;
 }
 
 /* =========================================

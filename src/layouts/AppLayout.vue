@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { getCurrentWindow } from '@tauri-apps/api/window'
 import { usePlatform } from '@/composables/usePlatform'
 import { useMode } from '@/composables/useMode'
 import { useAccountStatus } from '@/composables/useAccountStatus'
@@ -42,61 +41,16 @@ const sidebarCollapsed = computed({
     void collapsedSetting.set(v)
   },
 })
-const { isMobilePlatform } = usePlatform()
+const { isMobilePlatform, platform } = usePlatform()
+// A tiled desktop window still needs its top bar as a drag strip.
+const isDesktopWindow = !isMobilePlatform && platform !== 'unknown'
 
 // Mode/role drive the accent strip on the shell (see main.css
 // `[data-mode]` / `[data-role]`) so the active surface is obvious.
 const { mode } = useMode()
 const { isParent } = useAccountStatus()
 
-onMounted(async () => {
-  await useSettings().initialize()
-  if (!isMobilePlatform) {
-    document.addEventListener('mousedown', onAppMouseDown)
-  }
-})
-
-onUnmounted(() => {
-  document.removeEventListener('mousedown', onAppMouseDown)
-})
-
-/** Drag the window from any non-interactive, non-scrollbar area. */
-async function onAppMouseDown(e: MouseEvent) {
-  if (e.button !== 0) return
-
-  const target = e.target as HTMLElement | null
-  if (!target) return
-
-  // Skip interactive elements.
-  if (target.closest(
-    'button, input, textarea, select, a, video, audio, iframe, ' +
-    '[role="option"], [role="slider"], [role="dialog"], ' +
-    '[contenteditable="true"], .plugin-iframe'
-  )) return
-
-  // Skip scrollbar clicks. If the target (or a close ancestor) is
-  // scrollable and the click lands within 16px of its right or bottom
-  // edge, the user is probably grabbing the scrollbar.
-  const scrollable = target.closest('.overflow-y-auto, .overflow-x-auto') as HTMLElement | null
-  if (scrollable) {
-    const rect = scrollable.getBoundingClientRect()
-    const nearRight = e.clientX > rect.right - 16
-    const nearBottom = e.clientY > rect.bottom - 16
-    if (nearRight || nearBottom) return
-  }
-
-  // Skip text content areas — the user may want to select text.
-  if (target.closest('.lesson-body, .prose, pre, code, [data-selectable]')) return
-
-  const inTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
-  if (!inTauri) return
-
-  try {
-    await getCurrentWindow().startDragging()
-  } catch {
-    // Non-critical.
-  }
-}
+onMounted(() => useSettings().initialize())
 
 function toggleSidebar() {
   sidebarCollapsed.value = !sidebarCollapsed.value
@@ -110,7 +64,7 @@ function toggleSidebar() {
     :data-role="isParent ? 'parent' : undefined"
   >
     <!-- Topbar — spans full width above everything; gone on phones during a full-screen task -->
-    <div class="shrink-0" :class="{ 'hidden md:block': isTaskRoute }">
+    <div class="shrink-0" :class="{ 'hidden md:block': isTaskRoute && !isDesktopWindow }">
       <AppTopBar :sidebar-collapsed="sidebarCollapsed" @toggle-sidebar="toggleSidebar" />
     </div>
 
