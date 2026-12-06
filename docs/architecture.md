@@ -547,10 +547,17 @@ Private encrypted sync between devices sharing the same mnemonic:
 - Append-only merge for evidence records
 - SQL injection prevention via table name allowlist
 
-Paired devices share the last lesson opened in a course. Each device stores its
-own scroll offset for a text lesson in the active profile and restores it after
-the lesson layout is ready. Completing the lesson clears its local offset,
-including when the completion arrives from a paired device.
+Paired devices merge course completion and the last lesson opened independently.
+Completion belongs to the `enrollments` row. Opening a lesson updates the
+enrolment’s `enrollment_bookmarks` row, which has its own `updated_at`.
+If a learner opens a lesson offline on one device and completes the course on
+another, sync preserves both changes. When two devices open different lessons,
+the newer bookmark wins. Restarting the course clears the shared bookmark.
+
+Each device keeps text-lesson scroll offsets in the active profile’s
+`reading_positions` table, keyed by course and lesson. The player restores the
+offset after the lesson layout is ready. Completing the lesson clears its local
+offset, including when completion arrives from a paired device.
 
 See [Protocol Specification](protocol-specification.md) for full wire formats.
 
