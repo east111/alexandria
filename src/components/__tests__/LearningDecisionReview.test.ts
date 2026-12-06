@@ -23,6 +23,8 @@ describe('optional learning checks', () => {
     expect(invoke).not.toHaveBeenCalled()
     await wrapper.get('button').trigger('click'); await flushPromises()
     expect(wrapper.text()).toContain('Use Rust.')
+    expect(wrapper.text()).not.toContain('jev-1.13.0')
+    expect(wrapper.text()).not.toContain('learning-v1')
     expect(wrapper.emitted('suggestion')).toBeUndefined()
     await wrapper.findAll('button')[1]!.trigger('click')
     expect(wrapper.emitted('suggestion')?.[0]?.[0]).toMatchObject({ skill_id: 'skill_rust', score: 0 })
