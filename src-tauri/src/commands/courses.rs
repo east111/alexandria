@@ -1524,7 +1524,7 @@ mod tests {
                     conn,
                     &review.id,
                     review.revision,
-                    reply,
+                    r#"{"description":"A red emergency lever."}"#,
                     &drafts::DraftLabels::default(),
                 )
                 .unwrap();
@@ -1558,7 +1558,7 @@ mod tests {
                 .unwrap();
             let html =
                 String::from_utf8(content::get_bytes(&author.node, &hash).await.unwrap()).unwrap();
-            assert!(html.contains(r#"alt="A red lever.""#));
+            assert!(html.contains(r#"alt="A red emergency lever.""#));
             author.node.shutdown().await.unwrap();
         }
 
@@ -1645,7 +1645,11 @@ mod tests {
                     "http://127.0.0.1:11434/v1",
                     None,
                 );
-                let keep = |element: &str, kind: DraftKind, item: Option<&str>, reply: Value| {
+                let keep = |element: &str,
+                            kind: DraftKind,
+                            item: Option<&str>,
+                            reply: Value,
+                            edited: Value| {
                     let draft = drafts::prepare_for_item(
                         conn,
                         "course-induction",
@@ -1663,7 +1667,7 @@ mod tests {
                         conn,
                         &review.id,
                         review.revision,
-                        &reply.to_string(),
+                        &edited.to_string(),
                         &Default::default(),
                     )
                     .unwrap()
@@ -1672,6 +1676,7 @@ mod tests {
                     "element-package",
                     DraftKind::Quiz,
                     None,
+                    json!({"questions":[{"question":"What is a half?","options":["One of two parts","Two wholes"],"correct_index":0}]}),
                     json!({"questions":[{"question":"How many halves make a whole?","options":["Two","Three"],"correct_index":0}]}),
                 );
                 let quiz_id = kept.value.draft.unwrap().kept_element_id.unwrap();
@@ -1679,12 +1684,14 @@ mod tests {
                     &quiz_id,
                     DraftKind::HintLadder,
                     Some("q1"),
+                    json!({"hints":["Sketch.","Divide.","Count."]}),
                     json!({"hints":["Draw a circle.","Divide it equally.","Count the halves."]}),
                 );
                 keep(
                     "element-package",
                     DraftKind::Flashcards,
                     None,
+                    json!({"cards":[{"front":"Whole","back":"One full unit."}]}),
                     json!({"cards":[{"front":"Half","back":"One of two equal parts."}]}),
                 );
                 let hand_written = json!({"questions":[
@@ -1696,6 +1703,7 @@ mod tests {
                     "hand",
                     DraftKind::HintLadder,
                     Some("selected"),
+                    json!({"hints":["Sketch.","Divide.","Count."]}),
                     json!({"hints":["Draw two pieces.","Keep them equal.","Take one piece."]}),
                 );
                 // Authoring metadata and an unrelated, unreviewed question stay local.

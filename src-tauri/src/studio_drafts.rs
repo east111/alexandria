@@ -253,7 +253,7 @@ mod tests {
         let reply = r#"{"description":"A red lever"}"#;
         let review = record_reply(&conn, &second.id, second.revision, reply).unwrap();
         assert!(begin_send(&conn, &second.id, review.revision).is_err());
-        drafts::keep(
+        let applied = drafts::keep(
             &conn,
             &second.id,
             review.revision,
@@ -264,6 +264,9 @@ mod tests {
         let kept = lesson(&conn).unwrap();
         assert_eq!(kept.matches("alt=").count(), 1);
         assert!(kept.contains(r#"alt="A red lever"><figcaption>Second"#));
+
+        store::undo_run(&conn, &applied.id, applied.revision).unwrap();
+        assert_eq!(lesson(&conn).as_deref(), Some(html.as_str()));
 
         let prepared = ask_image(0).unwrap();
         born_years_ago(&conn, 12);
@@ -388,6 +391,8 @@ mod tests {
         assert!(meta.reviewed && meta.edited);
         assert_eq!(meta.reviewed_output.unwrap()["summary"], "My own words.");
         assert!(lesson(&conn).unwrap().contains("My own words."));
+        store::undo_run(&conn, &kept.id, kept.revision).unwrap();
+        assert_eq!(lesson(&conn), before);
     }
 
     #[test]
