@@ -815,6 +815,7 @@ pub fn complete(
             error: note,
             input_tokens: usage.and_then(|u| u.input_tokens),
             output_tokens: usage.and_then(|u| u.output_tokens),
+            cached_input_tokens: usage.and_then(|u| u.cached_input_tokens),
             now: &now(),
         },
     )

@@ -104,6 +104,7 @@
     "unverifiedHint": "Cette référence ne fait pas partie des sources envoyées avec la question.",
     "sourceHint": "Ouvrir la leçon citée",
     "usage": "{input} en entrée · {output} en sortie",
+    "cachedInput": "{cached} en cache",
     "interruptedTitle": "Réponse interrompue",
     "interruptedBody": "La réponse s'est arrêtée avant la fin. Le fournisseur a peut-être déjà compté la demande.",
     "failedTitle": "Pas de réponse",

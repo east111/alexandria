@@ -3652,7 +3652,7 @@ export type ChatMessageStatus = 'complete' | 'streaming' | 'interrupted' | 'fail
 export interface ChatSearchHit { thread: ChatThread; message_id: string | null; snippet: string | null }
 export interface ChatThread { id: string; title: string; mode: 'ask' | 'learn' | 'practice'; connection_id: string | null; model_id: string | null; revision: number; reviewed_scope: string | null; created_at: string; updated_at: string }
 export interface ChatSourceRef { id: string; kind: 'lesson' | 'goal'; label: string; course_id: string; element_id: string }
-export interface ChatMessage { id: string; thread_id: string; position: number; role: 'user' | 'assistant'; reply_to: string | null; version: number; content: string; status: ChatMessageStatus; error: string | null; connection_id: string | null; connection_name: string | null; model_id: string | null; location: ChatLocation | null; input_tokens: number | null; output_tokens: number | null; sources: ChatSourceRef[]; created_at: string; completed_at: string | null }
+export interface ChatMessage { id: string; thread_id: string; position: number; role: 'user' | 'assistant'; reply_to: string | null; version: number; content: string; status: ChatMessageStatus; error: string | null; connection_id: string | null; connection_name: string | null; model_id: string | null; location: ChatLocation | null; input_tokens: number | null; output_tokens: number | null; cached_input_tokens: number | null; sources: ChatSourceRef[]; created_at: string; completed_at: string | null }
 export interface ChatBinding { id: string; thread_id: string; kind: 'lesson' | 'goal'; course_id: string; element_id: string; label: string; created_at: string }
 export interface ChatPracticeAttempt { answer: string; correct: boolean; assisted: boolean; created_at: string }
 export interface ChatPracticeView { id: string; message_id: string; skill: string; kind: 'numeric' | 'multiple_choice' | 'short_text'; prompt: string; options: string[]; hints: string[]; hints_total: number; revealed: boolean; solved: boolean; solved_independently: boolean; answer: string | null; explanation: string | null; attempts: ChatPracticeAttempt[] }
@@ -3729,7 +3729,7 @@ export interface ChatStartedRun { run_id: string; thread_id: string; user_messag
 export type ChatEvent = { run_id: string; thread_id: string; seq: number } & (
   | { kind: 'run_started' }
   | { kind: 'text_delta'; text: string }
-  | { kind: 'usage_updated'; input_tokens: number | null; output_tokens: number | null }
+  | { kind: 'usage_updated'; input_tokens: number | null; output_tokens: number | null; cached_input_tokens: number | null }
   | { kind: 'run_completed'; finish: string }
   | { kind: 'run_failed'; error: string; partial: boolean }
   | { kind: 'run_cancelled'; error: string | null }
