@@ -240,6 +240,7 @@ pub(crate) fn preview_models_target(
         name: "Setup".into(),
         endpoint: endpoint.trim().into(),
         model: "preview".into(),
+        supports_images: false,
         location: location.trim().into(),
         capability: "text".into(),
         enabled: true,

@@ -17,7 +17,13 @@ pub struct ModelChoices {
 }
 
 impl ModelChoices {
-    pub fn from_listing(models: Vec<String>) -> Self {
+    pub fn from_listing(mut models: Vec<String>) -> Self {
+        // A provider can list the Jev classifier beside its text models.
+        models.retain(|id| {
+            let name = id.rsplit('/').next().unwrap_or(id);
+            let family = name.split(['-', ':']).next().unwrap_or(name);
+            !family.eq_ignore_ascii_case("jev")
+        });
         let suggested = suggested_model(&models);
         Self { models, suggested }
     }
@@ -271,6 +277,17 @@ mod tests {
             pick(&["gpt-6-astra", "gpt-6-luna"]).as_deref(),
             Some("gpt-6-luna")
         );
+    }
+
+    #[test]
+    fn chat_choices_omit_the_decision_classifier_from_provider_listings() {
+        let choices = ModelChoices::from_listing(vec![
+            "jev-1.13.0".into(),
+            "provider/jev-1.14.0".into(),
+            "gpt-5.4-mini".into(),
+        ]);
+        assert_eq!(choices.models, ["gpt-5.4-mini"]);
+        assert_eq!(choices.suggested.as_deref(), Some("gpt-5.4-mini"));
     }
 
     #[test]
