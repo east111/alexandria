@@ -44,6 +44,7 @@ export function motionBackend() {
     key, scope, category: '', label: key, description: '', kind, default_value: value, current_value: value, is_default: true,
   })
   const settings: SettingEntry[] = [
+    entry('chat.auto_titles', 'sync', 'bool', 'true'),
     entry('learner.targets', 'sync', 'json', JSON.stringify(goals)),
     entry('ui.active_mode', 'device', 'string', 'learner'),
     entry('ui.sidebar_sections', 'sync', 'json', '{}'),
@@ -54,7 +55,7 @@ export function motionBackend() {
   const connection: StudioDocument<StudioConnection> = { id: 'connection-fixture', revision: 1, value: {
     id: 'connection-fixture', name: 'Fixture model', endpoint: 'http://127.0.0.1:11434', model: 'fixture-model',
     location: 'local', capability: 'text', enabled: true, has_key: false } }
-  const thread: ChatThread = { id: 'thread-fixture', title: 'Sorting', mode: 'ask', connection_id: connection.id, model_id: null,
+  const thread: ChatThread = { id: 'thread-fixture', title: 'Sorting', title_origin: 'typed', mode: 'ask', connection_id: connection.id, model_id: null,
     revision: 1, reviewed_scope: null, created_at: '2026-11-04', updated_at: '2026-11-04' }
   const chatMessages: ChatMessage[] = []
   const chatMessage = (role: ChatMessage['role'], content: string, replyTo: string | null): ChatMessage => ({

@@ -459,7 +459,8 @@ pub async fn chat_start_run(
         let _ = on_event.send(event);
     };
     let lease = db.lease.clone();
-    let task = run::Run::new(begun, db, source, sink, slot);
+    let titles = run::ProviderTitle { db: db.clone() };
+    let task = run::Run::new(begun, db, source, sink, slot).titled_by(titles);
     state
         .profile_operations
         .spawn_job(async move {

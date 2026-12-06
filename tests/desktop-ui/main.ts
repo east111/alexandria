@@ -165,6 +165,7 @@ if (screen === 'motion') {
     { path: '/learn/:id', component: (await import('@/pages/learn/Player.vue')).default },
     { path: '/settings/:section?', name: 'settings', component: (await import('@/pages/Settings.vue')).default },
     { path: '/chat', component: (await import('./ChatFixture.vue')).default },
+    { path: '/chat-host', component: (await import('./ChatFixture.vue')).default, props: { host: true } },
     { path: '/tutoring/:id', name: 'tutoring-session', component: (await import('@/pages/tutoring/Session.vue')).default },
     { path: '/classrooms', component: (await import('@/pages/classrooms/Index.vue')).default },
     { path: '/classrooms/:id', name: 'classroom', component: (await import('@/pages/classrooms/Classroom.vue')).default },

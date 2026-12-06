@@ -499,6 +499,7 @@ pub struct StartedRun {
 #[derive(Debug, Clone)]
 pub struct Begun {
     pub run: StartedRun,
+    pub connection: StudioConnection,
     pub mode: String,
 }
 
@@ -519,6 +520,7 @@ impl Started {
     pub fn begun(&self) -> Begun {
         Begun {
             run: self.run.clone(),
+            connection: self.connection.clone(),
             mode: self.mode.clone(),
         }
     }

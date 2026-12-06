@@ -22,7 +22,9 @@
     "more": "Más",
     "practiceTitle": "Practica lo que estás aprendiendo",
     "review": "Revisar antes de enviar",
-    "reviewHint": "Muestra qué envía el chat y a qué proveedor, antes del primer mensaje de cada chat y cuando eso cambia."
+    "reviewHint": "Muestra qué envía el chat y a qué proveedor, antes del primer mensaje de cada chat y cuando eso cambia.",
+    "autoTitles": "Nombrar los chats automáticamente",
+    "autoTitlesHint": "Tras la primera respuesta, pide al mismo modelo un nombre corto para el chat. Una pequeña solicitud más; no se envía nada más."
   },
   "modes": {
     "ask": "Preguntar",

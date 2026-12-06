@@ -120,6 +120,13 @@ export function useChat() {
   async function setReviewBeforeSend(on: boolean) {
     await reviewSetting.set(on)
   }
+  /** On by default: a chat names itself after its first exchange with one
+   *  short extra request on the same connection. Off, no request is made. */
+  const autoTitlesSetting = useSetting<boolean>('chat.auto_titles')
+  const autoTitles = computed(() => autoTitlesSetting.ref.value !== false)
+  async function setAutoTitles(on: boolean) {
+    await autoTitlesSetting.set(on)
+  }
 
   const usableConnections = computed(() =>
     connections.value.filter(
@@ -162,9 +169,25 @@ export function useChat() {
     if (next) connections.value = next
   }
 
+  function keepTitleChangedDuringRead(incoming: ChatThread, before?: ChatThread, current?: ChatThread) {
+    if (before?.id === incoming.id && current?.id === incoming.id &&
+        (before.title !== current.title || before.title_origin !== current.title_origin)) {
+      return { ...incoming, title: current.title, title_origin: current.title_origin }
+    }
+    return incoming
+  }
+
   async function refreshThreads() {
+    const before = threads.value
     const next = await guard(() => invoke<ChatThread[]>('chat_list_threads'))
-    if (next) threads.value = next
+    if (!next) return
+    if (threads.value === before) {
+      threads.value = next
+      return
+    }
+    const prior = new Map(before.map(t => [t.id, t]))
+    const current = new Map(threads.value.map(t => [t.id, t]))
+    threads.value = next.map(t => keepTitleChangedDuringRead(t, prior.get(t.id), current.get(t.id)))
   }
 
   async function ensureLoaded() {
@@ -197,9 +220,10 @@ export function useChat() {
   }
 
   async function reloadThread(id: string) {
+    const before = detail.value?.thread
     const next = await guard(() => invoke<ChatThreadDetail>('chat_get_thread', { threadId: id }))
     if (!next) return
-    detail.value = next
+    detail.value = { ...next, thread: keepTitleChangedDuringRead(next.thread, before, detail.value?.thread) }
     activeRunId.value = next.active_run_id
     const live = { ...liveText.value }
     for (const m of next.messages) if (m.status !== 'streaming') delete live[m.id]
@@ -504,6 +528,17 @@ export function useChat() {
         if (detail.value?.thread.id === event.thread_id) void reloadThread(event.thread_id)
         void refreshThreads()
         break
+      case 'thread_titled': {
+        const named = (t: ChatThread): ChatThread =>
+          t.id === event.thread_id && t.title_origin === 'placeholder'
+            ? { ...t, title: event.title, title_origin: 'automatic' }
+            : t
+        threads.value = threads.value.map(named)
+        if (detail.value?.thread.id === event.thread_id) {
+          detail.value = { ...detail.value, thread: named(detail.value.thread) }
+        }
+        break
+      }
       default:
         break
     }
@@ -700,6 +735,8 @@ export function useChat() {
     deleteArtifact,
     reviewBeforeSend,
     setReviewBeforeSend,
+    autoTitles,
+    setAutoTitles,
     saveNote,
     memoryItems: readonly(memoryItems),
     refreshMemory,

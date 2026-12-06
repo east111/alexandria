@@ -216,6 +216,8 @@ export type MessageKey =
   | 'chat.modes.learnHint'
   | 'chat.modes.practice'
   | 'chat.modes.practiceHint'
+  | 'chat.panel.autoTitles'
+  | 'chat.panel.autoTitlesHint'
   | 'chat.panel.back'
   | 'chat.panel.close'
   | 'chat.panel.closeHint'

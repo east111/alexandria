@@ -3640,7 +3640,8 @@ export interface TutorReply { thread: TutorThread; provider_location: 'local' | 
 export type ChatMessageStatus = 'complete' | 'streaming' | 'interrupted' | 'failed' | 'cancelled'
 /** A thread found by local search. `snippet` marks matches with U+0002 and U+0003. */
 export interface ChatSearchHit { thread: ChatThread; message_id: string | null; snippet: string | null }
-export interface ChatThread { id: string; title: string; mode: 'ask' | 'learn' | 'practice'; connection_id: string | null; model_id: string | null; revision: number; reviewed_scope: string | null; created_at: string; updated_at: string }
+/** `title_origin`: `placeholder` (cut from the first message), `automatic` (named after the first exchange) or `typed`; a typed title is never replaced. */
+export interface ChatThread { id: string; title: string; title_origin: 'placeholder' | 'automatic' | 'typed'; mode: 'ask' | 'learn' | 'practice'; connection_id: string | null; model_id: string | null; revision: number; reviewed_scope: string | null; created_at: string; updated_at: string }
 export interface ChatSourceRef { id: string; kind: 'lesson' | 'goal'; label: string; course_id: string; element_id: string }
 export interface ChatMessage { id: string; thread_id: string; position: number; role: 'user' | 'assistant'; reply_to: string | null; version: number; content: string; status: ChatMessageStatus; error: string | null; connection_id: string | null; connection_name: string | null; model_id: string | null; location: ChatLocation | null; input_tokens: number | null; output_tokens: number | null; cached_input_tokens: number | null; sources: ChatSourceRef[]; created_at: string; completed_at: string | null }
 export interface ChatBinding { id: string; thread_id: string; kind: 'lesson' | 'goal'; course_id: string; element_id: string; label: string; created_at: string }
@@ -3723,6 +3724,7 @@ export type ChatEvent = { run_id: string; thread_id: string; seq: number } & (
   | { kind: 'run_completed'; finish: string }
   | { kind: 'run_failed'; error: string; partial: boolean }
   | { kind: 'run_cancelled'; error: string | null }
+  | { kind: 'thread_titled'; title: string }
 )
 /** Something the current page offers to attach. Offering attaches nothing. */
 /** Something a page offers to chat. A goal offer leaves `course_id` empty and carries the goal id in `element_id`, as its attachment does. */
