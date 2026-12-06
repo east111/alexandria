@@ -114,14 +114,7 @@ mod tests {
             .unwrap()
     }
 
-    fn insert_practice_quiz(conn: &Connection) {
-        let chapter_id: String = conn
-            .query_row(
-                "SELECT chapter_id FROM course_elements WHERE id = 'lesson'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
+    fn seed_practice_questions(conn: &Connection) {
         let body = json!({
             "questions": [
                 {
@@ -148,9 +141,8 @@ mod tests {
         })
         .to_string();
         conn.execute(
-            "INSERT INTO course_elements (id, chapter_id, title, element_type, content_inline, position)
-             VALUES ('practice-quiz', ?1, 'Practice check', 'quiz', ?2, 1)",
-            rusqlite::params![chapter_id, body],
+            "UPDATE course_elements SET title='Practice check', content_inline=?1 WHERE id='quiz'",
+            [body],
         )
         .unwrap();
     }
@@ -324,7 +316,7 @@ mod tests {
     #[test]
     fn quiz_draft_validates_creates_a_gradeable_quiz_and_supports_undo() {
         let conn = author();
-        insert_practice_quiz(&conn);
+        seed_practice_questions(&conn);
         let before_lesson = lesson(&conn);
         let before_elements = chapter_elements(&conn);
 
@@ -378,21 +370,23 @@ mod tests {
         let new_quiz_id = meta.kept_element_id.clone().expect("created quiz id");
 
         let after_elements = chapter_elements(&conn);
-        assert_eq!(after_elements.len(), 3);
+        assert_eq!(after_elements.len(), before_elements.len() + 1);
         assert_eq!(after_elements[0].0, "lesson");
         assert_eq!(after_elements[1].0, new_quiz_id);
         assert_eq!(after_elements[1].1, "Conditional probability quiz");
         assert_eq!(after_elements[1].2, "quiz");
         assert_eq!(after_elements[1].3, 1);
-        assert_eq!(after_elements[2].0, "practice-quiz");
+        assert_eq!(after_elements[2].0, "exam");
         assert_eq!(after_elements[2].3, 2);
+        assert_eq!(after_elements[3].0, "quiz");
+        assert_eq!(after_elements[3].3, 3);
 
         // The kept quiz question is stored in the hand-written quiz shape and
         // grades identically through the existing MCQ grader.
         let stored_quiz: Value =
             serde_json::from_str(&element_content(&conn, &new_quiz_id).unwrap()).unwrap();
         let hand_written: Value =
-            serde_json::from_str(&element_content(&conn, "practice-quiz").unwrap()).unwrap();
+            serde_json::from_str(&element_content(&conn, "quiz").unwrap()).unwrap();
         let kept_q = &stored_quiz["questions"][0];
         let hand_q = &hand_written["questions"][0];
         assert_eq!(
@@ -437,30 +431,23 @@ mod tests {
     #[test]
     fn hint_ladder_draft_sends_one_question_validates_three_steps_and_attaches_to_item() {
         let conn = author();
-        insert_practice_quiz(&conn);
-        let before_quiz = element_content(&conn, "practice-quiz");
+        seed_practice_questions(&conn);
+        let before_quiz = element_content(&conn, "quiz");
 
         // Wrong shape: a ladder with 2 steps (not exactly 3) is discarded; quiz untouched.
         let failed = draft_kind(
             &conn,
-            "practice-quiz",
+            "quiz",
             DraftKind::HintLadder,
             Some("q1"),
             r#"{"hints":["Only one","Only two"]}"#,
         );
         assert_eq!(failed.value.status, "failed");
         assert_eq!(failed.value.steps[0].output, None);
-        assert_eq!(element_content(&conn, "practice-quiz"), before_quiz);
+        assert_eq!(element_content(&conn, "quiz"), before_quiz);
 
         // Request sends only that one question, its options and its correct options.
-        let prepared = ask_kind(
-            &conn,
-            "practice-quiz",
-            DraftKind::HintLadder,
-            Some("q1"),
-            "c1",
-        )
-        .unwrap();
+        let prepared = ask_kind(&conn, "quiz", DraftKind::HintLadder, Some("q1"), "c1").unwrap();
         let sending = begin_send(&conn, &prepared.id, prepared.revision).unwrap();
         assert_eq!(
             sending.request.output_schema,
@@ -492,14 +479,7 @@ mod tests {
         );
 
         // Different question id produces a distinct cached draft.
-        let other_q = ask_kind(
-            &conn,
-            "practice-quiz",
-            DraftKind::HintLadder,
-            Some("q2"),
-            "c1",
-        )
-        .unwrap();
+        let other_q = ask_kind(&conn, "quiz", DraftKind::HintLadder, Some("q2"), "c1").unwrap();
         assert_ne!(other_q.id, review.id);
 
         // Keep attaches hints to q1 only, leaving q2 unchanged.
@@ -515,7 +495,7 @@ mod tests {
         assert_eq!(kept.value.status, "applied");
         assert!(kept.value.draft.as_ref().unwrap().reviewed);
         let updated: Value =
-            serde_json::from_str(&element_content(&conn, "practice-quiz").unwrap()).unwrap();
+            serde_json::from_str(&element_content(&conn, "quiz").unwrap()).unwrap();
         assert_eq!(
             updated["questions"][0]["hints"],
             json!([
@@ -528,7 +508,7 @@ mod tests {
 
         // Undo removes the hints cleanly.
         store::undo_run(&conn, &kept.id, kept.revision).unwrap();
-        assert_eq!(element_content(&conn, "practice-quiz"), before_quiz);
+        assert_eq!(element_content(&conn, "quiz"), before_quiz);
     }
 
     #[test]
@@ -670,20 +650,13 @@ mod tests {
     #[test]
     fn under_13_no_hosted_draft_request_is_made() {
         let conn = author();
-        insert_practice_quiz(&conn);
+        seed_practice_questions(&conn);
         connection(&conn, "c2", "cloud", "https://api.openai.com/v1", None);
         let hosted = ask(&conn, "c2").unwrap();
         born_years_ago(&conn, 12);
         assert!(ask(&conn, "c2").is_err());
         assert!(ask_kind(&conn, "lesson", DraftKind::Quiz, None, "c2").is_err());
-        assert!(ask_kind(
-            &conn,
-            "practice-quiz",
-            DraftKind::HintLadder,
-            Some("q1"),
-            "c2"
-        )
-        .is_err());
+        assert!(ask_kind(&conn, "quiz", DraftKind::HintLadder, Some("q1"), "c2").is_err());
         assert!(ask_kind(&conn, "lesson", DraftKind::Flashcards, None, "c2").is_err());
         assert!(begin_send(&conn, &hosted.id, hosted.revision).is_err());
         // A model on the device is fine at any age.
@@ -711,7 +684,7 @@ mod tests {
     #[test]
     fn during_an_attempt_a_draft_request_is_refused() {
         let conn = author();
-        insert_practice_quiz(&conn);
+        seed_practice_questions(&conn);
         let before = lesson(&conn);
         let prepared = ask(&conn, "c1").unwrap();
         begin_send(&conn, &prepared.id, prepared.revision).unwrap();
@@ -722,13 +695,7 @@ mod tests {
             Err(Error::AssessmentActive)
         ));
         assert!(matches!(
-            ask_kind(
-                &conn,
-                "practice-quiz",
-                DraftKind::HintLadder,
-                Some("q1"),
-                "c1"
-            ),
+            ask_kind(&conn, "quiz", DraftKind::HintLadder, Some("q1"), "c1"),
             Err(Error::AssessmentActive)
         ));
         assert!(matches!(
