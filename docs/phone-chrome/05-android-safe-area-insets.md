@@ -1,6 +1,6 @@
 # Android safe-area insets from the native shell
 
-Triage: done
+Triage: ready-for-human
 Type: task
 Repos: alexandria
 Part of: docs/phone-chrome-spec.md
@@ -15,9 +15,9 @@ Spec: Safe areas; Testing Decisions → Manual device checklist.
 
 ## Acceptance criteria
 
-- [x] On an API 28 emulator image with a display cutout and three-button navigation: the tab bar, player footer and top bar clear the cutout and the navigation bar; after rotation the side insets follow. Noted in the ticket Notes. Layout was checked with the measured values, not on the device. See the 2026-12-06 Notes.
+- [ ] On an API 28 emulator image with a display cutout and three-button navigation: the tab bar, player footer and top bar clear the cutout and the navigation bar; after rotation the side insets follow. Noted in the ticket Notes. Layout was checked with the measured values, not on the device. See the 2026-12-06 Notes.
 - [x] On an API 29 or later emulator image with a display cutout and fully gestural navigation: the same three surfaces clear the cutout and the gesture area; after rotation the side insets follow. Noted in the ticket Notes.
-- [x] On a current emulator image the four variables equal the WebView's own `env()` values (read over the WebView's DevTools protocol), so nothing is padded twice. Met for the cutout. For system bars, see the 2026-12-06 Notes.
+- [ ] On a current emulator image the four variables equal the WebView's own `env()` values (read over the WebView's DevTools protocol), so nothing is padded twice. Met for the cutout. For system bars, see the 2026-12-06 Notes.
 - [x] The Android debug build succeeds with `minSdk` unchanged.
 
 ## Notes
@@ -59,3 +59,5 @@ Spec: Safe areas; Testing Decisions → Manual device checklist.
 - On API 28 the app does not run, so the layout was checked another way. The stock WebView 66 stops at `SyntaxError: Unexpected token ?` in the main bundle, so Vue never mounts. The bundle uses newer syntax and the stylesheet uses cascade layers (`CSSLayerBlockRule` is undefined there). The image has no Play Store to update the WebView. The native shell still published the right values on that device. Three new cases in `tests/desktop-ui/android-safe-area.spec.ts` apply them at its 412 × 846 viewport. In portrait the top bar starts at 48 and the tab buttons and player Next end at or above 798. In landscape the top bar spans 48 to 798. All 10 cases in the spec passed in Chromium and WebKit. Each new case failed when its CSS or player padding was mutated to zero.
 - Inset parity on Android 16 (WebView 133): the cutout values match `env()` exactly in both orientations. The navigation-bar value does not, because this WebView reports zero for system bars in `env()`. The closest valid check is that nothing is padded twice. The viewport (412 × 915) covers the whole display, so the WebView does not inset itself. The stylesheet uses `var(--sab, env(…))`, so only one source applies. The rendered padding was 24, not 48. The emulator has no newer WebView.
 - The emulator's System UI crashed once when API 28 rotated to landscape with the tall cutout. Dismissing the dialog was enough, and the measurements above were taken afterwards.
+
+- Native follow-up remains open. Check the rendered top bar, tab bar and player footer in portrait and landscape on API 28 with a cutout, three-button navigation and a WebView that can run the app. On a current emulator whose WebView exposes system-bar insets, compare all four native properties with their CSS environment values over DevTools.
