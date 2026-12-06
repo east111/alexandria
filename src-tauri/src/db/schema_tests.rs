@@ -298,7 +298,7 @@ fn the_schema_object_counts_are_pinned() {
         .into_iter()
         .filter(|t| t != "_migrations" && t != "_schema_identity")
         .count();
-    assert_eq!(tables, 165, "table count changed");
+    assert_eq!(tables, 166, "table count changed");
     assert_eq!(names(db.conn(), "index").len(), 141, "index count changed");
     assert_eq!(
         names(db.conn(), "trigger").len(),
@@ -790,7 +790,8 @@ fn provisional_notifications_upgrade_preserves_data_and_backfills_call_kinds() {
             (55, "unit_statement_outbox".into()),
             (56, "status_list_documents".into()),
             (59, "enrollment_last_lesson".into()),
-            (63, "reading_positions".into())
+            (63, "reading_positions".into()),
+            (66, "enrollment_bookmarks".into())
         ]
     );
     let applied_at: String = db

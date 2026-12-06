@@ -214,6 +214,7 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
     // profile. Device-only: outside SYNCABLE_TABLES, settings sync and the
     // guardian snapshot.
     (63, "reading_positions", include_str!("reading_positions.sql")),
+    (66, "enrollment_bookmarks", include_str!("enrollment_bookmarks.sql")),
 ];
 
 pub(crate) const MIGRATION_018_CALL_KINDS: &str = r#"
