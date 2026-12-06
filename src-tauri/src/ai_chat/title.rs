@@ -9,21 +9,17 @@
 //! allow the connection ([`ai_access::may_use`]). Any refusal or failure
 //! skips the title with no message; the placeholder stays.
 
-use std::time::Duration;
-
 use alexandria_ai::{ChatRequest, Message};
 use alexandria_studio::model::StudioConnection;
 use alexandria_studio::store as studio_store;
 use rusqlite::Connection;
 
 use super::run::{RunStore, TitleSource};
+use super::turn::Begun;
 use super::{now, store};
 use crate::ai_access::{self, Surface};
 use crate::settings::registry::keys::CHAT_AUTO_TITLES;
 use crate::settings::store::SettingsStore;
-
-/// How long a title may take before it is given up.
-const TITLE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The longest title kept; a longer reply is cut.
 const MAX_TITLE_CHARS: usize = 60;
@@ -65,56 +61,62 @@ pub fn request(model: &str, question: &str, answer: &str) -> ChatRequest {
     }
 }
 
-/// Everything a title request needs, read in one database hop.
-pub struct TitleCall {
-    /// The connection the first answer came from, as it is now.
+/// The destination reviewed for this exchange and the thread it may name.
+#[derive(Clone)]
+pub struct TitleScope {
+    pub thread_id: String,
     pub connection: StudioConnection,
-    /// The provider secret. Read once, by whoever sends the request.
+}
+
+impl TitleScope {
+    /// Recheck after connection setup and before saving a late reply.
+    pub fn allowed(&self, conn: &Connection) -> Option<()> {
+        if !SettingsStore::try_get(conn, &CHAT_AUTO_TITLES).ok()?
+            || store::thread(conn, &self.thread_id).ok()?.title_origin != "placeholder"
+        {
+            return None;
+        }
+        ai_access::no_attempt_in_progress(conn, Surface::ChatTitle).ok()?;
+        let current = studio_store::connection(conn, &self.connection.id).ok()?;
+        if current.value != self.connection {
+            return None;
+        }
+        ai_access::may_use(conn, &current.value).ok()
+    }
+}
+
+pub struct TitleCall {
+    pub scope: TitleScope,
     pub key: Option<String>,
     pub request: ChatRequest,
 }
 
-impl std::fmt::Debug for TitleCall {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("TitleCall")
-            .field("connection", &self.connection.id)
-            .field("has_key", &self.key.is_some())
-            .finish()
-    }
-}
-
-/// The title request for `thread_id` if it should be asked now, or `None`
-/// when any rule says no: the setting is off, the title is not the
-/// placeholder, the thread does not have exactly one completed answer, an
-/// attempt is in progress, or the connection may not be used.
-pub fn gather(conn: &Connection, thread_id: &str) -> Option<TitleCall> {
-    if !SettingsStore::get(conn, CHAT_AUTO_TITLES) {
+/// Called in the database operation that saved this answer. Count earlier
+/// completions across the whole thread, including older answer versions.
+pub fn gather(conn: &Connection, begun: &Begun, answer: &str) -> Option<TitleCall> {
+    let run = &begun.run;
+    let first: bool = conn
+        .query_row(
+            "SELECT NOT EXISTS (SELECT 1 FROM chat_messages
+          WHERE thread_id = ?1 AND role = 'assistant' AND status = 'complete' AND id <> ?2)",
+            [&run.thread_id, &run.assistant_message.id],
+            |row| row.get(0),
+        )
+        .ok()?;
+    if !first {
         return None;
     }
-    let thread = store::thread(conn, thread_id).ok()?;
-    if thread.title_origin != "placeholder" {
-        return None;
-    }
-    let messages = store::messages(conn, thread_id).ok()?;
-    let mut answers = messages
-        .iter()
-        .filter(|m| m.role == "assistant" && m.status == "complete");
-    let answer = answers.next()?;
-    if answers.next().is_some() {
-        return None;
-    }
-    let question = messages
-        .iter()
-        .find(|m| Some(&m.id) == answer.reply_to.as_ref())?;
-    ai_access::no_attempt_in_progress(conn, Surface::ChatTitle).ok()?;
-    let doc = studio_store::connection(conn, answer.connection_id.as_deref()?).ok()?;
-    ai_access::may_use(conn, &doc.value).ok()?;
-    let key = studio_store::secret(conn, &doc.id).ok()?;
-    let model = answer.model_id.as_deref().unwrap_or(&doc.value.model);
+    let scope = TitleScope {
+        thread_id: run.thread_id.clone(),
+        connection: begun.connection.clone(),
+    };
+    scope.allowed(conn)?;
+    let model = run.assistant_message.model_id.as_deref()?;
+    let key = studio_store::secret(conn, &scope.connection.id).ok()?;
     Some(TitleCall {
-        request: request(model, &question.content, &answer.content),
+        scope,
         key,
-        connection: doc.value,
+        request: request(model, &run.user_message.content, answer),
     })
 }
 
@@ -132,41 +134,27 @@ pub fn clean(reply: &str) -> Option<String> {
     (!title.is_empty()).then_some(title)
 }
 
-/// Saves `title` as the thread's automatic title, unless the person typed
-/// one meanwhile or an attempt started. The written title, or `None`.
-pub fn save(conn: &Connection, thread_id: &str, title: &str) -> Option<String> {
-    ai_access::no_attempt_in_progress(conn, Surface::ChatTitle).ok()?;
-    store::set_automatic_title(conn, thread_id, title, &now())
-        .ok()
-        .flatten()
-        .map(|thread| thread.title)
-}
-
-/// Asks for and saves a thread's automatic title if the rules allow it now.
-/// Returns the title written; every refusal and failure is `None`, with no
-/// message to the learner.
+/// Ask once, saving only while this thread and connection still allow it.
 pub async fn name(
     db: &impl RunStore,
-    thread_id: &str,
+    call: TitleCall,
     source: Box<dyn TitleSource>,
 ) -> Option<String> {
-    let id = thread_id.to_string();
-    let call = db
-        .execute("chat.title.gather", move |conn| Ok(gather(conn, &id)))
-        .await
-        .ok()??;
-    let reply = match tokio::time::timeout(TITLE_TIMEOUT, source.ask(call)).await {
-        Ok(Ok(reply)) => reply,
-        Ok(Err(_)) | Err(_) => {
-            log::info!("chat: no automatic title; the placeholder stays");
-            return None;
-        }
-    };
+    let scope = call.scope.clone();
+    let reply = source.ask(call).await.ok()?;
     let title = clean(&reply)?;
-    let id = thread_id.to_string();
-    db.execute("chat.title.save", move |conn| Ok(save(conn, &id, &title)))
-        .await
-        .ok()?
+    db.execute("chat.title.save", move |conn| {
+        if scope.allowed(conn).is_none() {
+            return Ok(None);
+        }
+        Ok(
+            store::set_automatic_title(conn, &scope.thread_id, &title, &now())
+                .map_err(|err| err.to_string())?
+                .map(|thread| thread.title),
+        )
+    })
+    .await
+    .ok()?
 }
 
 #[cfg(test)]

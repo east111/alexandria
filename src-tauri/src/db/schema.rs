@@ -213,7 +213,7 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
     // message, a name asked of the model after the first exchange, or one
     // the person typed. A typed title is never replaced. See
     // `crate::ai_chat::title`.
-    (62, "chat_title_origin", "ALTER TABLE chat_threads ADD COLUMN title_origin TEXT NOT NULL DEFAULT 'placeholder' CHECK (title_origin IN ('placeholder', 'automatic', 'typed'));"),
+    (62, "chat_title_origin", include_str!("chat_title_origin.sql")),
 ];
 
 pub(crate) const MIGRATION_018_CALL_KINDS: &str = r#"

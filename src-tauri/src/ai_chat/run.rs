@@ -213,6 +213,11 @@ impl ProviderStream {
             connection,
             ..
         } = started;
+        let begun = Begun {
+            run,
+            mode,
+            connection: connection.clone(),
+        };
         let source = Self {
             db,
             request,
@@ -220,7 +225,7 @@ impl ProviderStream {
             connection,
             adapter: None,
         };
-        (source, Begun { run, mode })
+        (source, begun)
     }
 }
 
@@ -287,17 +292,28 @@ impl TitleSource for ProviderTitle {
                 db: self.db,
                 request: call.request,
                 key: call.key,
-                connection: call.connection,
+                connection: call.scope.connection.clone(),
                 adapter: None,
             };
             source.connect().await?;
+            source
+                .db
+                .execute("chat.title.authorize", move |conn| {
+                    call.scope
+                        .allowed(conn)
+                        .ok_or_else(|| "title skipped".to_string())
+                })
+                .await
+                .map_err(Failure::NotSent)?;
             // Nothing is shown while a title streams; the channel only has
             // to stay open until the stream returns.
             let (tx, mut rx) = mpsc::channel::<StreamEvent>(64);
             let drain = tokio::spawn(async move { while rx.recv().await.is_some() {} });
-            let completion = source.stream(tx).await;
+            let completion = tokio::time::timeout(Duration::from_secs(30), source.stream(tx)).await;
             drain.abort();
-            completion.map(|c| c.text)
+            completion
+                .map_err(|_| Failure::Provider(alexandria_ai::Error::Timeout))?
+                .map(|c| c.text)
         })
     }
 }
@@ -491,15 +507,14 @@ where
                     .ok()
                     .and_then(|v| v.as_str().map(str::to_owned))
                     .unwrap_or_else(|| "unknown".into());
-                match complete(&store, begun, completion.text, usage).await {
-                    Ok(Completed::Saved) => {
+                match complete(&store, begun, completion.text, usage, titles.is_some()).await {
+                    Ok(Completed::Saved(call)) => {
                         events.emit(ChatEventBody::RunCompleted { finish });
                         // The answer is done: its slot is free while the
                         // title is asked.
                         drop(_guard);
-                        if let Some(titles) = titles {
-                            let thread_id = events.thread_id.clone();
-                            if let Some(title) = title::name(&store, &thread_id, titles).await {
+                        if let (Some(titles), Some(call)) = (titles, call) {
+                            if let Some(title) = title::name(&store, *call, titles).await {
                                 events.emit(ChatEventBody::ThreadTitled { title });
                             }
                         }
@@ -571,7 +586,7 @@ async fn checkpoint(db: &impl RunStore, id: String, text: String) -> bool {
 
 /// What completing a finished answer did.
 enum Completed {
-    Saved,
+    Saved(Option<Box<TitleCall>>),
     /// An assessment started after the last checkpoint; nothing was saved.
     AssessmentActive,
 }
@@ -585,12 +600,19 @@ async fn complete(
     begun: Begun,
     reply: String,
     usage: Option<Usage>,
+    auto_title: bool,
 ) -> Result<Completed, String> {
     db.execute("chat.finish", move |conn| {
         if ai_access::no_attempt_in_progress(conn, Surface::LateAnswer).is_err() {
             return Ok(Completed::AssessmentActive);
         }
-        turn::complete(conn, &begun, &reply, usage).map(|_| Completed::Saved)
+        let outcome = turn::complete(conn, &begun, &reply, usage)?;
+        let call = if auto_title && outcome.saved {
+            title::gather(conn, &begun, &outcome.content).map(Box::new)
+        } else {
+            None
+        };
+        Ok(Completed::Saved(call))
     })
     .await
 }
@@ -764,7 +786,6 @@ mod tests {
     }
 
     struct Harness {
-        _dir: tempfile::TempDir,
         shared: Arc<Mutex<Option<Database>>>,
         executor: DatabaseExecutor,
         lease: ProfileLease,
@@ -774,8 +795,7 @@ mod tests {
 
     impl Harness {
         fn new(endpoint: &str) -> Self {
-            let dir = tempfile::TempDir::new().unwrap();
-            let database = Database::open(&dir.path().join("profile.db")).unwrap();
+            let database = Database::open_in_memory().unwrap();
             seed(database.conn());
             connection(database.conn(), "c1", "local", endpoint, None);
             let shared = Arc::new(Mutex::new(Some(database)));
@@ -784,7 +804,6 @@ mod tests {
             assert!(admission.open(&session));
             let lease = admission.admit(&session).unwrap();
             Self {
-                _dir: dir,
                 executor: DatabaseExecutor::new(shared.clone()),
                 shared,
                 lease,
@@ -1543,12 +1562,7 @@ mod tests {
     async fn with_automatic_titles_off_no_title_is_asked() {
         let harness = Harness::new("http://127.0.0.1:11434/v1");
         harness.conn(|c| {
-            crate::settings::store::SettingsStore::set(
-                c,
-                crate::settings::registry::keys::CHAT_AUTO_TITLES,
-                false,
-            )
-            .unwrap()
+            crate::settings::store::SettingsStore::set_raw(c, "chat.auto_titles", "false").unwrap()
         });
         let titles = StubTitle::replying("Bayes rule basics");
         let events = harness.exchange(&titles).await;
@@ -1581,10 +1595,73 @@ mod tests {
         let answer = harness.conn(|c| store::message(c, &message_id).unwrap());
         assert_eq!((answer.status.as_str(), answer.error), ("complete", None));
 
+        // Replaying completion or finishing a later exchange cannot retry a failed title.
+        harness
+            .drive_titled(&started, Scripted::answer(&["Replayed"], 0), &titles)
+            .await;
+        harness.exchange(&titles).await;
+        assert_eq!(titles.asked().len(), 1);
+
         // A reply with nothing usable in it is a failure too.
         let harness = Harness::new("http://127.0.0.1:11434/v1");
         let events = harness.exchange(&StubTitle::replying(" \"\" \n")).await;
         assert_eq!(kinds(&events).last().unwrap(), "run_completed");
+        assert_eq!(harness.thread().title_origin, "placeholder");
+    }
+
+    #[tokio::test]
+    async fn a_retry_after_a_failed_answer_can_name_the_first_completed_exchange() {
+        let harness = Harness::new("http://127.0.0.1:11434/v1");
+        let started = harness.begin("First question");
+        let titles = StubTitle::replying("First title");
+        harness
+            .drive_titled(
+                &started,
+                Scripted::failing(alexandria_ai::Error::Unreachable),
+                &titles,
+            )
+            .await;
+        assert!(titles.asked().is_empty());
+        let retry = harness.conn(|conn| {
+            let prepared =
+                prepare_with(conn, None, Some(started.run.user_message.id.clone())).unwrap();
+            start(conn, &prepared, "retry").unwrap()
+        });
+        harness
+            .drive_titled(&retry, Scripted::answer(&["First answer"], 0), &titles)
+            .await;
+        assert_eq!(
+            titles.asked(),
+            [title::request(
+                "llama3.1:8b",
+                "First question",
+                "First answer"
+            )]
+        );
+        assert_eq!(harness.thread().title_origin, "automatic");
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_title_setting_skips_the_request() {
+        let harness = Harness::new("http://127.0.0.1:11434/v1");
+        harness.conn(|c| {
+            c.execute("INSERT INTO app_settings(key,value,scope) VALUES ('chat.auto_titles','invalid','sync')", []).unwrap();
+        });
+        let titles = StubTitle::replying("First title");
+        harness.exchange(&titles).await;
+        assert!(titles.asked().is_empty());
+    }
+
+    #[tokio::test]
+    async fn editing_the_connection_during_the_answer_skips_its_title() {
+        let harness = Harness::new("http://127.0.0.1:11434/v1");
+        let started = harness.begin("What is Bayes' rule?");
+        harness.hosted();
+        let titles = StubTitle::replying("Bayes rule basics");
+        harness
+            .drive_titled(&started, Scripted::answer(&["Answer"], 0), &titles)
+            .await;
+        assert!(titles.asked().is_empty());
         assert_eq!(harness.thread().title_origin, "placeholder");
     }
 
@@ -1663,9 +1740,13 @@ mod tests {
             let prepared = prepare(c, "What is Bayes' rule?").unwrap();
             let started = start(c, &prepared, "first").unwrap();
             crate::ai_chat::turn::fixtures::complete(c, &started, "It relates P(A|B).");
-            assert!(crate::ai_chat::title::gather(c, "t").is_some());
+            assert!(
+                crate::ai_chat::title::gather(c, &started.begun(), "It relates P(A|B).").is_some()
+            );
             attempt(c, "attempt");
-            assert!(crate::ai_chat::title::gather(c, "t").is_none());
+            assert!(
+                crate::ai_chat::title::gather(c, &started.begun(), "It relates P(A|B).").is_none()
+            );
             assert!(!flagged(c, "attempt"));
         });
 

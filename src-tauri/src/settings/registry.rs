@@ -788,6 +788,7 @@ pub fn lookup(key: &str) -> Option<KeyMeta> {
     check!(TALENT_INDEX_SYNC);
     check!(LEARNER_TARGETS);
     check!(CHAT_REVIEW_BEFORE_SEND);
+    check!(CHAT_AUTO_TITLES);
     check!(IDENTITY_LOCAL_DID);
     None
 }

@@ -818,6 +818,32 @@ fn provisional_notifications_with_missing_storage_are_not_marked_upgraded() {
 }
 
 #[test]
+fn existing_thread_names_survive_the_title_origin_upgrade() {
+    let db = Database::open_in_memory().unwrap();
+    let previous = MIGRATIONS.partition_point(|(version, _, _)| *version < 62);
+    db.run_migrations_from(&MIGRATIONS[..previous]).unwrap();
+    db.conn()
+        .execute_batch(
+            "INSERT INTO chat_threads(id, title, created_at, updated_at)
+         VALUES ('named', 'My notes', 'now', 'now'), ('empty', '', 'now', 'now');",
+        )
+        .unwrap();
+    db.run_migrations().unwrap();
+
+    use crate::ai_chat::store::{set_automatic_title, thread};
+    assert!(
+        set_automatic_title(db.conn(), "named", "Another name", "later")
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(thread(db.conn(), "named").unwrap().title, "My notes");
+    assert_eq!(
+        thread(db.conn(), "empty").unwrap().title_origin,
+        "placeholder"
+    );
+}
+
+#[test]
 fn notifications_migrate_fresh_and_current_main_without_changing_existing_calls() {
     for prior_version in [0, 27] {
         let db = Database::open_in_memory().unwrap();
