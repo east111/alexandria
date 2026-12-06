@@ -24,7 +24,12 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use crate::model_packs::directory::PackDirectory;
+#[cfg(test)]
+use crate::model_packs::download::verify;
+use crate::model_packs::download::{self, file_len, file_sha256};
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use sha2::{Digest, Sha256};
 
 use engine::{CheckOutcome, Engine};
@@ -42,8 +47,6 @@ pub const PACK_MISSING_PREFIX: &str = "speech_pack_missing:";
 pub const MAX_SAMPLES: usize = candle_transformers::models::whisper::N_SAMPLES;
 
 const STATE_FILE: &str = "installed.json";
-/// Progress is reported at most once per this many bytes.
-const PROGRESS_STEP: u64 = 512 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SpeechError {
@@ -173,26 +176,6 @@ fn hex_sha256(bytes: impl AsRef<[u8]>) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-fn file_len(path: &Path) -> Option<u64> {
-    std::fs::metadata(path).ok().map(|meta| meta.len())
-}
-
-/// SHA-256 of a file on disk, streamed.
-fn file_sha256(path: &Path) -> std::io::Result<String> {
-    use std::io::Read;
-    let mut file = std::fs::File::open(path)?;
-    let mut hasher = Sha256::new();
-    let mut buffer = vec![0u8; 1 << 20];
-    loop {
-        let read = file.read(&mut buffer)?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-    }
-    Ok(hex::encode(hasher.finalize()))
-}
-
 type LoadedEngine = (&'static str, Arc<Mutex<Engine>>);
 
 /// Device-wide pack storage and the loaded model.
@@ -216,6 +199,11 @@ pub fn service(app_data_dir: &Path) -> &'static SpeechService {
 
 impl SpeechService {
     pub fn new(root: PathBuf) -> Self {
+        for model in registry::MODELS {
+            if let Err(error) = PackDirectory::new(&root, model.id).recover() {
+                log::warn!("speech model {} recovery: {error}", model.id);
+            }
+        }
         Self {
             root,
             state_lock: Mutex::new(()),
@@ -328,19 +316,11 @@ impl SpeechService {
         let lock = self.model_lock(model);
         let _guard = lock.lock().await;
 
-        let dir = self.model_dir(model);
-        tokio::fs::create_dir_all(&dir).await?;
-        // Under the model lock, any partial download is left over from an
-        // interrupted run.
-        let mut entries = tokio::fs::read_dir(&dir).await?;
-        while let Some(entry) = entries.next_entry().await? {
-            if entry.file_name().to_string_lossy().ends_with(".part") {
-                let _ = tokio::fs::remove_file(entry.path()).await;
-            }
-        }
+        let directory = PackDirectory::new(&self.root, model.id);
+        directory.recover()?;
         let mut missing: Vec<&ModelFile> = Vec::new();
         for file in model.files() {
-            let path = dir.join(file.name);
+            let path = directory.live.join(file.name);
             let expected = file.sha256;
             let size = file.size;
             let valid = tokio::task::spawn_blocking(move || {
@@ -357,13 +337,25 @@ impl SpeechService {
         let total: u64 = missing.iter().map(|file| file.size).sum();
         let mut done = 0u64;
         progress(0, total);
-        for file in missing {
-            let before = done;
-            download_file(client, file, &dir, &mut |bytes| {
-                progress(before + bytes, total)
-            })
-            .await?;
-            done += file.size;
+        if !missing.is_empty() {
+            let stage = directory.stage()?;
+            for file in model.files() {
+                if missing.contains(&file) {
+                    download_file(client, file, stage.path(), &mut |bytes| {
+                        progress(done + bytes, total)
+                    })
+                    .await?;
+                    done += file.size;
+                } else {
+                    // Reuse verified files when repairing a shared speech model.
+                    let from = directory.live.join(file.name);
+                    let to = stage.path().join(file.name);
+                    if tokio::fs::hard_link(&from, &to).await.is_err() {
+                        tokio::fs::copy(from, to).await?;
+                    }
+                }
+            }
+            stage.publish()?;
         }
         progress(total, total);
 
@@ -393,11 +385,7 @@ impl SpeechService {
                 continue;
             };
             self.evict(model_id);
-            match tokio::fs::remove_dir_all(self.model_dir(model)).await {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error.into()),
-            }
+            PackDirectory::new(&self.root, model.id).remove()?;
         }
         Ok(())
     }
@@ -461,114 +449,32 @@ impl SpeechService {
     }
 }
 
-/// HTTP client for pack downloads: no overall deadline (packs are large),
-/// but a stalled connection fails.
 pub fn download_client() -> Result<reqwest::Client, SpeechError> {
-    reqwest::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(30))
-        .read_timeout(std::time::Duration::from_secs(60))
-        .https_only(true)
-        .build()
-        .map_err(|e| SpeechError::Download {
-            file: "client".into(),
-            reason: e.to_string(),
-        })
+    download::download_client().map_err(Into::into)
 }
 
-/// Stream `file` into `dir`, verifying size and SHA-256 before it takes its
-/// final name. Fails closed: on any mismatch nothing is left behind.
 async fn download_file(
     client: &reqwest::Client,
     file: &ModelFile,
     dir: &Path,
     progress: &mut (dyn FnMut(u64) + Send),
 ) -> Result<(), SpeechError> {
-    let tmp = dir.join(format!(".{}.{}.part", file.name, uuid::Uuid::new_v4()));
-    let result = fetch_to(client, file, &tmp, progress).await;
-    match result {
-        Ok(()) => {
-            tokio::fs::rename(&tmp, dir.join(file.name)).await?;
-            Ok(())
-        }
-        Err(error) => {
-            let _ = tokio::fs::remove_file(&tmp).await;
-            Err(error)
-        }
-    }
-}
-
-async fn fetch_to(
-    client: &reqwest::Client,
-    file: &ModelFile,
-    tmp: &Path,
-    progress: &mut (dyn FnMut(u64) + Send),
-) -> Result<(), SpeechError> {
-    use tokio::io::AsyncWriteExt;
-    let fail = |reason: String| SpeechError::Download {
-        file: file.name.to_string(),
-        reason,
-    };
-    let mut response = client
-        .get(file.url)
-        .send()
+    download::download_file(client, file, dir, progress, &Default::default())
         .await
-        .map_err(|e| fail(describe(&e)))?;
-    if !response.status().is_success() {
-        return Err(fail(format!("HTTP {}", response.status())));
-    }
-    if let Some(length) = response.content_length() {
-        if length != file.size {
-            return Err(fail(format!(
-                "expected {} bytes, server offers {length}",
-                file.size
-            )));
-        }
-    }
-    let mut out = tokio::fs::File::create(tmp).await?;
-    let mut hasher = Sha256::new();
-    let mut received = 0u64;
-    let mut reported = 0u64;
-    while let Some(chunk) = response.chunk().await.map_err(|e| fail(describe(&e)))? {
-        received += chunk.len() as u64;
-        if received > file.size {
-            return Err(fail(format!("more than the expected {} bytes", file.size)));
-        }
-        hasher.update(&chunk);
-        out.write_all(&chunk).await?;
-        if received - reported >= PROGRESS_STEP {
-            reported = received;
-            progress(received);
-        }
-    }
-    out.flush().await?;
-    out.sync_all().await?;
-    drop(out);
-    verify(file, received, &hex::encode(hasher.finalize())).map_err(fail)?;
-    progress(received);
-    Ok(())
+        .map_err(Into::into)
 }
 
-/// A reqwest error with its causes ("error sending request: … dns error …").
-fn describe(error: &reqwest::Error) -> String {
-    let mut text = error.to_string();
-    let mut source = std::error::Error::source(error);
-    while let Some(cause) = source {
-        text.push_str(": ");
-        text.push_str(&cause.to_string());
-        source = cause.source();
+impl From<download::Error> for SpeechError {
+    fn from(error: download::Error) -> Self {
+        match error {
+            download::Error::Download { file, reason } => Self::Download { file, reason },
+            download::Error::Io(error) => Self::Io(error),
+            download::Error::Cancelled => Self::Download {
+                file: "pack".into(),
+                reason: error.to_string(),
+            },
+        }
     }
-    text
-}
-
-/// Size and digest check for a finished download.
-fn verify(file: &ModelFile, received: u64, sha256: &str) -> Result<(), String> {
-    if received != file.size {
-        return Err(format!("expected {} bytes, received {received}", file.size));
-    }
-    if sha256 != file.sha256 {
-        return Err(format!("SHA-256 mismatch (got {sha256})"));
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -765,5 +671,28 @@ mod tests {
         assert!(matches!(error, SpeechError::UnknownLanguage(_)));
         let error = service.check("en", "hello", &[]).unwrap_err();
         assert!(matches!(error, SpeechError::InvalidAudio(_)));
+    }
+}
+
+#[cfg(test)]
+mod pack_download_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn failed_language_install_leaves_no_partial_model_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let service = SpeechService::new(root.path().into());
+        let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = reqwest::Client::builder()
+            .proxy(reqwest::Proxy::all(format!("http://{}", proxy.local_addr().unwrap())).unwrap())
+            .timeout(std::time::Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let reject = async {
+            let _ = proxy.accept().await.unwrap();
+        };
+        let (result, ()) = tokio::join!(service.install("en", &client, &|_, _| {}), reject);
+        assert!(result.is_err());
+        assert_eq!(root.path().read_dir().unwrap().count(), 0);
     }
 }

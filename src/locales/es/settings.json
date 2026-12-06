@@ -1,4 +1,13 @@
 {
+  "searchPack": {
+    "title": "Paquete de búsqueda en el dispositivo",
+    "downloading": "Descargando…",
+    "damaged": "Descarga dañada",
+    "wrongRevision": "Versión desactualizada",
+    "metered": "¿Descargar {size} con esta conexión de uso medido?",
+    "useData": "Usar datos medidos",
+    "error": "No se pudo acceder al paquete de búsqueda. Inténtalo de nuevo."
+  },
   "nav": {
     "heading": "Ajustes",
     "searchPlaceholder": "Buscar ajustes…",

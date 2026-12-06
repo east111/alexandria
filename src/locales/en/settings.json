@@ -1,4 +1,13 @@
 {
+  "searchPack": {
+    "title": "On-device search pack",
+    "downloading": "Downloading…",
+    "damaged": "Damaged download",
+    "wrongRevision": "Outdated version",
+    "metered": "Download {size} on this metered connection?",
+    "useData": "Use metered data",
+    "error": "Couldn’t access the search pack. Please try again."
+  },
   "nav": {
     "heading": "Settings",
     "searchPlaceholder": "Search settings…",

@@ -30,6 +30,7 @@ import RelayManager from '@/components/settings/RelayManager.vue'
 import UpdatePanel from '@/components/settings/UpdatePanel.vue'
 import NotificationsPanel from '@/components/settings/NotificationsPanel.vue'
 import PluginsPanel from '@/components/settings/PluginsPanel.vue'
+import SearchPackSetting from '@/components/settings/SearchPackSetting.vue'
 import PluginSettingsView from '@/components/settings/PluginSettingsView.vue'
 import GuardianPanel from '@/components/settings/GuardianPanel.vue'
 import OrganisationsSettings from '@/components/organisations/OrganisationsSettings.vue'
@@ -944,6 +945,7 @@ function onSectionClick(id: SettingsSectionId) {
                 <template v-else-if="activeSection === 'system'">
                   <UpdatePanel />
                   <NotificationsPanel />
+                  <SearchPackSetting />
 
                   <div>
                     <h4 class="settings-group-title">{{ $t('settings.storage.title') }}</h4>
