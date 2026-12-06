@@ -30,6 +30,11 @@ const studio = useStudio()
 const connectionId = ref('')
 const selectedKind = ref<DraftKind>('summary')
 const selectedItem = ref('')
+const imageDraft = computed(() => props.kind === 'image_description')
+const images = ref<{ index: number; alt: string }[]>([])
+const loadedImages = ref(false)
+const imageIndex = ref<number | null>(null)
+const selected = computed(() => images.value.find(image => image.index === imageIndex.value))
 const busy = ref(false)
 const error = ref('')
 
@@ -75,13 +80,21 @@ watch(quizQuestions, (questions) => {
 const usable = computed(() => studio.connections.value.filter(item => item.value.enabled && item.value.capability === 'text'))
 const chosen = computed(() => usable.value.find(item => item.id === connectionId.value)?.value ?? null)
 watch(usable, (list) => { if (!list.some(item => item.id === connectionId.value)) connectionId.value = list[0]?.id ?? '' }, { immediate: true })
-onMounted(() => { studio.refresh().catch((e: unknown) => { error.value = String(e) }) })
+onMounted(async () => {
+  try {
+    if (imageDraft.value) {
+      images.value = await invoke('studio_list_lesson_images', { courseId: props.courseId, elementId: props.elementId })
+      loadedImages.value = true
+    }
+    await studio.refresh()
+  } catch (e) { error.value = String(e) }
+})
 
 const needsQuestion = computed(() => selectedKind.value === 'hint_ladder')
-const canAsk = computed(() => Boolean(chosen.value) && (!needsQuestion.value || Boolean(selectedItem.value)))
+const canAsk = computed(() => Boolean(chosen.value) && (!imageDraft.value || Boolean(chosen.value?.supports_images && selected.value)) && (!needsQuestion.value || Boolean(selectedItem.value)))
 
 async function ask() {
-  if (!canAsk.value) return
+  if (busy.value || !canAsk.value) return
   busy.value = true; error.value = ''
   try {
     const args: Record<string, unknown> = {
@@ -90,9 +103,10 @@ async function ask() {
       kind: selectedKind.value,
       connectionId: connectionId.value,
     }
+    if (imageDraft.value) args.imageIndex = imageIndex.value
     if (needsQuestion.value) args.item = selectedItem.value
     let draft = await invoke<StudioDocument<StudioRun>>('studio_prepare_draft', args)
-    if (draft.value.status === 'prepared') {
+    if (!imageDraft.value && draft.value.status === 'prepared') {
       draft = await invoke<StudioDocument<StudioRun>>('studio_send_draft', { runId: draft.id, revision: draft.revision })
     }
     emit('drafted', draft)
@@ -103,8 +117,8 @@ async function ask() {
 <template>
   <form class="space-y-4 rounded-xl border border-border p-4 sm:p-5" data-draft-setup @submit.prevent="ask">
     <header>
-      <h2 class="font-semibold">{{ t(`instructor.studio.drafts.setupTitles.${selectedKind}`) }}</h2>
-      <p class="mt-1 text-sm text-muted-foreground">{{ t(`instructor.studio.drafts.setupHelps.${selectedKind}`) }}</p>
+      <h2 class="font-semibold">{{ t(imageDraft ? 'instructor.studio.drafts.draftImage' : `instructor.studio.drafts.setupTitles.${selectedKind}`) }}</h2>
+      <p v-if="!imageDraft" class="mt-1 text-sm text-muted-foreground">{{ t(`instructor.studio.drafts.setupHelps.${selectedKind}`) }}</p>
     </header>
     <p v-if="!usable.length" class="text-sm text-muted-foreground">{{ t('instructor.studio.drafts.noConnections') }}</p>
     <template v-else>
@@ -133,11 +147,21 @@ async function ask() {
           <option v-for="item in usable" :key="item.id" :value="item.id">{{ item.value.name }}</option>
         </select>
       </label>
+      <template v-if="imageDraft">
+        <p v-if="loadedImages && !images.length" role="status" class="text-sm">{{ t('instructor.studio.drafts.embeddedOnly') }}</p>
+        <label v-else class="block text-sm">{{ t('instructor.studio.drafts.lessonImage') }}
+          <select v-model="imageIndex" required class="mt-2 w-full rounded-lg border border-border bg-background p-2">
+            <option disabled :value="null">—</option>
+            <option v-for="image in images" :key="image.index" :value="image.index">{{ t('instructor.studio.drafts.imageNumber', { n: image.index + 1 }) }} {{ image.alt }}</option>
+          </select>
+        </label>
+        <p v-if="chosen && !chosen.supports_images" role="status" class="text-sm">{{ t('instructor.studio.drafts.noImages') }}</p>
+      </template>
       <p v-if="chosen" class="rounded-lg bg-primary/5 p-3 text-sm" data-draft-destination>{{ draftDestination(chosen, t, selectedKind) }}</p>
     </template>
     <p v-if="error" role="alert" class="text-sm text-error">{{ error }}</p>
     <div class="flex flex-wrap gap-2">
-      <AppButton type="submit" :loading="busy" :disabled="!canAsk">{{ t('instructor.studio.drafts.ask') }}</AppButton>
+      <AppButton type="submit" :loading="busy" :disabled="!canAsk">{{ t(imageDraft ? 'instructor.studio.drafts.preview' : 'instructor.studio.drafts.ask') }}</AppButton>
       <AppButton type="button" variant="ghost" @click="emit('close')">{{ t('common.actions.cancel') }}</AppButton>
     </div>
   </form>

@@ -2040,6 +2040,7 @@ mod tests {
                 model: "probe-model-1".into(),
                 location: "local".into(),
                 capability: "text".into(),
+                supports_images: false,
                 enabled: true,
                 has_key: false,
                 context_tokens: None,

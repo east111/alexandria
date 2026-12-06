@@ -17,6 +17,6 @@ export function draftDestination(
   const location = t(`instructor.studio.drafts.location.${connection.location}`)
   const key = kind === 'hint_ladder'
     ? 'instructor.studio.drafts.sendsQuestionTo'
-    : 'instructor.studio.drafts.sendsTo'
+    : kind === 'image_description' ? 'instructor.studio.drafts.imageSendsTo' : 'instructor.studio.drafts.sendsTo'
   return t(key, { name: connection.name, location, host })
 }

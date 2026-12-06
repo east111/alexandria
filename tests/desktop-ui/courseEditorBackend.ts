@@ -3,6 +3,7 @@ import { cmi5Backend } from './cmi5Backend'
 import cmi5Description from './package-player/cmi5/description.json'
 import { packageBackend, packageDescriptionOf, type PackageFixtureName } from './packageBackend'
 
+const IMAGE = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAIHRFWHRDb21tZW50AFByaXZhdGUgZml4dHVyZSBtZXRhZGF0YenWRQgAAAAMSURBVHicY/jPwAAAAwEBAMn+ku8AAAAASUVORK5CYII='
 const HASH = 'ab'.repeat(32)
 
 /** File picker paths the fixture knows: one good package, one per refusal code. */
@@ -39,7 +40,8 @@ export function courseEditorBackend(options: { fixture?: PackageFixtureName, cmi
   const chapter: Chapter = { id: 'chapter-1', course_id: course.id, title: 'Before the floor', description: null, position: 0 }
   const elements: Element[] = [
     { id: 'element-text', chapter_id: chapter.id, title: 'House rules', element_type: 'text', content_cid: null,
-      content_inline: 'Read this first.', position: 0, duration_seconds: null },
+      content_inline: new URLSearchParams(location.search).has('draftImages')
+        ? `<figure><img src="${IMAGE}"><figcaption>Gear</figcaption></figure><figure><img src="${IMAGE}"><figcaption>Emergency stop button</figcaption></figure>` : 'Read this first.', position: 0, duration_seconds: null },
     { id: 'element-package', chapter_id: chapter.id, title: 'Workshop safety', element_type: 'package', content_cid: HASH,
       content_inline: null, position: 1, duration_seconds: null },
   ]
@@ -47,12 +49,13 @@ export function courseEditorBackend(options: { fixture?: PackageFixtureName, cmi
   const calls: { command: string, args: unknown }[] = []
   const control = { nextPath: GOOD_PACKAGE as string | null, refuseUpdate: false, draftReply: 'valid' as 'valid' | 'malformed' }
   const connection = (id: string, name: string, location: StudioConnection['location'], endpoint: string): StudioDocument<StudioConnection> =>
-    ({ id, revision: 1, value: { id, name, endpoint, model: 'small', location, capability: 'text', enabled: true, has_key: location === 'cloud' } })
+    ({ id, revision: 1, value: { id, name, endpoint, model: 'small', location, capability: 'text', supports_images: id === 'conn-hosted', enabled: true, has_key: location === 'cloud' } })
   const connections = [
     connection('conn-local', 'Llama on this laptop', 'local', 'http://127.0.0.1:11434/v1'),
     connection('conn-hosted', 'Hosted small model', 'cloud', 'https://api.example.com/v1'),
   ]
   const REPLIES: Record<DraftKind, string> = {
+    image_description: JSON.stringify({ description: 'A red stop button.' }),
     summary: JSON.stringify({
       summary: 'House rules keep everyone safe on the floor.',
       key_terms: [{ term: 'PPE', definition: 'Protective equipment you wear.' }, { term: 'Lockout', definition: 'Isolating a machine before work.' }],
@@ -122,6 +125,7 @@ export function courseEditorBackend(options: { fixture?: PackageFixtureName, cmi
       case 'studio_list_connections': return structuredClone(connections)
       case 'studio_list_workflows': return []
       case 'studio_get_settings': return { id: 'default', revision: 0, value: { roles: [] } }
+      case 'studio_list_lesson_images': return [{ index: 0, alt: '' }, { index: 1, alt: '' }]
       case 'studio_list_drafts': return [...drafts.values()].filter(item => item.value.course_id === args.courseId).map(item => structuredClone(item))
       case 'studio_prepare_draft': {
         const lesson = elements.find(item => item.id === args.elementId)
@@ -129,15 +133,16 @@ export function courseEditorBackend(options: { fixture?: PackageFixtureName, cmi
         const kind = (args.kind as DraftKind | undefined) ?? 'summary'
         const item = typeof args.item === 'string' ? args.item : null
         if (!lesson || !chosen) throw new Error('permission_denied: course not found or not authored by you')
-        const id = `draft-${lesson.id}-${kind}-${item ?? 'whole'}-${chosen.id}`
+        const image = args.kind === 'image_description'
+        const id = `draft-${lesson.id}-${kind}-${args.imageIndex ?? item ?? 'whole'}-${chosen.id}`
         const stored = drafts.get(id)
         if (stored) return structuredClone(stored)
         const doc: StudioDocument<StudioRun> = { id, revision: 1, value: {
           id, course_id: course.id, element_id: lesson.id, workflow_name: '', workflow_revision: 0, target_fingerprint: 'f',
-          original_content: lesson.content_inline, context: JSON.stringify({ lesson_title: lesson.title, lesson_text: lesson.content_inline }),
+          original_content: lesson.content_inline, context: image ? JSON.stringify({ image: IMAGE, nearby_text: args.imageIndex === 1 ? 'Emergency stop button' : 'Gear' }) : JSON.stringify({ lesson_title: lesson.title, lesson_text: lesson.content_inline }),
           status: 'prepared', steps: [{ role: 'draft', connection: chosen.value, effective_prompt: `Draft ${kind}.`, output: null }],
           error: null, created_at: '2026-12-06T00:00:00Z', applied_fingerprint: null,
-          draft: { kind, reviewed: false, edited: false, ...(item ? { item } : {}) },
+          draft: { kind, reviewed: false, edited: false, ...(image ? { image_index: Number(args.imageIndex) } : {}), ...(item ? { item } : {}) },
         } }
         drafts.set(id, doc)
         return structuredClone(doc)
@@ -196,6 +201,7 @@ export function courseEditorBackend(options: { fixture?: PackageFixtureName, cmi
         }
         run.status = 'applied'
         run.draft = {
+          ...run.draft,
           kind,
           reviewed: true,
           edited: JSON.stringify(parsed) !== REPLIES[kind],

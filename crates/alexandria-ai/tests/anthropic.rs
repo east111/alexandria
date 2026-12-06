@@ -307,3 +307,24 @@ async fn listing_suggests_a_small_model_only_when_one_is_listed() {
     let ids = adapter(&base, Some("k")).await.list_models().await.unwrap();
     assert_eq!(alexandria_ai::suggested_model(&ids), None);
 }
+
+#[tokio::test]
+async fn selected_image_is_sent_as_a_base64_image_block() {
+    let (base, seen) = serve(Reply::json(
+        "200 OK",
+        "",
+        r#"{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}"#,
+    ))
+    .await;
+    let mut req = request();
+    req.messages.last_mut().unwrap().image_png = Some("cG5n".into());
+    adapter(&base, None).await.complete(&req).await.unwrap();
+    let body = body_of(&seen.await.unwrap());
+    assert_eq!(
+        body["messages"][2]["content"],
+        serde_json::json!([
+            {"type":"text","text":"Again"},
+            {"type":"image","source":{"type":"base64","media_type":"image/png","data":"cG5n"}}
+        ])
+    );
+}

@@ -446,6 +446,7 @@ mod tests {
                 model: "m".into(),
                 location: "cloud".into(),
                 capability: "text".into(),
+                supports_images: false,
                 enabled: true,
                 has_key: false,
                 context_tokens: None,

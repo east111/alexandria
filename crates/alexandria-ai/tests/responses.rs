@@ -269,3 +269,23 @@ async fn listing_suggests_a_small_model_only_when_one_is_listed() {
     let ids = adapter(&base, Some("t")).await.list_models().await.unwrap();
     assert_eq!(alexandria_ai::suggested_model(&ids), None);
 }
+
+#[tokio::test]
+async fn an_image_without_a_caption_is_still_a_user_turn() {
+    let (base, seen) = serve(Reply::sse(&[STREAM.as_bytes()])).await;
+    let mut req = request();
+    req.messages[1].content.clear();
+    req.messages[1].image_png = Some("cG5n".into());
+    adapter(&base, Some("eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1In0.c2ln"))
+        .await
+        .complete(&req)
+        .await
+        .unwrap();
+    let raw = seen.await.unwrap();
+    let body: serde_json::Value =
+        serde_json::from_str(raw.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(
+        body["input"][0]["content"],
+        serde_json::json!([{"type":"input_image","image_url":"data:image/png;base64,cG5n"}])
+    );
+}

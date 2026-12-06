@@ -955,6 +955,7 @@ pub(crate) mod fixtures {
                     model: "llama3.1:8b".into(),
                     location: location.into(),
                     capability: "text".into(),
+                    supports_images: false,
                     enabled: true,
                     has_key: false,
                     context_tokens: window,

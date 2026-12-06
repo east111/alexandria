@@ -24,6 +24,9 @@
 //! [`discard`] deletes the draft. A course with a draft in `review` cannot
 //! be published ([`unreviewed`]).
 
+mod image;
+pub use image::{image_description_payload, LessonImage};
+
 mod kinds;
 mod practice;
 
@@ -48,11 +51,33 @@ use crate::{Error, Result};
 const MAX_OUTPUT_TOKENS: u32 = 2_048;
 /// Largest lesson or quiz a draft request reads or writes.
 const MAX_LESSON_BYTES: usize = 128_000;
+// Leave room in the Studio run for its review image and the undo snapshot.
+const MAX_IMAGE_LESSON_BYTES: usize = 950_000;
+fn lesson_limit(kind: DraftKind) -> usize {
+    if kind == DraftKind::ImageDescription {
+        MAX_IMAGE_LESSON_BYTES
+    } else {
+        MAX_LESSON_BYTES
+    }
+}
+
 /// What a failed draft says. The reply itself is not kept.
 const DISCARDED: &str =
     "The reply did not match the draft format, so it was discarded. The lesson is unchanged.";
 
 pub use kinds::lesson_payload as summary_payload;
+
+/// Local image choices for a saved lesson authored by this profile.
+pub fn lesson_images(
+    conn: &Connection,
+    course_id: &str,
+    element_id: &str,
+) -> Result<Vec<LessonImage>> {
+    let target = authoring_target(conn, course_id, element_id)?;
+    let body = target.content.as_deref().unwrap_or_default();
+    bounded(body, MAX_IMAGE_LESSON_BYTES, "Lesson")?;
+    Ok(image::choices(body))
+}
 
 /// Prepares a whole-lesson draft.
 pub fn prepare(
@@ -62,7 +87,7 @@ pub fn prepare(
     kind: DraftKind,
     connection_id: &str,
 ) -> Result<StudioDocument<StudioRun>> {
-    prepare_for_item(conn, course_id, element_id, kind, None, connection_id)
+    prepare_for_item(conn, course_id, element_id, kind, None, connection_id, None)
 }
 
 /// Stores a draft request, nothing sent: the connection it goes to, the
@@ -78,16 +103,18 @@ pub fn prepare_for_item(
     kind: DraftKind,
     item: Option<&str>,
     connection_id: &str,
+    image_index: Option<usize>,
 ) -> Result<StudioDocument<StudioRun>> {
     let target = authoring_target(conn, course_id, element_id)?;
     if let Some(content) = target.content.as_deref() {
-        bounded(content, MAX_LESSON_BYTES, "Lesson")?;
+        bounded(content, lesson_limit(kind), "Lesson")?;
     }
     let source = DraftSource {
         title: &target.title,
         element_type: &target.kind,
         content: target.content.as_deref(),
         item,
+        image_index,
     };
     let payload = kind.source(&source)?;
     let connection = store::connection(conn, connection_id)?.value;
@@ -95,8 +122,35 @@ pub fn prepare_for_item(
     if connection.capability != "text" {
         return Err(Error::Unavailable("Choose an enabled text model".into()));
     }
+    if kind == DraftKind::ImageDescription && !connection.supports_images {
+        return Err(Error::Unavailable(
+            "This connection does not accept images".into(),
+        ));
+    }
     let context = serde_json::to_string(&payload)?;
-    let id = blake3::hash(
+    let key = if let Some(index) = image_index {
+        if kind != DraftKind::ImageDescription {
+            return Err(Error::Invalid("Choose an image description draft".into()));
+        }
+        let key = serde_json::to_string(&(
+            "draft",
+            kind,
+            &context,
+            &connection.id,
+            &connection.endpoint,
+            &connection.model,
+        ))?;
+
+        serde_json::to_string(&(
+            key,
+            course_id,
+            element_id,
+            index,
+            connection.protocol,
+            connection.auth,
+            &connection.location,
+        ))?
+    } else {
         serde_json::to_string(&(
             "draft",
             element_id,
@@ -107,10 +161,8 @@ pub fn prepare_for_item(
             &connection.endpoint,
             &connection.model,
         ))?
-        .as_bytes(),
-    )
-    .to_hex()
-    .to_string();
+    };
+    let id = blake3::hash(key.as_bytes()).to_hex().to_string();
     // Summaries saved before item-specific drafts used a payload-only key.
     // Resume those reviews only for the lesson that owns them.
     let mut stored = store::get::<StudioRun>(conn, "run", &id)?;
@@ -129,6 +181,11 @@ pub fn prepare_for_item(
     }
     if let Some(mut stored) = stored {
         if !matches!(stored.value.status.as_str(), "applied" | "undone") {
+            if image_index.is_some() && stored.value.target_fingerprint != fingerprint(&target)? {
+                stored.value.original_content = target.content.clone();
+                stored.value.target_fingerprint = fingerprint(&target)?;
+                return store::put(conn, "run", &id, stored.revision, &stored.value);
+            }
             return Ok(stored);
         }
         // Keeping a quiz creates a sibling and keeping hints leaves the source
@@ -161,6 +218,7 @@ pub fn prepare_for_item(
             reviewed: false,
             edited: false,
             reviewed_output: None,
+            image_index,
             item: item.map(str::to_owned),
             kept_element_id: None,
         });
@@ -190,6 +248,7 @@ pub fn prepare_for_item(
             reviewed: false,
             edited: false,
             reviewed_output: None,
+            image_index,
             item: item.map(str::to_owned),
             kept_element_id: None,
         }),
@@ -225,6 +284,9 @@ pub fn begin_send(conn: &Connection, id: &str, expected: i64) -> Result<Sending>
     let shown = &draft.value.steps[0].connection;
     let connection = store::connection(conn, &shown.id)?.value;
     if !connection.enabled
+        || connection.protocol != shown.protocol
+        || connection.auth != shown.auth
+        || (meta.kind == DraftKind::ImageDescription && !connection.supports_images)
         || connection.endpoint != shown.endpoint
         || connection.model != shown.model
         || connection.location != shown.location
@@ -239,6 +301,19 @@ pub fn begin_send(conn: &Connection, id: &str, expected: i64) -> Result<Sending>
         &draft.value.steps[0].effective_prompt,
         &draft.value.context,
     );
+    if meta.kind == DraftKind::ImageDescription {
+        let payload: Value = serde_json::from_str(&draft.value.context)?;
+        let png = payload["image"]
+            .as_str()
+            .and_then(|s| s.strip_prefix("data:image/png;base64,"))
+            .ok_or(Error::Conflict)?;
+        let message = request.messages.last_mut().ok_or(Error::Conflict)?;
+        message.content = payload["nearby_text"]
+            .as_str()
+            .ok_or(Error::Conflict)?
+            .to_owned();
+        message.image_png = Some(png.to_owned());
+    }
     request.max_output_tokens = MAX_OUTPUT_TOKENS;
     request.output_schema = Some(meta.kind.schema());
     Ok(Sending {
@@ -343,11 +418,12 @@ pub fn keep(
         element_type: &target.kind,
         content: target.content.as_deref(),
         item: meta.item.as_deref(),
+        image_index: meta.image_index,
     };
     let kept = meta.kind.apply_to(&source, &value, labels)?;
     let (applied_fingerprint, kept_element_id) = match kept {
         Kept::InPlace(updated) => {
-            bounded(&updated, MAX_LESSON_BYTES, "Lesson")?;
+            bounded(&updated, lesson_limit(meta.kind), "Lesson")?;
             tx.execute(
                 "UPDATE course_elements SET content_inline=?1,content_cid=NULL WHERE id=?2",
                 params![updated, draft.value.element_id],
@@ -405,6 +481,7 @@ pub fn keep(
         edited,
         reviewed_output: edited.then_some(value),
         item: meta.item,
+        image_index: meta.image_index,
         kept_element_id,
     });
     let saved = store::put(&tx, "run", id, expected, &draft.value)?;
@@ -466,6 +543,54 @@ pub fn unreviewed(conn: &Connection, course_id: &str) -> Result<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+    const PNG: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/red-pixel.txt"
+    ));
+
+    #[test]
+    fn image_payload_contains_only_the_selected_pixels_and_adjacent_text() {
+        let png = PNG.trim();
+        let html = format!(
+            r#"<p>Private opening</p><img src="https://private.example/other"><figure><img src="{png}" title="private label"><figcaption>A lever</figcaption></figure><p>Private ending</p>"#
+        );
+        let payload = image_description_payload(&html, 1).unwrap();
+        let image = payload["image"].as_str().unwrap();
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let bytes = STANDARD
+            .decode(image.strip_prefix("data:image/png;base64,").unwrap())
+            .unwrap();
+        assert!(!bytes
+            .windows(b"Private fixture metadata".len())
+            .any(|s| s == b"Private fixture metadata"));
+        let pixel = ::image::load_from_memory(&bytes).unwrap().to_rgba8();
+        assert_eq!(pixel.dimensions(), (1, 1));
+        assert_eq!(pixel.get_pixel(0, 0).0, [255, 0, 0, 255]);
+        assert_eq!(payload, json!({"image":image, "nearby_text":"A lever"}));
+        assert!(image_description_payload(&html, 0).is_err());
+    }
+
+    #[test]
+    fn a_neighbor_that_contains_another_embedded_image_cannot_forward_its_bytes_as_text() {
+        let png = PNG.trim();
+        let lesson = format!(r#"![another image]({png})<img src="{png}"><p>Selected caption</p>"#);
+        let payload = image_description_payload(&lesson, 0).unwrap();
+        assert_eq!(payload["nearby_text"], "Selected caption");
+    }
+
+    #[test]
+    fn markdown_image_selection_ignores_examples_and_keeps_an_accessible_image() {
+        let png = PNG.trim();
+        let lesson = format!("Private opening.\n\n`![example]({png})`\n\nA lever: ![old]({png}) for lifting.\n\nPrivate ending.");
+        let choices = image::choices(&lesson);
+        assert_eq!(choices.len(), 1);
+        assert_eq!(choices[0].alt, "old");
+        let payload = image_description_payload(&lesson, choices[0].index).unwrap();
+        assert_eq!(payload["nearby_text"], "A lever:\nfor lifting.");
+        let kept = image::set_alt(&lesson, choices[0].index, "A red lever").unwrap();
+        assert!(kept.contains("alt=\"A red lever\""));
+        assert!(kept.contains(&format!("`![example]({png})`")));
+    }
 
     use super::*;
 
@@ -670,6 +795,7 @@ mod tests {
             element_type: "text",
             content: Some("Intro.\n\n"),
             item: None,
+            image_index: None,
         };
         let summary = DraftKind::Summary.validate(GOOD_SUMMARY).unwrap();
         let Kept::InPlace(lesson) = DraftKind::Summary
@@ -716,6 +842,7 @@ mod tests {
             element_type: "quiz",
             content: Some(&content),
             item: Some("q1"),
+            image_index: None,
         };
         let hints = DraftKind::HintLadder.validate(GOOD_HINTS).unwrap();
         let Kept::InPlace(updated_quiz) = DraftKind::HintLadder
@@ -756,6 +883,7 @@ mod tests {
             element_type: "text",
             content: Some("Intro."),
             item: None,
+            image_index: None,
         };
         let cards = DraftKind::Flashcards
             .validate(r#"{"cards":[{"front":"<script>","back":"A & \"B\""}]}"#)

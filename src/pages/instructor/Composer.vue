@@ -17,7 +17,7 @@ import StudioDraftPanel from '@/components/composer/drafts/StudioDraftPanel.vue'
 import StudioDraftSetup from '@/components/composer/drafts/StudioDraftSetup.vue'
 import { useStudio } from '@/composables/useStudio'
 import { useSettleIn } from '@/composables/useMotion'
-import type { CourseStudio, LessonFeedback, StudioDocument, StudioRun, TutorPolicy } from '@/types'
+import type { DraftKind, CourseStudio, LessonFeedback, StudioDocument, StudioRun, TutorPolicy } from '@/types'
 import type {
   Chapter,
   Course,
@@ -60,6 +60,8 @@ const lessonFeedback = ref<LessonFeedback[]>([])
 // shows the selected lesson's open draft; unreviewed ones hold publishing.
 const drafts = ref<StudioDocument<StudioRun>[]>([])
 const showDraftSetup = ref(false)
+const draftKind = ref<DraftKind>()
+const hasLessonImages = computed(() => /<img\b|!\[/i.test(selectedElement.value?.content_inline ?? ''))
 const draftClosed = ref<string | null>(null)
 // A kept or undone draft stays open only right after the author acted on it.
 const recentDraft = ref<string | null>(null)
@@ -74,9 +76,10 @@ async function reloadDrafts() {
   if (!course.value) return
   drafts.value = await invoke<StudioDocument<StudioRun>[]>('studio_list_drafts', { courseId: course.value.id }).catch(() => drafts.value)
 }
-function openDraftSetup() {
+function openDraftSetup(kind?: DraftKind) {
   if (editorDirty.value) { error.value = t('instructor.studio.saveLessonFirst'); return }
   showRunSetup.value = false
+  draftKind.value = kind
   showDraftSetup.value = true
 }
 function draftChanged(id: string, next: StudioDocument<StudioRun> | null) {
@@ -658,9 +661,9 @@ async function deleteCourse() {
 
     <!-- Two-pane: outline | editor -->
     <div v-if="stage === 'curriculum'" class="space-y-5">
-      <div class="flex flex-wrap items-center justify-between gap-3"><h2 class="font-semibold">{{ t('instructor.studio.curriculum') }}</h2><div class="flex flex-wrap gap-2"><AppButton type="button" variant="secondary" :disabled="!draftSupported" data-draft-open @click="openDraftSetup">{{ selectedElement?.element_type === 'quiz' ? t('instructor.studio.drafts.draftHints') : t('instructor.studio.drafts.draftForLesson') }}</AppButton><AppButton type="button" variant="secondary" :disabled="!workflowSupported" @click="openRunSetup">{{ t('instructor.studio.runWorkflow') }}</AppButton></div></div>
-      <StudioDraftSetup v-if="showDraftSetup && course && selectedElement && draftSupported" :course-id="course.id" :element-id="selectedElement.id" :element-type="selectedElement.element_type" :content-inline="selectedElement.content_inline" @drafted="drafted" @close="showDraftSetup = false" />
-      <StudioDraftPanel v-if="openDraft" :draft="openDraft" :element-title="selectedElement?.title" :draft-dirty="editorDirty" @changed="next => draftChanged(openDraft!.id, next)" @applied="reloadAfterRun" @close="draftClosed = openDraft!.id" />
+      <div class="flex flex-wrap items-center justify-between gap-3"><h2 class="font-semibold">{{ t('instructor.studio.curriculum') }}</h2><div class="flex flex-wrap gap-2"><AppButton type="button" variant="secondary" :disabled="!draftSupported" data-draft-open @click="openDraftSetup()">{{ selectedElement?.element_type === 'quiz' ? t('instructor.studio.drafts.draftHints') : t('instructor.studio.drafts.draftForLesson') }}</AppButton><AppButton v-if="selectedElement?.element_type === 'text' && hasLessonImages" type="button" variant="secondary" @click="openDraftSetup('image_description')">{{ t('instructor.studio.drafts.draftImage') }}</AppButton><AppButton type="button" variant="secondary" :disabled="!workflowSupported" @click="openRunSetup">{{ t('instructor.studio.runWorkflow') }}</AppButton></div></div>
+      <StudioDraftSetup v-if="showDraftSetup && course && selectedElement && draftSupported" :course-id="course.id" :element-id="selectedElement.id" :key="draftKind ?? selectedElement.id" :kind="draftKind" :element-type="selectedElement.element_type" :content-inline="selectedElement.content_inline" @drafted="drafted" @close="showDraftSetup = false" />
+      <StudioDraftPanel v-if="openDraft && !showDraftSetup" :draft="openDraft" :element-title="selectedElement?.title" :draft-dirty="editorDirty" @changed="next => draftChanged(openDraft!.id, next)" @applied="reloadAfterRun" @close="draftClosed = openDraft!.id" />
       <form v-if="showRunSetup" class="rounded-xl border border-border p-5 space-y-4" @submit.prevent="prepareRun">
         <label class="block text-sm"><span class="mb-2 block">{{ t('instructor.studio.workflowName') }}</span><select v-model="selectedWorkflow" required class="w-full rounded-lg border border-border bg-background p-2"><option v-for="item in studio.workflows.value" :key="item.id" :value="item.id">{{ item.value.name }}</option></select></label>
         <AppTextarea v-model="initialPrompt" :label="t('instructor.studio.runPrompt')" :rows="3" :maxlength="16000" />

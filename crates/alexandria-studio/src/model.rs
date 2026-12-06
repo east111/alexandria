@@ -56,6 +56,9 @@ pub struct StudioConnection {
     pub model: String,
     pub location: String,
     pub capability: String,
+    /// The author has identified this particular model as accepting image input.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub supports_images: bool,
     pub enabled: bool,
     #[serde(default)]
     pub has_key: bool,
@@ -176,6 +179,7 @@ pub enum DraftKind {
     HintLadder,
     /// Revision flashcards for a text lesson, kept at its end.
     Flashcards,
+    ImageDescription,
 }
 
 /// What marks a run as a draft: its kind, and whether a person has approved
@@ -183,6 +187,8 @@ pub enum DraftKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DraftMeta {
     pub kind: DraftKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_index: Option<usize>,
     pub reviewed: bool,
     /// The author changed the text before keeping it.
     #[serde(default)]

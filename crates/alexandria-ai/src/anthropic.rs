@@ -315,7 +315,7 @@ fn body(request: &ChatRequest, stream: bool) -> Result<Value> {
             "A request needs a model and at least one message".into(),
         ));
     }
-    let sent = |m: &Message| !m.content.trim().is_empty();
+    let sent = |m: &Message| !m.content.trim().is_empty() || m.image_png.is_some();
     // The last message of the cacheable prefix that is actually sent.
     let marked = request.messages[..request.cache_prefix.min(request.messages.len())]
         .iter()
@@ -338,14 +338,14 @@ fn body(request: &ChatRequest, stream: bool) -> Result<Value> {
             continue;
         }
         match turns.last_mut() {
-            Some(turn) if turn.role == message.role => turn.push(&message.content, mark),
+            Some(turn) if turn.role == message.role => turn.push(message, mark),
             _ => {
                 let mut turn = Turn {
                     role: message.role,
                     parts: Vec::new(),
                     marked: None,
                 };
-                turn.push(&message.content, mark);
+                turn.push(message, mark);
                 turns.push(turn);
             }
         }
@@ -399,31 +399,42 @@ fn cache_marker() -> Value {
 /// the marker can sit on that block alone.
 struct Turn {
     role: Role,
-    parts: Vec<String>,
+    parts: Vec<Message>,
     marked: Option<usize>,
 }
 
 impl Turn {
-    fn push(&mut self, content: &str, mark: bool) {
+    fn push(&mut self, message: &Message, mark: bool) {
         if mark {
             self.marked = Some(self.parts.len());
         }
-        self.parts.push(content.to_owned());
+        self.parts.push(message.clone());
     }
 
     fn to_json(&self) -> Value {
-        let content = match self.marked {
-            None => json!(self.parts.join("\n\n")),
-            Some(marked) => json!(self
+        let content = if self.marked.is_none() && self.parts.iter().all(|m| m.image_png.is_none()) {
+            json!(self
                 .parts
                 .iter()
-                .enumerate()
-                .map(|(i, text)| if i == marked {
-                    json!({"type": "text", "text": text, "cache_control": cache_marker()})
-                } else {
-                    json!({"type": "text", "text": text})
-                })
-                .collect::<Vec<_>>()),
+                .map(|m| m.content.as_str())
+                .collect::<Vec<_>>()
+                .join("\n\n"))
+        } else {
+            let mut blocks = Vec::new();
+            for (i, message) in self.parts.iter().enumerate() {
+                if !message.content.is_empty() {
+                    blocks.push(json!({"type":"text","text":message.content}));
+                }
+                if let Some(png) = &message.image_png {
+                    blocks.push(json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":png}}));
+                }
+                if self.marked == Some(i) {
+                    if let Some(block) = blocks.last_mut() {
+                        block["cache_control"] = cache_marker();
+                    }
+                }
+            }
+            json!(blocks)
         };
         json!({"role": self.role.as_str(), "content": content})
     }
