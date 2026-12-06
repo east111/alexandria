@@ -122,6 +122,7 @@ mod tests {
             max_output_tokens: 16,
             temperature: None,
             output_schema: None,
+            cache_prefix: 0,
         }
     }
 

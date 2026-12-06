@@ -186,6 +186,7 @@ export type MessageKey =
   | 'chat.memory.suggestion'
   | 'chat.memory.suggestionHint'
   | 'chat.memory.title'
+  | 'chat.message.cachedInput'
   | 'chat.message.cancelled'
   | 'chat.message.copied'
   | 'chat.message.copy'

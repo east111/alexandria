@@ -79,6 +79,9 @@ pub struct ChatMessage {
     pub location: Option<String>,
     pub input_tokens: Option<i64>,
     pub output_tokens: Option<i64>,
+    /// The part of `input_tokens` the provider read from its prompt cache,
+    /// when it said.
+    pub cached_input_tokens: Option<i64>,
     pub sources: Vec<SourceRef>,
     pub created_at: String,
     pub completed_at: Option<String>,
@@ -112,7 +115,7 @@ fn thread_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ChatThread> {
     })
 }
 
-const MESSAGE_COLUMNS: &str = "id, thread_id, position, role, reply_to, version, content, status, error, connection_id, connection_name, model_id, location, input_tokens, output_tokens, sources_json, created_at, completed_at";
+const MESSAGE_COLUMNS: &str = "id, thread_id, position, role, reply_to, version, content, status, error, connection_id, connection_name, model_id, location, input_tokens, output_tokens, sources_json, created_at, completed_at, cached_input_tokens";
 
 fn message_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ChatMessage> {
     let sources: String = r.get(15)?;
@@ -132,6 +135,7 @@ fn message_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ChatMessage> {
         location: r.get(12)?,
         input_tokens: r.get(13)?,
         output_tokens: r.get(14)?,
+        cached_input_tokens: r.get(18)?,
         sources: serde_json::from_str(&sources).unwrap_or_default(),
         created_at: r.get(16)?,
         completed_at: r.get(17)?,
@@ -851,6 +855,7 @@ pub struct Finish<'a> {
     pub error: Option<&'a str>,
     pub input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
+    pub cached_input_tokens: Option<u64>,
     pub now: &'a str,
 }
 
@@ -875,7 +880,8 @@ pub fn finish_run_in(conn: &Connection, finish: &Finish<'_>) -> Result<bool> {
     }
     conn.execute(
         "UPDATE chat_messages
-            SET content = ?2, status = ?3, error = ?4, input_tokens = ?5, output_tokens = ?6, completed_at = ?7
+            SET content = ?2, status = ?3, error = ?4, input_tokens = ?5, output_tokens = ?6,
+                completed_at = ?7, cached_input_tokens = ?8
           WHERE id = ?1",
         params![
             finish.assistant_message_id,
@@ -884,7 +890,8 @@ pub fn finish_run_in(conn: &Connection, finish: &Finish<'_>) -> Result<bool> {
             finish.error,
             finish.input_tokens.map(|v| v as i64),
             finish.output_tokens.map(|v| v as i64),
-            finish.now
+            finish.now,
+            finish.cached_input_tokens.map(|v| v as i64)
         ],
     )?;
     Ok(true)
@@ -1671,6 +1678,7 @@ mod tests {
                 error: None,
                 input_tokens: None,
                 output_tokens: None,
+                cached_input_tokens: None,
                 now: NOW,
             },
         )
@@ -1836,6 +1844,7 @@ mod tests {
                 error: None,
                 input_tokens: Some(40),
                 output_tokens: None,
+                cached_input_tokens: Some(32),
                 now: NOW,
             }
         )
@@ -1845,6 +1854,7 @@ mod tests {
         assert_eq!(answer.model_id.as_deref(), Some("llama3.1:8b"));
         assert_eq!(answer.input_tokens, Some(40));
         assert_eq!(answer.output_tokens, None);
+        assert_eq!(answer.cached_input_tokens, Some(32));
         // A completed message is not rewritten by a late checkpoint.
         checkpoint(&conn, "a1", "late").unwrap();
         assert_eq!(
@@ -1892,6 +1902,7 @@ mod tests {
                 error: None,
                 input_tokens: None,
                 output_tokens: None,
+                cached_input_tokens: None,
                 now: NOW,
             },
         )
@@ -1940,6 +1951,7 @@ mod tests {
                 error: None,
                 input_tokens: None,
                 output_tokens: None,
+                cached_input_tokens: None,
                 now: NOW
             }
         )

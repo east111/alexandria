@@ -13,6 +13,22 @@
 #define CUDA_VERSION 12000
 typedef struct CUctx_st *CUcontext;
 typedef struct CUstream_st *CUstream;
+// FFmpeg 9.1 added CUarray frames (AVCUDAArrayFrameDescriptor, and
+// AVCUDAFramesContext.cuarray_desc / cuarray_surfaces), which name two more
+// CUDA SDK types. CUarray is an opaque handle; the descriptor is embedded by
+// value, so it carries the SDK's layout (cuda.h CUDA_ARRAY3D_DESCRIPTOR_v2),
+// with CUarray_format as an int-sized enum. Harmless on older headers.
+#include <stddef.h>
+typedef struct CUarray_st *CUarray;
+typedef enum CUarray_format_enum { CU_AD_FORMAT_UNSIGNED_INT8 = 0x01 } CUarray_format;
+typedef struct CUDA_ARRAY3D_DESCRIPTOR_st {
+    size_t Width;
+    size_t Height;
+    size_t Depth;
+    CUarray_format Format;
+    unsigned int NumChannels;
+    unsigned int Flags;
+} CUDA_ARRAY3D_DESCRIPTOR;
 #include <libavutil/hwcontext_cuda.h>
 #endif
 

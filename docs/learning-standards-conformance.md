@@ -9,14 +9,14 @@ How claims are worded:
 
 - **SCORM is self-declared by design of the standard.** The wording is "conformant, self-tested", never "certified". Where the evidence does not support "conformant" for an area, the wording is "partially conformant, self-tested" and the reasons are listed.
 - **Every claim names the edition, the evidence and the known gaps.** A known deviation is something the app does differently from the standard, pinned by a test so that it cannot change unnoticed. A gap is something not done at all.
-- **The runtime is a pinned library.** The SCORM run-time API and the SCORM 2004 sequencing engine are `scorm-again` 3.5.0 (MIT), vendored unmodified in `src-tauri/resources/scorm-again/`. Upgrading it is a behaviour change: every matrix below is rerun.
+- **The runtime is a pinned library.** The SCORM run-time API and the SCORM 2004 sequencing engine are `scorm-again` 3.6.0 (MIT), vendored unmodified in `src-tauri/resources/scorm-again/`. Upgrading it is a behaviour change: every matrix below is rerun.
 
 ## Summary
 
 | Standard | Edition | Claim | Evidence | Result |
 |---|---|---|---|---|
 | SCORM 1.2 | 1.2 | **Conformant, self-tested**, with known deviations | Conformance matrix at the player seam | 74 of 82 rows pass (66 requirements, 8 isolation escapes that fail to escape); 6 known deviations; 1 known limit; 1 control |
-| SCORM 2004 | 4th Edition; 2nd and 3rd Edition packages run on the same runtime | **Partially conformant, self-tested.** Content aggregation conformant; run-time environment conformant with known deviations; sequencing and navigation partially conformant | The standards body's LMS test suite replayed at the player seam, plus a conformance matrix | 141 of 188 suite cases pass; 139 of the 184 sequencing cases |
+| SCORM 2004 | 4th Edition; 2nd and 3rd Edition packages run on the same runtime | **Partially conformant, self-tested.** Content aggregation conformant; run-time environment conformant with known deviations; sequencing and navigation partially conformant | The standards body's LMS test suite replayed at the player seam, plus a conformance matrix | 164 of 188 suite cases pass; 162 of the 184 sequencing cases |
 | cmi5 | Quartz edition; assignable units packaged in the archive only | **cmi5 packaged assignable units, self-tested.** Not a conformant learning management system for remote units | CATAPULT LMS Test Suite replayed at the host seam, plus a conformance matrix | 84 of 100 rows pass (4 of them with a pinned deviation in part); 14 known deviations; 2 out of scope; no gaps |
 | xAPI statements written by the app | 2.0, kept within the subset also valid in 1.0.3 | **Well-formed for xAPI 1.0.3 and 2.0** | Canonical statement tests, the builder's output posted to the hosted record store, and four external stores | Every statement accepted by the record store (which passes the official suite) and by four external stores |
 | Hosted record store (Alexandria Cloud) | xAPI 1.0.3 and 2.0 (IEEE 9274.1.1-2023) | **Conformant, self-tested with the official xAPI conformance suite.** No certificate yet | ADL `lrs-conformance-test-suite` in continuous integration, plus a load test | 1365 of 1365 (1.0.3), 1435 of 1435 (2.0); statement queries at most 20.5 ms at 1,000,998 statements |
@@ -54,27 +54,23 @@ Manual checks the spec requires are not yet run: a physical iOS and Android devi
 |---|---|---|
 | Content aggregation | Conformant, self-tested | Every one of the suite's 189 LMS test manifests imports; each edition's package imports with its edition |
 | Run-time environment | Conformant, self-tested, with known deviations | API and error-state cases pass (`API`, `DMB`); the data model accepts some values it should refuse, and the suite's data model case (`DMI`) fails on exactly those |
-| Sequencing and navigation | Partially conformant, self-tested | 139 of the 184 sequencing cases pass; the other 45 fail in the vendored sequencing engine |
+| Sequencing and navigation | Partially conformant, self-tested | 162 of the 184 sequencing cases pass; 18 differ in the sequencing engine and four depend on cross-package state that Alexandria isolates |
 
 **Evidence:**
 
-- The SCORM 2004 4th Edition test suite 1.1.1 (Apache-2.0). Its LMS test lessons are Java applets no browser runs, so its data is replayed instead: the 189 manifests and 188 case scripts are vendored unchanged in `tests/desktop-ui/scorm2004-conformance/adl/`, each package is imported by Alexandria's importer, a probe lesson carries out each visit's calls under the suite's own evaluation rules, and the player's controls perform the navigation. 141 of 188 cases pass in Chromium and WebKit. The other 47 are pinned in `tests/desktop-ui/scorm2004-conformance/adl-known-failures.json` with every failing check, identical in both engines and across runs; each test passes only while its case fails exactly that way, so a fix or a regression both show.
-- Matrix: [tests/desktop-ui/scorm2004-conformance.md](../tests/desktop-ui/scorm2004-conformance.md), 52 rows: 41 pass, 9 known deviations, 1 deviation by design, 1 known limit. Content aggregation rows name host-seam tests in `crates/alexandria-studio/tests/scorm2004_import.rs` and `scorm2004_conformance_packages.rs`.
+- The SCORM 2004 4th Edition test suite 1.1.1 (Apache-2.0). Its LMS test lessons are Java applets no browser runs, so its data is replayed instead: the 189 manifests and 188 case scripts are vendored unchanged in `tests/desktop-ui/scorm2004-conformance/adl/`, each package is imported by Alexandria's importer, a probe lesson carries out each visit's calls under the suite's own evaluation rules, and the player's controls perform the navigation. 164 of 188 cases pass in Chromium and WebKit. The other 24 are pinned in `tests/desktop-ui/scorm2004-conformance/adl-known-failures.json` with every failing check, identical in both engines and across runs; each test passes only while its case fails exactly that way, so a fix or a regression both show.
+- Matrix: [tests/desktop-ui/scorm2004-conformance.md](../tests/desktop-ui/scorm2004-conformance.md), 58 rows covering 47 passes, eight known deviations, two deviations by design and one known limit. Content aggregation rows name host-seam tests in `crates/alexandria-studio/tests/scorm2004_import.rs` and `scorm2004_conformance_packages.rs`.
 - 2nd and 3rd Editions: purpose-built packages (`tests/desktop-ui/scorm2004-edition2/`, `scorm2004-edition3/`) run delivery, a rule on a global objective, launch data, passing score, a text completion threshold and course completion. No official suite exists for those editions in this form.
 
-**The 47 failing suite cases:**
+**The 24 pinned suite cases**
 
-| Cases | What goes wrong | Area |
-|---|---|---|
-| 24 | The engine delivers a different activity from the one the suite expects after flow, retry, rollup or objective-map rules | Sequencing |
-| 10 | Choice validity: `constrainChoice` applied to the wrong activity, `stopForwardTraversal` not stopping a choice, `choiceExit` and `forwardOnly` edge cases; no table-of-contents entry for the root | Navigation |
-| 5 | The engine delivers nothing after attempt limits, forward-only flow or skipped activities | Sequencing |
-| 4 | The sequencing session does not end when an exit or exit-parent rule ends the root's attempt; the player offers a choice instead | Sequencing |
-| 2 | Objective completion, progress and scores read through global objective maps do not reach `cmi.objectives` | Sequencing |
-| 1 (`DMI`) | Lenient validation: timestamps with a zone after minutes, more than two fraction digits or years past 2038, durations without `T`, identifiers such as `urn:`, unknown language tags and malformed response patterns are accepted; 403 or 0 for a read past the end of a list and 408 where the suite expects 351 | Run-time |
-| 1 (`DDM`) | By design: the case expects data shared across packages; each package keeps its own, so one package never reads another's data | Run-time |
-
-The 45 sequencing failures are in the vendored library. They are to be fixed upstream or by a vendored patch, never by a rewrite; until then the wording for sequencing and navigation stays "partially conformant". Upstream issues are not filed yet.
+| Cases | What the replay observes |
+|---|---|
+| 9 | Sequencing delivers a different activity. Seven follow documented library choices. The other two are SX-04b (a skip rule during choice flow) and T-01b. |
+| 5 | The choices offered differ from the suite, including forward traversal, choice exit, selection of the root and reported request validity. |
+| 4 | An exit or exit-parent rule ends the root attempt, but the engine leaves the session open and offers another choice. |
+| 5 | Four sequencing cases and the DDM run-time case read objectives or data from an earlier package. Alexandria deliberately isolates them per package. |
+| 1 | DMI observes lenient data-model validation and differences in error codes. |
 
 **Other known deviations:**
 
@@ -84,7 +80,9 @@ The 45 sequencing failures are in the vendored library. They are to be fixed ups
 - Library faults worked around in the wrapper, with the vendored files left unmodified: a stale error code after reading `completion_status` or `success_status`; an attempt duration limit read as the attempt's duration (no such activity was ever delivered); `SetValue` on a group name replacing part of the data model; launch values and comments kept from the previous lesson.
 - Same nesting limit as SCORM 1.2.
 
-**Not covered:** selection and randomisation, and `jump` requests (no suite case, no purpose-built package yet; the library's own tests cover them). Time limit rules measure only within one launch of the player: the host gives the engine no clock.
+Purpose-built packages cover selection, randomisation and `jump`. Selection and randomisation set to run on each new attempt can run again during the same attempt and end flow early.
+
+**Not covered:** time limit rules measure only within one launch of the player: the host gives the engine no clock.
 
 ## cmi5
 
@@ -103,14 +101,14 @@ The 45 sequencing failures are in the vendored library. They are to be fixed ups
 - Statements that break the session rules are refused with 403, which the specification permits for the unit's credentials, rather than voided. Nothing is ever voided.
 - No grace period after `terminated`: the session takes nothing more at once. After a session ends the endpoint is gone, so a late request fails to connect rather than receiving 401 or 403.
 - Launch mode is always Normal: no Browse or Review offer (the rules for those modes pass in the session tests). Nothing is ever waived.
-- `initialized` is accepted before the learner preferences document is read (requirement 11.0.0.0-3, derived test). Refusing it could break units that never read it; owner decision pending.
+- `initialized` is accepted before the learner preferences document is read (requirement 11.0.0.0-3, derived test). Refusing it could break units that never read it, so it stays accepted (owner decision).
 - The unit may write the learner preferences document; only `LMS.LaunchData` is refused to it.
 - Course structure element order is not checked against the schema; vendor extensions are ignored rather than validated.
 - On mobile, a unit that asks for its own window plays in the package frame with focus mode forced on. Tauri mobile has one webview, and redirecting it would run the unit in the window that holds the app's capabilities. A unit that refuses to run in a frame will not work on mobile. On desktop it gets its own window, which has no commands and cannot navigate outside its launch.
 
 **Out of scope:** remote assignable units (including the published examples in the cmi5 specification, which launch only remote units, and so are refused as published), course export, and requirements on the unit side.
 
-**Not covered:** the units' own JavaScript is not run; CATAPULT's automated mode needs a browser driving a Rust host and is not wired. The desktop own window itself (its chrome, closing it) is a manual check. An author's preview of a cmi5 element is not wired and shows a load error; this is not a cmi5 requirement.
+**Not covered:** the units' own JavaScript is not run; CATAPULT's automated mode needs a browser driving a Rust host and is not wired. The desktop own window itself (its chrome, closing it) is a manual check.
 
 ## xAPI statements written by the app
 
@@ -130,7 +128,7 @@ The 45 sequencing failures are in the vendored library. They are to be fixed ups
 - Activity identifiers are capped at 2083 characters and account names at 50, the lowest limits seen in the stores tested; longer package or interaction identifiers fall back to a digest form.
 - A SCORM value that does not parse (an out-of-range score, a malformed time) is left out of the record rather than refusing it.
 
-**Records leaving the device.** A record destination is spoken to directly: the version is negotiated from the store's `about` resource (2.0.0 preferred, else 1.0.3) and only HTTP Basic credentials are supported. Known gaps: statements a cmi5 unit writes beyond the defined verbs are in the activity log, its export, its size limit and delete-all, but are not sent to record destinations or record shares. A record share is a grant to an organisation that asked for the learner's records by their DID: it knows the records are the learner's, and its administrators see who holds an active share. Recipient identifiers still differ per recipient, so two recipients cannot match records by identifier; matching on timestamps and course remains possible. A record destination the learner adds never learns their DID unless they choose to use it. On a supervised profile a guardian allows each record destination and every organisation grant, skills-only grants included, before anything is sent, and can withdraw it later; a withdrawal stops sending at once. Records from private courses always carry names until private courses exist.
+**Records leaving the device.** A record destination is spoken to directly: the version is negotiated from the store's `about` resource (2.0.0 preferred, else 1.0.3) and only HTTP Basic credentials are supported. Recipients whose scope includes interactions can receive statements written by a cmi5 unit after its session closes. Each copy uses that recipient’s identifiers. For a record share the statement’s object must also name the course activity or an activity under that course. The activity log identifies statements skipped for that share. A record share is a grant to an organisation that asked for the learner's records by their DID: it knows the records are the learner's, and its administrators see who holds an active share. Recipient identifiers still differ per recipient, so two recipients cannot match records by identifier; matching on timestamps and course remains possible. A record destination the learner adds never learns their DID unless they choose to use it. On a supervised profile a guardian allows each record destination and every organisation grant, skills-only grants included, before anything is sent, and can withdraw it later; a withdrawal stops sending at once. Records from private courses always carry names until private courses exist.
 
 ## Hosted record store
 
@@ -150,7 +148,7 @@ The 45 sequencing failures are in the vendored library. They are to be fixed ups
 - The 1.0.3 alternate request syntax is served for statements only, not for the document resources (the suite does not exercise it there).
 - A DELETE of all states with `If-Match` or `If-None-Match` is refused with 400, since a precondition names one document.
 - A signed statement with no `x5c` header is accepted on structure; certificate chains are not checked against any trust root.
-- No CORS on `/xapi/`, so a browser-based client on another origin cannot call the store. `/xapi/` is rate limited per credential (or per address when none is presented), and failed sign-ins per address; a deployment outside the organisation's residency region refuses the store with 403.
+- An organisation can allow exact browser origins for `/xapi/`. The store omits CORS headers on rate-limit responses. `/xapi/` is rate limited per credential (or per address when none is presented), and failed sign-ins per address; a deployment outside the organisation's residency region refuses the store with 403.
 - Statements an organisation's own tools write are not forwarded to its external store; only shared records are. Each forwarded batch appears in the learner's access log as a copy to the organisation's own record store, one entry per learner whose records the store accepted.
 - The activity state and agent profile documents an organisation's tools keep under a share's identifier go with the share: all of them on a revoke, the state documents of courses narrowed away on a narrowing, and all of them at the end of the learner's enrolment. After a revoke, writes of either kind under that identifier are refused with 403 until a new share names it. Activity profile documents name no learner and are kept.
 - Narrowing a record share deletes the records already received from courses or record kinds narrowed away, keeps only their identifiers so they are never stored again, and voids any copies forwarded to the external store; dropping records from a share entirely works like a revoke. Revoking deletes them all.
@@ -164,7 +162,7 @@ These are not conformance requirements of any standard, but a reviewer will ask.
 - Package content runs under its own `package` scheme, in a frame, with a launch-scoped unguessable path prefix, a content policy that confines requests to the package's origin, an injected bootstrap that starts the document and removes the command bridge and network-capable interfaces, storage cleared before and after every launch, and an app-drawn label. Every package shares one origin on every platform; the prefix and storage clearing are what separate them.
 - Residual escapes, not fixed: a closed declarative shadow root holding a `srcdoc` frame can still reach a peer connection (disabling WebRTC at the webview would close it); in WebKit, a fetch preload inside an XML document parsed through `responseXML` and adopted into a page.
 - A package result is a self-report from untrusted script. It never becomes a graded submission, credential evidence or a reputation input; database triggers refuse it, and a course made only of package elements issues no credential.
-- A launch waits until the whole archive is extracted; the spec's "the first lesson can start once its own files are extracted" is not met.
+- The first lesson opens when its launch file lands. Other file requests wait for their files while the remaining archive unpacks. A later extraction failure stops the lesson.
 - A package in a private course cannot be played yet (its archive is encrypted); private courses do not exist yet.
 - Package attempts are device-local: an attempt does not resume on another device.
 

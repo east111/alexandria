@@ -104,6 +104,7 @@
     "unverifiedHint": "यह संदर्भ सवाल के साथ भेजे गए स्रोतों में से नहीं है।",
     "sourceHint": "उद्धृत पाठ खोलें",
     "usage": "{input} अंदर · {output} बाहर",
+    "cachedInput": "{cached} कैश से",
     "interruptedTitle": "जवाब बीच में रुक गया",
     "interruptedBody": "जवाब पूरा होने से पहले रुक गया। हो सकता है प्रदाता ने अनुरोध पहले ही गिन लिया हो।",
     "failedTitle": "कोई जवाब नहीं",

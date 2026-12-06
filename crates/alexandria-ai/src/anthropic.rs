@@ -11,7 +11,15 @@
 //! * consecutive turns with the same role are merged, and empty turns are
 //!   dropped, because the protocol expects alternating non-empty turns;
 //! * the conversation must end with a user turn: current models refuse an
-//!   assistant prefill, so one is rejected here before anything is sent.
+//!   assistant prefill, so one is rejected here before anything is sent;
+//! * [`ChatRequest::cache_prefix`] puts one cache breakpoint on the last
+//!   message of that prefix that is sent: on the `system` block when the
+//!   prefix is instructions only, otherwise on that message's own text block
+//!   within its turn. Without a prefix the body is what it always was.
+//!
+//! Usage reports uncached input, cache writes and cache reads separately.
+//! [`Usage::input_tokens`] is their sum; cache reads are
+//! [`Usage::cached_input_tokens`].
 //!
 //! History is replayed as text only. No thinking blocks are stored or sent,
 //! which the protocol accepts; the model simply does not see its earlier
@@ -26,7 +34,9 @@ use tokio::sync::mpsc;
 
 use crate::endpoint::Endpoint;
 use crate::http::{http_error, is_json, model_ids, next_chunk, read_bounded, send, send_error};
-use crate::model::{ChatRequest, Completion, FinishReason, Limits, Role, StreamEvent, Usage};
+use crate::model::{
+    ChatRequest, Completion, FinishReason, Limits, Message, Role, StreamEvent, Usage,
+};
 use crate::sse::{Decoder, Frame};
 use crate::{Error, Result};
 
@@ -305,36 +315,48 @@ fn body(request: &ChatRequest, stream: bool) -> Result<Value> {
             "A request needs a model and at least one message".into(),
         ));
     }
+    let sent = |m: &Message| !m.content.trim().is_empty();
+    // The last message of the cacheable prefix that is actually sent.
+    let marked = request.messages[..request.cache_prefix.min(request.messages.len())]
+        .iter()
+        .rposition(sent);
     let system: Vec<&str> = request
         .messages
         .iter()
-        .filter(|m| m.role == Role::System && !m.content.trim().is_empty())
+        .filter(|m| m.role == Role::System && sent(m))
         .map(|m| m.content.as_str())
         .collect();
-    let mut turns: Vec<(Role, String)> = Vec::new();
-    for message in request
-        .messages
-        .iter()
-        .filter(|m| m.role != Role::System && !m.content.trim().is_empty())
-    {
+    let mut system_marked = false;
+    let mut turns: Vec<Turn> = Vec::new();
+    for (index, message) in request.messages.iter().enumerate() {
+        if !sent(message) {
+            continue;
+        }
+        let mark = marked == Some(index);
+        if message.role == Role::System {
+            system_marked |= mark;
+            continue;
+        }
         match turns.last_mut() {
-            Some((role, content)) if *role == message.role => {
-                content.push_str("\n\n");
-                content.push_str(&message.content);
+            Some(turn) if turn.role == message.role => turn.push(&message.content, mark),
+            _ => {
+                let mut turn = Turn {
+                    role: message.role,
+                    parts: Vec::new(),
+                    marked: None,
+                };
+                turn.push(&message.content, mark);
+                turns.push(turn);
             }
-            _ => turns.push((message.role, message.content.clone())),
         }
     }
     // The protocol starts with a user turn. Chat keeps whole turns, so this
     // only trims an answer whose question fell out of the history budget.
-    while turns
-        .first()
-        .is_some_and(|(role, _)| *role == Role::Assistant)
-    {
+    while turns.first().is_some_and(|t| t.role == Role::Assistant) {
         turns.remove(0);
     }
     match turns.last() {
-        Some((Role::User, _)) => {}
+        Some(turn) if turn.role == Role::User => {}
         Some(_) => {
             return Err(Error::Invalid(
                 "This connection needs the conversation to end with your message".into(),
@@ -349,19 +371,62 @@ fn body(request: &ChatRequest, stream: bool) -> Result<Value> {
     let mut body = json!({
         "model": request.model,
         "max_tokens": request.max_output_tokens.saturating_add(THINKING_HEADROOM),
-        "messages": turns
-            .iter()
-            .map(|(role, content)| json!({"role": role.as_str(), "content": content}))
-            .collect::<Vec<_>>(),
+        "messages": turns.iter().map(Turn::to_json).collect::<Vec<_>>(),
         "stream": stream,
     });
     if !system.is_empty() {
-        body["system"] = json!(system.join("\n\n"));
+        let text = system.join("\n\n");
+        body["system"] = if system_marked {
+            json!([{"type": "text", "text": text, "cache_control": cache_marker()}])
+        } else {
+            json!(text)
+        };
     }
     if let Some(output) = &request.output_schema {
         body["output_config"] = json!({"format": {"type": "json_schema", "schema": output.schema}});
     }
     Ok(body)
+}
+
+/// The cache breakpoint: the default five-minute lifetime, which every
+/// read renews, so a conversation that keeps going keeps it warm.
+fn cache_marker() -> Value {
+    json!({"type": "ephemeral"})
+}
+
+/// One alternating turn. Consecutive messages with the same role are joined;
+/// a turn holding the end of the cacheable prefix is sent as text blocks so
+/// the marker can sit on that block alone.
+struct Turn {
+    role: Role,
+    parts: Vec<String>,
+    marked: Option<usize>,
+}
+
+impl Turn {
+    fn push(&mut self, content: &str, mark: bool) {
+        if mark {
+            self.marked = Some(self.parts.len());
+        }
+        self.parts.push(content.to_owned());
+    }
+
+    fn to_json(&self) -> Value {
+        let content = match self.marked {
+            None => json!(self.parts.join("\n\n")),
+            Some(marked) => json!(self
+                .parts
+                .iter()
+                .enumerate()
+                .map(|(i, text)| if i == marked {
+                    json!({"type": "text", "text": text, "cache_control": cache_marker()})
+                } else {
+                    json!({"type": "text", "text": text})
+                })
+                .collect::<Vec<_>>()),
+        };
+        json!({"role": self.role.as_str(), "content": content})
+    }
 }
 
 fn finish_reason(value: Option<&str>) -> FinishReason {
@@ -374,7 +439,8 @@ fn finish_reason(value: Option<&str>) -> FinishReason {
 }
 
 /// Usage as it arrives: input at the start, output growing to the end.
-/// Input counts include cached prompt tokens, which are still input.
+/// The protocol reports uncached input, cache writes and cache reads
+/// separately; input is their sum, and cache reads are the cached part.
 #[derive(Default)]
 struct UsageParts {
     input: Option<u64>,
@@ -401,6 +467,7 @@ impl UsageParts {
         (input.is_some() || self.output.is_some()).then_some(Usage {
             input_tokens: input,
             output_tokens: self.output,
+            cached_input_tokens: self.cache_read,
         })
     }
 }
@@ -415,7 +482,6 @@ struct StreamState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Message;
 
     fn request(messages: Vec<Message>) -> ChatRequest {
         ChatRequest {
@@ -424,6 +490,7 @@ mod tests {
             max_output_tokens: 1024,
             temperature: Some(0.2),
             output_schema: None,
+            cache_prefix: 0,
         }
     }
 
@@ -475,6 +542,94 @@ mod tests {
         );
     }
 
+    fn cached(prefix: usize, messages: Vec<Message>) -> Value {
+        let mut request = request(messages);
+        request.cache_prefix = prefix;
+        body(&request, true).unwrap()
+    }
+
+    #[test]
+    fn a_prefix_of_instructions_marks_the_system_block() {
+        let body = cached(
+            2,
+            vec![
+                Message::system("Rules."),
+                Message::system("Lesson."),
+                Message::user("a"),
+                Message::assistant("b"),
+                Message::user("c"),
+            ],
+        );
+        assert_eq!(
+            body["system"],
+            json!([{"type": "text", "text": "Rules.\n\nLesson.", "cache_control": {"type": "ephemeral"}}])
+        );
+        assert_eq!(
+            body["messages"],
+            json!([
+                {"role": "user", "content": "a"},
+                {"role": "assistant", "content": "b"},
+                {"role": "user", "content": "c"},
+            ])
+        );
+    }
+
+    #[test]
+    fn a_prefix_ending_in_lesson_text_marks_that_block_and_keeps_the_question_after_it() {
+        let body = cached(
+            2,
+            vec![
+                Message::system("Rules."),
+                Message::user("Lesson."),
+                Message::user("Question?"),
+            ],
+        );
+        assert_eq!(body["system"], "Rules.");
+        assert_eq!(
+            body["messages"],
+            json!([{"role": "user", "content": [
+                {"type": "text", "text": "Lesson.", "cache_control": {"type": "ephemeral"}},
+                {"type": "text", "text": "Question?"},
+            ]}])
+        );
+    }
+
+    #[test]
+    fn an_empty_prefix_end_marks_the_last_message_that_is_sent() {
+        let body = cached(
+            3,
+            vec![
+                Message::system("Rules."),
+                Message::user("Lesson."),
+                Message::user(" "),
+                Message::user("Question?"),
+            ],
+        );
+        assert_eq!(
+            body["messages"][0]["content"][0]["cache_control"],
+            json!({"type": "ephemeral"})
+        );
+        assert!(body["messages"][0]["content"][1]
+            .get("cache_control")
+            .is_none());
+    }
+
+    #[test]
+    fn without_a_prefix_the_body_is_unchanged() {
+        let messages = vec![
+            Message::system("Rules."),
+            Message::user("a"),
+            Message::assistant("b"),
+            Message::user("c"),
+        ];
+        let plain = body(&request(messages.clone()), true).unwrap();
+        assert_eq!(plain["system"], "Rules.");
+        assert!(!serde_json::to_string(&plain)
+            .unwrap()
+            .contains("cache_control"));
+        assert_eq!(plain, cached(0, messages));
+    }
+
     #[test]
     fn usage_adds_cached_input_and_keeps_the_latest_output() {
         let mut usage = UsageParts::default();
@@ -484,7 +639,8 @@ mod tests {
             usage.total(),
             Some(Usage {
                 input_tokens: Some(100),
-                output_tokens: Some(42)
+                output_tokens: Some(42),
+                cached_input_tokens: Some(90),
             })
         );
         assert_eq!(UsageParts::default().total(), None);

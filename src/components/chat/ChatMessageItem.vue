@@ -22,7 +22,7 @@ const emit = defineEmits<{
   cite: [source: ChatSourceRef]
   version: [delta: number]
 }>()
-const { t } = useI18n()
+const { t, n } = useI18n()
 const copied = ref(false)
 
 const isUser = computed(() => props.message.role === 'user')
@@ -48,9 +48,20 @@ const html = computed(() =>
       }),
 )
 
+// Token counts appear only as the provider reported them; the cached part
+// shows only when the provider said some of the input came from its cache.
+const usage = computed(() => {
+  const m = props.message
+  if (m.input_tokens == null || m.output_tokens == null) return null
+  const counts = t('chat.message.usage', { input: n(m.input_tokens), output: n(m.output_tokens) })
+  return m.cached_input_tokens
+    ? `${counts} · ${t('chat.message.cachedInput', { cached: n(m.cached_input_tokens) })}`
+    : counts
+})
+
 const attribution = computed(() => {
   const m = props.message
-  const parts = [m.model_id, m.location ? t(`chat.location.${m.location}`) : null].filter(Boolean)
+  const parts = [m.model_id, m.location ? t(`chat.location.${m.location}`) : null, usage.value].filter(Boolean)
   return parts.join(' · ')
 })
 

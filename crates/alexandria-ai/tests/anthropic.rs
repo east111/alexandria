@@ -32,6 +32,7 @@ fn request() -> ChatRequest {
         max_output_tokens: 256,
         temperature: Some(0.3),
         output_schema: None,
+        cache_prefix: 0,
     }
 }
 
@@ -77,6 +78,7 @@ async fn streams_text_only_and_sends_the_messages_shape() {
     let usage = Usage {
         input_tokens: Some(10),
         output_tokens: Some(12),
+        cached_input_tokens: Some(3),
     };
     assert_eq!(completion.usage, Some(usage));
     assert_eq!(
@@ -157,7 +159,8 @@ async fn non_streamed_answers_join_text_blocks_and_skip_thinking() {
         completion.usage,
         Some(Usage {
             input_tokens: Some(25),
-            output_tokens: Some(9)
+            output_tokens: Some(9),
+            cached_input_tokens: None,
         })
     );
 
@@ -259,4 +262,32 @@ async fn an_output_schema_is_sent_as_the_output_format() {
         .await
         .unwrap();
     assert!(body_of(&seen.await.unwrap()).get("output_config").is_none());
+}
+
+#[tokio::test]
+async fn a_cache_prefix_marks_the_instructions_and_only_adds_the_marker() {
+    let send = |request: ChatRequest| async move {
+        let (base, seen) = serve(Reply::sse(&[STREAM.as_bytes()])).await;
+        let (tx, rx) = mpsc::channel(16);
+        let adapter = adapter(&base, None).await;
+        let (completion, _) = tokio::join!(adapter.stream(&request, tx), drain(rx));
+        (
+            body_of(&seen.await.unwrap()),
+            completion.unwrap().usage.unwrap(),
+        )
+    };
+    let (plain, _) = send(request()).await;
+    let mut prefixed = request();
+    prefixed.cache_prefix = 1;
+    let (mut marked, usage) = send(prefixed).await;
+    assert_eq!(
+        marked["system"],
+        serde_json::json!([{"type": "text", "text": "Be brief.", "cache_control": {"type": "ephemeral"}}])
+    );
+    marked["system"] = serde_json::json!("Be brief.");
+    assert_eq!(marked, plain, "the marker is the only difference");
+    assert_eq!(
+        (usage.input_tokens, usage.cached_input_tokens),
+        (Some(10), Some(3))
+    );
 }

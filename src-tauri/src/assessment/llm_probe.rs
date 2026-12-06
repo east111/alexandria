@@ -214,6 +214,7 @@ fn confirm_request(model: &str, question: &serde_json::Value) -> ChatRequest {
         max_output_tokens: MAX_OUTPUT_TOKENS,
         temperature: None,
         output_schema: None,
+        cache_prefix: 0,
     }
 }
 
@@ -414,6 +415,7 @@ pub(crate) fn plan_db(
             max_output_tokens: MAX_OUTPUT_TOKENS,
             temperature: None,
             output_schema: None,
+            cache_prefix: 0,
         };
         requests.push(PlannedProbe {
             ordinal,
