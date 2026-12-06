@@ -286,7 +286,7 @@ fn run_migrations_from_connection(
     let mut migrated = reconcile_provisional_notifications(conn, migrations)?;
 
     let mut applied = migration_history(conn)?;
-    if !is_prefix(&applied, migrations) {
+    if prefix_len(&applied, migrations) != applied.len() {
         migrated += reconcile_polish_preview(conn, migrations)?;
         applied = migration_history(conn)?;
     }
@@ -332,12 +332,12 @@ fn migration_history(conn: &Connection) -> Result<Vec<(i64, String)>, DbError> {
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-fn is_prefix(history: &[(i64, String)], migrations: &[(i64, &str, &str)]) -> bool {
-    history.len() <= migrations.len()
-        && history
-            .iter()
-            .zip(migrations)
-            .all(|((version, name), (expected, label, _))| version == expected && name == label)
+fn prefix_len(history: &[(i64, String)], migrations: &[(i64, &str, &str)]) -> usize {
+    history
+        .iter()
+        .zip(migrations)
+        .take_while(|((version, name), (expected, label, _))| version == expected && name == label)
+        .count()
 }
 
 // Each pair maps a recorded version to the version with the same SQL on the
@@ -367,15 +367,16 @@ fn reconcile_polish_preview(
 ) -> Result<usize, DbError> {
     let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
     let history = migration_history(&tx)?;
-    if is_prefix(&history, migrations) {
+    let prefix = prefix_len(&history, migrations);
+    let Some((version, name)) = history.get(prefix) else {
         return Ok(0);
-    }
+    };
     let unsupported = || {
-        DbError::Migration("migration history is not a supported prefix or known preview".into())
+        DbError::Migration(format!("migration history is not a supported prefix or known preview at version {version} ({name}). Use a compatible application to open this profile."))
     };
     if migrations.get(55).map(|m| (m.0, m.1)) != Some((56, "status_list_documents"))
         || history.len() <= 55
-        || !is_prefix(&history[..55], migrations)
+        || prefix < 55
     {
         return Err(unsupported());
     }
