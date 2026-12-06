@@ -1,0 +1,62 @@
+import { expect, test } from '@playwright/test'
+
+for (const width of [360, 1280]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`meaning results, correction and Enter target at ${width}px in ${theme}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 })
+      await page.emulateMedia({ colorScheme: theme })
+      await page.goto(`/tests/desktop-ui/?screen=main-app&theme=${theme}&previewPack=ready`)
+      const trigger = page.getByRole('button', { name: 'Open search' })
+      await expect(trigger).toBeVisible()
+      if (width === 360) await trigger.click()
+      else await page.keyboard.press('Control+f')
+      const dialog = page.getByRole('dialog', { name: 'Search' })
+      const input = dialog.getByRole('textbox')
+      await input.fill('Sroting')
+      const correction = dialog.getByText('Showing results for Sorting', { exact: true })
+      const marker = dialog.getByRole('button', { name: /Sorting.*On this device/ }).getByText('On this device')
+      await expect(correction).toBeInViewport()
+      await expect(marker).toBeInViewport()
+      await expect(input).toHaveValue('Sroting')
+      expect(await page.locator('html').evaluate(el => el.classList.contains('dark'))).toBe(theme === 'dark')
+      expect((await correction.boundingBox())!.y).toBeLessThan((await marker.boundingBox())!.y)
+      expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+      await input.press('Enter')
+      await expect(page).toHaveURL(/#\/skills\/skill-sorting$/)
+    })
+  }
+}
+
+test('keyboard offer includes the size, asks before metered data, and stays dismissed', async ({ page }) => {
+  await page.goto('/tests/desktop-ui/?screen=main-app&previewPack=absent')
+  await expect(page.getByRole('button', { name: 'Open search' })).toBeVisible()
+  await page.keyboard.press('/')
+  const dialog = page.getByRole('dialog', { name: 'Search' })
+  const offer = dialog.getByRole('region', { name: 'On-device search pack' })
+  await expect(offer).toContainText('135.1 MB')
+  await page.keyboard.press('Tab')
+  await expect(offer.getByRole('button', { name: 'Download' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(offer).toContainText('135.1 MB on this metered connection')
+  await page.keyboard.press('Tab')
+  await expect(offer.getByRole('button', { name: 'Close' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(offer).toHaveCount(0)
+  await expect(dialog.getByRole('textbox')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('/')
+  await expect(dialog.getByRole('textbox')).toBeFocused()
+  await expect(offer).toHaveCount(0)
+})
+
+test('accepting the metered offer enables meaning results in the open palette', async ({ page }) => {
+  await page.goto('/tests/desktop-ui/?screen=main-app&previewPack=absent')
+  await page.getByRole('button', { name: 'Open search' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Search' })
+  const offer = dialog.getByRole('region', { name: 'On-device search pack' })
+  await offer.getByRole('button', { name: 'Download' }).click()
+  await offer.getByRole('button', { name: 'Use metered data' }).click()
+  await expect(offer).toHaveCount(0)
+  await dialog.getByRole('textbox').fill('Sroting')
+  await expect(dialog.getByText('On this device')).toBeVisible()
+})

@@ -20,6 +20,9 @@ vi.mock('@/composables/useOmniSearch', () => ({
     query,
     loading: ref(false),
     selectedIndex,
+    packOffer: ref(null),
+    correctedQuery: ref(null),
+    highlight: (index: number) => { selectedIndex.value = index },
     visibleItems: computed(() => items.value),
     groupedItems: computed(() => (['skill', 'course'] as const)
       .map(type => ({ type, label: type === 'skill' ? 'Skills' : 'Courses', items: items.value.filter(item => item.type === type) }))

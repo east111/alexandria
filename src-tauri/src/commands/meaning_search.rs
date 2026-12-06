@@ -6,6 +6,44 @@ use alexandria_studio::{
 };
 use std::sync::Arc;
 
+use crate::settings::{registry::keys::UI_SEARCH_PACK_OFFER_SEEN, SettingsStore};
+
+#[tauri::command]
+pub async fn claim_search_pack_offer(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    store: tauri::State<'_, SearchPackStore>,
+) -> Result<Option<u64>, String> {
+    if !cfg!(feature = "meaning-search-preview") {
+        return Ok(None);
+    }
+    let Some(bytes) = store.offer_size_if_absent().map_err(|e| e.to_string())? else {
+        return Ok(None);
+    };
+    let claimed = state
+        .db_executor
+        .execute(
+            DatabaseWorkload::Learner,
+            state.profile_lease(),
+            "palette.claim_offer",
+            |db| claim_offer(db.conn()).map_err(|e| e.to_string()),
+        )
+        .await?;
+    if claimed {
+        super::settings::emit_changed(&app, Some(UI_SEARCH_PACK_OFFER_SEEN.key));
+    }
+    Ok(claimed.then_some(bytes))
+}
+
+// The executor holds the profile database lock across both operations.
+fn claim_offer(conn: &rusqlite::Connection) -> Result<bool, crate::settings::store::SettingsError> {
+    if SettingsStore::try_get(conn, &UI_SEARCH_PACK_OFFER_SEEN)? {
+        return Ok(false);
+    }
+    SettingsStore::set(conn, UI_SEARCH_PACK_OFFER_SEEN, true)?;
+    Ok(true)
+}
+
 /// The caller supplies the existing substring results in their display order.
 /// No search text, candidates, correction or vectors enter a transport.
 #[tauri::command]

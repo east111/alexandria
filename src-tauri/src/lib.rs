@@ -2065,6 +2065,7 @@ pub fn run() {
             commands::taxonomy::list_skills,
             commands::keyword_search::keyword_search,
             commands::meaning_search::meaning_search,
+            commands::meaning_search::claim_search_pack_offer,
             commands::taxonomy::get_skill,
             commands::taxonomy::list_skill_graph_edges,
             commands::taxonomy::list_skill_graph_relations,

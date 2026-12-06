@@ -77,6 +77,10 @@ async fn command_falls_back_and_sends_zero_bytes_in_every_pack_state() {
     let dir = temp.path().join("test");
     let store = SearchPackStore::new(temp.path().into(), pack);
     let (state, lease) = profile(temp.path()).await;
+    assert_eq!(
+        store.offer_size_if_absent().unwrap(),
+        Some(pack.size_bytes())
+    );
     let with_db = |f: &dyn Fn(&Database)| f(state.db.lock().unwrap().as_ref().unwrap());
     with_db(&|db| {
         db.conn()
@@ -101,12 +105,16 @@ async fn command_falls_back_and_sends_zero_bytes_in_every_pack_state() {
         )
     };
     let lower = [Layer::Keyword, Layer::Substring];
-    let layers = |r: Results| r.hits.into_iter().map(|h| h.layer).collect::<Vec<_>>();
+    let layers = |r: Results| {
+        assert!(!r.used_meaning);
+        r.hits.into_iter().map(|h| h.layer).collect::<Vec<_>>()
+    };
     assert_eq!(layers(lookup(true).await.unwrap()), lower);
     fs::create_dir(&dir).unwrap();
     for file in files {
         fs::copy(Path::new(FIXTURES).join(file.name), dir.join(file.name)).unwrap();
     }
+    assert_eq!(store.offer_size_if_absent().unwrap(), None);
     fs::write(dir.join("revision"), "one").unwrap();
     assert_eq!(layers(lookup(true).await.unwrap()), lower); // loading
     let model = store.refresh_encoder().unwrap();
@@ -122,6 +130,7 @@ async fn command_falls_back_and_sends_zero_bytes_in_every_pack_state() {
     )
     .await
     .unwrap();
+    assert!(meaning.used_meaning);
     assert_eq!(meaning.hits[0].layer, Layer::Meaning);
     assert_eq!(meaning.corrected_query.as_deref(), Some("Geometry"));
 
@@ -308,4 +317,27 @@ fn offline_search_evaluation() {
             println!("{split} {lang} {total} {keyword} {fused}");
         }
     }
+}
+
+#[test]
+fn offer_claim_survives_reopen_and_stays_in_one_local_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("learner.db");
+    let open = || {
+        let db = Database::open(&path).unwrap();
+        db.run_migrations().unwrap();
+        db
+    };
+    let db = open();
+    assert!(claim_offer(db.conn()).unwrap());
+    assert!(!claim_offer(db.conn()).unwrap());
+    assert!(SettingsStore::list_syncable(db.conn())
+        .unwrap()
+        .iter()
+        .all(|(key, _, _)| key != UI_SEARCH_PACK_OFFER_SEEN.key));
+    drop(db);
+    assert!(!claim_offer(open().conn()).unwrap());
+    let other = Database::open_in_memory().unwrap();
+    other.run_migrations().unwrap();
+    assert!(claim_offer(other.conn()).unwrap());
 }

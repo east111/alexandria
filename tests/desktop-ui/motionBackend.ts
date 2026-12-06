@@ -13,7 +13,7 @@ import type { SettingEntry } from '@/composables/useSettings'
  * Unknown commands are recorded, then
  * answered with an empty list (`list_*`, `*_list`) or null.
  */
-export function motionBackend(theme: 'light' | 'dark' = 'light', developerBuild = false) {
+export function motionBackend(theme: 'light' | 'dark' = 'light', developerBuild = false, previewPack: string | null = null) {
   const course = (id: string, title: string, kind: 'course' | 'tutorial'): Course => ({
     id, title, kind, description: 'Fixture learning content', author_address: 'stake-instructor', author_name: 'Fixture instructor',
     content_cid: null, thumbnail_cid: null, thumbnail_svg: null, tags: null, skill_ids: ['skill-sorting'],
@@ -44,6 +44,7 @@ export function motionBackend(theme: 'light' | 'dark' = 'light', developerBuild 
     key, scope, category: '', label: key, description: '', kind, default_value: value, current_value: value, is_default: true,
   })
   const settings: SettingEntry[] = [
+    ...(previewPack ? [entry('ui.search_pack_offer_seen', 'device', 'bool', 'false')] : []),
     ...(developerBuild ? [entry('dev.local_decisions_only', 'device', 'bool', 'false')] : []),
     entry('chat.auto_titles', 'sync', 'bool', 'true'),
     entry('learner.targets', 'sync', 'json', JSON.stringify(goals)),
@@ -144,7 +145,7 @@ export function motionBackend(theme: 'light' | 'dark' = 'light', developerBuild 
     guardian_list_links: [child], guardian_get_child_activity: [], guardian_sync_now: 0,
   }
 
-  let searchPackReady = false
+  let searchPackReady = previewPack === 'ready'
 
   async function invoke(command: string, args?: Record<string, unknown>): Promise<unknown> {
     switch (command) {
@@ -153,6 +154,17 @@ export function motionBackend(theme: 'light' | 'dark' = 'light', developerBuild 
         { kind: 'course', id: courses[0]!.id, title: courses[0]!.title },
         { kind: 'skill', id: skills[0]!.id, title: skills[0]!.name },
       ] : []
+      case 'meaning_search': {
+        const match = searchPackReady && args?.query === 'Sroting'
+        const hits = match ? [{ kind: 'skill', id: skills[0]!.id, title: 'Sorting', layer: 'meaning' }] : []
+        return { hits, used_meaning: match, corrected_query: match ? 'Sorting' : null }
+      }
+      case 'claim_search_pack_offer': {
+        const seen = settings.find(item => item.key === 'ui.search_pack_offer_seen')
+        if (!seen || searchPackReady || seen.current_value === 'true') return null
+        seen.current_value = 'true'
+        return 135_137_323
+      }
       case 'search_pack_status': return { state: searchPackReady ? 'ready' : 'absent', size_bytes: 135_137_323 }
       case 'search_pack_install':
         if (!args?.allowMetered) return 'needs_consent'

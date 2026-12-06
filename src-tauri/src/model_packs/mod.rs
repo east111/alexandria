@@ -54,6 +54,22 @@ impl SearchPackStore {
             active: Default::default(),
         }
     }
+    // Opening the palette must never hash an installed graph or wait for a transfer.
+    pub(crate) fn offer_size_if_absent(&self) -> io::Result<Option<u64>> {
+        let Ok(_operation) = self.operation.try_lock() else {
+            return Ok(None);
+        };
+        if self
+            .active
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .is_some()
+        {
+            return Ok(None);
+        }
+        Ok((!self.directory.has_installation()?).then(|| self.pack.size_bytes()))
+    }
+
     async fn disk_state(&self) -> io::Result<PackState> {
         let dir = self.directory.live.clone();
         let pack = self.pack;

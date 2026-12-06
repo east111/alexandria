@@ -17,6 +17,10 @@ impl PackDirectory {
         }
     }
 
+    pub fn has_installation(&self) -> io::Result<bool> {
+        Ok(self.live.try_exists()? || self.previous.try_exists()?)
+    }
+
     // A crash between the two renames leaves the old complete pack in previous.
     pub fn recover(&self) -> io::Result<()> {
         discard(&self.incoming)?;
