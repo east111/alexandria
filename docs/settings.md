@@ -116,7 +116,9 @@ Deployments have [separate Cloud and monitoring controls](jev-integration.md#dev
 Open **Settings → System → On-device search pack** to manage the 135.1 MB
 download shared by profiles on this device. Choose **Download** to install it.
 On a metered connection, choose **Use metered data** to continue or **Cancel**
-to wait. You can also cancel a download in progress.
+to wait. If Alexandria cannot determine the network’s data cost, it shows the
+size again and waits for you to choose **Download** or **Cancel**. You can also
+cancel a download in progress.
 
 If the pack shows **Damaged download** or **Outdated version**, choose
 **Download** again to replace it. **Remove** frees its space. Keyword search
