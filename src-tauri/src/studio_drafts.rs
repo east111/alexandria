@@ -7,7 +7,7 @@
 //! make; [`record_reply`] keeps the reply only if it passes local
 //! validation. Each phase refuses during an assessment attempt or interview
 //! check ([`Surface::StudioRun`], not flagged), and each send asks
-//! [`may_use`]: under 13 no hosted connection is reached, 13 to 17 needs the
+//! [`may_send`]: under 13 no hosted connection is reached, 13 to 17 needs the
 //! guardian's approval for that endpoint. Drafts are never made for a
 //! learner: the course must be the profile holder's own.
 
@@ -17,7 +17,7 @@ use alexandria_studio::model::{DraftKind, StudioDocument, StudioRun};
 use alexandria_studio::store;
 use rusqlite::Connection;
 
-use crate::ai_access::{may_use, no_attempt_in_progress, Surface};
+use crate::ai_access::{may_send, no_attempt_in_progress, Destination, Surface};
 
 /// Prepares a whole-lesson draft using the author's selected connection.
 #[cfg(test)]
@@ -54,7 +54,12 @@ pub fn prepare_for_item(
 ) -> alexandria_studio::Result<StudioDocument<StudioRun>> {
     no_attempt_in_progress(db, Surface::StudioRun).map_err(run_error)?;
     store::owns_course(db, course_id)?;
-    may_use(db, &store::connection(db, connection_id)?.value).map_err(run_error)?;
+    may_send(
+        db,
+        kind.task(),
+        Destination::Connection(&store::connection(db, connection_id)?.value),
+    )
+    .map_err(run_error)?;
     drafts::prepare_for_item(
         db,
         course_id,
@@ -70,7 +75,12 @@ pub fn prepare_for_item(
 pub fn begin_send(db: &Connection, id: &str, expected: i64) -> alexandria_studio::Result<Sending> {
     no_attempt_in_progress(db, Surface::StudioRun).map_err(run_error)?;
     let sending = drafts::begin_send(db, id, expected)?;
-    may_use(db, &sending.connection).map_err(run_error)?;
+    may_send(
+        db,
+        sending.request.task,
+        Destination::Connection(&sending.connection),
+    )
+    .map_err(run_error)?;
     Ok(sending)
 }
 
@@ -88,9 +98,10 @@ pub fn record_reply(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::ai_chat::turn::fixtures::{attempt, born_years_ago, connection, db};
+    use alexandria_learning_contracts::model_tasks::ModelTask;
     use alexandria_studio::drafts::DraftLabels;
     use alexandria_studio::Error;
     use serde_json::{json, Value};
@@ -203,6 +214,64 @@ mod tests {
 
     fn draft(conn: &Connection, reply: &str) -> StudioDocument<StudioRun> {
         draft_kind(conn, "lesson", DraftKind::Summary, None, reply)
+    }
+
+    pub(crate) fn disclosure(task: ModelTask, fields: &mut crate::model_payload_tests::Fields) {
+        use alexandria_ai::Role;
+        let conn = author();
+        let (kind, element, item, image) = match task {
+            ModelTask::DraftSummary => (DraftKind::Summary, "lesson", None, None),
+            ModelTask::DraftQuiz => (DraftKind::Quiz, "lesson", None, None),
+            ModelTask::DraftFlashcards => (DraftKind::Flashcards, "lesson", None, None),
+            ModelTask::DraftHintLadder => {
+                seed_practice_questions(&conn);
+                (DraftKind::HintLadder, "quiz", Some("q1"), None)
+            }
+            ModelTask::DraftImageDescription => {
+                let png =
+                    include_str!("../../crates/alexandria-studio/tests/fixtures/red-pixel.txt")
+                        .trim();
+                let html = format!(
+                    r#"<figure><img src="{png}"><figcaption>A caption</figcaption></figure>"#
+                );
+                conn.execute(
+                    "UPDATE course_elements SET content_inline=?1 WHERE id='lesson'",
+                    [html],
+                )
+                .unwrap();
+                let mut model = store::connection(&conn, "c1").unwrap();
+                model.value.supports_images = true;
+                store::save_connection(&conn, &model, None).unwrap();
+                (DraftKind::ImageDescription, "lesson", None, Some(0))
+            }
+            _ => unreachable!(),
+        };
+        assert_eq!(kind.task(), task);
+        let draft = prepare_for_item(&conn, "course", element, kind, item, "c1", image).unwrap();
+        let sending = begin_send(&conn, &draft.id, draft.revision).unwrap();
+        let request = sending.request;
+        assert_eq!(request.messages[0].content, kind.instructions());
+        assert_eq!(request.output_schema, Some(kind.schema()));
+        crate::model_payload_tests::envelope(
+            task,
+            &request,
+            &[Role::System, Role::User],
+            0,
+            image.is_some(),
+            true,
+        );
+        let msg = &request.messages[1];
+        if image.is_some() {
+            fields.rendered(
+                &msg.content,
+                "{nearby_text}",
+                &[("nearby_text", "A caption")],
+            );
+            assert!(!msg.image_png.as_ref().unwrap().is_empty());
+            fields.json(&json!({"image":msg.image_png}));
+        } else {
+            fields.json(&serde_json::from_str(&msg.content).unwrap());
+        }
     }
 
     #[test]

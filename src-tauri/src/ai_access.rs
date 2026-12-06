@@ -35,6 +35,7 @@
 //! error once (`alexandria_studio::access::run_error`).
 
 use alexandria_ai::endpoint::Location;
+use alexandria_learning_contracts::model_tasks::{KeyOwner, ModelTask, Tier};
 use alexandria_studio::model::{StudioConnection, StudioDocument};
 use alexandria_studio::provider as studio_provider;
 use rusqlite::{Connection, OptionalExtension};
@@ -105,6 +106,33 @@ pub fn may_use(conn: &Connection, connection: &StudioConnection) -> Result<(), A
         Some(_) => Err(AccessDenied::GuardianDeclined),
         None => Err(AccessDenied::GuardianRequired),
     }
+}
+
+/// The two destinations an app model task can actually use.
+pub(crate) enum Destination<'a> {
+    Connection(&'a StudioConnection),
+    DecisionService,
+}
+
+/// Authorize the row at the selected destination, before resolving it or
+/// reading its credential. A deployment-held key is never available here.
+pub(crate) fn may_send(
+    db: &Connection,
+    task: ModelTask,
+    destination: Destination<'_>,
+) -> Result<(), AccessDenied> {
+    let row = task.row();
+    if matches!(row.key_owner, KeyOwner::Person | KeyOwner::Author) {
+        match (row.tier, destination) {
+            (Tier::Decision, Destination::DecisionService) => return may_use_remote_service(db),
+            (Tier::Cheap | Tier::Strong, Destination::Connection(c)) => return may_use(db, c),
+            (Tier::Local, Destination::Connection(c)) if !remote(c)? => return may_use(db, c),
+            _ => {}
+        }
+    }
+    Err(AccessDenied::Invalid(
+        "This task cannot use this destination".into(),
+    ))
 }
 
 /// May the profile's holder set `connection` up at all: the refusals no

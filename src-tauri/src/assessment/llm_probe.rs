@@ -51,6 +51,7 @@ use std::future::Future;
 use std::time::Instant;
 
 use alexandria_ai::{ChatRequest, Completion, Message};
+use alexandria_learning_contracts::model_tasks::{ModelTask, TaskRequest};
 use alexandria_studio::model::StudioConnection;
 use rusqlite::params;
 use serde::Deserialize;
@@ -60,6 +61,7 @@ use super::probes::{
     self, skip_reason, AttemptCtx, Generated, ProbePolicy, ProbeStart, ServedProbe,
 };
 use super::SplitMix64;
+use crate::ai_access::Destination;
 use crate::db::Database;
 use crate::plugins::grade_contract::{PROBE_TIME_BOX_MAX_MS, PROBE_TIME_BOX_MIN_MS};
 use crate::sentinel::verification::VerificationOutcome;
@@ -131,7 +133,7 @@ impl std::fmt::Debug for GenerationPlan {
 pub struct PlannedProbe {
     pub ordinal: usize,
     pub item_id: String,
-    pub request: ChatRequest,
+    pub request: TaskRequest<ChatRequest>,
     /// `blake3:` over the canonical request (model, messages, limits).
     pub prompt_hash: String,
 }
@@ -158,7 +160,7 @@ pub struct GeneratedAnswer {
 pub trait ProbeModel {
     fn complete(
         &self,
-        request: &ChatRequest,
+        request: &TaskRequest<ChatRequest>,
     ) -> impl Future<Output = Result<Completion, String>> + Send;
 }
 
@@ -201,21 +203,50 @@ pub async fn generate<M: ProbeModel + Sync>(
     out
 }
 
+fn generate_request(
+    model: &str,
+    name: &str,
+    description: Option<&str>,
+    chosen: &[String],
+) -> TaskRequest<ChatRequest> {
+    probe_request(
+        ModelTask::GeneratedProbe,
+        model,
+        SYSTEM_PROMPT,
+        serde_json::json!({
+            "skill": {"name":name, "description":description},
+            "learner_answer":chosen,
+        }),
+    )
+}
+
 /// The key check for a generated question: its prompt and options only.
-fn confirm_request(model: &str, question: &serde_json::Value) -> ChatRequest {
-    let payload = serde_json::json!({
-        "prompt": question["prompt"],
-        "options": question["options"],
-    })
-    .to_string();
-    ChatRequest {
+fn confirm_request(model: &str, question: &serde_json::Value) -> TaskRequest<ChatRequest> {
+    probe_request(
+        ModelTask::ProbeConfirmation,
+        model,
+        CONFIRM_PROMPT,
+        serde_json::json!({
+            "prompt": question["prompt"],
+            "options": question["options"],
+        }),
+    )
+}
+
+fn probe_request(
+    task: ModelTask,
+    model: &str,
+    system: &str,
+    payload: serde_json::Value,
+) -> TaskRequest<ChatRequest> {
+    task.request(ChatRequest {
         model: model.to_string(),
-        messages: vec![Message::system(CONFIRM_PROMPT), Message::user(payload)],
+        messages: vec![Message::system(system), Message::user(payload.to_string())],
         max_output_tokens: MAX_OUTPUT_TOKENS,
         temperature: None,
         output_schema: None,
         cache_prefix: 0,
-    }
+    })
 }
 
 #[derive(Deserialize)]
@@ -366,7 +397,12 @@ pub(crate) fn plan_db(
             return nothing();
         }
     };
-    if let Err(denied) = crate::ai_access::may_use(conn, &connection) {
+    if let Err(denied) = [ModelTask::GeneratedProbe, ModelTask::ProbeConfirmation]
+        .into_iter()
+        .try_for_each(|task| {
+            crate::ai_access::may_send(conn, task, Destination::Connection(&connection))
+        })
+    {
         unavailable(&denied.to_string())?;
         return nothing();
     }
@@ -400,23 +436,19 @@ pub(crate) fn plan_db(
             skip(skip_reason::UNSUPPORTED_ITEM, item_detail)?;
             continue;
         }
-        let payload = serde_json::json!({
-            "skill": { "name": skill_name, "description": skill_description },
-            "learner_answer": chosen,
-        })
-        .to_string();
-        if crate::ai_chat::bank_guard::matches_assessment_item(conn, &payload) {
+        let request = generate_request(
+            &connection.model,
+            &skill_name,
+            skill_description.as_deref(),
+            &chosen,
+        );
+        if request.messages.iter().any(|m| {
+            m.role == alexandria_ai::Role::User
+                && crate::ai_chat::bank_guard::matches_assessment_item(conn, &m.content)
+        }) {
             skip(skip_reason::BANK_GUARD, item_detail)?;
             continue;
         }
-        let request = ChatRequest {
-            model: connection.model.clone(),
-            messages: vec![Message::system(SYSTEM_PROMPT), Message::user(payload)],
-            max_output_tokens: MAX_OUTPUT_TOKENS,
-            temperature: None,
-            output_schema: None,
-            cache_prefix: 0,
-        };
         requests.push(PlannedProbe {
             ordinal,
             item_id: item.id,
@@ -619,8 +651,39 @@ pub fn store_generated_db(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    pub(crate) fn disclosure(task: ModelTask, fields: &mut crate::model_payload_tests::Fields) {
+        use alexandria_ai::Role;
+        let (request, system) = match task {
+            ModelTask::GeneratedProbe => (
+                generate_request("chosen", "Skill", Some("Description"), &["Chosen".into()]),
+                SYSTEM_PROMPT,
+            ),
+            ModelTask::ProbeConfirmation => (
+                confirm_request(
+                    "chosen",
+                    &serde_json::json!({
+                        "prompt":"New question", "options":["One","Two"], "correct_index":1
+                    }),
+                ),
+                CONFIRM_PROMPT,
+            ),
+            _ => unreachable!(),
+        };
+        crate::model_payload_tests::envelope(
+            task,
+            &request,
+            &[Role::System, Role::User],
+            0,
+            false,
+            false,
+        );
+        assert_eq!(request.messages[0].content, system);
+        assert_eq!(request.model, "chosen");
+        fields.json(&serde_json::from_str(&request.messages[1].content).unwrap());
+    }
 
     #[test]
     fn a_model_answer_becomes_a_single_answer_probe_with_its_key() {

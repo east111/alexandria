@@ -10,6 +10,7 @@
 //! skips the title with no message; the placeholder stays.
 
 use alexandria_ai::{ChatRequest, Message};
+use alexandria_learning_contracts::model_tasks::{ModelTask, TaskRequest};
 use alexandria_studio::model::StudioConnection;
 use alexandria_studio::store as studio_store;
 use rusqlite::Connection;
@@ -17,7 +18,7 @@ use rusqlite::Connection;
 use super::run::{RunStore, TitleSource};
 use super::turn::Begun;
 use super::{now, store};
-use crate::ai_access::{self, Surface};
+use crate::ai_access::{self, Destination, Surface};
 use crate::settings::registry::keys::CHAT_AUTO_TITLES;
 use crate::settings::store::SettingsStore;
 
@@ -43,8 +44,8 @@ fn opening(text: &str) -> &str {
 
 /// The one title request: the first question and its answer as stored, and
 /// nothing else. No lesson text, memory, attachments or later messages.
-pub fn request(model: &str, question: &str, answer: &str) -> ChatRequest {
-    ChatRequest {
+pub fn request(model: &str, question: &str, answer: &str) -> TaskRequest<ChatRequest> {
+    ModelTask::ThreadTitle.request(ChatRequest {
         model: model.to_string(),
         messages: vec![
             Message::system(INSTRUCTION),
@@ -58,7 +59,7 @@ pub fn request(model: &str, question: &str, answer: &str) -> ChatRequest {
         temperature: None,
         output_schema: None,
         cache_prefix: 0,
-    }
+    })
 }
 
 /// The destination reviewed for this exchange and the thread it may name.
@@ -81,14 +82,19 @@ impl TitleScope {
         if current.value != self.connection {
             return None;
         }
-        ai_access::may_use(conn, &current.value).ok()
+        ai_access::may_send(
+            conn,
+            ModelTask::ThreadTitle,
+            Destination::Connection(&current.value),
+        )
+        .ok()
     }
 }
 
 pub struct TitleCall {
     pub scope: TitleScope,
     pub key: Option<String>,
-    pub request: ChatRequest,
+    pub request: TaskRequest<ChatRequest>,
 }
 
 /// Called in the database operation that saved this answer. Count earlier
@@ -175,7 +181,8 @@ mod tests {
             "small-model",
             "What is Bayes' rule?",
             "It relates P(A|B) to P(B|A).",
-        );
+        )
+        .payload;
         assert_eq!(model, "small-model");
         assert_eq!(max_output_tokens, 24);
         assert_eq!(temperature, None);

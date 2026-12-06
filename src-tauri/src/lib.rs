@@ -29,6 +29,8 @@ mod json_limit_boundaries;
 pub mod launch_window;
 pub mod learning_records;
 pub mod model_packs;
+#[cfg(test)]
+mod model_payload_tests;
 pub mod net;
 pub mod network_profile;
 pub mod notifications;

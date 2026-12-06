@@ -481,6 +481,7 @@ name = "alexandria-studio"
 version = "0.1.0"
 dependencies = [
  "alexandria-ai",
+ "alexandria-learning-contracts",
  "alexandria-verify",
  "base64 0.22.1",
  "blake3",

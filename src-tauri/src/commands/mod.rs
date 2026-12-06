@@ -100,6 +100,8 @@ pub mod studio;
 pub mod studio_mcp;
 
 pub mod decisions;
+#[cfg(test)]
+mod model_payload_tests;
 
 pub mod exchange;
 pub mod hiring;

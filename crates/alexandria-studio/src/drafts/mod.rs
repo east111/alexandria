@@ -38,6 +38,7 @@ pub use kinds::{
 };
 
 use alexandria_ai::ChatRequest;
+use alexandria_learning_contracts::model_tasks::TaskRequest;
 use rusqlite::{params, Connection};
 use serde_json::Value;
 
@@ -264,7 +265,7 @@ pub struct Sending {
     /// prepared.
     pub connection: StudioConnection,
     pub key: Option<String>,
-    pub request: ChatRequest,
+    pub request: TaskRequest<ChatRequest>,
 }
 
 /// The request for a prepared or failed draft. Refuses when the connection
@@ -319,7 +320,7 @@ pub fn begin_send(conn: &Connection, id: &str, expected: i64) -> Result<Sending>
     Ok(Sending {
         key: store::secret(conn, &connection.id)?,
         connection,
-        request,
+        request: meta.kind.task().request(request),
         draft,
     })
 }

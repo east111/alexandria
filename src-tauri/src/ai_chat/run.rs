@@ -29,6 +29,7 @@ use std::time::{Duration, Instant};
 
 use alexandria_ai::model::Limits;
 use alexandria_ai::{Adapter, ChatRequest, Completion, StreamEvent, Usage};
+use alexandria_learning_contracts::model_tasks::TaskRequest;
 use alexandria_studio::model::StudioConnection;
 use alexandria_studio::provider as studio_provider;
 use rusqlite::Connection;
@@ -193,7 +194,7 @@ impl RunStore for ExecutorStore {
 /// renews a sign-in, and admits the bearer; streaming sends the request.
 pub struct ProviderStream {
     db: ExecutorStore,
-    request: ChatRequest,
+    request: TaskRequest<ChatRequest>,
     /// The stored secret until connecting renews it into the bearer to send.
     key: Option<String>,
     connection: StudioConnection,
@@ -918,7 +919,7 @@ mod tests {
 
     impl TitleSource for StubTitle {
         fn ask(self: Box<Self>, call: TitleCall) -> SeamFuture<'static, Result<String, Failure>> {
-            self.asked.lock().unwrap().push(call.request);
+            self.asked.lock().unwrap().push(call.request.payload);
             if let Some(during) = &self.during {
                 during();
             }
@@ -1495,7 +1496,8 @@ mod tests {
                 "llama3.1:8b",
                 "What is Bayes' rule?",
                 "It relates P(A|B)."
-            )]
+            )
+            .payload]
         );
         let thread = harness.thread();
         assert_eq!(thread.title, "Bayes rule basics");
@@ -1632,11 +1634,7 @@ mod tests {
             .await;
         assert_eq!(
             titles.asked(),
-            [title::request(
-                "llama3.1:8b",
-                "First question",
-                "First answer"
-            )]
+            [title::request("llama3.1:8b", "First question", "First answer").payload]
         );
         assert_eq!(harness.thread().title_origin, "automatic");
     }

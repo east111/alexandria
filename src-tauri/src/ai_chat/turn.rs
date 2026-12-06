@@ -19,6 +19,8 @@
 //! streaming happens between `begin` and `complete`.
 
 use alexandria_ai::endpoint::{self, Location};
+use alexandria_ai::ChatRequest;
+use alexandria_learning_contracts::model_tasks::{ModelTask, TaskRequest};
 use alexandria_studio::model::StudioConnection;
 use alexandria_studio::{learning, provider as studio_provider, store as studio_store};
 use rusqlite::Connection;
@@ -121,7 +123,12 @@ pub fn gather(conn: &Connection, inputs: Inputs<'_>) -> Result<Gathered, String>
             "the chosen model connection no longer exists",
         )
     })?;
-    ai_access::may_use(conn, &doc.value).map_err(refused)?;
+    ai_access::may_send(
+        conn,
+        ModelTask::Chat,
+        ai_access::Destination::Connection(&doc.value),
+    )
+    .map_err(refused)?;
     let location = studio_provider::location(&doc.value).map_err(|e| e.to_string())?;
     let model_id = thread
         .model_id
@@ -429,7 +436,7 @@ pub fn prepare(
         )
     })?;
     let request_digest = digest(&request);
-    let bytes = serde_json::to_vec(&request)
+    let bytes = serde_json::to_vec(&request.payload)
         .map(|b| b.len())
         .unwrap_or(usize::MAX);
     let fits = fitted.fits && bytes <= context::MAX_REQUEST_BYTES;
@@ -507,7 +514,7 @@ pub struct Begun {
 pub struct Started {
     pub run: StartedRun,
     pub mode: String,
-    pub request: alexandria_ai::ChatRequest,
+    pub request: TaskRequest<ChatRequest>,
     pub location: Location,
     /// The provider secret. Read once, by whoever sends the request.
     key: Option<String>,
@@ -613,7 +620,12 @@ pub fn begin(
     }
     // The age and guardian rules may have changed since the learner reviewed
     // (a withdrawn approval, a corrected birthdate): they apply at send time.
-    ai_access::may_use(conn, &doc.value).map_err(refused)?;
+    ai_access::may_send(
+        conn,
+        request.task,
+        ai_access::Destination::Connection(&doc.value),
+    )
+    .map_err(refused)?;
     if !runtime.has_capacity() {
         return Err(refuse(
             ChatErrorCode::TooManyRuns,

@@ -6,6 +6,7 @@ rust-version = "1.91.0"
 license = "AGPL-3.0-or-later"
 
 [dependencies]
+alexandria-learning-contracts = { path = "../alexandria-learning-contracts" }
 base64 = "0.22"
 dom_query = "0.27"
 pulldown-cmark = { version = "0.12", default-features = false }
