@@ -1924,6 +1924,7 @@ pub fn run() {
             commands::studio::studio_send_draft,
             commands::studio::studio_keep_draft,
             commands::studio::studio_discard_draft,
+            commands::studio::studio_list_lesson_images,
             commands::studio::studio_list_drafts,
             commands::instructor::instructor_overview,
             commands::instructor::instructor_course_learners,

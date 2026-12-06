@@ -303,14 +303,29 @@ fn body(request: &ChatRequest) -> Result<Value> {
     let input: Vec<Value> = request
         .messages
         .iter()
-        .filter(|m| m.role != Role::System && !m.content.trim().is_empty())
-        .map(|m| json!({"role": m.role.as_str(), "content": m.content}))
+        .filter(|m| {
+            m.role != Role::System && (!m.content.trim().is_empty() || m.image_png.is_some())
+        })
+        .map(|m| {
+            let content = if let Some(png) = &m.image_png {
+                let url = format!("data:image/png;base64,{png}");
+                let mut parts = Vec::new();
+                if !m.content.is_empty() {
+                    parts.push(json!({"type":"input_text","text":m.content}));
+                }
+                parts.push(json!({"type":"input_image","image_url":url}));
+                json!(parts)
+            } else {
+                json!(m.content)
+            };
+            json!({"role":m.role.as_str(), "content":content})
+        })
         .collect();
     if !request
         .messages
         .iter()
         .rev()
-        .find(|m| m.role != Role::System && !m.content.trim().is_empty())
+        .find(|m| m.role != Role::System && (!m.content.trim().is_empty() || m.image_png.is_some()))
         .is_some_and(|m| m.role == Role::User)
     {
         return Err(Error::Invalid(

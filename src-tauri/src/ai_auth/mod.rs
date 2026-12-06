@@ -41,6 +41,7 @@ pub fn sign_in_target(api_base: &str) -> StudioConnection {
         model: String::new(),
         location: "cloud".into(),
         capability: "text".into(),
+        supports_images: false,
         enabled: true,
         has_key: true,
         context_tokens: None,

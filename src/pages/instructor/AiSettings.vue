@@ -89,9 +89,10 @@ async function saveConnection() {
       <form v-if="connection" class="rounded-xl border border-border bg-card p-6 space-y-4" @submit.prevent="saveConnection">
         <AppInput v-model="connection.value.name" :label="t('instructor.studio.displayName')" required :maxlength="200" />
         <label class="block text-sm"><span class="mb-2 block">{{ t('instructor.studio.location') }}</span><select v-model="connection.value.location" class="w-full rounded-lg border border-border bg-background p-2.5"><option value="local">{{ t('instructor.studio.local') }}</option><option value="cloud">{{ t('instructor.studio.cloud') }}</option></select></label>
-        <AppInput v-model="connection.value.endpoint" :label="t('instructor.studio.endpoint')" required />
+        <AppInput v-model="connection.value.endpoint" @update:model-value="connection.value.supports_images = false" :label="t('instructor.studio.endpoint')" required />
         <p v-if="restrictsAppsForMinors(connection.value.endpoint)" class="text-xs text-warning-text">{{ t('common.aiTerms.geminiNotice') }}</p>
-        <AppInput v-model="connection.value.model" :label="t('instructor.studio.modelId')" required :maxlength="200" />
+        <AppInput v-model="connection.value.model" @update:model-value="connection.value.supports_images = false" :label="t('instructor.studio.modelId')" required :maxlength="200" />
+        <label class="flex items-center gap-2 text-sm"><input v-model="connection.value.supports_images" type="checkbox">{{ t('instructor.studio.drafts.supportsImages') }}</label>
         <AppInput v-model="apiKey" type="password" :label="t('instructor.studio.apiKey')" autocomplete="new-password" :placeholder="connection.value.has_key ? t('instructor.studio.keepKey') : ''" />
         <p class="text-xs text-muted-foreground">{{ t('instructor.studio.keyPrivacy') }}</p>
         <label class="flex items-center gap-2 text-sm"><input v-model="connection.value.enabled" type="checkbox">{{ t('instructor.studio.enabled') }}</label>

@@ -7,9 +7,9 @@ type Translate = (key: string, values?: Record<string, unknown>) => string
  * whether it is on this device, the author's network or hosted, and the
  * host it reaches. Shown before anything is sent.
  */
-export function draftDestination(connection: Pick<StudioConnection, 'name' | 'location' | 'endpoint'>, t: Translate): string {
+export function draftDestination(connection: Pick<StudioConnection, 'name' | 'location' | 'endpoint'>, t: Translate, image = false): string {
   let host = connection.endpoint
   try { host = new URL(connection.endpoint).host } catch { /* shown as typed */ }
   const location = t(`instructor.studio.drafts.location.${connection.location}`)
-  return t('instructor.studio.drafts.sendsTo', { name: connection.name, location, host })
+  return t(image ? 'instructor.studio.drafts.imageSendsTo' : 'instructor.studio.drafts.sendsTo', { name: connection.name, location, host })
 }

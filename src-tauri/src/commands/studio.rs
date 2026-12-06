@@ -97,6 +97,7 @@ async fn complete<G>(
     connection: &StudioConnection,
     stored: Option<String>,
     request: &alexandria_ai::ChatRequest,
+    before_send: impl FnOnce() -> Result<(), String>,
 ) -> Result<String, String>
 where
     G: Fn() -> Result<(), String> + Clone + Send + 'static,
@@ -111,12 +112,14 @@ where
         lease,
         connection,
         stored,
-        allowed,
+        allowed.clone(),
     )
     .await?;
     let adapter = resolved
         .connect(key.as_deref(), Limits::default())
         .map_err(ai)?;
+    allowed()?;
+    before_send()?;
     let completion = adapter.complete(request).await.map_err(ai)?;
     bounded(&completion.text, 128_000, "Model output").map_err(studio)?;
     Ok(completion.text)
@@ -178,6 +181,7 @@ pub async fn studio_ask_tutor(
         &context.connection,
         context.secret.clone(),
         &request,
+        || Ok(()),
     )
     .await?;
     if state.studio.epoch.load(Ordering::SeqCst) != epoch {
@@ -539,6 +543,7 @@ async fn execute_run(
             &step.connection,
             key,
             &provider::request(&step.connection, &step.effective_prompt, &context),
+            || Ok(()),
         )
         .await;
         match output {
@@ -650,9 +655,17 @@ pub async fn studio_prepare_draft(
     element_id: String,
     kind: DraftKind,
     connection_id: String,
+    image_index: Option<usize>,
 ) -> Result<StudioDocument<StudioRun>, String> {
     with_db(&state, |db| {
-        crate::studio_drafts::prepare(db, &course_id, &element_id, kind, &connection_id)
+        crate::studio_drafts::prepare(
+            db,
+            &course_id,
+            &element_id,
+            kind,
+            &connection_id,
+            image_index,
+        )
     })
 }
 
@@ -667,6 +680,7 @@ pub async fn studio_send_draft(
     revision: i64,
 ) -> Result<StudioDocument<StudioRun>, String> {
     let epoch = state.studio.epoch.load(Ordering::SeqCst);
+    let _reservation = state.studio.reserve_draft(epoch, &run_id)?;
     let sending = with_db(&state, |db| {
         crate::studio_drafts::begin_send(db, &run_id, revision)
     })?;
@@ -677,6 +691,14 @@ pub async fn studio_send_draft(
         &sending.connection,
         sending.key,
         &sending.request,
+        || {
+            with_db(&state, |db| {
+                if state.studio.epoch.load(Ordering::SeqCst) != epoch {
+                    return Err(StudioError::Locked);
+                }
+                crate::studio_drafts::begin_send(db, &run_id, revision).map(|_| ())
+            })
+        },
     )
     .await;
     with_db(&state, |db| {
@@ -712,6 +734,17 @@ pub async fn studio_discard_draft(
 ) -> Result<(), String> {
     with_db(&state, |db| {
         alexandria_studio::drafts::discard(db, &run_id, revision)
+    })
+}
+
+#[tauri::command]
+pub async fn studio_list_lesson_images(
+    state: State<'_, AppState>,
+    course_id: String,
+    element_id: String,
+) -> Result<Vec<alexandria_studio::drafts::LessonImage>, String> {
+    with_db(&state, |db| {
+        alexandria_studio::drafts::lesson_images(db, &course_id, &element_id)
     })
 }
 
@@ -848,6 +881,7 @@ mod tests {
             model: "small-model".into(),
             location: "cloud".into(),
             capability: "text".into(),
+            supports_images: false,
             enabled: true,
             has_key: true,
             context_tokens: None,

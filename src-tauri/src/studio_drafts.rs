@@ -27,11 +27,12 @@ pub fn prepare(
     element_id: &str,
     kind: DraftKind,
     connection_id: &str,
+    image_index: Option<usize>,
 ) -> alexandria_studio::Result<StudioDocument<StudioRun>> {
     no_attempt_in_progress(db, Surface::StudioRun).map_err(run_error)?;
     store::owns_course(db, course_id)?;
     may_use(db, &store::connection(db, connection_id)?.value).map_err(run_error)?;
-    drafts::prepare(db, course_id, element_id, kind, connection_id)
+    drafts::prepare(db, course_id, element_id, kind, connection_id, image_index)
 }
 
 /// The request to send for a prepared (or failed) draft, after the gates.
@@ -85,7 +86,14 @@ mod tests {
         conn: &Connection,
         connection_id: &str,
     ) -> alexandria_studio::Result<StudioDocument<StudioRun>> {
-        prepare(conn, "course", "lesson", DraftKind::Summary, connection_id)
+        prepare(
+            conn,
+            "course",
+            "lesson",
+            DraftKind::Summary,
+            connection_id,
+            None,
+        )
     }
 
     /// Prepares (or finds the failed draft to try again), then sends
@@ -98,6 +106,78 @@ mod tests {
         ));
         begin_send(conn, &prepared.id, prepared.revision).unwrap();
         record_reply(conn, &prepared.id, prepared.revision, reply).unwrap()
+    }
+
+    #[test]
+    fn selected_image_requests_are_scoped_gated_and_kept_as_ordinary_alt_text() {
+        let conn = author();
+        let png =
+            include_str!("../../crates/alexandria-studio/tests/fixtures/red-pixel.txt").trim();
+        let html = format!(
+            r#"<p>Unrelated lesson text</p><figure><img src="{png}"><figcaption>First</figcaption></figure><figure><img src="{png}"><figcaption>Second</figcaption></figure>"#
+        );
+        conn.execute(
+            "UPDATE course_elements SET content_inline=?1 WHERE id='lesson'",
+            [&html],
+        )
+        .unwrap();
+        connection(&conn, "host", "cloud", "https://api.openai.com/v1", None);
+        let ask_image = |index| {
+            prepare(
+                &conn,
+                "course",
+                "lesson",
+                DraftKind::ImageDescription,
+                "host",
+                Some(index),
+            )
+        };
+        assert!(
+            ask_image(1).is_err(),
+            "text-only model refused before sending"
+        );
+        let mut model = store::connection(&conn, "host").unwrap();
+        model.value.supports_images = true;
+        store::save_connection(&conn, &model, None).unwrap();
+
+        let first = ask_image(0).unwrap();
+        let second = ask_image(1).unwrap();
+        assert_ne!(first.id, second.id);
+        for (draft, caption) in [(&first, "First"), (&second, "Second")] {
+            let send = begin_send(&conn, &draft.id, draft.revision).unwrap();
+            assert_eq!(send.request.messages.len(), 2);
+            let message = &send.request.messages[1];
+            assert_eq!(message.content, caption);
+            assert!(message.image_png.is_some());
+        }
+        let failed = record_reply(&conn, &first.id, first.revision, r#"{"url":"wrong"}"#).unwrap();
+        assert_eq!(failed.value.status, "failed");
+        assert_eq!(lesson(&conn).as_deref(), Some(html.as_str()));
+        let reply = r#"{"description":"A red lever"}"#;
+        let review = record_reply(&conn, &second.id, second.revision, reply).unwrap();
+        assert!(begin_send(&conn, &second.id, review.revision).is_err());
+        drafts::keep(
+            &conn,
+            &second.id,
+            review.revision,
+            reply,
+            &DraftLabels::default(),
+        )
+        .unwrap();
+        let kept = lesson(&conn).unwrap();
+        assert_eq!(kept.matches("alt=").count(), 1);
+        assert!(kept.contains(r#"alt="A red lever"><figcaption>Second"#));
+
+        let prepared = ask_image(0).unwrap();
+        born_years_ago(&conn, 12);
+        assert!(ask_image(0).is_err());
+        assert!(begin_send(&conn, &prepared.id, prepared.revision).is_err());
+        born_years_ago(&conn, 22);
+        attempt(&conn, "attempt");
+        assert!(matches!(
+            begin_send(&conn, &prepared.id, prepared.revision),
+            Err(Error::AssessmentActive)
+        ));
     }
 
     #[test]

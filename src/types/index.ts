@@ -3617,7 +3617,7 @@ export interface CourseCompletionBinding {
 export interface StudioSource { id: string; title: string; text: string; selected: boolean }
 export interface TutorPolicy { enabled: boolean; guidance: 'socratic' | 'balanced' | 'direct'; initial_prompt: string }
 export interface CourseStudio { audience: string; prerequisites: string; outcome: string; initial_prompt: string; sources: StudioSource[]; tutor: TutorPolicy }
-export interface StudioConnection { id: string; name: string; endpoint: string; model: string; location: ConnectionLocation; capability: 'text'; enabled: boolean; has_key: boolean; context_tokens?: number | null; protocol?: Protocol; auth?: 'api_key' | 'chatgpt_plan' }
+export interface StudioConnection { id: string; name: string; endpoint: string; model: string; location: ConnectionLocation; capability: 'text'; supports_images?: boolean; enabled: boolean; has_key: boolean; context_tokens?: number | null; protocol?: Protocol; auth?: 'api_key' | 'chatgpt_plan' }
 export interface StudioRole { role: string; connection_id: string | null; initial_prompt: string }
 export interface StudioSettings { roles: StudioRole[] }
 export interface StudioStep { id: string; role: string; connection_id: string | null; initial_prompt: string }
@@ -3626,9 +3626,9 @@ export interface StudioDocument<T> { id: string; revision: number; value: T }
 export interface StudioRunStep { role: string; connection: StudioConnection; effective_prompt: string; output: string | null }
 export interface StudioRun { id: string; course_id: string; element_id: string; workflow_name: string; workflow_revision: number; target_fingerprint: string; original_content: string | null; context: string; status: string; steps: StudioRunStep[]; error: string | null; created_at: string; applied_fingerprint: string | null; draft?: DraftMeta | null }
 /** Mirrors `DraftKind` in `crates/alexandria-studio/src/model.rs`. */
-export type DraftKind = 'summary'
+export type DraftKind = 'summary' | 'image_description'
 /** Mirrors `DraftMeta`: a run that is an author's draft; unreviewed text is machine-made. */
-export interface DraftMeta { kind: DraftKind; reviewed: boolean; edited: boolean }
+export interface DraftMeta { kind: DraftKind; image_index?: number; reviewed_output?: DraftSummary | { description: string } | null; reviewed: boolean; edited: boolean }
 /** Mirrors `Summary` in `crates/alexandria-studio/src/drafts.rs`. */
 export interface DraftSummary { summary: string; key_terms: { term: string; definition: string }[] }
 /** Mirrors `DraftLabels`: the headings a kept draft is written under. */

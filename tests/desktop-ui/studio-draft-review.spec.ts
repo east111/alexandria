@@ -23,8 +23,8 @@ const SIZES = [
   { name: 'small phone', width: 360, height: 800 },
 ]
 
-async function open(page: Page, theme = 'light') {
-  await page.goto(`/tests/desktop-ui/?screen=course-editor&theme=${theme}`)
+async function open(page: Page, theme = 'light', images = false) {
+  await page.goto(`/tests/desktop-ui/?screen=course-editor&theme=${theme}${images ? '&draftImages=1' : ''}`)
   // The editor's first load waits on a cold dev server when many specs start at once.
   await expect(page.locator('[data-outline-element]')).toHaveCount(2, { timeout: 15000 })
 }
@@ -139,3 +139,33 @@ test('a malformed reply is discarded with the lesson untouched, and can be asked
   expect((await fixture(page)).draftReply).toBe('malformed')
   await expect(panel.getByRole('button', { name: 'Try again' })).toBeVisible()
 })
+
+for (const theme of ['light', 'dark']) {
+  for (const size of SIZES) {
+    test(`${theme}, ${size.name}: the author previews one image before sending and reviews its description`, async ({ page }) => {
+      await page.setViewportSize({ width: size.width, height: size.height })
+      await open(page, theme, true)
+      await page.getByRole('button', { name: 'Draft image description' }).click()
+      const setup = page.locator('[data-draft-setup]')
+      await expect(setup.getByText('This connection does not accept images.')).toBeVisible()
+      await setup.locator('[data-draft-connection]').selectOption('conn-hosted')
+      await setup.getByLabel('Lesson image').selectOption('1')
+      await setup.getByRole('button', { name: 'Preview request' }).click()
+      const panel = page.locator('[data-draft-panel]')
+      await expect(panel).toHaveAttribute('data-status', 'prepared')
+      await expect(panel.getByRole('img', { name: 'Image 2' })).toBeVisible()
+      await expect(panel.getByText('Emergency stop button')).toBeVisible()
+      await expect(panel.locator('[data-draft-destination]')).toContainText('api.example.com')
+      expect(await called(page, 'studio_send_draft')).toHaveLength(0)
+      await panel.getByRole('button', { name: 'Ask for a draft' }).click()
+      await expect(panel.locator('[data-draft-label]')).toHaveText('Machine-made · review')
+      await expect(panel.getByText('A red stop button.')).toBeVisible()
+      await panel.getByRole('button', { name: 'Edit' }).click()
+      await panel.getByLabel('Image description').fill('A round red button.')
+      await panel.getByRole('button', { name: 'Keep edits' }).click()
+      await expect(panel.locator('[data-draft-label]')).toHaveText('Edited and reviewed')
+      expect(await called(page, 'studio_send_draft')).toHaveLength(1)
+      await noSideScroll(page)
+    })
+  }
+}

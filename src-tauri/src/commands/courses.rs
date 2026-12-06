@@ -1469,6 +1469,92 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn kept_image_alt_travels_in_the_lesson_a_second_profile_imports() {
+            use alexandria_studio::{drafts, model::DraftKind};
+            let author = Author::new().await;
+            author.course_with(None);
+            {
+                let db = author.db.lock().unwrap();
+                let conn = db.conn();
+                let png =
+                    include_str!("../../../crates/alexandria-studio/tests/fixtures/red-pixel.txt")
+                        .trim();
+                let html = format!(r#"<img src="{png}"><p>A red lever</p>"#);
+                conn.execute("UPDATE course_elements SET element_type='text',content_inline=?1 WHERE id='element-package'", [html]).unwrap();
+                crate::ai_chat::turn::fixtures::connection(
+                    conn,
+                    "vision",
+                    "local",
+                    "http://127.0.0.1:8000/v1",
+                    None,
+                );
+                let mut model = alexandria_studio::store::connection(conn, "vision").unwrap();
+                model.value.supports_images = true;
+                alexandria_studio::store::save_connection(conn, &model, None).unwrap();
+                let prepared = crate::studio_drafts::prepare(
+                    conn,
+                    "course-induction",
+                    "element-package",
+                    DraftKind::ImageDescription,
+                    "vision",
+                    Some(0),
+                )
+                .unwrap();
+                let request =
+                    crate::studio_drafts::begin_send(conn, &prepared.id, prepared.revision)
+                        .unwrap();
+                assert!(request.request.messages[1].image_png.is_some());
+                let reply = r#"{"description":"A red lever."}"#;
+                let review = crate::studio_drafts::record_reply(
+                    conn,
+                    &prepared.id,
+                    prepared.revision,
+                    reply,
+                )
+                .unwrap();
+                drafts::keep(
+                    conn,
+                    &review.id,
+                    review.revision,
+                    reply,
+                    &drafts::DraftLabels::default(),
+                )
+                .unwrap();
+            }
+            let published = author.prepare(true).await.unwrap();
+            let release = content_course::resolve_course_document(
+                &author.node,
+                &published.result.content_hash,
+            )
+            .await
+            .unwrap();
+            let learner = test_db();
+            crate::commands::catalog::hydrate_catalog_course_db(
+                learner.conn(),
+                &crate::commands::catalog::CatalogHydrateRow {
+                    course_id: release.course_id.clone(),
+                    author_address: release.author_address.clone(),
+                    content_cid: published.result.content_hash,
+                    version: 1,
+                },
+                &release,
+            )
+            .unwrap();
+            let hash: String = learner
+                .conn()
+                .query_row(
+                    "SELECT content_cid FROM course_elements WHERE id='element-package'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let html =
+                String::from_utf8(content::get_bytes(&author.node, &hash).await.unwrap()).unwrap();
+            assert!(html.contains(r#"alt="A red lever.""#));
+            author.node.shutdown().await.unwrap();
+        }
+
+        #[tokio::test]
         async fn a_published_course_carries_its_package_by_content_hash_and_serves_the_archive() {
             let author = Author::new().await;
             let package = author.import().await;
@@ -1554,6 +1640,8 @@ mod tests {
                 created_at: "2026-12-06T00:00:00Z".into(),
                 applied_fingerprint: None,
                 draft: Some(DraftMeta {
+                    reviewed_output: None,
+                    image_index: None,
                     kind: DraftKind::Summary,
                     reviewed: status == "applied",
                     edited: false,

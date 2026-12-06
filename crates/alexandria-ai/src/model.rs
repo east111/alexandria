@@ -30,6 +30,9 @@ impl Role {
 pub struct Message {
     pub role: Role,
     pub content: String,
+    /// An explicitly selected, metadata-free PNG encoded as base64.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_png: Option<String>,
 }
 
 impl Message {
@@ -37,6 +40,7 @@ impl Message {
         Self {
             role: Role::System,
             content: content.into(),
+            image_png: None,
         }
     }
 
@@ -44,6 +48,7 @@ impl Message {
         Self {
             role: Role::User,
             content: content.into(),
+            image_png: None,
         }
     }
 
@@ -51,6 +56,7 @@ impl Message {
         Self {
             role: Role::Assistant,
             content: content.into(),
+            image_png: None,
         }
     }
 }
