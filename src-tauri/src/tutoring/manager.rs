@@ -186,6 +186,7 @@ pub struct TutoringPeer {
 /// Status of the active session.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionStatus {
+    pub invitation: Option<String>,
     pub session_id: String,
     pub session_title: String,
     pub ticket: String,
@@ -278,6 +279,7 @@ pub(super) struct ActiveSession<M: MediaDevices> {
     /// Which start of the platform media this session owns; see
     /// [`Core::generation`].
     generation: u64,
+    invitation: Option<String>,
     session_title: String,
     handle: RoomHandle,
     broadcast: PublishBroadcast,
@@ -478,7 +480,8 @@ impl<M: MediaDevices> CallManager<M> {
         let ticket = ticket.to_string();
         records
             .run("tutoring.join.check-kind", move |db| {
-                call_kind::check_join_kind(db.conn(), &ticket, kind)
+                call_kind::check_join_kind(db.conn(), &ticket, kind)?;
+                super::safety::check(db.conn(), &ticket).map_err(|e| e.to_string())
             })
             .await
     }
@@ -538,7 +541,29 @@ impl<M: MediaDevices> CallManager<M> {
                 Some(ticket) => ticket
                     .parse::<RoomTicket>()
                     .map_err(|e| format!("invalid room ticket: {e}"))?,
-                None => RoomTicket::generate(),
+                None => {
+                    let host = endpoint.id();
+                    let plan = records
+                        .run("tutoring.host.approval", move |db| {
+                            let plan = super::safety::planned_host_ticket(db.conn(), host)
+                                .map_err(|e| e.to_string())?;
+                            if let Some(ticket) = &plan {
+                                super::safety::check(db.conn(), ticket)
+                                    .map_err(|e| e.to_string())?;
+                            }
+                            Ok(plan)
+                        })
+                        .await?;
+                    match plan {
+                        Some(ticket) => {
+                            let mut ticket: RoomTicket =
+                                ticket.parse().map_err(|_| "invalid host plan")?;
+                            ticket.bootstrap.clear();
+                            ticket
+                        }
+                        None => RoomTicket::generate(),
+                    }
+                }
             };
             // On the candidate's side the interview's panel is whoever
             // published the room ticket the organisation handed over: its
@@ -557,27 +582,17 @@ impl<M: MediaDevices> CallManager<M> {
             .await
             .map_err(|limit| format!("Room::new timed out after {}s", limit.as_secs()))?
             .map_err(|e| format!("failed to {} room: {e}", verb.trim_end_matches("_room")))?;
-            let ticket_str = room.ticket().to_string();
+            let ticket_str = join_ticket
+                .map(str::to_owned)
+                .unwrap_or_else(|| room.ticket().to_string());
             crate::diag::log(&format!("{verb}: room open"));
 
             let audio = core.open_audio(&devices).await;
-            let has_audio = audio.is_some();
-            if !has_audio {
-                log::warn!("tutoring: proceeding without audio (audio engine failed to start)");
-            }
-
-            let (mut broadcast, mic_input, camera_name, has_video) = core
-                .create_broadcast(audio.as_ref(), devices.camera_index.clone())
-                .await?;
+            let broadcast = PublishBroadcast::new();
             room.publish(BROADCAST_NAME, broadcast.producer())
                 .await
                 .map_err(|e| format!("failed to publish broadcast: {e}"))?;
-            crate::diag::log(&format!(
-                "{verb}: published audio={has_audio} video={has_video}"
-            ));
-
             let (events, handle) = room.split();
-            let self_preview_task = core.start_self_preview(&mut broadcast);
 
             // Every participant derives the chat and names topics from the
             // room's gossip topic. The ticket string is not shared: each
@@ -606,7 +621,7 @@ impl<M: MediaDevices> CallManager<M> {
             let session_output = core.create_session_output(&audio).await;
 
             let init_logs = vec![
-                format!("{verb}: audio={has_audio}, video={has_video}"),
+                format!("{verb}: microphone and camera off"),
                 format!("home_relay={}", home_relay.as_deref().unwrap_or("none")),
             ];
 
@@ -614,19 +629,20 @@ impl<M: MediaDevices> CallManager<M> {
                 panel_presence: None,
                 session_id: session_id.clone(),
                 generation,
+                invitation: join_ticket.map(str::to_owned),
                 session_title: title.clone(),
                 handle,
                 broadcast,
                 audio,
-                mic_input,
+                mic_input: None,
                 output_stream: session_output,
                 remote_output_streams: HashMap::new(),
                 _moq_sessions: Vec::new(),
                 peers: HashMap::new(),
-                video_enabled: has_video,
-                audio_enabled: has_audio,
+                video_enabled: false,
+                audio_enabled: false,
                 screen_sharing: false,
-                camera_name,
+                camera_name: None,
                 chat_sender,
                 names_sender,
                 our_node_id,
@@ -634,7 +650,7 @@ impl<M: MediaDevices> CallManager<M> {
                 our_display_name: display_name,
                 started_at: Self::now_millis(),
                 last_chat_sent: Instant::now() - Duration::from_secs(10),
-                self_preview_task,
+                self_preview_task: None,
                 devices,
                 #[cfg(tutoring_video)]
                 camera_released_for_background: false,
@@ -659,7 +675,7 @@ impl<M: MediaDevices> CallManager<M> {
             }
 
             log::info!(
-                "tutoring: room {} — audio={has_audio}, video={has_video}, ticket={}...",
+                "tutoring: room {} — ticket={}...",
                 if join_ticket.is_some() {
                     "joined"
                 } else {
@@ -711,6 +727,11 @@ impl<M: MediaDevices> CallManager<M> {
                         context_id.as_deref(),
                     )?;
                     super::presence::register(&tx, &session_id, &ticket_str)?;
+                    tx.execute(
+                        "DELETE FROM safety_host_plan WHERE id=1 AND ticket=?1",
+                        [&ticket_str],
+                    )
+                    .map_err(|e| e.to_string())?;
                     if let Some(row) = &classroom_call {
                         call_kind::record_classroom_call(
                             &tx,
@@ -804,7 +825,7 @@ impl<M: MediaDevices> CallManager<M> {
     async fn stop_room(&self, require_active: bool, only: Option<&str>) -> Result<(), String> {
         let core = &self.core;
         crate::diag::log("leave: waiting for the session lock");
-        let session = {
+        let mut session = {
             let mut inner = core.inner.lock().await;
             if let Some(only) = only {
                 if inner.as_ref().map(|s| s.session_id.as_str()) != Some(only) {
@@ -820,7 +841,12 @@ impl<M: MediaDevices> CallManager<M> {
         core.voice.set_listening(false);
         core.voice.set_muted(false);
         crate::diag::log("leave: session taken, stopping media");
-        if let Some(session) = session.as_ref() {
+        if let Some(session) = session.as_mut() {
+            session.broadcast.set_audio_muted(true);
+            let _ = session.broadcast.set_audio(None);
+            session.mic_input.take();
+            #[cfg(tutoring_video)]
+            let _ = session.broadcast.set_video(None);
             if let Some(preview) = &session.self_preview_task {
                 preview.abort();
             }
@@ -925,15 +951,12 @@ impl<M: MediaDevices> CallManager<M> {
         }
 
         if enable {
-            if session.mic_input.is_some() {
-                session.broadcast.set_audio_muted(false);
-                session.audio_enabled = true;
-            } else if let Some(audio) = session.audio.clone() {
+            if let Some(audio) = session.audio.clone() {
                 let mic = audio
                     .input()
                     .await
                     .map_err(|e| format!("microphone unavailable: {e}"))?;
-                session.mic_input = Some(mic.clone());
+                let input = mic.clone();
                 let renditions = AudioRenditions::new::<PureOpusEncoder>(
                     VoiceTap::new(mic, self.core.voice.clone()),
                     [AudioPreset::Hq],
@@ -942,6 +965,7 @@ impl<M: MediaDevices> CallManager<M> {
                     .broadcast
                     .set_audio(Some(renditions))
                     .map_err(|e| format!("failed to enable audio: {e}"))?;
+                session.mic_input = Some(input);
                 session.broadcast.set_audio_muted(false);
                 session.audio_enabled = true;
             } else {
@@ -949,6 +973,11 @@ impl<M: MediaDevices> CallManager<M> {
             }
         } else {
             session.broadcast.set_audio_muted(true);
+            session
+                .broadcast
+                .set_audio(None)
+                .map_err(|e| e.to_string())?;
+            session.mic_input.take();
             session.audio_enabled = false;
         }
         self.core.voice.set_muted(!session.audio_enabled);
@@ -1205,6 +1234,7 @@ impl<M: MediaDevices> CallManager<M> {
         let inner = self.core.inner.lock().await;
         let session = inner.as_ref().filter(|_| self.core.tasks.is_open())?;
         Some(SessionStatus {
+            invitation: session.invitation.clone(),
             session_id: session.session_id.clone(),
             session_title: session.session_title.clone(),
             ticket: session.handle.ticket().to_string(),
@@ -1426,39 +1456,6 @@ impl<M: MediaDevices> Core<M> {
         }
     }
 
-    /// Open the camera at session start, on a blocking thread the session
-    /// owns so cleanup joins it. `Ok(None)` is a call without video.
-    #[cfg(tutoring_video)]
-    async fn open_camera_at_start(
-        &self,
-        camera: Option<String>,
-    ) -> Result<Option<OpenedVideo<M::VideoSource>>, String> {
-        let media = self.media.clone();
-        let result = within(
-            self.profile.start_device_timeout,
-            self.tasks.run_blocking(move || {
-                catch_unwind(AssertUnwindSafe(|| media.open_camera(camera.as_deref())))
-            }),
-        )
-        .await;
-        match result {
-            Ok(Ok(Ok(Ok(opened)))) => Ok(Some(opened)),
-            Ok(Ok(Ok(Err(error)))) => {
-                log::warn!("tutoring: camera unavailable, continuing without video: {error}");
-                Ok(None)
-            }
-            Ok(Ok(Err(panic))) => {
-                log::error!("tutoring: camera init panicked: {panic:?}");
-                Ok(None)
-            }
-            Ok(Err(error)) => Err(format!("camera initialization failed: {error}")),
-            Err(limit) => {
-                log::error!("tutoring: camera init timed out after {}s", limit.as_secs());
-                Ok(None)
-            }
-        }
-    }
-
     /// Build the broadcast's renditions from an opened source.
     #[cfg(tutoring_video)]
     fn renditions(opened: OpenedVideo<M::VideoSource>) -> (Option<String>, VideoRenditions) {
@@ -1466,60 +1463,6 @@ impl<M: MediaDevices> Core<M> {
             opened.camera_name,
             VideoRenditions::new::<M::VideoEncoder>(opened.source, opened.presets),
         )
-    }
-
-    /// Create the local broadcast with mic and camera.
-    ///
-    /// Returns `(broadcast, mic_input, camera_name, has_video)`; the mic
-    /// stream is a clone kept for peak metering.
-    async fn create_broadcast(
-        &self,
-        audio: Option<&M::Audio>,
-        camera: Option<String>,
-    ) -> Result<(PublishBroadcast, Option<Input<M>>, Option<String>, bool), String> {
-        if !self.tasks.is_open() {
-            return Err("media session is closing".into());
-        }
-        let mut broadcast = PublishBroadcast::new();
-        let mut mic_input = None;
-
-        if let Some(audio) = audio {
-            match audio.input().await {
-                Ok(mic) => {
-                    mic_input = Some(mic.clone());
-                    let renditions = AudioRenditions::new::<PureOpusEncoder>(
-                        VoiceTap::new(mic, self.voice.clone()),
-                        [AudioPreset::Hq],
-                    );
-                    broadcast
-                        .set_audio(Some(renditions))
-                        .map_err(|e| format!("failed to set audio: {e}"))?;
-                    log::info!("tutoring: microphone initialized");
-                }
-                Err(e) => {
-                    log::warn!("tutoring: microphone unavailable, continuing without audio: {e}");
-                }
-            }
-        }
-
-        #[cfg(tutoring_video)]
-        if self.profile.video {
-            log::info!("tutoring: initializing camera...");
-            if let Some(opened) = self.open_camera_at_start(camera).await? {
-                let (camera_name, renditions) = Self::renditions(opened);
-                broadcast
-                    .set_video(Some(renditions))
-                    .map_err(|e| format!("failed to set video: {e}"))?;
-                log::info!("tutoring: camera initialized");
-                return Ok((broadcast, mic_input, camera_name, true));
-            }
-        }
-        #[cfg(not(tutoring_video))]
-        if camera.is_some() {
-            log::info!("tutoring: ignoring requested camera — {VIDEO_DISABLED_ERROR}");
-        }
-
-        Ok((broadcast, mic_input, None, false))
     }
 
     /// Swap an opened source into the broadcast and restart the self view.
@@ -1578,11 +1521,6 @@ impl<M: MediaDevices> Core<M> {
         log::info!("tutoring: starting self-preview");
         crate::diag::log("self_preview: STARTED");
         Some(self.spawn_frame_bridge(watch, "self".into(), self.profile.self_view, None))
-    }
-
-    #[cfg(not(tutoring_video))]
-    fn start_self_preview(&self, _broadcast: &mut PublishBroadcast) -> Option<TaskHandle> {
-        None
     }
 
     // ── Audio outputs ──────────────────────────────────────────────

@@ -84,6 +84,7 @@ pub async fn record_element_submission(
     enrollment_id: String,
     element_id: String,
     element_type: String,
+    attempt_id: Option<String>,
     answers_json: String,
     score: f64,
 ) -> Result<(), String> {
@@ -94,13 +95,14 @@ pub async fn record_element_submission(
             state.profile_lease(),
             "enrollment.record_submission",
             move |db| {
-                enrollment::record_submission(
+                enrollment::record_quiz_submission(
                     db,
                     enrollment_id,
                     element_id,
                     element_type,
                     answers_json,
                     score,
+                    attempt_id,
                 )
                 .map_err(|e| e.to_string())
             },

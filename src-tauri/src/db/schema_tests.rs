@@ -161,8 +161,8 @@ fn the_schema_keeps_what_the_runtime_reads() {
     assert!(names(db.conn(), "view")
         .iter()
         .any(|v| v == "current_reputation_assertions"));
-    // Three integrity triggers, and three keeping chat search in step.
-    assert_eq!(names(db.conn(), "trigger").len(), 6);
+    // Three triggers each for integrity, chat search and guardian access.
+    assert_eq!(names(db.conn(), "trigger").len(), 9);
 }
 
 /// Asserting that a wanted object is present cannot catch an unwanted one
@@ -199,7 +199,12 @@ fn the_view_set_is_exact() {
 /// anchor queue, 2 indexes. Submission history for replaced expired
 /// transactions adds 1 table and 1 index; the journal's validity-bound window
 /// adds 1 index. Response-process coverage by item adds 1 table (keyed by
-/// session and item, without rowid, so no index).
+/// session and item, without rowid, so no index). Guardian family learning
+/// adds 15 tables (per-recipient outbox, attempt audiences, assessment disclosures, shares,
+/// activity items, child identities, family activities and participants,
+/// guardian observations, family goals, private saved questions, blocked hosts,
+/// tutor room approvals, safety contacts and help requests) and 9 indexes,
+/// rebuilding `guardian_links` to allow paused links and watermark columns.
 #[test]
 fn the_schema_object_counts_are_pinned() {
     let db = migrated();
@@ -207,11 +212,11 @@ fn the_schema_object_counts_are_pinned() {
         .into_iter()
         .filter(|t| t != "_migrations" && t != "_schema_identity")
         .count();
-    assert_eq!(tables, 143, "table count changed");
-    assert_eq!(names(db.conn(), "index").len(), 134, "index count changed");
+    assert_eq!(tables, 163, "table count changed");
+    assert_eq!(names(db.conn(), "index").len(), 144, "index count changed");
     assert_eq!(
         names(db.conn(), "trigger").len(),
-        6,
+        9,
         "trigger count changed"
     );
     assert_eq!(names(db.conn(), "view").len(), 1, "view count changed");
@@ -553,7 +558,10 @@ fn with_provisional_notifications(db: Database) -> Database {
 #[test]
 fn provisional_notifications_upgrade_preserves_data_and_backfills_call_kinds() {
     let db = provisional_notification_database();
-    assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 22);
+    assert_eq!(
+        super::run_migrations_on_connection(db.conn()).unwrap(),
+        MIGRATIONS.len() - 18
+    );
     assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 0);
     let saved: (
         String,
@@ -678,7 +686,14 @@ fn provisional_notifications_upgrade_preserves_data_and_backfills_call_kinds() {
             (37, "interview_criterion_followups".into()),
             (38, "llm_probes".into()),
             (39, "integrity_observed_items".into()),
-            (40, "integrity_pending_flags".into())
+            (40, "integrity_pending_flags".into()),
+            (41, "guardian_family_learning".into()),
+            (42, "guardian_notebook_covers".into()),
+            (43, "safety_delivery".into()),
+            (44, "guardian_link_offers".into()),
+            (45, "guardian_assessment_breakdown".into()),
+            (46, "family_planner_receipts".into()),
+            (47, "guardian_offer_identity".into())
         ]
     );
     let applied_at: String = db
@@ -726,7 +741,7 @@ fn notifications_migrate_fresh_and_current_main_without_changing_existing_calls(
         }
         assert_eq!(
             super::run_migrations_on_connection(db.conn()).unwrap(),
-            40 - prior_version
+            MIGRATIONS.len() - prior_version
         );
         assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 0);
         db.conn().execute_batch(
@@ -812,8 +827,159 @@ fn provisional_notifications_failed_upgrade_reopens_and_retries_atomically() {
     db.conn()
         .execute_batch("DROP TRIGGER fail_upgrade")
         .unwrap();
-    assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 22);
+    assert_eq!(
+        super::run_migrations_on_connection(db.conn()).unwrap(),
+        MIGRATIONS.len() - 18
+    );
     assert_eq!(super::run_migrations_on_connection(db.conn()).unwrap(), 0);
+}
+
+#[test]
+fn safety_delivery_upgrades_the_previous_schema_without_syncing_private_records() {
+    let db = Database::open_in_memory().unwrap();
+    let preceding = MIGRATIONS
+        .iter()
+        .position(|(_, name, _)| *name == "safety_delivery")
+        .unwrap();
+    db.run_migrations_from(&MIGRATIONS[..preceding]).unwrap();
+    db.conn()
+        .execute_batch(
+            "INSERT INTO safety_contacts (id,contact_kind,display_name,managed_by)
+         VALUES ('fixture','verified_independent','Fixture contact','organisation');
+         INSERT INTO safety_help_requests (id,contact_id,recipient_kind,message_text)
+         VALUES ('outgoing','fixture','verified_independent','fixture words')",
+        )
+        .unwrap();
+    db.run_migrations_from(&MIGRATIONS[..=preceding]).unwrap();
+    for table in [
+        "safety_host_plan",
+        "safety_appointments",
+        "safety_family_availability",
+        "safety_inbox",
+    ] {
+        assert!(table_exists(db.conn(), table));
+        assert!(!crate::domain::sync::SYNCABLE_TABLES.contains(&table));
+    }
+    let row: (String, Option<String>) = db
+        .conn()
+        .query_row(
+            "SELECT delivery_status,stopped_at FROM safety_help_requests WHERE id='outgoing'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(row, ("waiting_for_connection".into(), None));
+}
+
+#[test]
+fn guardian_family_learning_tables_columns_and_sync_isolation() {
+    let db = migrated();
+    let new_tables = [
+        "guardian_outbox",
+        "guardian_attempt_audiences",
+        "guardian_assessment_disclosures",
+        "guardian_shares",
+        "guardian_activity_items",
+        "guardian_child_identities",
+        "family_activities",
+        "family_activity_participants",
+        "guardian_observations",
+        "family_goals",
+        "learner_saved_questions",
+        "blocked_hosts",
+        "tutor_room_approvals",
+        "safety_contacts",
+        "safety_help_requests",
+    ];
+    for table in new_tables {
+        assert!(
+            table_exists(db.conn(), table),
+            "expected migration 41 table `{table}`"
+        );
+        assert!(
+            !crate::domain::sync::SYNCABLE_TABLES.contains(&table),
+            "family/guardian table `{table}` must never be device-synced"
+        );
+    }
+
+    let link_cols = columns(db.conn(), "guardian_links");
+    for col in [
+        "linked_from",
+        "boundary_items",
+        "access_revision",
+        "revoke_pending",
+        "paused_at",
+        "resume_from",
+        "pause_reason_private",
+        "link_label",
+    ] {
+        assert!(
+            link_cols.iter().any(|c| c == col),
+            "guardian_links missing column `{col}`"
+        );
+    }
+
+    // `paused` must be accepted as a guardian_links status.
+    db.conn()
+        .execute(
+            "INSERT INTO guardian_links (id, side, peer_did, shared_key, status) \
+             VALUES ('l-paused', 'ward', 'did:key:zAdult', X'0102030405060708090a0b0c0d0e0f100102030405060708090a0b0c0d0e0f10', 'paused')",
+            [],
+        )
+        .expect("paused status must be permitted by guardian_links CHECK constraint");
+}
+
+#[test]
+fn guardian_family_learning_migration_preserves_existing_links_and_children() {
+    let db = Database::open_in_memory().unwrap();
+    db.run_migrations_from(&MIGRATIONS[..40]).unwrap();
+    db.conn()
+        .execute_batch(
+            "INSERT INTO guardian_links (id, side, peer_did, shared_key, status, created_at)
+             VALUES ('l-pre', 'guardian', 'did:key:zChild', X'0102030405060708090a0b0c0d0e0f100102030405060708090a0b0c0d0e0f10', 'active', '2026-10-01 12:00:00');
+             INSERT INTO guardian_activity_rows (link_id, table_name, entity_id, payload_json, updated_at)
+             VALUES ('l-pre', 'enrollments', 'en1', '{\"id\":\"en1\"}', '2026-10-01 12:05:00');
+             INSERT INTO guardian_ai_requests (id, link_id, connection_name, endpoint, model, status, received_at)
+             VALUES ('req1', 'l-pre', 'OpenAI', 'https://api.openai.com/v1', 'gpt-4', 'pending', '2026-10-01 12:10:00');",
+        )
+        .unwrap();
+
+    assert_eq!(
+        super::run_migrations_on_connection(db.conn()).unwrap(),
+        MIGRATIONS.len() - 40
+    );
+
+    let (status, linked_from, link_label): (String, Option<String>, String) = db
+        .conn()
+        .query_row(
+            "SELECT status, linked_from, link_label FROM guardian_links WHERE id = 'l-pre'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(status, "active");
+    assert_eq!(linked_from.as_deref(), Some("2026-10-01 12:00:00"));
+    assert_eq!(link_label, "linked_adult");
+
+    let row_count: i64 = db
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM guardian_activity_rows WHERE link_id = 'l-pre'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(row_count, 1);
+
+    let req_count: i64 = db
+        .conn()
+        .query_row(
+            "SELECT COUNT(*) FROM guardian_ai_requests WHERE link_id = 'l-pre'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(req_count, 1);
 }
 
 #[test]

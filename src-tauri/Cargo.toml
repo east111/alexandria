@@ -46,6 +46,7 @@ tauri-build = { version = "2.5.4", features = [] }
 cc = "1"
 
 [dependencies]
+tempfile = "3"
 # Loads a local .env (dev) so BLOCKFROST_PROJECT_ID etc. are available; no-op in
 # a packaged build where no .env is present.
 dotenvy = "0.15"
@@ -310,7 +311,6 @@ objc2-core-foundation = { version = "0.3", features = ["objc2"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }
-tempfile = "3"
 # Synthetic App Attest certificate chains for the attestation verifier tests.
 rcgen = "0.13"
 tauri = { version = "2.10.0", features = ["test"] }

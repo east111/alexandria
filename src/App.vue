@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watchEffect } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
+import { profileLanding } from '@/composables/profileLanding'
+import { profileAccess } from '@/router'
 import { useRoute, useRouter } from 'vue-router'
 import { useLocalApi } from '@/composables/useLocalApi'
 import { useProfiles, onProfileLocked, onProfileReady } from '@/composables/useProfiles'
@@ -10,7 +12,7 @@ import { initShortcutsFromSettings } from '@/composables/useKeyboardShortcuts'
 import { initOmniRecentsFromSettings } from '@/composables/useOmniSearch'
 import { initSentinelFlagsFromSettings, useSentinel } from '@/composables/useSentinel'
 import { initUpdateCheck } from '@/composables/useAppUpdate'
-import { clearSettingsCache, useSettings } from '@/composables/useSettings'
+import { clearSettingsCache, useSetting, useSettings } from '@/composables/useSettings'
 import { isMac } from '@/composables/usePlatform'
 import { useSentinelView } from '@/composables/useSentinelView'
 import { useDiagnostics } from '@/composables/useDiagnostics'
@@ -29,6 +31,12 @@ import SentinelLiveIndicator from '@/components/integrity/SentinelLiveIndicator.
 import InstallCliDialog from '@/components/developer/InstallCliDialog.vue'
 import DiagnosticsControls from '@/components/developer/DiagnosticsControls.vue'
 import UpdateBanner from '@/components/update/UpdateBanner.vue'
+
+const contrast = useSetting<boolean>('guardian.high_contrast')
+watch(contrast.ref, enabled => {
+  if (enabled) document.documentElement.dataset.contrast = 'high'
+  else delete document.documentElement.dataset.contrast
+}, { immediate: true })
 
 const { invoke } = useLocalApi()
 
@@ -224,9 +232,14 @@ onMounted(async () => {
       // A gated minor profile (awaiting guardian activation) must land on
       // the gate, not the app. The router guard covers later navigations;
       // this covers the initial one, which resolves before initialize().
-      const account = await refreshAccountStatus()
-      if (account?.activation_state === 'pending_guardian' && route.name !== 'guardian-gate') {
-        await router.replace('/guardian-gate')
+      await refreshAccountStatus()
+      const access = await profileAccess(route)
+      if (access !== true) await router.replace(access)
+      else if (route.fullPath === '/home' && !useDeepLinks().hasUnlockDestination()) {
+        const path = await profileLanding()
+        if (path === '/guardian' && route.fullPath === '/home' && !useDeepLinks().hasUnlockDestination()) {
+          await router.replace(path)
+        }
       }
       // Warm start with a profile already unlocked: onProfileReady did not
       // fire, so bring the inbox up here.
@@ -278,7 +291,7 @@ onUnmounted(() => {
   </div>
   <AppStartupStatus v-else-if="!ready" />
   <component v-else :is="layout">
-    <router-view />
+    <router-view :key="$route.name === 'guardian-child-detail' ? $route.path : undefined" />
   </component>
 
   <!-- Signed-update prompt; self-hides until a check finds an update. -->

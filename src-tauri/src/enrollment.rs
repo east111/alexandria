@@ -19,6 +19,8 @@ use crate::domain::enrollment::{ElementProgress, Enrollment, UpdateProgressReque
 /// return.
 #[derive(Debug, thiserror::Error)]
 pub enum EnrollmentError {
+    #[error("{0}")]
+    Audience(String),
     #[error("no identity found — generate a wallet first: {0}")]
     NoIdentity(#[source] rusqlite::Error),
     #[error("course has no verified document to enroll in; publish or hydrate it first")]
@@ -346,6 +348,26 @@ pub fn record_submission(
     answers_json: String,
     score: f64,
 ) -> Result<(), EnrollmentError> {
+    record_quiz_submission(
+        db,
+        enrollment_id,
+        element_id,
+        element_type,
+        answers_json,
+        score,
+        None,
+    )
+}
+
+pub fn record_quiz_submission(
+    db: &crate::db::Database,
+    enrollment_id: String,
+    element_id: String,
+    element_type: String,
+    answers_json: String,
+    score: f64,
+    attempt_id: Option<String>,
+) -> Result<(), EnrollmentError> {
     let conn = db.conn();
 
     let score = score.clamp(0.0, 1.0);
@@ -382,31 +404,105 @@ pub fn record_submission(
         .or_else(|| content_inline.map(|c| blake3::hash(c.as_bytes()).to_hex().to_string()))
         .unwrap_or_default();
 
-    let id = entity_id(&[&element_id, &enrollment_id, &submission_cid]);
+    let id = if let Some(attempt_id) = attempt_id {
+        let binding = serde_json::json!([enrollment_id, element_id]);
+        let nonce = attempt_id.strip_prefix(&format!("quiz:{binding}/"));
+        if nonce.and_then(|n| uuid::Uuid::parse_str(n).ok()).is_none() {
+            return Err(EnrollmentError::Audience("invalid quiz attempt".into()));
+        }
+        attempt_id
+    } else {
+        entity_id(&[&element_id, &enrollment_id, &submission_cid])
+    };
 
-    conn.execute(
-        "INSERT INTO element_submissions \
+    crate::db::with_typed_transaction(conn, || {
+        if id.starts_with("quiz:") {
+            let locked: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM guardian_attempt_audiences WHERE attempt_id = ?1)",
+                [&id],
+                |r| r.get(0),
+            )?;
+            if !locked {
+                return Err(EnrollmentError::Audience(
+                    "preview this quiz audience first".into(),
+                ));
+            }
+            let existing: Option<String> = conn
+                .query_row(
+                    "SELECT submission_cid FROM element_submissions WHERE id = ?1",
+                    [&id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(cid) = existing {
+                return if cid == submission_cid {
+                    Ok(())
+                } else {
+                    Err(EnrollmentError::Audience(
+                        "quiz attempt already submitted".into(),
+                    ))
+                };
+            }
+            let shared_retry: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM element_submissions WHERE enrollment_id = ?1 AND element_id = ?2)
+                AND EXISTS(SELECT 1 FROM guardian_assessment_disclosures WHERE attempt_id = ?3 AND disclosure_scope != 'none')",
+            params![enrollment_id, element_id, id], |r| r.get(0))?;
+            if shared_retry {
+                return Err(EnrollmentError::Audience("start a private retry".into()));
+            }
+        }
+
+        conn.execute(
+            "INSERT INTO element_submissions \
          (id, element_id, enrollment_id, submission_cid, grader_cid, content_cid, \
           score, answers_json, learner_did, grader_version, created_at) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, datetime('now')) \
          ON CONFLICT(id) DO UPDATE SET \
             score = ?7, answers_json = ?8, created_at = datetime('now')",
-        params![
-            id,
-            element_id,
-            enrollment_id,
-            submission_cid,
-            grader_cid,
-            content_cid,
-            score,
-            answers_json,
-            learner_did,
-            grader_version,
-        ],
-    )
-    .map_err(EnrollmentError::RecordSubmission)?;
+            params![
+                id,
+                element_id,
+                enrollment_id,
+                submission_cid,
+                grader_cid,
+                content_cid,
+                score,
+                answers_json,
+                learner_did,
+                grader_version,
+            ],
+        )
+        .map_err(EnrollmentError::RecordSubmission)?;
 
-    Ok(())
+        // Only the opted-in recipient rows retain the quiz grader's aggregate.
+        // The guardian projection never opens the local answer document.
+        if element_type == "quiz" {
+            #[derive(serde::Deserialize)]
+            struct QuizGrade {
+                result: GradedAnswers,
+            }
+            #[derive(serde::Deserialize)]
+            struct GradedAnswers {
+                answers: Vec<ItemGrade>,
+            }
+            #[derive(serde::Deserialize)]
+            struct ItemGrade {
+                correct: bool,
+            }
+            if let Ok(grade) = serde_json::from_str::<QuizGrade>(&answers_json) {
+                let items = grade.result.answers;
+                if !items.is_empty() {
+                    conn.execute(
+                        "UPDATE guardian_assessment_disclosures SET graded_items=?,full_credit_items=?
+                         WHERE attempt_id=? AND disclosure_scope='outcome_and_evidence'
+                         AND share_breakdown=1 AND is_practice=0",
+                        params![items.len() as i64, items.iter().filter(|item| item.correct).count() as i64, id],
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    })
 }
 
 /// Return the learner's latest recorded response for an element so the
@@ -421,7 +517,7 @@ pub fn latest_submission(
         .query_row(
             "SELECT element_id, answers_json, score, created_at FROM element_submissions \
              WHERE enrollment_id = ?1 AND element_id = ?2 \
-             ORDER BY created_at DESC LIMIT 1",
+             ORDER BY created_at DESC, rowid DESC LIMIT 1",
             params![enrollment_id, element_id],
             |row| {
                 Ok(ElementSubmissionRecord {

@@ -28,6 +28,7 @@ Object.defineProperty(window, '__TAURI_INTERNALS__', {
   value: {
     transformCallback: () => 1,
     invoke: async (command: string) => {
+      if (command === 'family_planner_week') return (await import('./familyPlannerFixture')).familyPlannerFixture()
       if (command === 'list_goal_templates') return templates
       if (command === 'list_profiles') return new URLSearchParams(location.search).get('existing') === '1' ? [{ id: 'motion-test', display_name: 'Test learner', avatar: { kind: 'emoji', value: '🌱' }, color: '#6366f1', last_unlocked_at: null }] : []
       if (command === 'personhood_lab_status') return disabledLab
@@ -63,6 +64,9 @@ if (screen === 'motion') {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: MotionFixture }] })
   await router.push('/')
   createApp(MotionFixture).use(i18n).use(router).mount('#app')
+} else if (screen === 'family-planner') {
+  const { default: FamilyWeekPlanner } = await import('@/components/guardian/FamilyWeekPlanner.vue')
+  createApp(FamilyWeekPlanner).use(i18n).mount('#app')
 } else if (screen === 'personal-atlas') {
   const { atlasBackend } = await import('./atlasBackend')
   const scenario = params.get('scenario')

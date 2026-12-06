@@ -23,6 +23,8 @@ vocabulary! {
         ClassroomCallStarted => "classroom_call_started",
         ClassroomJoinRequested => "classroom_join_requested",
         CredentialIssued => "credential_issued",
+        GuardianLearningUpdate => "guardian_learning_update",
+        GuardianSafetyAlert => "guardian_safety_alert",
         GuardianRequest => "guardian_request",
         /// The fallback for a stored kind this build does not know.
         Generic => "generic",

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRoute, useRouter } from 'vue-router'
+import { useLocalApi } from '@/composables/useLocalApi'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { useTutoringRoom } from '@/composables/useTutoringRoom'
 import { useInterviewCheck } from '@/composables/useInterviewCheck'
 import { useSentinel } from '@/composables/useSentinel'
@@ -64,7 +65,9 @@ const checkRunning = computed(() => interviewCheck.running.value !== null)
 
 const sessionId = computed(() => route.params.id as string)
 const ticketCopied = ref(false)
-const showLeaveConfirm = ref(false)
+const { invoke } = useLocalApi()
+let previewGeneration = 0
+const blockFailed = ref(false)
 const showChat = ref(false)
 const showDiagnostics = ref(false)
 const diagnosticsData = ref<Record<string, unknown> | null>(null)
@@ -184,9 +187,10 @@ async function startSelfPreview() {
   if (selfStream.value) return
   const cameraName = cameraNameNow.value
   try {
+    const generation = previewGeneration
     const stream = await openCameraPreview(cameraName)
     if (!stream) return
-    if (selfStream.value || cameraNameNow.value !== cameraName) {
+    if (generation !== previewGeneration || selfStream.value || cameraNameNow.value !== cameraName) {
       for (const track of stream.getTracks()) track.stop()
       return
     }
@@ -199,6 +203,7 @@ async function startSelfPreview() {
 }
 
 function stopSelfPreview() {
+  previewGeneration++
   const stream = selfStream.value
   if (!stream) return
   for (const track of stream.getTracks()) track.stop()
@@ -365,12 +370,31 @@ async function copyTicket() {
   }
 }
 
-async function handleLeave() {
+function stopLocalCapture() {
+  stopSelfPreview()
+  stopCheckCamera()
+  speech.stop()
+}
+onBeforeRouteLeave(async () => {
+  if (isActive.value) {
+    stopLocalCapture()
+    await leaveRoom()
+  }
+})
+async function handleLeave(block = false) {
+  const ticket = sessionStatus.value?.invitation
+  stopLocalCapture()
   try {
     // The panel ending the room can finish the check first; it then also
     // takes the candidate back to the interview.
     const hadCheck = checkRunning.value
-    await leaveRoom()
+    const leaving = leaveRoom()
+    if (block && ticket) {
+      try { await invoke('safety_block_invitation', { ticket }) }
+      catch { blockFailed.value = true }
+    }
+    await leaving
+    if (blockFailed.value) return
     if (await finishCheck()) return
     if (!hadCheck) router.push(homeRoute.value)
   } catch {
@@ -656,11 +680,14 @@ function peerInitials(nodeId: string): string {
           <span class="hidden sm:inline">{{ $t('tutoring.captions.button') }}</span>
         </button>
 
+        <button v-if="isActive && sessionStatus?.invitation" class="text-sm underline" @click="handleLeave(true)">{{ t('guardian.safety.leaveBlock') }}</button>
+        <p v-if="blockFailed" role="alert">{{ t('guardian.safety.failed') }}</p>
         <!-- Leave -->
         <button
           v-if="isActive"
           class="flex items-center gap-1 sm:gap-1.5 rounded-lg bg-destructive px-2.5 sm:px-3 py-1.5 text-xs font-medium text-destructive-foreground pressable hover:bg-destructive/90"
-          @click="showLeaveConfirm = true"
+          :aria-label="$t('tutoring.controls.leave')"
+          @click="handleLeave()"
         >
           <svg class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
             <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15M12 9l-3 3m0 0l3 3m-3-3h12.75" />
@@ -1123,7 +1150,8 @@ function peerInitials(nodeId: string): string {
           <!-- Leave button (large, destructive) -->
           <button
             class="flex h-11 items-center gap-2 rounded-full bg-destructive px-5 text-sm font-medium text-destructive-foreground pressable hover:bg-destructive/90"
-            @click="showLeaveConfirm = true"
+            :aria-label="$t('tutoring.controls.leave')"
+          @click="handleLeave()"
           >
             <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
               <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15M12 9l-3 3m0 0l3 3m-3-3h12.75" />
@@ -1363,37 +1391,7 @@ function peerInitials(nodeId: string): string {
     </Teleport>
 
     <!-- Leave confirmation modal -->
-    <Teleport to="body">
-      <Transition
-        enter-active-class="transition-all duration-(--duration-base)"
-        enter-from-class="opacity-0"
-        enter-to-class="opacity-100"
-        leave-active-class="transition-all duration-(--duration-fast)"
-        leave-from-class="opacity-100"
-        leave-to-class="opacity-0"
-      >
-        <div v-if="showLeaveConfirm" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm" @click.self="showLeaveConfirm = false">
-          <div class="w-full max-w-sm rounded-xl border border-border bg-card p-6 shadow-xl mx-4">
-            <h2 class="text-lg font-semibold text-foreground">{{ $t('tutoring.leave.title') }}</h2>
-            <p class="mt-2 text-sm text-muted-foreground">{{ $t('tutoring.leave.desc') }}</p>
-            <div class="mt-6 flex justify-end gap-2">
-              <button
-                class="rounded-lg border border-border px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-muted"
-                @click="showLeaveConfirm = false"
-              >
-                {{ $t('tutoring.leave.stay') }}
-              </button>
-              <button
-                class="rounded-lg bg-destructive px-4 py-2 text-sm font-medium text-destructive-foreground transition-colors hover:bg-destructive/90"
-                @click="handleLeave"
-              >
-                {{ $t('tutoring.leave.confirm') }}
-              </button>
-            </div>
-          </div>
-        </div>
-      </Transition>
-    </Teleport>
+
 
     <!-- Ticket fallback modal (when clipboard API fails) -->
     <Teleport to="body">

@@ -3,6 +3,9 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter, useRoute } from 'vue-router'
 
+import { useAccountStatus } from '@/composables/useAccountStatus'
+
+const { isParent } = useAccountStatus()
 const { t } = useI18n()
 const router = useRouter()
 const route = useRoute()
@@ -19,6 +22,11 @@ const tabs = computed<Tab[]>(() => [
     path: '/home',
     icon: 'M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6',
   },
+  ...(isParent.value ? [{
+    label: t('nav.primary.myChildren'),
+    path: '/guardian',
+    icon: 'M12 6C8 4 5 4 2 5v14c3-1 6-1 10 1 4-2 7-2 10-1V5c-3-1-6-1-10 1Zm0 0v14',
+  }] : []),
   {
     label: t('nav.sections.liveTutoring'),
     path: '/tutoring',

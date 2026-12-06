@@ -4,7 +4,9 @@ import { ref, useId } from 'vue'
 const generatedId = useId()
 
 interface Props {
+  name?: string
   id?: string
+  inputmode?: 'numeric' | 'text'
   maxlength?: number
   required?: boolean
   autocomplete?: string
@@ -50,7 +52,9 @@ defineExpose({ focus, select, blur })
     </label>
     <input
       :id="id ?? generatedId"
+      :name="name"
       :maxlength="maxlength"
+      :inputmode="inputmode"
       :required="required"
       :autocomplete="autocomplete"
       :aria-invalid="error ? true : undefined"

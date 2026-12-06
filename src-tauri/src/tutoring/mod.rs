@@ -25,6 +25,7 @@ pub mod media;
 pub(crate) mod panel_presence;
 pub(crate) mod presence;
 pub mod records;
+pub mod safety;
 mod tasks;
 pub mod voice_tap;
 

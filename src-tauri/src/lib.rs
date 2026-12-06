@@ -19,10 +19,12 @@ pub mod domain;
 pub mod enrollment;
 pub mod evidence;
 pub mod goals;
+pub mod guardian_notebooks;
 pub mod interview_panel;
 #[cfg(test)]
 mod json_limit_boundaries;
 pub mod launch_window;
+pub mod learner_notebook;
 pub mod network_profile;
 pub mod notifications;
 pub mod org_trust;
@@ -64,6 +66,7 @@ use tutoring::TutoringManager;
 pub struct ActiveProfile {
     pub id: ProfileId,
     pub paths: ProfilePaths,
+    pub(crate) offline_family_session: bool,
 }
 
 /// Shared application state accessible from all Tauri commands.
@@ -241,6 +244,26 @@ impl AppState {
             *guard = Some(keystore);
         }
 
+        // Local family learning and handover need only the encrypted notebook.
+        // Pairing starts its own transport when the learner opens the invite gate.
+        if crypto::is_family_vault(&paths.vault_dir).map_err(|e| e.to_string())? {
+            let pending = {
+                let guard = self.db.lock().map_err(|e| e.to_string())?;
+                let db = guard.as_ref().ok_or("notebook unavailable")?;
+                db.conn()
+                    .query_row(
+                        "SELECT activation_state != 'active' FROM local_identity WHERE id=1",
+                        [],
+                        |r| r.get::<_, bool>(0),
+                    )
+                    .map_err(|e| e.to_string())?
+            };
+            if pending {
+                self.publish_active_profile(paths, true)?;
+                return Ok(());
+            }
+        }
+
         // 3. Repoint and start the singleton iroh content node.
         self.content_node
             .set_data_dir(paths.iroh_dir.clone())
@@ -319,20 +342,25 @@ impl AppState {
         commands::discussions::start_relay(self).await?;
         tutoring::presence::start(self).await?;
 
-        // 8. Publish active profile metadata.
-        {
-            let mut guard = self.active.write().map_err(|e| e.to_string())?;
-            *guard = Some(ActiveProfile {
-                id: paths.id.clone(),
-                paths: paths.clone(),
-            });
-        }
-
         {
             let _guard = self.db.lock().map_err(|_| "storage_error".to_string())?;
             self.studio.activate();
         }
-        log::info!("profile {} fully initialized", paths.id);
+        self.publish_active_profile(paths, false)
+    }
+
+    fn publish_active_profile(
+        &self,
+        paths: ProfilePaths,
+        offline_family_session: bool,
+    ) -> Result<(), String> {
+        let mut guard = self.active.write().map_err(|e| e.to_string())?;
+        log::info!("profile {} initialized", paths.id);
+        *guard = Some(ActiveProfile {
+            id: paths.id.clone(),
+            paths,
+            offline_family_session,
+        });
         Ok(())
     }
 
@@ -491,8 +519,10 @@ impl AppState {
             .run_migrations()
             .map_err(|e| format!("database migrations failed: {e}"))?;
 
+        let profile = network_profile::embedded_preprod().map_err(|error| error.to_string())?;
+        domain::safety::appointment::retire_outside_policy(database.conn(), profile)
+            .map_err(|e| e.to_string())?;
         if initialize_defaults {
-            let profile = network_profile::embedded_preprod().map_err(|error| error.to_string())?;
             let owner = self
                 .profile_manager
                 .get(&paths.id)
@@ -1262,6 +1292,24 @@ pub fn run() {
                                     );
                                 }
 
+                                let _ = commands::safety::check_routes(
+                                    &db_executor_for_queue,
+                                    &guardian_lease,
+                                    &node_for_sync,
+                                )
+                                .await;
+                                if let Ok(profile) = network_profile::embedded_preprod() {
+                                    let state = app_for_notifications.state::<AppState>();
+                                    let _ = commands::safety::sync(
+                                        &db_executor_for_queue,
+                                        &guardian_lease,
+                                        &node_for_sync,
+                                        commands::p2p::profile_transport_identity(&state),
+                                        profile,
+                                    )
+                                    .await;
+                                }
+
                                 // Guardian oversight: wards push activity to
                                 // their guardians, guardians pull from wards,
                                 // and pending link exchanges retry. No-op
@@ -1544,6 +1592,8 @@ pub fn run() {
             commands::profile::move_incompatible_profile_data,
             commands::profile::get_profile_session_token,
             commands::profile::create_profile,
+            commands::family_profiles::create_local_child_profile,
+            commands::family_profiles::complete_profile_handover,
             commands::profile::restore_profile_with_mnemonic,
             commands::profile::unlock_profile,
             commands::profile::lock_profile,
@@ -1614,13 +1664,50 @@ pub fn run() {
             commands::elements::move_element,
             commands::elements::set_video_chapters,
             commands::elements::list_video_chapters,
-            // Guardian links (parental oversight)
+            commands::family_planner::family_learner_contacts,
+            commands::family_planner::family_learner_plan,
+            commands::family_planner::family_personal_goals,
+            commands::family_planner::family_planner_week,
+            commands::family_planner::family_planner_edit,
+            // Guardian links (parental oversight & per-recipient family access)
             commands::guardian::guardian_create_invite,
+            commands::guardian::guardian_pending_offers,
+            commands::guardian::guardian_decide_offer,
             commands::guardian::guardian_accept_invite,
             commands::guardian::guardian_list_links,
+            commands::safety::safety_help_view,
+            commands::safety::safety_help_refresh,
+            commands::safety::safety_help_send,
+            commands::safety::safety_inbox,
+            commands::safety::safety_read,
+            commands::safety::safety_family_available,
+            commands::safety::safety_set_family_available,
+            commands::safety::safety_approve_room,
+            commands::safety::safety_block_invitation,
+            commands::safety::safety_settings,
+            commands::safety::safety_install_appointment,
+            commands::safety::safety_issue_appointment,
+            commands::guardian_notebooks::guardian_get_notebook,
+            commands::guardian_notebooks::guardian_get_my_cover,
+            commands::guardian_notebooks::guardian_list_local_notebooks,
+            commands::guardian_notebooks::guardian_set_my_cover,
             commands::guardian::guardian_sync_now,
             commands::guardian::guardian_revoke_link,
             commands::guardian::guardian_get_child_activity,
+            commands::guardian::guardian_preview_pause_link,
+            commands::guardian::guardian_pause_link,
+            commands::guardian::guardian_resume_link,
+            commands::guardian::guardian_preview_one_time_share,
+            commands::guardian::guardian_send_one_time_share,
+            commands::guardian::guardian_list_shares,
+            commands::guardian::guardian_preview_assessment_disclosure,
+            commands::guardian::guardian_lock_assessment_disclosure,
+            commands::guardian::guardian_list_activity_items,
+            commands::guardian::guardian_list_outbox,
+            commands::learner_notebook::notebook_questions,
+            commands::learner_notebook::notebook_save_question,
+            commands::learner_notebook::notebook_review_question,
+            commands::learner_notebook::notebook_work,
             // Instructor dashboard + inbox
             commands::studio_mcp::studio_assistant_access,
             commands::studio_mcp::studio_grant_assistant,
@@ -1924,6 +2011,7 @@ pub fn run() {
             commands::sentinel_holdout::sentinel_holdout_unseal_share,
             commands::sentinel_holdout::sentinel_holdout_evaluate,
             // Live Tutoring (live-crate rooms)
+            commands::tutoring::tutoring_host_invitation,
             commands::tutoring::tutoring_create_room,
             commands::tutoring::tutoring_join_room,
             commands::tutoring::tutoring_leave_room,

@@ -284,6 +284,7 @@ onMounted(async () => {
   <div>
     <!-- Greeting -->
     <div class="mb-6">
+      <RouterLink class="float-end text-primary underline" to="/safety/help">{{ t('guardian.safety.help') }}</RouterLink>
       <h1 class="home-greeting">
         {{ greeting }}{{ firstName ? `, ${firstName}` : '' }}
       </h1>

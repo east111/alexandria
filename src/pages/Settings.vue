@@ -42,7 +42,7 @@ import type { Identity, SeedCatalog } from '@/types'
 const { t } = useI18n()
 const { invoke } = useLocalApi()
 const { identity, lockVault: authLock, exportMnemonic: authExport, refreshProfile } = useAuth()
-const { activeProfileId } = useProfiles()
+const { activeProfileId, activeProfile, profiles } = useProfiles()
 const { status: p2pStatus, refreshStatus: refreshP2pStatus } = useP2P()
 const { theme, setTheme } = useTheme()
 const { shortcuts, updateShortcut, resetShortcut, resetAll: resetAllShortcuts } =
@@ -727,7 +727,7 @@ function onSectionClick(id: SettingsSectionId) {
                     </div>
                   </div>
 
-                  <div>
+                  <div v-if="profiles.length === 1 && !activeProfile?.local_child">
                     <h4 class="settings-group-title">{{ $t('settings.security.deviceTitle') }}</h4>
                     <div class="rounded-lg border border-border p-4">
                       <div class="settings-action-row flex items-center justify-between gap-4">
@@ -963,6 +963,7 @@ function onSectionClick(id: SettingsSectionId) {
 
                 <!-- ──────────── Guardian (oversight transparency) ──────────── -->
                 <template v-else-if="activeSection === 'guardian'">
+                  <RouterLink class="block text-primary underline" to="/safety/contacts">{{ $t('guardian.safety.contacts') }}</RouterLink>
                   <GuardianPanel />
                 </template>
 

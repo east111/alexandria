@@ -144,6 +144,18 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
     // Backend flags raised before a session's chain starts, committed after
     // the trust profile selection. See `crate::sentinel::snapshots`.
     (40, "integrity_pending_flags", include_str!("integrity_pending_flags.sql")),
+    // Family learning and per-recipient guardian access: paused links and
+    // fresh-start watermarks, outbound delivery queue, per-attempt assessment
+    // disclosures, one-time selective shares, sanitized activity items, child
+    // notebook identities, offline family planner, observations, goals,
+    // private saved questions, and child safety tables.
+    (41, "guardian_family_learning", include_str!("guardian_family_learning.sql")),
+    (42, "guardian_notebook_covers", include_str!("guardian_notebook_covers.sql")),
+    (43, "safety_delivery", include_str!("safety_delivery.sql")),
+    (44, "guardian_link_offers", include_str!("guardian_link_offers.sql")),
+    (45, "guardian_assessment_breakdown", include_str!("guardian_assessment_breakdown.sql")),
+    (46, "family_planner_receipts", include_str!("family_planner_receipts.sql")),
+    (47, "guardian_offer_identity", include_str!("guardian_offer_identity.sql")),
 ];
 
 pub(crate) const MIGRATION_018_CALL_KINDS: &str = r#"

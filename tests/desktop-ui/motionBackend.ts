@@ -3,6 +3,7 @@ import type {
   Goal, GoalTemplate, GuardianAiRequest, GuardianLinkInfo, Identity, SkillInfo, StudioConnection, StudioDocument, TutoringSessionInfo,
   TutoringSessionStatus,
 } from '@/types'
+import { familyPlannerFixture } from './familyPlannerFixture'
 import type { SettingEntry } from '@/composables/useSettings'
 
 /**
@@ -47,6 +48,8 @@ export function motionBackend() {
     entry('learner.targets', 'sync', 'json', JSON.stringify(goals)),
     entry('ui.active_mode', 'device', 'string', 'learner'),
     entry('ui.sidebar_sections', 'sync', 'json', '{}'),
+    entry('guardian.start_screen', 'sync', 'string', 'notebooks'),
+    entry('guardian.high_contrast', 'device', 'bool', 'false'),
     entry('notifications.enabled', 'sync', 'bool', 'true'),
   ]
   const identity: Identity = { stake_address: 'stake-instructor', payment_address: 'payment-fixture', username: null,
@@ -91,7 +94,8 @@ export function motionBackend() {
 
   // One linked child, who asked to use a remote model.
   const child: GuardianLinkInfo = { id: 'link-fixture', side: 'guardian', peer_did: 'did:fixture:child-learner-0001', peer_display_name: 'Asha',
-    status: 'active', child_birthdate: '2015-03-01', created_at: '2026-11-01', last_sync_at: '2026-11-04T08:00:00Z' }
+    status: 'active', child_birthdate: '2015-03-01', created_at: '2026-11-01', last_sync_at: '2026-11-04T08:00:00Z',
+    linked_from: '2026-11-01', paused_at: null, resume_from: null, link_label: 'linked_adult' }
   const aiRequests: GuardianAiRequest[] = [{ id: 'ai-request-fixture', link_id: child.id, ward_name: 'Asha', connection_name: 'Study helper',
     endpoint: 'https://models.example/v1', model: 'helper-small', status: 'pending', received_at: '2026-11-04', decided_at: null, delivered: false }]
 
@@ -132,6 +136,9 @@ export function motionBackend() {
     studio_get_course: { id: 'studio-course-sorting', revision: 1, value: { audience: '', prerequisites: '', outcome: '', initial_prompt: '',
       sources: [], tutor: { enabled: false, guidance: 'socratic', initial_prompt: '' } } },
     studio_list_lesson_feedback: [], get_course_completion_policy: null,
+    family_planner_week: familyPlannerFixture(),
+    guardian_list_local_notebooks: [], guardian_list_activity_items: [],
+    guardian_get_notebook: { display_name: 'Asha', cover: { cover_preset: 'paper_fox', cover_image: null, cover_story: '', accent_color: 'copper', chart_pattern: 'solid' }, highlight: null, last_received_at: null, recommendation: null },
     guardian_list_links: [child], guardian_get_child_activity: [], guardian_sync_now: 0,
   }
 

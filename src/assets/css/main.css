@@ -1340,3 +1340,16 @@ select optgroup {
 
 /* Status remains visible after a single accent; recording and answering stay calm. */
 .animate-ping { animation-iteration-count: 1; animation-fill-mode: forwards; }
+
+[data-accent="copper"] { --notebook-accent: #ae6545; }
+[data-accent="teal"] { --notebook-accent: #347c77; }
+[data-accent="violet"] { --notebook-accent: #786291; }
+.notebook-pattern { background-color: var(--notebook-accent); }
+[data-pattern="striped"] .notebook-pattern { background-image: repeating-linear-gradient(45deg, transparent 0 4px, #fff 4px 6px); }
+[data-pattern="dotted"] .notebook-pattern { background-image: radial-gradient(#fff 1.4px, transparent 1.6px); background-size: 6px 6px; }
+:root[data-contrast="high"] .notebook-card { border: 2px solid var(--app-foreground); }
+:root[data-contrast="high"] .notebook-card .text-muted-foreground { color: var(--app-foreground); }
+:root[data-contrast="high"] .notebook-cover, :root[data-contrast="high"] .notebook-pattern {
+  outline: 2px solid var(--app-foreground);
+  outline-offset: -2px;
+}

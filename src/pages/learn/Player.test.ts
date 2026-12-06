@@ -76,6 +76,7 @@ function render() {
       mocks: { $t: (key: string) => key },
       stubs: {
         RouterLink: {
+          name: 'RouterLink',
           props: ['to'],
           template: '<a :href="to"><slot /></a>',
         },
@@ -304,4 +305,13 @@ describe('course player monitoring ownership', () => {
     expect(mocks.scoreGaze).toHaveBeenCalledTimes(gazeChecks)
     expect(mocks.verifyFace).toHaveBeenCalledOnce()
   })
+})
+
+it('opens the learner notebook for the current reading lesson after monitoring stops', async () => {
+  const wrapper = render()
+  await flushPromises()
+  const notebookLinks = () => wrapper.findAllComponents({ name: 'RouterLink' }).filter(link => link.text() === 'learn.notebook.openLesson')
+  expect(notebookLinks()).toHaveLength(0)
+  await leaveAssessment()
+  expect(notebookLinks()[0]?.props('to')).toEqual({ name: 'learner-notebook', query: { course: 'course-1', element: 'element-1' } })
 })

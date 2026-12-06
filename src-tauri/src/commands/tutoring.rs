@@ -59,7 +59,7 @@ pub(crate) async fn network(state: &State<'_, AppState>) -> Result<Network, Stri
 
 /// Create a new tutoring room (host).
 ///
-/// Starts camera + mic capture, creates a gossip topic, and returns
+/// Starts with both capture devices off, creates a gossip topic, and returns
 /// a serialized room ticket that others can use to join.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
@@ -74,8 +74,6 @@ pub async fn tutoring_create_room(
     state: State<'_, AppState>,
 ) -> Result<TutoringSessionInfo, String> {
     let kind = CallKind::parse(kind.as_deref())?;
-    // Same gate as join: the host opens the same devices.
-    crate::av_permissions::ensure_camera_and_microphone().await?;
     log::info!("[cmd] tutoring_create_room: start");
     let network = network(&state).await?;
     let session_id = uuid::Uuid::new_v4().to_string();
@@ -131,9 +129,6 @@ pub async fn tutoring_join_room(
         .await?;
     crate::tutoring::presence::check_join(&state, &ticket).await?;
     log::info!("[cmd] tutoring_join_room: start");
-    // First consumption of the camera and microphone on this path: ask now,
-    // not at app launch, and refuse cleanly rather than abort inside cpal.
-    crate::av_permissions::ensure_camera_and_microphone().await?;
     let network = network(&state).await?;
     let session_id = uuid::Uuid::new_v4().to_string();
     let title = title.unwrap_or_else(|| "Joined session".into());
@@ -179,6 +174,9 @@ pub async fn tutoring_toggle_video(
     enable: bool,
     state: State<'_, AppState>,
 ) -> Result<bool, String> {
+    if enable {
+        crate::av_permissions::ensure_camera_and_microphone().await?;
+    }
     state.tutoring.toggle_video(enable).await
 }
 
@@ -188,6 +186,9 @@ pub async fn tutoring_toggle_audio(
     enable: bool,
     state: State<'_, AppState>,
 ) -> Result<bool, String> {
+    if enable {
+        crate::av_permissions::ensure_camera_and_microphone().await?;
+    }
     state.tutoring.toggle_audio(enable).await
 }
 
@@ -369,4 +370,28 @@ pub async fn tutoring_diagnostics(
     state: State<'_, AppState>,
 ) -> Result<Option<crate::tutoring::manager::SessionDiagnostics>, String> {
     Ok(state.tutoring.diagnostics().await)
+}
+
+#[tauri::command]
+pub async fn tutoring_host_invitation(
+    state: State<'_, AppState>,
+) -> Result<Option<String>, String> {
+    let endpoint = state
+        .content_node
+        .endpoint()
+        .await
+        .ok_or("network unavailable")?
+        .id();
+    state
+        .db_executor
+        .execute(
+            DatabaseWorkload::Learner,
+            state.profile_lease(),
+            "tutoring.host.invitation",
+            move |db| {
+                crate::tutoring::safety::planned_host_ticket(db.conn(), endpoint)
+                    .map_err(|e| e.to_string())
+            },
+        )
+        .await
 }
