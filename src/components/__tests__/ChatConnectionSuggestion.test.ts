@@ -64,6 +64,8 @@ describe('suggesting a small model during connection setup', () => {
     const suggestion = w.find('[data-model-suggestion]')
     expect(suggestion.exists()).toBe(true)
     expect(suggestion.text()).toContain('claude-haiku-5-5')
+    expect(w.get('[data-model-input]').attributes('placeholder')).toBe('claude-haiku-5-5')
+    expect((w.get('[data-model-input]').element as HTMLInputElement).value).toBe('')
     expect(suggestion.text()).toContain('Good for everyday tutoring and chat; costs less')
 
     // Picking a different model from the listing fills the model input and dismisses the suggestion.

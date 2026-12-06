@@ -416,7 +416,7 @@ async function save() {
         required
         maxlength="200"
         spellcheck="false"
-        :placeholder="protocol === 'anthropic' ? t('chat.connection.modelPlaceholderAnthropic') : t('chat.connection.modelPlaceholder')"
+        :placeholder="choices?.suggested ?? (protocol === 'anthropic' ? t('chat.connection.modelPlaceholderAnthropic') : t('chat.connection.modelPlaceholder'))"
       >
       <p v-if="modelsError" class="text-xs text-muted-foreground" role="status">{{ modelsError }}</p>
       <ChatModelChoicesPanel v-if="choices" v-model="model" :choices="choices" />
