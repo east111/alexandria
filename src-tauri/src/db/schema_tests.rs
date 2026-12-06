@@ -788,7 +788,8 @@ fn provisional_notifications_upgrade_preserves_data_and_backfills_call_kinds() {
             (55, "unit_statement_outbox".into()),
             (56, "status_list_documents".into()),
             (57, "interview_panel_sent_scorecard".into()),
-            (60, "interview_consent_provenance".into())
+            (60, "interview_consent_provenance".into()),
+            (67, "authenticated_interview_choices".into())
         ]
     );
     let applied_at: String = db

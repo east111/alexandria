@@ -6,17 +6,20 @@ import { readonly, ref } from 'vue'
 import type { InterviewConsentChoices } from '@/types'
 import { useInterviewSignals } from '@/composables/useInterviewSignals'
 
+let openingId: string | undefined
 const choices = ref<InterviewConsentChoices | null>(null)
 
 export function useCandidateChoices() {
   const signals = useInterviewSignals()
   /** Keep and send the candidate's current choices. */
-  async function announce(next: InterviewConsentChoices) {
+  async function announce(next: InterviewConsentChoices, opening?: string) {
+    if (opening) openingId = opening
     choices.value = { ...next }
-    await signals.sendConsent('candidate', next)
+    await signals.sendConsent('candidate', next, openingId)
   }
   /** The call ended: nothing is announced any more. */
   function clear() {
+    openingId = undefined
     choices.value = null
   }
   return { choices: readonly(choices), announce, clear }

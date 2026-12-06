@@ -514,8 +514,9 @@ pub async fn interview_panel_set_room(
     }
     let link = link_for(&state, &session_id).await?;
     let room_id = room_session_id.clone();
+    let interview_id = session_id.clone();
     state.db_executor.execute(DatabaseWorkload::Instructor, state.profile_lease(), "interview.panel.runtime", move |db| {
-        let matches: bool = db.conn().query_row("SELECT EXISTS(SELECT 1 FROM tutoring_sessions WHERE id=?1 AND context_id=?2 AND kind='interview_panel' AND status='active')", params![room_id, session_id], |row| row.get(0)).map_err(|e| e.to_string())?;
+        let matches: bool = db.conn().query_row("SELECT EXISTS(SELECT 1 FROM tutoring_sessions WHERE id=?1 AND context_id=?2 AND kind='interview_panel' AND status='active')", params![room_id, interview_id], |row| row.get(0)).map_err(|e| e.to_string())?;
         if matches { Ok(()) } else { Err("this runtime does not belong to the panel seat".into()) }
     }).await?;
     let endpoint = state
@@ -523,6 +524,7 @@ pub async fn interview_panel_set_room(
         .endpoint()
         .await
         .ok_or("room transport is unavailable")?;
+    let node = endpoint.id();
     let value = state
         .tutoring
         .attach_panel_presence(
@@ -541,6 +543,57 @@ pub async fn interview_panel_set_room(
     if panel.interview_id != link.interview_id || panel.me.id != link.panelist_id {
         return Err("Cloud answered for a different interview".into());
     }
+    use crate::tutoring::interview_consent::{commitment, PanelReceipt, SeatAuthority};
+    let opening = panel
+        .room
+        .opening_id
+        .as_deref()
+        .and_then(|id| uuid::Uuid::parse_str(id).ok())
+        .ok_or("missing room opening")?;
+    let digest = commitment(opening, node.as_bytes());
+    let receipt: PanelReceipt = serde_json::from_value(
+        panel_request(
+            &link,
+            reqwest::Method::POST,
+            &format!("/room/{opening}/seat"),
+            Some(&serde_json::json!({"commitment":hex::encode(digest)})),
+        )
+        .await?,
+    )
+    .map_err(|e| e.to_string())?;
+    if receipt.opening != opening || receipt.member.to_string() != panel.me.id {
+        return Err("the panel seat changed during admission".into());
+    }
+    let key: [u8; 32] = hex::decode(receipt.verifier)
+        .map_err(|e| e.to_string())?
+        .try_into()
+        .map_err(|_| "invalid opening key")?;
+    let authority = SeatAuthority {
+        opening,
+        member: receipt.member,
+        panel_key: ed25519_dalek::VerifyingKey::from_bytes(&key).map_err(|e| e.to_string())?,
+        candidate_key: crate::crypto::did::resolve_did_key(&crate::crypto::did::Did(
+            panel.candidate.did.clone(),
+        ))
+        .map_err(|e| e.to_string())?,
+        panel_receipt: hex::decode(receipt.signature).map_err(|e| e.to_string())?,
+    };
+    let runtime = room_session_id.clone();
+    state
+        .db_executor
+        .execute(
+            DatabaseWorkload::Instructor,
+            state.profile_lease(),
+            "interview.panel.consent-opening",
+            move |db| {
+                super::interview::bind_consent_opening(db.conn(), &session_id, &runtime, opening)
+            },
+        )
+        .await?;
+    state
+        .tutoring
+        .set_seat_authority(&room_session_id, authority)
+        .await?;
     Ok(panel)
 }
 

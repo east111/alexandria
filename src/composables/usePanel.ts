@@ -67,6 +67,7 @@ export interface PanelRating {
 /** Where an interview held in Alexandria can be joined, once it is open. */
 export interface CandidateRoom {
   directoryUrl?: string
+  openingId?: string
   ticket: string | null
   openedAt: string | null
   /** The organisation asked the candidate to run the integrity check. */

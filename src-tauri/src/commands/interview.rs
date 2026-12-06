@@ -1125,11 +1125,11 @@ fn record_consent_impl(
 
 /// Record the choices a participant's own device announced in the call.
 ///
-/// The message names whose choices they are; `sender` is the node whose key
-/// signed it. The first answer for a participant binds them to that node.
+/// The room receiver has checked the seat proof and node signature before
+/// this write. Keep that binding for subsequent choices in the opening.
 /// After that, an answer for them from any other node is refused, as is an
 /// answer from their node for anyone else, or for this device's own seat.
-pub fn record_remote_consent_impl(
+fn record_remote_consent_impl(
     conn: &Connection,
     session_id: &str,
     message: &crate::tutoring::interview_consent::ConsentMessage,
@@ -1226,39 +1226,93 @@ fn store_consent(
     Ok(())
 }
 
-/// Record the choices a participant's own device announced in the current
-/// call, as this device's call manager verified and kept them.
+/// A fresh opening requires fresh choices. Rejoining the same opening keeps
+/// its withdrawal watermark across host process restarts.
+pub(super) fn bind_consent_opening(
+    conn: &Connection,
+    interview: &str,
+    room: &str,
+    opening: uuid::Uuid,
+) -> Result<(), String> {
+    let opening = opening.to_string();
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let valid: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM tutoring_sessions t JOIN interview_sessions i ON i.id=t.context_id WHERE t.id=?1 AND i.id=?2 AND t.kind='interview_panel' AND t.status='active' AND i.status<>'completed')",
+        params![room, interview], |r| r.get(0)).map_err(|e| e.to_string())?;
+    if !valid {
+        return Err("the panel runtime changed".into());
+    }
+    tx.execute("UPDATE interview_participants SET peer_id=NULL, consented_at=NULL, consent_source=NULL, revoked_at=NULL,
+        consent_transcription=0, consent_audio_recording=0, consent_video_recording=0, consent_camera=0,
+        consent_sentinel=0, consent_voice=0, consent_message_ms=NULL
+        WHERE session_id=?1 AND this_device=0 AND EXISTS (SELECT 1 FROM interview_sessions WHERE id=?1 AND consent_opening IS NOT ?2)",
+        params![interview, opening]).map_err(|e| e.to_string())?;
+    tx.execute("UPDATE interview_sessions SET consent_opening=?2, tutoring_session_id=?3 WHERE id=?1 AND status<>'completed'",
+        params![interview, opening, room]).map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+pub(crate) fn persist_room_choice(
+    conn: &Connection,
+    room: &str,
+    opening: uuid::Uuid,
+    message: &crate::tutoring::interview_consent::ConsentMessage,
+) -> Result<bool, String> {
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let Some(interview): Option<String> = tx
+        .query_row(
+            "SELECT id FROM interview_sessions
+        WHERE tutoring_session_id=?1 AND consent_opening=?2 AND status<>'completed'",
+            params![room, opening.to_string()],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+    else {
+        return Ok(false);
+    };
+    let last: Option<i64> = tx
+        .query_row(
+            "SELECT consent_message_ms FROM interview_participants
+        WHERE session_id=?1 AND peer_id=?2",
+            params![interview, message.sender],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .flatten();
+    let ms = i64::try_from(message.timestamp).map_err(|_| "invalid consent timestamp")?;
+    if last.is_some_and(|last| last >= ms) {
+        return Ok(false);
+    }
+    let participant = record_remote_consent_impl(&tx, &interview, message, &now())?;
+    tx.execute(
+        "UPDATE interview_participants SET consent_message_ms=?2 WHERE id=?1",
+        params![participant.id, ms],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// Read the choices the authenticated room receiver has already committed.
 #[tauri::command]
 pub async fn interview_receive_consent(
     state: State<'_, AppState>,
     session_id: String,
     sender: String,
 ) -> Result<InterviewParticipant, String> {
-    let message = state
-        .tutoring
-        .interview_consent_from(&sender)
-        .await
-        .ok_or("no choices from that device in this call")?;
     let room = state
         .tutoring
         .status()
         .await
-        .map(|status| status.session_id)
-        .ok_or("not in a call")?;
+        .ok_or("not in a call")?
+        .session_id;
     run_interview_job(&state, "interview.receive-consent", move |conn| {
-        let current: bool = conn
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM interview_sessions WHERE id = ?1 AND tutoring_session_id = ?2)",
-                params![session_id, room],
-                |row| row.get(0),
-            )
-            .map_err(|e| e.to_string())?;
-        if !current {
-            return Err("these choices belong to a different interview's call".into());
-        }
-        record_remote_consent_impl(conn, &session_id, &message, &now())
-    })
-    .await
+        let id: String = conn.query_row("SELECT p.id FROM interview_participants p JOIN interview_sessions s ON p.session_id=s.id
+            WHERE s.id=?1 AND s.tutoring_session_id=?2 AND p.peer_id=?3 AND p.consent_message_ms IS NOT NULL",
+            params![session_id, room, sender], |r| r.get(0)).map_err(|e| e.to_string())?;
+        participant(conn, &id)
+    }).await
 }
 
 #[tauri::command]
@@ -1854,6 +1908,35 @@ mod tests {
             confidence: None,
             source: "remote_stt".into(),
         }
+    }
+
+    #[test]
+    fn a_room_withdrawal_survives_view_absence_and_same_opening_rejoin() {
+        let db = setup();
+        let bundle = panel_seat_interview(&db);
+        let id = &bundle.session.id;
+        let conn = db.conn();
+        conn.execute("INSERT INTO tutoring_sessions(id,title,kind,context_id) VALUES('room','Fixture','interview_panel',?1)", [id]).unwrap();
+        let opening = uuid::Uuid::new_v4();
+        bind_consent_opening(conn, id, "room", opening).unwrap();
+        let grant = answer("candidate-node", ConsentSubject::Candidate, true, 10);
+        assert!(persist_room_choice(conn, "room", opening, &grant).unwrap());
+        let mut withdrawn = grant.clone();
+        withdrawn.timestamp = 11;
+        withdrawn.choices = ConsentChoices {
+            transcript: false,
+            camera: false,
+            integrity: false,
+            voice: false,
+        };
+        assert!(persist_room_choice(conn, "room", opening, &withdrawn).unwrap());
+        bind_consent_opening(conn, id, "room", opening).unwrap();
+        assert!(!persist_room_choice(conn, "room", opening, &grant).unwrap());
+        let candidate = participant(conn, &by_role(&bundle, "Jordan").id).unwrap();
+        assert!(!candidate.consent_transcription && !candidate.consent_voice);
+        assert!(append_transcript_impl(conn, &said(&bundle, &candidate), NOW).is_err());
+        bind_consent_opening(conn, id, "room", uuid::Uuid::new_v4()).unwrap();
+        assert!(!persist_room_choice(conn, "room", opening, &grant).unwrap());
     }
 
     #[test]

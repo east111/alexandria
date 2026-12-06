@@ -37,7 +37,8 @@ pub struct TutoringSessionInfo {
 pub(crate) fn records(state: &State<'_, AppState>) -> ProfileRecords {
     ProfileRecords {
         executor: state.db_executor.clone(),
-        lease: state.profile_lease(),
+        profiles: state.profile_operations.clone(),
+        session: state.profile_lease().session_id().clone(),
     }
 }
 
@@ -283,11 +284,24 @@ pub async fn tutoring_send_interview_signal(
 pub async fn tutoring_send_interview_consent(
     subject: crate::tutoring::interview_consent::ConsentSubject,
     choices: crate::tutoring::interview_consent::ConsentChoices,
+    opening_id: Option<uuid::Uuid>,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
+    let holder = if matches!(
+        subject,
+        crate::tutoring::interview_consent::ConsentSubject::Candidate
+    ) {
+        Some(
+            crate::credentials::Issuer::from_keystore(&state.keystore)
+                .await
+                .map_err(|e| e.to_string())?,
+        )
+    } else {
+        None
+    };
     state
         .tutoring
-        .send_interview_consent(subject, choices)
+        .send_interview_consent(subject, choices, opening_id, holder.as_ref())
         .await
 }
 

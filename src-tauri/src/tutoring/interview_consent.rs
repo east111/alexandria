@@ -146,6 +146,120 @@ fn accept(payload: &[u8], topic: &[u8]) -> Result<ConsentMessage, String> {
     Ok(message)
 }
 
+/// Cloud certifies a panelist's node for one room opening. The candidate uses
+/// the holder key named in the accepted invitation. Both bind their node's
+/// signed choices to the opening and the room topic.
+pub(super) const BOUND_PREFIX: &[u8] = b"ALXCN2";
+
+#[derive(Deserialize)]
+pub(crate) struct PanelReceipt {
+    pub opening: uuid::Uuid,
+    pub member: uuid::Uuid,
+    pub verifier: String,
+    pub signature: String,
+}
+
+pub(crate) struct SeatAuthority {
+    pub opening: uuid::Uuid,
+    pub member: uuid::Uuid,
+    pub panel_key: ed25519_dalek::VerifyingKey,
+    pub candidate_key: ed25519_dalek::VerifyingKey,
+    pub panel_receipt: Vec<u8>,
+}
+
+pub(crate) fn commitment(opening: uuid::Uuid, node: &[u8; 32]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    Sha256::new()
+        .chain_update(b"alexandria-seat-node/1")
+        .chain_update(opening.as_bytes())
+        .chain_update(node)
+        .finalize()
+        .into()
+}
+
+#[derive(Serialize, Deserialize)]
+struct BoundWire {
+    opening: uuid::Uuid,
+    receipt: Vec<u8>,
+    signed_choice: Vec<u8>,
+}
+
+fn opening_topic(topic: &[u8], opening: uuid::Uuid) -> Vec<u8> {
+    [topic, opening.as_bytes()].concat()
+}
+
+pub(super) fn encode_bound(
+    message: ConsentMessage,
+    node: &iroh::SecretKey,
+    topic: &[u8],
+    opening: uuid::Uuid,
+    receipt: Vec<u8>,
+) -> Result<Vec<u8>, String> {
+    let signed_choice = encode(
+        message.subject,
+        message.choices,
+        message.sender_name,
+        message.timestamp,
+        node,
+        &opening_topic(topic, opening),
+    )?;
+    let payload = postcard::to_stdvec(&BoundWire {
+        opening,
+        receipt,
+        signed_choice,
+    })
+    .map_err(|e| e.to_string())?;
+    Ok([BOUND_PREFIX, &payload].concat())
+}
+
+pub(crate) fn candidate_statement(opening: uuid::Uuid, node: &[u8; 32]) -> Vec<u8> {
+    [
+        b"alexandria-candidate-seat/1".as_slice(),
+        &commitment(opening, node),
+    ]
+    .concat()
+}
+
+impl SeatAuthority {
+    pub(super) fn verify(&self, bytes: &[u8], topic: &[u8]) -> Result<ConsentMessage, String> {
+        let payload = bytes
+            .strip_prefix(BOUND_PREFIX)
+            .ok_or("missing seat proof")?;
+        if payload.len() > 4096 {
+            return Err("seat proof is too long".into());
+        }
+        let wire: BoundWire = postcard::from_bytes(payload).map_err(|e| e.to_string())?;
+        if wire.opening != self.opening {
+            return Err("the interview opening changed".into());
+        }
+        let message = receive(&wire.signed_choice, &opening_topic(topic, wire.opening))
+            .ok_or("missing signed choices")??;
+        let node = message
+            .sender
+            .parse::<iroh::PublicKey>()
+            .map_err(|e| e.to_string())?;
+        let signature =
+            ed25519_dalek::Signature::from_slice(&wire.receipt).map_err(|e| e.to_string())?;
+        let (key, statement) = match &message.subject {
+            ConsentSubject::Candidate => (
+                &self.candidate_key,
+                candidate_statement(self.opening, node.as_bytes()),
+            ),
+            ConsentSubject::Panelist { member_id } => {
+                let member = uuid::Uuid::parse_str(member_id).map_err(|e| e.to_string())?;
+                let mut statement = b"alexandria-panel-seat/1".to_vec();
+                statement.extend_from_slice(self.opening.as_bytes());
+                statement.extend_from_slice(member.as_bytes());
+                statement.extend_from_slice(&commitment(self.opening, node.as_bytes()));
+                (&self.panel_key, statement)
+            }
+        };
+        key.verify_strict(&statement, &signature)
+            .map_err(|_| "unverified interview seat")?;
+        Ok(message)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,6 +278,99 @@ mod tests {
             camera: false,
             voice: true,
         }
+    }
+
+    #[test]
+    fn an_opening_accepts_each_seats_choices_only_with_its_own_admission() {
+        use ed25519_dalek::{Signer, SigningKey};
+        let opening = uuid::Uuid::new_v4();
+        let member = uuid::Uuid::new_v4();
+        let holder = SigningKey::from_bytes(&[7; 32]);
+        let panel = SigningKey::from_bytes(&[8; 32]);
+        let candidate_node = key(1);
+        let panel_node = key(2);
+        let candidate_receipt = holder
+            .sign(&candidate_statement(
+                opening,
+                candidate_node.public().as_bytes(),
+            ))
+            .to_bytes();
+        let panel_receipt = panel
+            .sign(
+                &[
+                    b"alexandria-panel-seat/1".as_slice(),
+                    opening.as_bytes(),
+                    member.as_bytes(),
+                    &commitment(opening, panel_node.public().as_bytes()),
+                ]
+                .concat(),
+            )
+            .to_bytes();
+        let authority = SeatAuthority {
+            opening,
+            member,
+            panel_key: panel.verifying_key(),
+            candidate_key: holder.verifying_key(),
+            panel_receipt: panel_receipt.to_vec(),
+        };
+        let send = |node: &iroh::SecretKey, subject, proof: &[u8]| {
+            encode_bound(
+                ConsentMessage {
+                    subject,
+                    choices: choices(),
+                    timestamp: TIME,
+                    sender: node.public().to_string(),
+                    sender_name: None,
+                },
+                node,
+                ROOM,
+                opening,
+                proof.to_vec(),
+            )
+            .unwrap()
+        };
+        let panelist = ConsentSubject::Panelist {
+            member_id: member.to_string(),
+        };
+        let candidate = send(
+            &candidate_node,
+            ConsentSubject::Candidate,
+            &candidate_receipt,
+        );
+        assert_eq!(
+            authority.verify(&candidate, ROOM).unwrap().sender,
+            candidate_node.public().to_string()
+        );
+        assert!(authority
+            .verify(&send(&panel_node, panelist.clone(), &panel_receipt), ROOM)
+            .is_ok());
+        assert!(authority
+            .verify(
+                &send(&panel_node, ConsentSubject::Candidate, &candidate_receipt),
+                ROOM
+            )
+            .is_err());
+        assert!(authority
+            .verify(&send(&candidate_node, panelist, &panel_receipt), ROOM)
+            .is_err());
+        assert!(authority
+            .verify(
+                &send(
+                    &panel_node,
+                    ConsentSubject::Panelist {
+                        member_id: uuid::Uuid::new_v4().to_string()
+                    },
+                    &panel_receipt
+                ),
+                ROOM
+            )
+            .is_err());
+        assert!(authority.verify(&candidate, b"other-room").is_err());
+        let next = SeatAuthority {
+            opening: uuid::Uuid::new_v4(),
+            ..authority
+        };
+        assert!(next.verify(&candidate, ROOM).is_err());
     }
 
     #[test]

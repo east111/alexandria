@@ -222,6 +222,7 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
         "interview_consent_provenance",
         MIGRATION_060_INTERVIEW_CONSENT_PROVENANCE,
     ),
+    (67, "authenticated_interview_choices", include_str!("authenticated_interview_choices.sql")),
 ];
 
 const MIGRATION_060_INTERVIEW_CONSENT_PROVENANCE: &str = r#"
