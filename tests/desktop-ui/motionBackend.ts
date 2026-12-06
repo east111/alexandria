@@ -47,6 +47,12 @@ export function motionBackend({ inCall = true, theme = 'light', locale = 'en', i
       + '<p>Read more in <a href="https://example.org/further-reading">further reading</a>.</p>',
     content_cid: null, position, duration_seconds: null,
   }))
+  // One text lesson comes from the content store and lays out after entry.
+  const fetchedReading = elements[1]!.content_inline
+  elements[1]!.content_inline = null
+  elements[1]!.content_cid = 'fixture-insertion-sort'
+  const readingPositions = new Map<string, number>()
+  const completedReadings = new Set<string>()
   chapters.push({ id: 'chapter-mixed', course_id: 'course-mixed', title: 'Practice', description: null, position: 0 })
   const quiz = { title: 'Check', pass_threshold: 0.5, questions: Array.from({ length: 3 }, (_, n) => ({
     id: `q${n + 1}`, type: 'single_choice', prompt: `Which pass places item ${n + 1}?`, options: ['The first', 'The last', 'Any'], correct_indices: [1], points: 1, difficulty: 1,
@@ -166,7 +172,7 @@ export function motionBackend({ inCall = true, theme = 'light', locale = 'en', i
     get_account_status: { roles: ['learner', 'instructor'], activation_state: 'active', is_minor: false },
     get_local_did: 'did:fixture:motion', 'plugin:event|listen': 1, hydrate_catalog_courses: 0,
     list_courses: courses, list_enrollments: enrollments, list_skills: skills, list_goal_templates: templates,
-    get_progress: [], get_course_completion_status: { ready: false, missing_elements: [], required_count: 0, preview: null },
+    get_course_completion_status: { ready: false, missing_elements: [], required_count: 0, preview: null },
     assessment_plan_goal: { steps: [] }, instructor_inbox: [], search_catalog: [], decision_search: {},
     chat_status: { assessment_active: false }, chat_get_draft: '',
     get_wallet_info: { stake_address: 'stake-instructor', payment_address: 'payment-fixture', has_mnemonic_backup: true },
@@ -199,6 +205,26 @@ export function motionBackend({ inCall = true, theme = 'light', locale = 'en', i
         const last = enrollments.find(item => item.course_id === args?.courseId)?.last_element_id
         const lesson = lessons.find(item => item.id === args?.elementId) ?? lessons.find(item => item.id === last) ?? lessons[0]
         return lesson ? { chapter_id: lesson.chapter_id, element_id: lesson.id } : null
+      }
+      case 'content_resolve_text':
+        if (args?.identifier !== 'fixture-insertion-sort') return null
+        await new Promise(resolve => setTimeout(resolve, 150))
+        return fetchedReading
+      case 'get_reading_position': return readingPositions.get(String(args?.elementId)) ?? null
+      case 'save_reading_position':
+        readingPositions.set(String(args?.elementId), Number(args?.scrollTop))
+        return null
+      case 'clear_reading_position':
+        readingPositions.delete(String(args?.elementId))
+        return null
+      case 'get_progress': return Array.from(completedReadings, element_id => ({ element_id, status: 'completed' }))
+      case 'update_progress': {
+        const req = args?.req as { element_id: string, status: string }
+        if (req.status === 'completed') {
+          completedReadings.add(req.element_id)
+          readingPositions.delete(req.element_id)
+        }
+        return null
       }
       case 'record_last_lesson': {
         const found = enrollments.find(item => item.id === args?.enrollmentId)
