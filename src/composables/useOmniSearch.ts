@@ -1,14 +1,14 @@
 import { ref, shallowRef, computed, readonly } from 'vue'
 import { useLocalApi } from '@/composables/useLocalApi'
 import { onProfileLocked } from '@/composables/useProfiles'
-import type { Course, CatalogEntry, SkillInfo, Classroom, DecisionJudgment } from '@/types'
+import type { Course, CatalogEntry, SkillInfo, Classroom, DecisionJudgment, OpenedItem, SearchHistory } from '@/types'
 
 /**
  * A single result surfaced by the omni search palette.
  */
 export interface OmniSearchResult {
   id: string
-  type: 'skill' | 'course' | 'catalog' | 'classroom'
+  type: OpenedItem['kind']
   title: string
   subtitle?: string
   icon?: string
@@ -36,20 +36,8 @@ interface RecentSearchRow {
   icon?: undefined
 }
 
-type PaletteRow = RecentSearchRow | OmniSearchResult
-
-interface SearchHistory {
-  searches: { id: string; query: string; surface: string; used_at: number }[]
-  items: {
-    id: string
-    kind: OmniSearchResult['type']
-    title: string
-    subtitle: string | null
-    icon: string | null
-    route: string
-    used_at: number
-  }[]
-}
+export type PaletteRow = RecentSearchRow | OmniSearchResult
+export type HistoryCell = 'item' | 'remove'
 
 /** What the palette last did to the history, for its status region. */
 export type OmniAnnouncement = { kind: 'removed'; title: string } | { kind: 'cleared' }
@@ -67,7 +55,7 @@ const selectedIndex = ref(0)
 const history = ref<SearchHistory>({ searches: [], items: [] })
 const coarsePointer = ref(false)
 /** The highlighted row's cell: its text, or its remove button. */
-const activeCell = ref<0 | 1>(0)
+const activeCell = ref<HistoryCell>('item')
 const announcement = ref<OmniAnnouncement | null>(null)
 /** The rows Clear all removed, held in memory only while Undo is offered, exactly as the backend returned them. */
 const cleared = shallowRef<SearchHistory | null>(null)
@@ -129,7 +117,7 @@ export function useOmniSearch() {
     isOpen.value = false
     dropUndo()
     announcement.value = null
-    activeCell.value = 0
+    activeCell.value = 'item'
     history.value = { searches: [], items: [] }
     loading.value = false
     query.value = ''
@@ -147,7 +135,7 @@ export function useOmniSearch() {
     results.value = []
     history.value = { searches: [], items: [] }
     selectedIndex.value = 0
-    activeCell.value = 0
+    activeCell.value = 'item'
     if (debounceTimer) clearTimeout(debounceTimer)
     const trimmed = q.trim()
     if (!trimmed) {
@@ -205,7 +193,7 @@ export function useOmniSearch() {
       : { ...history.value, items: history.value.items.filter(item => item.id !== row.id) }
     const total = visibleItems.value.length
     selectedIndex.value = Math.max(0, Math.min(index, total - 1))
-    if (!total) activeCell.value = 0
+    if (!total) activeCell.value = 'item'
     announcement.value = { kind: 'removed', title: row.title }
     try {
       await invoke('search_history_delete', { id: row.id })
@@ -221,7 +209,7 @@ export function useOmniSearch() {
     const token = activeQueryToken
     history.value = { searches: [], items: [] }
     selectedIndex.value = 0
-    activeCell.value = 0
+    activeCell.value = 'item'
     dropUndo()
     announcement.value = { kind: 'cleared' }
     try {
@@ -304,13 +292,13 @@ export function useOmniSearch() {
     activeCell: readonly(activeCell),
     announcement: readonly(announcement),
     undoAvailable: computed(() => cleared.value !== null),
-    highlight(index: number, cell: 0 | 1 = 0) {
+    highlight(index: number, cell: HistoryCell = 'item') {
       selectedIndex.value = index
       activeCell.value = cell
       interactionToken += 1
     },
     /** Move between the highlighted row's text and its remove button. */
-    setCell(cell: 0 | 1) {
+    setCell(cell: HistoryCell) {
       if (!query.value.trim() && visibleItems.value.length) activeCell.value = cell
     },
     open,
@@ -398,7 +386,7 @@ onProfileLocked(() => {
   loading.value = false
   selectedIndex.value = 0
   history.value = { searches: [], items: [] }
-  activeCell.value = 0
+  activeCell.value = 'item'
   announcement.value = null
   dropUndo()
   pendingRecord = undefined

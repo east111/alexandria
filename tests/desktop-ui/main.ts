@@ -200,7 +200,7 @@ if (screen === 'motion') {
     notify: (kind: AppNotification['kind']) => emit('notifications:new', { session, row: backend.notify(kind) }),
     removeNotification: (kind: AppNotification['kind']) => emit('notifications:changed', { session, unread: backend.removeNotification(kind) }),
   } })
-  if (searchHistory) Object.assign(window, { searchHistoryFixture: { calls: searchHistory.calls, list: searchHistory.list } })
+  if (searchHistory) Object.assign(window, { searchHistoryFixture: searchHistory })
 } else if (screen === 'activity-log') {
   // The real activity log page over an in-memory log. `?records=<n>` seeds n
   // launches instead of the four mixed records. Calls are recorded.

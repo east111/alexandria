@@ -1,9 +1,9 @@
 import type { SettingEntry } from '@/composables/useSettings'
+import type { SearchHistory } from '@/types'
 
 interface Backend { invoke: (command: string, args?: Record<string, unknown>) => Promise<unknown> }
-interface History { searches: unknown[], items: unknown[] }
 
-const empty = (): History => ({ searches: [], items: [] })
+const empty = (): SearchHistory => ({ searches: [], items: [] })
 
 /**
  * Search history over another fixture backend: the device-scoped
@@ -14,9 +14,9 @@ const empty = (): History => ({ searches: [], items: [] })
  */
 export function withSearchHistory(base: Backend, stored: 'some' | 'none') {
   let enabled = true
-  let history: History = stored === 'none' ? empty() : {
+  let history: SearchHistory = stored === 'none' ? empty() : {
     searches: ['merge sort', 'graph search', 'recursion'].map((query, index) => ({
-      id: `search-${index + 1}`, surface: 'palette', query, used_at: 1_764_900_000_000 - index * 60_000 })),
+      id: `search-${index + 1}`, surface: 'omni', query, used_at: 1_764_900_000_000 - index * 60_000 })),
     items: [{ id: 'course:course-sorting', kind: 'course', title: 'Sorting algorithms', subtitle: null, icon: null,
       route: '/courses/course-sorting', used_at: 1_764_900_000_000 }],
   }
@@ -44,5 +44,5 @@ export function withSearchHistory(base: Backend, stored: 'some' | 'none') {
     }
     return base.invoke(command, args)
   }
-  return { invoke, calls, list: () => invoke('search_history_list') }
+  return { invoke, calls, get store() { return history }, list: () => invoke('search_history_list') as Promise<SearchHistory> }
 }

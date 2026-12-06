@@ -10,8 +10,7 @@ import { AppButton, AppSwitch, ConfirmDialog } from '@/components/ui'
 import { getProfileSessionToken } from '@/composables/profileSession'
 import { useLocalApi } from '@/composables/useLocalApi'
 import { useSetting } from '@/composables/useSettings'
-
-interface SearchHistory { searches: unknown[], items: unknown[] }
+import type { SearchHistory } from '@/types'
 
 const { t } = useI18n()
 const { invoke } = useLocalApi()
@@ -33,8 +32,9 @@ async function refresh() {
     if (session !== getProfileSessionToken()) return
     searches.value = rows.searches.length
     items.value = rows.items.length
-  } catch {
-    // A locked profile has no history to count.
+    return stored.value
+  } catch (e) {
+    if (session === getProfileSessionToken()) error.value = t('settings.security.searchHistory.failed', { msg: String(e) })
   }
 }
 
@@ -58,9 +58,20 @@ async function change(action: () => Promise<unknown>) {
   }
 }
 
-function onRememberChange(value: boolean) {
-  if (!value && stored.value) asking.value = 'off'
-  else void change(() => remember.set(value))
+async function onRememberChange(value: boolean) {
+  if (!value) {
+    const session = getProfileSessionToken()
+    busy.value = true
+    error.value = ''
+    const hasHistory = await refresh()
+    busy.value = false
+    if (session !== getProfileSessionToken() || hasHistory === undefined) return
+    if (hasHistory) {
+      asking.value = 'off'
+      return
+    }
+  }
+  await change(() => remember.set(value))
 }
 </script>
 

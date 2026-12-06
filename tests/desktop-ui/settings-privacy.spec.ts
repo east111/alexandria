@@ -4,7 +4,7 @@ import { expect, test, type Page } from '@playwright/test'
 // history, over a stubbed store (`searchHistoryBackend.ts`).
 
 type Stored = 'some' | 'none'
-type Fixture = { searchHistoryFixture: { calls: string[], list: () => Promise<{ searches: unknown[], items: unknown[] }> } }
+type Fixture = { searchHistoryFixture: ReturnType<typeof import('./searchHistoryBackend').withSearchHistory> }
 
 /** The real app shell at `path`, over a store holding some rows or none. */
 async function open(page: Page, stored: Stored, { theme = 'light', path = '/settings/security' } = {}) {
@@ -41,6 +41,23 @@ test('turning remembering off with searches stored asks once, then keeps nothing
   await remember(page).click()
   await expect(remember(page)).toHaveAttribute('aria-checked', 'false')
   await expect(page.getByRole('dialog')).toHaveCount(0)
+})
+
+test('turning remembering off asks about searches saved after Settings opened', async ({ page }) => {
+  await open(page, 'none')
+  await expect.poll(() => page.evaluate(() => (window as unknown as Fixture).searchHistoryFixture.calls)).toContain('search_history_list')
+  await page.evaluate(() => {
+    (window as unknown as Fixture).searchHistoryFixture.store.searches.push({
+      id: 'late-search', surface: 'omni', query: 'graph theory', used_at: Date.now(),
+    })
+  })
+  await remember(page).click()
+  const dialog = page.getByRole('dialog', { name: 'Stop remembering searches?' })
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(remember(page)).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByText('1 saved search', { exact: true })).toBeVisible()
+  expect(await stored(page)).toBe(1)
 })
 
 test('cancelling keeps the switch on and the searches kept', async ({ page }) => {

@@ -1,16 +1,14 @@
+import type { SearchHistory } from '@/types'
+
 /**
  * The search palette's history commands over an in-memory store, with the
  * rules the palette relies on: delete by identifier, clear returning what it
  * removed, restore putting exactly that back. Search commands answer one skill.
  */
-interface Search { id: string; surface: string; query: string; used_at: number }
-interface Item { id: string; kind: string; title: string; subtitle: string | null; icon: string | null; route: string; used_at: number }
-interface History { searches: Search[]; items: Item[] }
-
 const QUERIES = ['graph theory', 'binary search', 'cybersecurity basics', 'الگورتھم کی بنیادیں']
 
 export function omniHistoryBackend() {
-  const store: History = {
+  const store: SearchHistory = {
     searches: QUERIES.map((query, i) => ({ id: `search-${i}`, surface: 'omni', query, used_at: 1_000 - i })),
     items: [
       { id: 'skill:sorting', kind: 'skill', title: 'Sorting algorithms', subtitle: 'Apply · Algorithms', icon: null, route: '/skills/sorting', used_at: 900 },
@@ -35,7 +33,7 @@ export function omniHistoryBackend() {
         return removed
       }
       case 'search_history_restore': {
-        const history = args?.history as History
+        const history = args?.history as SearchHistory
         store.searches = history.searches
         store.items = history.items
         return null

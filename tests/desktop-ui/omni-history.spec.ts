@@ -150,6 +150,11 @@ test('in a right-to-left locale the remove button and Clear all sit at the inlin
   await field.press('Enter')
   await expect(rows).toHaveCount(5)
   await expect(dialog.getByRole('status')).toHaveText('حالیہ تلاشوں سے “graph theory” ہٹا دی گئی')
+  await expect(field).toHaveAttribute('dir', 'auto')
+  await field.fill('graph theory')
+  await expect(field).toHaveCSS('direction', 'ltr')
+  await field.fill('الگورتھم')
+  await expect(field).toHaveCSS('direction', 'rtl')
 })
 
 /** WCAG contrast of an element's text colour against the palette's card. */

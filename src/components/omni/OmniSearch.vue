@@ -11,9 +11,10 @@ import { computed, nextTick, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useModalFocus } from '@/composables/useModalFocus'
 import { useRouter } from 'vue-router'
-import { useOmniSearch } from '@/composables/useOmniSearch'
+import { useOmniSearch, type HistoryCell } from '@/composables/useOmniSearch'
 import { useKeyboardShortcuts } from '@/composables/useKeyboardShortcuts'
-import MotionList from '@/components/ui/MotionList.vue'
+import { MotionList } from '@/components/ui'
+import OmniRowContent from './OmniRowContent.vue'
 
 const router = useRouter()
 const { t } = useI18n()
@@ -71,11 +72,14 @@ const sections = computed(() => {
 })
 
 const rowId = (index: number) => `${id}-row-${index}`
-const cellId = (index: number, cell: 0 | 1) => `${id}-cell-${index}-${cell}`
+const cellId = (index: number, cell: HistoryCell) => `${id}-cell-${index}-${cell}`
 const headerId = (key: string) => `${id}-${key}-label`
 const popupId = (key: string) => `${id}-${key}`
 
-const popupIds = computed(() => visibleItems.value.length ? sections.value.map(s => popupId(s.key)).join(' ') : undefined)
+const popupIds = computed(() => {
+  if (!visibleItems.value.length) return undefined
+  return historyMode.value ? sections.value.map(s => popupId(s.key)).join(' ') : popupId('results')
+})
 const activeDescendant = computed(() => {
   if (!visibleItems.value[selectedIndex.value]) return undefined
   return historyMode.value ? cellId(selectedIndex.value, activeCell.value) : rowId(selectedIndex.value)
@@ -109,14 +113,14 @@ function onKeydown(e: KeyboardEvent) {
   } else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && historyMode.value) {
     // The remove cell sits at the inline end: the right in left-to-right, the left in right-to-left.
     e.preventDefault()
-    const rtl = getComputedStyle(e.currentTarget as HTMLElement).direction === 'rtl'
-    setCell((e.key === 'ArrowRight') !== rtl ? 1 : 0)
+    const rtl = !!dialog.value && getComputedStyle(dialog.value).direction === 'rtl'
+    setCell((e.key === 'ArrowRight') !== rtl ? 'remove' : 'item')
   } else if ((e.key === 'Delete' || e.key === 'Backspace') && e.shiftKey && historyMode.value) {
     e.preventDefault()
     void remove()
   } else if (e.key === 'Enter') {
     e.preventDefault()
-    if (historyMode.value && activeCell.value === 1) {
+    if (historyMode.value && activeCell.value === 'remove') {
       void remove()
       return
     }
@@ -205,8 +209,10 @@ watch(isOpen, async (val) => {
                 :value="query"
                 type="text"
                 role="combobox"
+                dir="auto"
                 autocomplete="off"
                 aria-autocomplete="list"
+                :aria-haspopup="historyMode ? 'grid' : 'listbox'"
                 :aria-label="$t('omni.ariaLabel')"
                 :aria-expanded="visibleItems.length > 0"
                 :aria-controls="popupIds"
@@ -221,7 +227,7 @@ watch(isOpen, async (val) => {
                 esc
               </kbd>
               <!-- On a phone the palette fills the screen, so it carries its own way out. -->
-              <button type="button" class="omni-cancel sm:hidden text-sm text-primary" @click="close">
+              <button type="button" class="omni-cancel pressable sm:hidden text-sm text-primary" @click="close">
                 {{ $t('common.actions.cancel') }}
               </button>
             </div>
@@ -278,33 +284,15 @@ watch(isOpen, async (val) => {
                       @click="onClickItem(index)"
                       @mousemove="highlight(index)"
                     >
-                      <div :id="cellId(index, 0)" role="gridcell" class="pressable flex-1 min-w-0 flex items-center gap-3 py-2 *:pointer-events-none">
-                        <span v-if="item.icon" class="text-base flex-shrink-0" aria-hidden="true">{{ item.icon }}</span>
-                        <span v-else class="w-4 h-4 flex-shrink-0 text-muted-foreground" aria-hidden="true">
-                          <svg v-if="item.type === 'search'" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                            <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-                          </svg>
-                          <svg v-else-if="item.type === 'skill'" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                            <path stroke-linecap="round" stroke-linejoin="round" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
-                          </svg>
-                          <svg v-else-if="item.type === 'course' || item.type === 'catalog'" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                            <path stroke-linecap="round" stroke-linejoin="round" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
-                          </svg>
-                          <svg v-else-if="item.type === 'classroom'" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                            <path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a4 4 0 00-3-3.87M9 20H4v-2a3 3 0 015.356-1.857M17 10.5a4 4 0 10-8 0 4 4 0 008 0z" />
-                          </svg>
-                        </span>
-                        <span class="flex-1 min-w-0">
-                          <span dir="auto" class="block text-sm truncate">{{ item.title }}</span>
-                          <span v-if="item.subtitle" dir="auto" class="block text-xs text-muted-foreground truncate">{{ item.subtitle }}</span>
-                        </span>
+                      <div :id="cellId(index, 'item')" role="gridcell" class="pressable flex-1 min-w-0 flex items-center gap-3 py-2 *:pointer-events-none">
+                        <OmniRowContent :item="item" />
                       </div>
-                      <div :id="cellId(index, 1)" role="gridcell" class="flex-shrink-0">
+                      <div :id="cellId(index, 'remove')" role="gridcell" class="flex-shrink-0">
                         <button
                           type="button"
                           tabindex="-1"
                           class="omni-remove pressable"
-                          :data-omni-cell-active="index === selectedIndex && activeCell === 1"
+                          :data-omni-cell-active="index === selectedIndex && activeCell === 'remove'"
                           :aria-label="$t('omni.removeLabel', { title: item.title })"
                           @click.stop="onRemove(index)"
                         >
@@ -321,11 +309,14 @@ watch(isOpen, async (val) => {
               <!-- Results list -->
               <div
                 v-else-if="visibleItems.length > 0"
+                :id="popupId('results')"
+                role="listbox"
+                :aria-label="$t('omni.ariaLabel')"
                 ref="listRef"
                 class="omni-list overflow-y-auto py-2"
               >
-                <div v-for="section in sections" :id="popupId(section.key)" :key="section.key" role="listbox" :aria-labelledby="headerId(section.key)" class="mb-1">
-                  <p :id="headerId(section.key)" class="px-4 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                <div v-for="section in sections" :key="section.key" role="group" :aria-labelledby="headerId(section.key)" class="mb-1">
+                  <p aria-hidden="true" :id="headerId(section.key)" class="px-4 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                     {{ $t(`omni.${section.key}`) }}
                   </p>
                   <!-- A result's children take no pointer: WebKit drops :active when a press lands on a clipped (truncated) child. -->
@@ -348,27 +339,7 @@ watch(isOpen, async (val) => {
                       @click="onClickItem(index)"
                       @mousemove="highlight(index)"
                     >
-                      <span v-if="item.icon" class="text-base flex-shrink-0">{{ item.icon }}</span>
-                      <span v-else class="w-4 h-4 flex-shrink-0 text-muted-foreground">
-                        <svg v-if="item.type === 'skill'" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                          <path stroke-linecap="round" stroke-linejoin="round" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
-                        </svg>
-                        <svg v-else-if="item.type === 'course' || item.type === 'catalog'" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                          <path stroke-linecap="round" stroke-linejoin="round" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
-                        </svg>
-                        <svg v-else-if="item.type === 'classroom'" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                          <path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a4 4 0 00-3-3.87M9 20H4v-2a3 3 0 015.356-1.857M17 10.5a4 4 0 10-8 0 4 4 0 008 0z" />
-                        </svg>
-                      </span>
-                      <span class="flex-1 min-w-0">
-                        <span dir="auto" class="block text-sm truncate">{{ item.title }}</span>
-                        <span
-                          v-if="item.subtitle"
-                          class="block text-xs text-muted-foreground truncate"
-                        >
-                          {{ item.subtitle }}
-                        </span>
-                      </span>
+                      <OmniRowContent :item="item" />
                     </button>
                   </TransitionGroup>
                 </div>
