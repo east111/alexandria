@@ -10,7 +10,6 @@ use crate::profile::scope::ProfileState as State;
 use rusqlite::OptionalExtension;
 use serde::Serialize;
 
-use crate::ai_chat::vocab::refused;
 use crate::commands::pairing::NodeHandle;
 use crate::crypto::guardian as invite_codec;
 use crate::db::executor::{DatabaseExecutor, DatabaseWorkload};
@@ -395,7 +394,7 @@ async fn send_link_request(
                 )
                 .await
         }
-        GuardianResponse::Acknowledged => Ok(()),
+        GuardianResponse::Acknowledged { .. } => Ok(()),
         GuardianResponse::Unauthorized => {
             let id = link_id.to_string();
             db_executor.execute(workload,lease.clone(),"guardian.offer.closed",move |db| {
@@ -627,8 +626,9 @@ pub(super) async fn send_active_request(
         .map_err(|e| e.to_string())
 }
 
-/// Ward side: send every open approval request to this guardian. The
-/// guardian stores each once, so re-sending until a decision arrives is safe.
+/// Ward side: send this guardian every request it has not heard yet, and
+/// how the ones it holds settled. The guardian stores each request once, so
+/// re-sending until it acknowledges is safe.
 async fn send_approval_requests(
     db_executor: &DatabaseExecutor,
     lease: &crate::profile::scope::ProfileLease,
@@ -638,22 +638,38 @@ async fn send_approval_requests(
     key: &[u8; 32],
     peer_str: &str,
 ) -> Result<(), String> {
-    let pending: Vec<crate::ai_access::ApprovalRequest> = db_executor
+    let owned_link = link_id.to_string();
+    let outgoing: Vec<crate::guardian_approval::Outgoing> = db_executor
         .execute(
             workload,
             lease.clone(),
-            "guardian.approvals.pending",
-            |db| crate::ai_access::pending_approvals(db.conn(), 20).map_err(refused),
+            "guardian.approvals.outgoing",
+            move |db| {
+                crate::guardian_approval::outgoing(db.conn(), &owned_link)
+                    .map_err(|e| e.to_string())
+            },
         )
         .await?;
-    if pending.is_empty() {
+    if outgoing.is_empty() {
         return Ok(());
     }
     let peer: libp2p::PeerId = peer_str.parse().map_err(|e| format!("bad peer id: {e}"))?;
     if !confirm_recipient_access(db_executor, lease, workload, node_handle, link_id, peer).await? {
         return Ok(());
     }
-    for request in pending {
+    for message in outgoing {
+        let request = match &message {
+            crate::guardian_approval::Outgoing::Request(request) => {
+                GuardianRequest::ApprovalRequest {
+                    link_id: link_id.to_string(),
+                    sealed: proto::seal(key, request)?,
+                }
+            }
+            crate::guardian_approval::Outgoing::Update(update) => GuardianRequest::ApprovalUpdate {
+                link_id: link_id.to_string(),
+                sealed: proto::seal(key, update)?,
+            },
+        };
         let response = send_active_request(
             db_executor,
             lease,
@@ -661,15 +677,30 @@ async fn send_approval_requests(
             node_handle,
             peer,
             link_id,
-            GuardianRequest::ApprovalRequest {
-                link_id: link_id.into(),
-                sealed: proto::seal(key, &request)?,
-            },
+            request,
             "ward",
         )
         .await?;
         match response {
-            GuardianResponse::Acknowledged => {}
+            GuardianResponse::Acknowledged { .. } => {
+                let link = link_id.to_string();
+                db_executor
+                    .execute(
+                        workload,
+                        lease.clone(),
+                        "guardian.approvals.sent",
+                        move |db| {
+                            crate::guardian_approval::mark_sent(
+                                db.conn(),
+                                &link,
+                                message.request_id(),
+                                message.status(),
+                            )
+                            .map_err(|e| e.to_string())
+                        },
+                    )
+                    .await?;
+            }
             GuardianResponse::Unauthorized => {
                 return Err("guardian no longer recognises this link".into())
             }
@@ -680,7 +711,7 @@ async fn send_approval_requests(
     Ok(())
 }
 
-/// Guardian side: deliver decisions the ward has not acknowledged yet.
+/// Guardian side: deliver answers the ward has not acknowledged yet.
 async fn deliver_approval_decisions(
     db_executor: &DatabaseExecutor,
     lease: &crate::profile::scope::ProfileLease,
@@ -697,7 +728,8 @@ async fn deliver_approval_decisions(
             lease.clone(),
             "guardian.approvals.undelivered",
             move |db| {
-                crate::ai_access::undelivered_decisions(db.conn(), &owned_link).map_err(refused)
+                crate::guardian_approval::undelivered(db.conn(), &owned_link)
+                    .map_err(|e| e.to_string())
             },
         )
         .await?;
@@ -705,8 +737,8 @@ async fn deliver_approval_decisions(
         return Ok(());
     }
     let peer: libp2p::PeerId = peer_str.parse().map_err(|e| format!("bad peer id: {e}"))?;
-    for decision in undelivered {
-        let sealed = proto::seal(key, &decision)?;
+    for answer in undelivered {
+        let sealed = proto::seal(key, &answer)?;
         let response = send_active_request(
             db_executor,
             lease,
@@ -714,7 +746,7 @@ async fn deliver_approval_decisions(
             node_handle,
             peer,
             link_id,
-            GuardianRequest::ApprovalDecision {
+            GuardianRequest::ApprovalAnswer {
                 link_id: link_id.into(),
                 sealed,
             },
@@ -722,7 +754,7 @@ async fn deliver_approval_decisions(
         )
         .await?;
         match response {
-            GuardianResponse::Acknowledged => {
+            GuardianResponse::Acknowledged { .. } => {
                 let link = link_id.to_string();
                 db_executor
                     .execute(
@@ -730,10 +762,10 @@ async fn deliver_approval_decisions(
                         lease.clone(),
                         "guardian.approvals.delivered",
                         move |db| {
-                            // Only if the decision did not change while it was in flight.
-                            crate::ai_access::mark_delivered(db.conn(), &link, &decision)
+                            // Only if the answer did not change while it was in flight.
+                            crate::guardian_approval::mark_delivered(db.conn(), &link, &answer)
                                 .map(|_| ())
-                                .map_err(refused)
+                                .map_err(|e| e.to_string())
                         },
                     )
                     .await?;
@@ -741,55 +773,118 @@ async fn deliver_approval_decisions(
             GuardianResponse::Unauthorized => {
                 return Err("ward no longer recognises this link".into())
             }
-            GuardianResponse::Error(e) => log::debug!("guardian: decision not applied: {e}"),
+            GuardianResponse::Error(e) => log::debug!("guardian: answer not applied: {e}"),
             other => return Err(format!("unexpected response: {other:?}")),
         }
     }
     Ok(())
 }
 
+/// Guardian side: every request from the profile's wards, newest first.
 #[tauri::command]
-pub async fn guardian_list_ai_requests(
+pub async fn guardian_list_requests(
     state: State<'_, AppState>,
-) -> Result<Vec<crate::domain::guardian_ai::GuardianAiRequest>, String> {
+) -> Result<Vec<crate::guardian_approval::GuardianWardRequest>, String> {
     state
         .db_executor
         .execute(
             DatabaseWorkload::Learner,
             state.profile_lease(),
-            "guardian.ai-requests",
-            |db| crate::ai_access::ward_requests(db.conn()).map_err(refused),
+            "guardian.requests",
+            |db| crate::guardian_approval::ward_requests(db.conn()).map_err(|e| e.to_string()),
         )
         .await
 }
 
-/// Approve, decline, or withdraw an approval. The decision reaches the ward
-/// on the next guardian sync.
+/// Guardian side: Allow, Don't allow, or Withdraw an allowed request. The
+/// answer reaches the ward on the next guardian sync.
 #[tauri::command]
-pub async fn guardian_decide_ai_request(
+pub async fn guardian_answer_request(
     state: State<'_, AppState>,
     request_id: String,
     link_id: String,
-    approve: bool,
+    answer: crate::guardian_approval::GuardianAnswer,
 ) -> Result<(), String> {
     state
         .db_executor
         .execute(
             DatabaseWorkload::Learner,
             state.profile_lease(),
-            "guardian.ai-decide",
+            "guardian.requests.answer",
             move |db| {
-                let changed = crate::ai_access::record_guardian_decision(
+                let recorded = crate::guardian_approval::answer(
                     db.conn(),
                     &link_id,
                     &request_id,
-                    approve,
+                    answer,
+                    chrono::Utc::now(),
                 )
-                .map_err(refused)?;
-                if !changed {
+                .map_err(|e| e.to_string())?;
+                if !recorded {
                     return Err("not_found: this request is no longer available".into());
                 }
                 Ok(())
+            },
+        )
+        .await
+}
+
+/// Ward side: every request this profile made, newest first.
+#[tauri::command]
+pub async fn guardian_my_requests(
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::guardian_approval::WardApproval>, String> {
+    state
+        .db_executor
+        .execute(
+            DatabaseWorkload::Learner,
+            state.profile_lease(),
+            "guardian.my-requests",
+            |db| {
+                let conn = db.conn();
+                crate::guardian_approval::expire_due(conn, chrono::Utc::now())
+                    .map_err(|e| e.to_string())?;
+                crate::guardian_approval::requests(conn).map_err(|e| e.to_string())
+            },
+        )
+        .await
+}
+
+/// Ward side: take back a request nobody has answered. What was pending is
+/// deleted; the guardians hear on the next sync.
+#[tauri::command]
+pub async fn guardian_cancel_request(
+    state: State<'_, AppState>,
+    request_id: String,
+) -> Result<crate::guardian_approval::WardApproval, String> {
+    state
+        .db_executor
+        .execute(
+            DatabaseWorkload::Learner,
+            state.profile_lease(),
+            "guardian.my-requests.cancel",
+            move |db| {
+                crate::guardian_approval::cancel(db.conn(), &request_id, chrono::Utc::now())
+                    .map_err(|e| e.to_string())
+            },
+        )
+        .await
+}
+
+/// Ward side: dismiss the notice of how a request ended.
+#[tauri::command]
+pub async fn guardian_dismiss_request(
+    state: State<'_, AppState>,
+    request_id: String,
+) -> Result<(), String> {
+    state
+        .db_executor
+        .execute(
+            DatabaseWorkload::Learner,
+            state.profile_lease(),
+            "guardian.my-requests.dismiss",
+            move |db| {
+                crate::guardian_approval::dismiss(db.conn(), &request_id).map_err(|e| e.to_string())
             },
         )
         .await
@@ -916,7 +1011,7 @@ async fn drain_outbox_for_link(
                     break;
                 }
                 if notice {
-                    if !matches!(response, GuardianResponse::Acknowledged) {
+                    if !matches!(response, GuardianResponse::Acknowledged { .. }) {
                         break;
                     }
                     remote_active = confirm_recipient_access(
@@ -931,7 +1026,7 @@ async fn drain_outbox_for_link(
                 }
                 if let GuardianResponse::Merged { rows } = response {
                     delivered += rows;
-                } else if matches!(response, GuardianResponse::Acknowledged) {
+                } else if matches!(response, GuardianResponse::Acknowledged { .. }) {
                     delivered += 1;
                 }
             }

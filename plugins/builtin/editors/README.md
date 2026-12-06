@@ -22,10 +22,12 @@ actual editing and grading happen in the language elements.
 ## Scope
 
 `editors` and its language plugins are **course-scoped** (`manifest.scope =
-"course"`): they are not installed at startup for everyone. They install the
-first time a learner enrolls in a course that requires them, and precompile
-their graders as part of that install so the first submission is fast. Once
-installed they are machine-wide (shared by any course needing the same plugin).
+"course"`): they are not installed at startup for everyone. They install when
+a learner enrolls in a course that requires them, an author saves a lesson
+with one, or one of their activities is opened, and precompile their graders
+as part of that install so the first submission is fast. Graders run from the
+bytes in the app binary; only the compiled cache is written to disk. Once
+installed they are shared by any course on the profile that needs them.
 
 ## Dependency behaviour
 

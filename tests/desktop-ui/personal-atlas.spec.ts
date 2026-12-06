@@ -1,15 +1,17 @@
 import { expect, test } from '@playwright/test'
+import { expectDialogStandsOff } from './dialogElevation'
 
 test('RTL page stays within the viewport with the real locale dropdown stylesheet loaded', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto('/tests/desktop-ui/?screen=personal-atlas&view=detailed&theme=light&locale=ur&scenario=stress')
+  await page.goto('/tests/desktop-ui/?screen=personal-atlas&view=detailed&expanded=detailed&theme=light&locale=ur&scenario=stress')
   await expect(page.locator('.fixture-sidebar')).toBeVisible()
   expect(await page.locator('html').evaluate(el => getComputedStyle(el).transform)).toBe('none')
   const bounds = await page.locator('.personal-fixture').boundingBox()
   expect(bounds!.x).toBeGreaterThanOrEqual(0)
   expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390)
   await page.locator('.tabs button').nth(1).click()
-  await page.getByRole('searchbox').fill('stewardship')
+  // The field is named in the page's language, so it is found by its place.
+  await page.locator('.atlas input[type="search"]').fill('stewardship')
   await page.locator('.atlas-list button').click()
   await expect(page.locator('.atlas-inspector').getByRole('heading', { level: 2 })).toContainText('community stewardship')
   await page.screenshot({ animations: 'disabled', path: testInfo.outputPath('personal-mobile-rtl.png'), fullPage: true })
@@ -19,34 +21,34 @@ for (const theme of ['light', 'dark']) {
   test(`${theme} personal page and modal restore detail navigation, levels and controls`, async ({ page }, testInfo) => {
     const errors: string[] = []
     page.on('pageerror', error => errors.push(error.message))
-    await page.goto(`/tests/desktop-ui/?screen=personal-atlas&view=detailed&theme=${theme}`)
+    await page.goto(`/tests/desktop-ui/?screen=personal-atlas&view=detailed&expanded=detailed&theme=${theme}`)
     const sidebar = page.locator('.fixture-sidebar')
     await expect(sidebar).toContainText('Computer Science')
-    await expect(sidebar).toContainText('2 Understand')
+    await expect(sidebar.getByRole('button', { name: 'Big-O Analysis, earned, Bloom level 2 Understand', exact: true })).toBeVisible()
     await page.getByRole('tab', { name: 'My Graph', exact: true }).click()
     const atlas = page.locator('.fixture-page .atlas')
-    await expect(atlas.getByRole('heading', { name: '1 earned · 102 Ready · 103 loaded skills' })).toBeVisible()
+    await expect(atlas.getByRole('heading', { name: '1 earned · 112 Ready · 113 loaded skills' })).toBeVisible()
     await page.screenshot({ animations: 'disabled', path: testInfo.outputPath('personal-overview.png'), fullPage: true })
-    await atlas.getByRole('searchbox').fill('Big-O')
+    await atlas.getByRole('combobox', { name: 'Search all skills' }).fill('Big-O')
     await atlas.getByRole('list', { name: 'Full-label skill list' }).getByRole('button').click()
-    await atlas.getByRole('button', { name: 'Zoom in', exact: true }).click()
+    await atlas.locator('.atlas-map').press('+')
     await atlas.getByRole('button', { name: 'Focus dependents', exact: true }).click()
     const map = atlas.locator('.atlas-map')
     const camera = await map.getAttribute('data-camera')
     await atlas.getByRole('button', { name: 'Open skill', exact: true }).click()
     await expect(page.locator('output')).toHaveText('/skills/skill_big_o')
     await page.getByRole('button', { name: 'Back to all skills', exact: true }).click()
-    await expect(atlas.getByRole('searchbox')).toHaveValue('Big-O')
+    await expect(atlas.getByRole('combobox', { name: 'Search all skills' })).toHaveValue('Big-O')
     await expect(map).toHaveAttribute('data-camera', camera!)
     await expect(atlas.getByRole('button', { name: 'Focus dependents', exact: true })).toHaveAttribute('aria-pressed', 'true')
     await page.getByRole('button', { name: 'Simulate level update' }).click()
     await expect(atlas.locator('.atlas-inspector')).toContainText('5 Evaluate')
-    await expect(sidebar).toContainText('5 Evaluate')
+    await expect(sidebar.getByRole('button', { name: 'Big-O Analysis, earned, Bloom level 5 Evaluate', exact: true })).toBeVisible()
     await sidebar.getByRole('button', { name: /Expand skill map/ }).click()
     const dialog = page.getByRole('dialog')
-    await dialog.getByRole('searchbox').fill('Big-O')
+    await dialog.getByRole('combobox', { name: 'Search all skills' }).fill('Big-O')
     await dialog.getByRole('list').getByRole('button').click()
-    await dialog.getByRole('button', { name: 'Zoom in', exact: true }).click()
+    await dialog.locator('.atlas-map').press('+')
     const modalCamera = await dialog.locator('.atlas-map').getAttribute('data-camera')
     await page.screenshot({ animations: 'disabled', path: testInfo.outputPath('personal-modal.png'), fullPage: true })
     await dialog.getByRole('button', { name: 'Open skill', exact: true }).click()
@@ -55,7 +57,7 @@ for (const theme of ['light', 'dark']) {
     await page.getByRole('button', { name: 'History back', exact: true }).click()
     await expect(dialog).toBeVisible()
     await expect(dialog.locator('.atlas-map')).toHaveAttribute('data-camera', modalCamera!)
-    await expect(dialog.getByRole('searchbox')).toHaveValue('Big-O')
+    await expect(dialog.getByRole('combobox', { name: 'Search all skills' })).toHaveValue('Big-O')
     await dialog.getByRole('button', { name: 'Close', exact: true }).focus()
     await page.keyboard.press('Shift+Tab')
     expect(await dialog.evaluate(el => el.contains(document.activeElement))).toBe(true)
@@ -65,14 +67,14 @@ for (const theme of ['light', 'dark']) {
     await page.getByRole('button', { name: 'Lock profile', exact: true }).click()
     await expect(atlas).toHaveCount(0)
     await page.getByRole('button', { name: 'Unlock another profile', exact: true }).click()
-    await expect(sidebar).not.toContainText('5 Evaluate')
+    await expect(sidebar).toContainText('0 earned · 113 Ready · 113 loaded skills')
     await page.getByRole('tab', { name: 'My Graph', exact: true }).click()
     // The next profile never chose a view, so it opens in Simple rather than the last profile's Detailed.
     await expect(atlas.getByRole('button', { name: 'Simple', exact: true })).toHaveAttribute('aria-pressed', 'true')
-    await expect(atlas.getByRole('searchbox')).toHaveCount(0)
+    await expect(atlas.getByRole('group', { name: 'Skill map' }).locator('.web-dot')).toHaveCount(113)
     await atlas.getByRole('button', { name: 'Detailed', exact: true }).click()
-    await expect(atlas.getByRole('searchbox')).toHaveValue('')
-    await expect(atlas.getByRole('heading', { name: '0 earned · 103 Ready · 103 loaded skills' })).toBeVisible()
+    await expect(atlas.getByRole('combobox', { name: 'Search all skills' })).toHaveValue('')
+    await expect(atlas.getByRole('heading', { name: '0 earned · 113 Ready · 113 loaded skills' })).toBeVisible()
     expect(errors).toEqual([])
   })
 }
@@ -80,10 +82,10 @@ for (const theme of ['light', 'dark']) {
 test('mobile modal handles long labels, learning and reduced motion without leaving a scroll lock', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  await page.goto('/tests/desktop-ui/?screen=personal-atlas&view=detailed&theme=dark&scenario=stress')
+  await page.goto('/tests/desktop-ui/?screen=personal-atlas&view=detailed&expanded=detailed&theme=dark&scenario=stress')
   await page.getByRole('button', { name: /Expand skill map/ }).click()
   const dialog = page.getByRole('dialog')
-  await dialog.getByRole('searchbox').fill('stewardship')
+  await dialog.getByRole('combobox', { name: 'Search all skills' }).fill('stewardship')
   await dialog.getByRole('list').getByRole('button').click()
   await expect(dialog.locator('.atlas-inspector h2')).toContainText('community stewardship')
   await expect(dialog.locator('.atlas-inspector')).toContainText('Earned level unavailable')
@@ -104,8 +106,8 @@ test('mobile modal handles long labels, learning and reduced motion without leav
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false)
 })
 
-test('mouse drag changes camera without opening a skill and ordinary wheel scroll still moves the page', async ({ page }) => {
-  await page.goto('/tests/desktop-ui/?screen=personal-atlas&view=detailed')
+test('mouse drag pans without opening a skill, the wheel zooms the map under the pointer, and the page scrolls from outside it', async ({ page }) => {
+  await page.goto('/tests/desktop-ui/?screen=personal-atlas&view=detailed&expanded=detailed')
   await page.getByRole('tab', { name: 'My Graph', exact: true }).click()
   await page.getByRole('button', { name: 'Explore Computer Science', exact: true }).click()
   const map = page.locator('.atlas-map')
@@ -118,46 +120,109 @@ test('mouse drag changes camera without opening a skill and ordinary wheel scrol
   await page.mouse.up()
   await expect(map).not.toHaveAttribute('data-camera', original!)
   await expect(page.locator('.atlas-inspector h2')).toHaveCount(0)
-  const before = await page.locator('.personal-fixture').evaluate(el => el.scrollTop)
+  // Over the map the wheel zooms it, as on any map, and the page stays where it is.
+  const scroller = page.locator('.personal-fixture')
+  const before = await scroller.evaluate(el => el.scrollTop)
+  const zoom = async () => Number((await map.getAttribute('data-camera'))?.split(' ')[2])
+  const startZoom = await zoom()
+  await page.mouse.move(box.x + box.width / 2, box.y + 250)
+  await page.mouse.wheel(0, -300)
+  await expect.poll(zoom).toBeGreaterThan(startZoom)
+  expect(await scroller.evaluate(el => el.scrollTop)).toBe(before)
+  // Back out with the wheel; there are no zoom or pan buttons.
+  const wheeled = await zoom()
+  await page.mouse.wheel(0, 150)
+  await expect.poll(zoom).toBeLessThan(wheeled)
+  await expect(page.getByRole('button', { name: /Zoom|Move map/ })).toHaveCount(0)
+  // Outside the map the wheel scrolls the page.
+  await page.mouse.move(6, 400)
   await page.mouse.wheel(0, 300)
-  await expect.poll(() => page.locator('.personal-fixture').evaluate(el => el.scrollTop)).toBeGreaterThan(before)
+  await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBeGreaterThan(before)
 })
 
 test.describe('native touch navigation', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
-  test('horizontal swipe pans while vertical swipe scrolls the page', async ({ page, browserName }) => {
-    test.skip(browserName !== 'chromium', 'Native touch synthesis uses Chromium CDP; WebKit covers taps, controls and responsive layout.')
-    await page.goto('/tests/desktop-ui/?screen=personal-atlas&view=detailed')
-    await page.getByRole('tab', { name: 'My Graph', exact: true }).tap()
-    await page.getByRole('button', { name: 'Explore Computer Science', exact: true }).tap()
-    const map = page.locator('.atlas-map')
-    await map.scrollIntoViewIfNeeded()
-    const box = (await map.boundingBox())!
-    const cdp = await page.context().newCDPSession(page)
-    const swipe = async (fromX: number, fromY: number, dx: number, dy: number) => {
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: fromX, y: fromY }] })
-      for (let i = 1; i <= 8; i++) {
-        await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: fromX + dx * i / 8, y: fromY + dy * i / 8 }] })
-      }
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-    }
-    const camera = await map.getAttribute('data-camera')
-    await swipe(box.x + 220, box.y + 240, -110, 0)
-    await expect(map).not.toHaveAttribute('data-camera', camera!)
-    const afterPan = await map.getAttribute('data-camera')
-    const beforeScroll = await page.locator('.personal-fixture').evaluate(el => el.scrollTop)
-    await swipe(box.x + 180, box.y + 260, 0, -160)
-    await expect.poll(() => page.locator('.personal-fixture').evaluate(el => el.scrollTop)).toBeGreaterThan(beforeScroll)
-    await expect(map).toHaveAttribute('data-camera', afterPan!)
-    await cdp.detach()
+  test('the expanded phone graph gives the canvas the screen and keeps display controls reachable', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 })
+    await page.goto('/tests/desktop-ui/?screen=personal-atlas')
+    await page.getByRole('button', { name: /Expand skill map/ }).click()
+    const dialog = page.getByRole('dialog')
+    const map = dialog.getByRole('group', { name: 'Skill map' })
+    await expect(map).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeFocused()
+    // Two 12px gutters, the map border and WebKit's 8px scrollbar.
+    await expect.poll(() => map.evaluate(el => el.clientWidth)).toBeGreaterThanOrEqual(286)
+    await expect(map).toBeInViewport({ ratio: 0.75 })
+    await expect(dialog.getByRole('complementary')).toHaveCount(0)
+    await expect(dialog.locator('.map-tools')).toHaveCount(0)
+    const search = dialog.getByRole('combobox', { name: 'Search all skills' })
+    await search.fill('Big-O')
+    const reset = dialog.getByRole('button', { name: 'Reset exploration', exact: true })
+    await reset.tap()
+    await expect(search).toHaveValue('')
+    const display = dialog.getByRole('button', { name: 'Display', exact: true })
+    await display.click()
+    const names = dialog.getByRole('button', { name: 'Names', exact: true })
+    await names.click()
+    await display.click()
+    await expect(names).toBeHidden()
+    await display.click()
+    await expect(names).toHaveAttribute('aria-pressed', 'true')
   })
+
+  for (const view of ['detailed', 'simple']) {
+    test(`dragging pans in both directions and a two-finger pinch zooms the ${view} map`, async ({ page, browserName }) => {
+      test.skip(browserName !== 'chromium', 'Native touch synthesis uses Chromium CDP; WebKit covers taps, controls and responsive layout.')
+      await page.goto(`/tests/desktop-ui/?screen=personal-atlas&view=${view}`)
+      await page.getByRole('tab', { name: 'My Graph', exact: true }).tap()
+      if (view === 'detailed') await page.getByRole('button', { name: 'Explore Computer Science', exact: true }).tap()
+      const map = page.locator('.atlas-map')
+      await map.scrollIntoViewIfNeeded()
+      const box = (await map.boundingBox())!
+      const cdp = await page.context().newCDPSession(page)
+      const swipe = async (fromX: number, fromY: number, dx: number, dy: number) => {
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: fromX, y: fromY }] })
+        for (let i = 1; i <= 8; i++) {
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: fromX + dx * i / 8, y: fromY + dy * i / 8 }] })
+        }
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      }
+      const camera = await map.getAttribute('data-camera')
+      await swipe(box.x + box.width - 8, box.y + 18, -110, 0)
+      await expect(map).not.toHaveAttribute('data-camera', camera!)
+      const afterPan = await map.getAttribute('data-camera')
+      const beforeScroll = await page.locator('.personal-fixture').evaluate(el => el.scrollTop)
+      await swipe(box.x + 8, box.y + 260, 0, -160)
+      await expect(map).not.toHaveAttribute('data-camera', afterPan!)
+      expect(await page.locator('.personal-fixture').evaluate(el => el.scrollTop)).toBe(beforeScroll)
+      await expect(page.getByRole('button', { name: 'Zoom in' })).toHaveCount(0)
+      const beforeZoom = Number((await map.getAttribute('data-camera'))?.split(' ')[2])
+      const contacts = (radius: number) => [1, -1].map((side, id) => ({
+        x: box.x + box.width / 2 + side * radius, y: box.y + 240, id,
+      }))
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: contacts(30) })
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: contacts(50) })
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      await expect.poll(async () => Number((await map.getAttribute('data-camera'))?.split(' ')[2])).toBeGreaterThan(beforeZoom * 1.5)
+      await expect(page.locator('.atlas-inspector h2')).toHaveCount(0)
+      // Below the map: Simple shows its legend there, Detailed its help line.
+      const help = page.locator(view === 'simple' ? '.map-legend' : '.map-help')
+      await help.scrollIntoViewIfNeeded()
+      const outside = (await help.boundingBox())!
+      const scrollContainer = page.locator('.personal-fixture')
+      const scrollTop = await scrollContainer.evaluate(el => el.scrollTop)
+      await swipe(outside.x + outside.width / 2, outside.y + outside.height / 2, 0, -140)
+      await expect.poll(() => scrollContainer.evaluate(el => el.scrollTop)).toBeGreaterThan(scrollTop)
+      await cdp.detach()
+    })
+  }
 })
 
 for (const theme of ['light', 'dark']) {
   test(`${theme} Bloom emphasis changes overview and list while earned learning opens an enrollable course`, async ({ page }, testInfo) => {
     const errors: string[] = []
     page.on('pageerror', error => errors.push(error.message))
-    await page.goto(`/tests/desktop-ui/?screen=personal-atlas&view=detailed&theme=${theme}`)
+    await page.goto(`/tests/desktop-ui/?screen=personal-atlas&view=detailed&expanded=detailed&theme=${theme}`)
     await page.getByRole('tab', { name: 'My Graph', exact: true }).click()
     const atlas = page.locator('.fixture-page .atlas')
     const list = atlas.getByRole('list', { name: 'Full-label skill list' })
@@ -172,7 +237,7 @@ for (const theme of ['light', 'dark']) {
     await expect(match).toContainText('Big-O Analysis')
     await expect(match).toContainText('✓ 2 Understand')
     expect(await match.evaluate(el => getComputedStyle(el).outlineStyle)).toBe('solid')
-    await expect(atlas.locator('.atlas-list summary')).toContainText('103 matching skills')
+    await expect(atlas.locator('.atlas-list summary')).toContainText('113 matching skills')
     await expect(list.getByRole('button')).toHaveCount(50)
     await preview.scrollIntoViewIfNeeded()
     await page.screenshot({ path: testInfo.outputPath('bloom-overview.png'), fullPage: true })
@@ -180,15 +245,15 @@ for (const theme of ['light', 'dark']) {
     await page.screenshot({ path: testInfo.outputPath('bloom-list.png'), fullPage: true })
     await atlas.getByLabel('Highlight current earned Bloom').selectOption('5')
     await expect(atlas.locator('.bloom-summary')).toContainText('Matches in the list: 0.')
-    await expect(atlas.locator('.atlas-list summary')).toContainText('103 matching skills')
+    await expect(atlas.locator('.atlas-list summary')).toContainText('113 matching skills')
     await expect(list.getByRole('button')).toHaveCount(50)
     await expect(preview).toContainText('✓ 2 Understand')
     await expect(preview).toHaveAccessibleName('Big-O Analysis, earned, Bloom level 2 Understand')
-    await atlas.getByRole('searchbox').fill('Sorting Algorithms')
+    await atlas.getByRole('combobox', { name: 'Search all skills' }).fill('Sorting Algorithms')
     await list.getByRole('button', { name: 'Sorting Algorithms, not yet earned, Ready, learning-outcome Bloom level 3 Apply', exact: true }).click()
     await expect(atlas.getByRole('button', { name: 'Find learning opportunities', exact: true })).toBeEnabled()
     await atlas.getByRole('button', { name: 'Reset exploration' }).click()
-    await atlas.getByRole('searchbox').fill('Big-O')
+    await atlas.getByRole('combobox', { name: 'Search all skills' }).fill('Big-O')
     await list.getByRole('button').click()
     await atlas.getByRole('button', { name: 'Find learning opportunities', exact: true }).click()
     await expect(page.locator('.fixture-page')).toContainText('Learning for Big-O Analysis')
@@ -203,7 +268,7 @@ for (const theme of ['light', 'dark']) {
 }
 
 test('review: overview keyboard activation keeps focus in the atlas', async ({ page }) => {
-  await page.goto('/tests/desktop-ui/?screen=personal-atlas&view=detailed')
+  await page.goto('/tests/desktop-ui/?screen=personal-atlas&view=detailed&expanded=detailed')
   await page.getByRole('tab', { name: 'My Graph', exact: true }).click()
   const atlas = page.locator('.fixture-page .atlas')
   const field = atlas.getByRole('button', { name: 'Explore Computer Science', exact: true })
@@ -213,7 +278,7 @@ test('review: overview keyboard activation keeps focus in the atlas', async ({ p
 })
 
 test('review: only the foreground atlas announces credential updates', async ({ page }) => {
-  await page.goto('/tests/desktop-ui/?screen=personal-atlas&view=detailed')
+  await page.goto('/tests/desktop-ui/?screen=personal-atlas&view=detailed&expanded=detailed')
   await page.getByRole('tab', { name: 'My Graph', exact: true }).click()
   await page.locator('.fixture-sidebar').getByRole('button', { name: /Expand skill map/ }).click()
   await page.getByRole('button', { name: 'Simulate level update' }).evaluate((button: HTMLButtonElement) => button.click())
@@ -223,7 +288,7 @@ test('review: only the foreground atlas announces credential updates', async ({ 
 
 for (const theme of ['light', 'dark']) {
   for (const width of [1280, 390]) {
-    test(`${theme} Simple view at ${width}px is the default and one switch moves the page and modal together`, async ({ page }, testInfo) => {
+    test(`${theme} at ${width}px the page and the expanded graph open in Simple, and each remembers its own switch`, async ({ page }, testInfo) => {
       const errors: string[] = []
       page.on('pageerror', error => errors.push(error.message))
       await page.setViewportSize({ width, height: 844 })
@@ -231,7 +296,7 @@ for (const theme of ['light', 'dark']) {
       await page.getByRole('tab', { name: 'My Graph', exact: true }).click()
       const atlas = page.locator('.fixture-page .atlas')
       await expect(atlas.getByRole('button', { name: 'Simple', exact: true })).toHaveAttribute('aria-pressed', 'true')
-      await expect(atlas.getByRole('group', { name: 'Skill map' }).getByRole('button')).toHaveCount(103)
+      await expect(atlas.getByRole('group', { name: 'Skill map' }).locator('.web-dot')).toHaveCount(113)
       await atlas.getByRole('group', { name: 'Skill map' }).getByRole('button', { name: 'Big-O Analysis, earned, Bloom level 2 Understand', exact: true }).click()
       await expect(atlas.locator('.atlas-inspector').getByRole('heading', { name: 'Big-O Analysis' })).toBeVisible()
       expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false)
@@ -239,15 +304,68 @@ for (const theme of ['light', 'dark']) {
       await page.locator('.fixture-sidebar').getByRole('button', { name: /Expand skill map/ }).click()
       const dialog = page.getByRole('dialog')
       await expect(dialog.getByRole('button', { name: 'Simple', exact: true })).toHaveAttribute('aria-pressed', 'true')
+      await expect(dialog.getByRole('group', { name: 'Skill map' }).locator('.web-dot')).toHaveCount(113)
+      await page.screenshot({ animations: 'disabled', path: testInfo.outputPath(`personal-expanded-simple-${theme}-${width}.png`) })
       await dialog.getByRole('button', { name: 'Detailed', exact: true }).click()
-      await expect(dialog.getByRole('searchbox')).toBeVisible()
+      await expect(dialog.getByRole('button', { name: 'Detailed', exact: true })).toHaveAttribute('aria-pressed', 'true')
       await page.keyboard.press('Escape')
       await expect(dialog).toHaveCount(0)
-      await expect(atlas.getByRole('button', { name: 'Detailed', exact: true })).toHaveAttribute('aria-pressed', 'true')
-      await expect(atlas.getByRole('searchbox')).toBeVisible()
+      await expect(atlas.getByRole('button', { name: 'Simple', exact: true })).toHaveAttribute('aria-pressed', 'true')
+      await page.locator('.fixture-sidebar').getByRole('button', { name: /Expand skill map/ }).click()
+      await expect(dialog.getByRole('button', { name: 'Detailed', exact: true })).toHaveAttribute('aria-pressed', 'true')
       expect(errors).toEqual([])
     })
   }
+}
+
+for (const theme of ['light', 'dark']) {
+  test(`${theme} sidebar graph works in place and expands to the same selection`, async ({ page }, testInfo) => {
+    const errors: string[] = []
+    page.on('pageerror', error => errors.push(error.message))
+    await page.goto(`/tests/desktop-ui/?screen=personal-atlas&theme=${theme}`)
+    // The app sidebar's widget is 223 pixels wide inside its 240-pixel column.
+    await page.addStyleTag({ content: '.personal-layout { grid-template-columns: 249px minmax(0, 1fr) !important }' })
+    const sidebar = page.locator('.fixture-sidebar')
+    const web = sidebar.getByRole('group', { name: 'Your skill web' })
+    await expect(web.getByRole('button')).toHaveCount(113)
+    const graphWidth = (await web.boundingBox())!.width
+    expect(graphWidth).toBeGreaterThan(215)
+    expect(graphWidth).toBeLessThanOrEqual(223)
+    await sidebar.screenshot({ animations: 'disabled', path: testInfo.outputPath(`sidebar-web-${theme}.png`) })
+    const bigO = web.getByRole('button', { name: 'Big-O Analysis, earned, Bloom level 2 Understand', exact: true })
+    await bigO.hover()
+    // Names are drawn in their own layer above the dots.
+    await expect(web.locator('.web-name', { hasText: 'Big-O Analysis' })).toBeVisible()
+    await bigO.click()
+    await expect(bigO).toHaveAttribute('aria-pressed', 'true')
+    await expect(sidebar.locator('.sidebar-caption')).toContainText('Earned · 2 Understand')
+    await page.mouse.move(0, 0)
+    await sidebar.screenshot({ animations: 'disabled', path: testInfo.outputPath(`sidebar-web-selected-${theme}.png`) })
+    // The wheel over the graph zooms it and leaves the page where it was.
+    const scroll = await page.locator('.personal-fixture').evaluate(el => el.scrollTop)
+    const before = await bigO.boundingBox()
+    const box = (await web.boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.wheel(0, -400)
+    await expect.poll(async () => (await bigO.boundingBox())!.width).toBeGreaterThanOrEqual(before!.width)
+    await expect.poll(async () => JSON.stringify(await bigO.boundingBox())).not.toBe(JSON.stringify(before))
+    expect(await page.locator('.personal-fixture').evaluate(el => el.scrollTop)).toBe(scroll)
+    await sidebar.screenshot({ animations: 'disabled', path: testInfo.outputPath(`sidebar-web-zoomed-${theme}.png`) })
+    await sidebar.getByRole('button', { name: 'Reset zoom and moved dots', exact: true }).click()
+    await expect.poll(async () => JSON.stringify(await bigO.boundingBox())).toBe(JSON.stringify(before))
+    const field = sidebar.getByRole('button', { name: /^Computer Science/ })
+    await field.click()
+    await expect(field).toHaveAttribute('aria-pressed', 'true')
+    await sidebar.screenshot({ animations: 'disabled', path: testInfo.outputPath(`sidebar-web-field-${theme}.png`) })
+    await field.click()
+    await expect(field).toHaveAttribute('aria-pressed', 'false')
+    await sidebar.getByRole('button', { name: 'Expand Big-O Analysis in the skill map', exact: true }).click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog.locator('.atlas-inspector').getByRole('heading', { name: 'Big-O Analysis' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    expect(errors).toEqual([])
+  })
 }
 
 test('review: Browse Goal saves a goal instead of opening course discovery', async ({ page }) => {
@@ -258,3 +376,43 @@ test('review: Browse Goal saves a goal instead of opening course discovery', asy
   await expect(page.locator('output')).toHaveText('/goals')
   await expect(page.locator('.fixture-page')).toContainText('Big-O')
 })
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`${theme}: a double click on the sidebar graph opens the expanded graph as a dialog set apart from the page`, async ({ page }, testInfo) => {
+    await page.goto(`/tests/desktop-ui/?screen=personal-atlas&view=simple&expanded=simple&theme=${theme}`)
+    const web = page.locator('.fixture-sidebar').getByRole('group', { name: 'Your skill web' })
+    await expect(web.getByRole('button')).toHaveCount(113)
+    const box = (await web.boundingBox())!
+    // The expand control is an icon floating over the graph's corner, half see-through until hovered, not a row above it.
+    const expand = page.locator('.fixture-sidebar').getByRole('button', { name: 'Expand skill map', exact: true })
+    await expect(expand).toHaveText('')
+    const corner = (await expand.boundingBox())!
+    expect(corner.width).toBeLessThanOrEqual(32)
+    expect(corner.x).toBeGreaterThan(box.x + box.width / 2)
+    expect(corner.y).toBeGreaterThanOrEqual(box.y)
+    expect(corner.y + corner.height).toBeLessThan(box.y + box.height / 2)
+    expect(Number(await expand.evaluate(el => getComputedStyle(el).opacity))).toBeLessThan(1)
+    await expand.hover()
+    await expect.poll(() => expand.evaluate(el => getComputedStyle(el).opacity)).toBe('1')
+    await expand.click()
+    await expect(page.getByRole('dialog').getByRole('group', { name: 'Skill map' })).toBeVisible()
+    await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    // On the background: the expanded graph opens as it was left, and the small graph does not zoom.
+    await page.mouse.dblclick(box.x + 6, box.y + box.height - 6)
+    const dialog = page.getByRole('dialog')
+    await expect(dialog.getByRole('group', { name: 'Skill map' })).toBeVisible()
+    await expect(dialog.getByRole('complementary', { name: 'Skill inspector' })).toBeHidden()
+    // The page behind is dimmed and blurred, the dialog stands off it with a shadow and border, and a margin all round.
+    await expectDialogStandsOff(page, dialog, theme)
+    // (Within a pixel: the card settles into place as it opens.)
+    const view = page.viewportSize()!
+    await expect.poll(async () => { const card = (await dialog.boundingBox())!; return Math.min(card.x, card.y, view.width - card.x - card.width, view.height - card.y - card.height) }).toBeGreaterThanOrEqual(31)
+    await page.screenshot({ animations: 'disabled', path: testInfo.outputPath(`dialog-${theme}.png`) })
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(dialog).toHaveCount(0)
+    // On a dot: the expanded graph opens on that skill, with its inspector showing.
+    await web.getByRole('button', { name: /^Big-O Analysis,/ }).dblclick()
+    await expect(dialog.getByRole('complementary', { name: 'Skill inspector' }).getByRole('heading', { level: 2 })).toHaveText('Big-O Analysis')
+  })
+}

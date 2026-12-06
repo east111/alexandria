@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { PNG } from 'pngjs'
+import { expectDialogStandsOff } from './dialogElevation'
 
 function luminance(rgb: number[]): number {
   const linear = rgb.map((value) => {
@@ -68,37 +69,45 @@ test('Home add-goal action opens goal selection and closes back to Goals', async
   expect(await headerAction.evaluate((button) => button.scrollWidth <= button.clientWidth)).toBe(true)
 })
 
-test('a long dialog fits a short window and keeps its actions reachable', async ({ page }) => {
-  await page.setViewportSize({ width: 900, height: 600 })
-  await page.goto('/tests/desktop-ui/?theme=dark')
-  await page.getByRole('button', { name: 'Open long dialog' }).focus()
-  await page.keyboard.press('Enter')
-  const dialog = page.getByRole('dialog', { name: 'Long settings dialog' })
-  await expect(dialog).toBeVisible()
-  const bounds = await dialog.boundingBox()
-  expect(bounds).not.toBeNull()
-  expect(bounds?.y).toBeGreaterThanOrEqual(0)
-  expect((bounds?.y ?? 0) + (bounds?.height ?? 0)).toBeLessThanOrEqual(600)
-  await expect(dialog.getByRole('button', { name: 'Save settings' })).toBeInViewport()
-  await expect(page.getByLabel('Dialog display name')).toBeFocused()
-  await page.keyboard.press('Shift+Tab')
-  await expect(dialog.getByRole('button', { name: 'Close' })).toBeFocused()
-  await page.keyboard.press('Shift+Tab')
-  await expect(dialog.getByRole('button', { name: 'Save settings' })).toBeFocused()
-  await page.keyboard.press('Tab')
-  await expect(dialog.getByRole('button', { name: 'Close' })).toBeFocused()
-  await page.keyboard.press('Escape')
-  await expect(dialog).not.toBeVisible()
-  await expect(page.getByRole('button', { name: 'Open long dialog' })).toBeFocused()
-  await expect(page.locator('body')).not.toHaveCSS('overflow', 'hidden')
-})
+for (const theme of ['light', 'dark'] as const) {
+  test(`${theme}: a long dialog fits a short window, stands off the page and keeps its actions reachable`, async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 600 })
+    await page.goto(`/tests/desktop-ui/?theme=${theme}`)
+    await page.getByRole('button', { name: 'Open long dialog' }).focus()
+    await page.keyboard.press('Enter')
+    const dialog = page.getByRole('dialog', { name: 'Long settings dialog' })
+    await expect(dialog).toBeVisible()
+    await expectDialogStandsOff(page, dialog, theme)
+    const bounds = await dialog.boundingBox()
+    expect(bounds).not.toBeNull()
+    expect(bounds?.y).toBeGreaterThanOrEqual(0)
+    expect((bounds?.y ?? 0) + (bounds?.height ?? 0)).toBeLessThanOrEqual(600)
+    await expect(dialog.getByRole('button', { name: 'Save settings' })).toBeInViewport()
+    await expect(page.getByLabel('Dialog display name')).toBeFocused()
+    await page.keyboard.press('Shift+Tab')
+    await expect(dialog.getByRole('button', { name: 'Close' })).toBeFocused()
+    await page.keyboard.press('Shift+Tab')
+    await expect(dialog.getByRole('button', { name: 'Save settings' })).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(dialog.getByRole('button', { name: 'Close' })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(dialog).not.toBeVisible()
+    await expect(page.getByRole('button', { name: 'Open long dialog' })).toBeFocused()
+    await expect(page.locator('body')).not.toHaveCSS('overflow', 'hidden')
+  })
+}
 
 test('Escape closes only the top dialog and preserves the outer scroll lock', async ({ page }) => {
   await page.goto('/tests/desktop-ui/')
   await page.getByRole('button', { name: 'Open long dialog' }).click()
   await page.getByRole('button', { name: 'Open nested dialog' }).focus()
   await page.keyboard.press('Enter')
-  await expect(page.getByRole('dialog', { name: 'Nested dialog', exact: true })).toBeVisible()
+  const nested = page.getByRole('dialog', { name: 'Nested dialog', exact: true })
+  await expect(nested).toBeVisible()
+  await expect.poll(() => nested.evaluate(dialog => {
+    const { x, y, width, height } = dialog.getBoundingClientRect()
+    return dialog.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+  })).toBe(true)
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog', { name: 'Nested dialog', exact: true })).not.toBeVisible()
   await expect(page.getByRole('dialog', { name: 'Long settings dialog' })).toBeVisible()

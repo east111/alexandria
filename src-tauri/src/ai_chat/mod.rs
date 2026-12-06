@@ -14,6 +14,7 @@ pub mod ops;
 pub mod practice;
 pub mod run;
 pub mod store;
+pub mod title;
 pub mod turn;
 pub mod vocab;
 

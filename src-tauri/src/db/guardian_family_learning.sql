@@ -1,4 +1,4 @@
--- Family learning and per-recipient guardian access schema (migration 41).
+-- Family learning and per-recipient guardian access schema (migration 68).
 --
 -- Rebuilds `guardian_links` to allow per-recipient `paused` links, fresh-start
 -- watermarks (`linked_from`, `resume_from`), a strictly local private pause
@@ -8,12 +8,12 @@
 -- Creates all 14 family-learning tables needed by the specification. None of
 -- these tables are added to `domain::sync::SYNCABLE_TABLES`.
 
-CREATE TABLE _m41_guardian_activity_rows AS SELECT * FROM guardian_activity_rows;
-CREATE TABLE _m41_guardian_ai_requests AS SELECT * FROM guardian_ai_requests;
-CREATE TABLE _m41_guardian_links AS SELECT * FROM guardian_links;
+CREATE TABLE _m68_guardian_activity_rows AS SELECT * FROM guardian_activity_rows;
+CREATE TEMP TABLE _m68_deliveries AS SELECT * FROM guardian_approval_deliveries;
+CREATE TEMP TABLE _m68_requests AS SELECT * FROM guardian_ward_requests;
+CREATE TABLE _m68_guardian_links AS SELECT * FROM guardian_links;
 
 DROP TABLE guardian_activity_rows;
-DROP TABLE guardian_ai_requests;
 DROP TABLE guardian_links;
 
 CREATE TABLE guardian_links (
@@ -50,7 +50,7 @@ SELECT
     id, side, peer_did, peer_stake_address, peer_peer_id, peer_display_name,
     shared_key, status, guardian_vc_id, invite_code_hash, child_birthdate,
     created_at, updated_at, last_sync_at, created_at, 'linked_adult'
-FROM _m41_guardian_links;
+FROM _m68_guardian_links;
 
 CREATE TRIGGER guardian_access_revision
 AFTER UPDATE OF status, resume_from ON guardian_links
@@ -70,31 +70,15 @@ CREATE TABLE guardian_activity_rows (
 
 INSERT INTO guardian_activity_rows (link_id, table_name, entity_id, payload_json, updated_at)
 SELECT link_id, table_name, entity_id, payload_json, updated_at
-FROM _m41_guardian_activity_rows;
+FROM _m68_guardian_activity_rows;
 
-CREATE TABLE guardian_ai_requests (
-    id TEXT NOT NULL,
-    link_id TEXT NOT NULL REFERENCES guardian_links(id) ON DELETE CASCADE,
-    connection_name TEXT NOT NULL,
-    endpoint TEXT NOT NULL,
-    model TEXT NOT NULL,
-    status TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'declined')),
-    received_at TEXT NOT NULL,
-    decided_at TEXT,
-    delivered INTEGER NOT NULL DEFAULT 0 CHECK (delivered IN (0, 1)),
-    PRIMARY KEY (id, link_id)
-);
-
-INSERT INTO guardian_ai_requests (
-    id, link_id, connection_name, endpoint, model, status, received_at, decided_at, delivered
-)
-SELECT
-    id, link_id, connection_name, endpoint, model, status, received_at, decided_at, delivered
-FROM _m41_guardian_ai_requests;
-
-DROP TABLE _m41_guardian_activity_rows;
-DROP TABLE _m41_guardian_ai_requests;
-DROP TABLE _m41_guardian_links;
+-- Dropping the old parent cascaded to these per-link approval records.
+INSERT INTO guardian_approval_deliveries SELECT * FROM _m68_deliveries;
+INSERT INTO guardian_ward_requests SELECT * FROM _m68_requests;
+DROP TABLE _m68_deliveries;
+DROP TABLE _m68_requests;
+DROP TABLE _m68_guardian_activity_rows;
+DROP TABLE _m68_guardian_links;
 
 -- Ward side: per-recipient outbound delivery queue with idempotency keys.
 -- Authorization is rechecked before every send; uncertain items are held and

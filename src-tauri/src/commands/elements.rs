@@ -4,12 +4,37 @@
 //! text lessons, quizzes, assessments, etc. Ordered by `position`.
 
 use crate::profile::scope::ProfileState as State;
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 
 use crate::crypto::hash::entity_id;
 use crate::db::executor::DatabaseWorkload;
 use crate::domain::course::{CreateElementRequest, Element, UpdateElementRequest};
+use crate::domain::course_document::PACKAGE_ELEMENT_TYPE;
 use crate::AppState;
+
+/// The refusal code for anything that would grade a package element; the
+/// database triggers use the same one.
+const SELF_REPORTED: &str = "package_result_self_reported";
+
+/// A package element names its archive by hash; only a package this profile
+/// has imported (and so checked) can be attached.
+fn require_imported_package(db: &crate::db::Database, hash: &str) -> Result<(), String> {
+    let known: bool = db
+        .conn()
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM packages WHERE hash = ?1)",
+            params![hash],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if known {
+        Ok(())
+    } else {
+        Err(format!(
+            "not_a_package: no imported package has the hash {hash}"
+        ))
+    }
+}
 
 /// List all elements for a chapter, ordered by position.
 #[tauri::command]
@@ -33,7 +58,7 @@ fn list_elements_db(db: &crate::db::Database, chapter_id: &str) -> Result<Vec<El
         .conn()
         .prepare(
             "SELECT id, chapter_id, title, element_type, content_cid, content_inline, position, duration_seconds, \
-             plugin_cid, plugin_version, plugin_config_cid \
+             plugin_id, plugin_min_version, plugin_config_cid \
              FROM course_elements WHERE chapter_id = ?1 ORDER BY position ASC",
         )
         .map_err(|e| e.to_string())?;
@@ -49,8 +74,8 @@ fn list_elements_db(db: &crate::db::Database, chapter_id: &str) -> Result<Vec<El
                 content_inline: row.get(5)?,
                 position: row.get(6)?,
                 duration_seconds: row.get(7)?,
-                plugin_cid: row.get(8)?,
-                plugin_version: row.get(9)?,
+                plugin_id: row.get(8)?,
+                plugin_min_version: row.get(9)?,
                 plugin_config_cid: row.get(10)?,
             })
         })
@@ -86,6 +111,12 @@ fn create_element_db(
     chapter_id: String,
     req: CreateElementRequest,
 ) -> Result<Element, String> {
+    if req.element_type == PACKAGE_ELEMENT_TYPE {
+        if let Some(hash) = req.content_hash.as_deref() {
+            require_imported_package(db, hash)?;
+        }
+    }
+
     // Get the next position
     let next_pos: i64 = db
         .conn()
@@ -105,7 +136,7 @@ fn create_element_db(
 
     db.conn()
         .execute(
-            "INSERT INTO course_elements (id, chapter_id, title, element_type, content_cid, content_inline, position, duration_seconds, plugin_cid, plugin_version, plugin_config_cid) \
+            "INSERT INTO course_elements (id, chapter_id, title, element_type, content_cid, content_inline, position, duration_seconds, plugin_id, plugin_min_version, plugin_config_cid) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 id,
@@ -116,8 +147,8 @@ fn create_element_db(
                 req.content_inline,
                 next_pos,
                 req.duration_seconds,
-                req.plugin_cid,
-                req.plugin_version,
+                req.plugin_id,
+                req.plugin_min_version,
                 req.plugin_config_cid,
             ],
         )
@@ -132,8 +163,8 @@ fn create_element_db(
         content_inline: req.content_inline,
         position: next_pos,
         duration_seconds: req.duration_seconds,
-        plugin_cid: req.plugin_cid,
-        plugin_version: req.plugin_version,
+        plugin_id: req.plugin_id,
+        plugin_min_version: req.plugin_min_version,
         plugin_config_cid: req.plugin_config_cid,
     })
 }
@@ -145,13 +176,19 @@ pub async fn update_element(
     element_id: String,
     req: UpdateElementRequest,
 ) -> Result<Element, String> {
+    let store = super::plugins::device_store(&state)?;
     state
         .db_executor
         .execute(
             DatabaseWorkload::Instructor,
             state.profile_lease(),
             "elements.update",
-            move |db| update_element_db(db, &element_id, req),
+            move |db| {
+                let element = update_element_db(db, &element_id, req)?;
+                // A lesson that stopped using a plugin may release it.
+                super::plugins::release_unused_plugins(db, &store);
+                Ok(element)
+            },
         )
         .await
 }
@@ -161,8 +198,56 @@ fn update_element_db(
     element_id: &str,
     req: UpdateElementRequest,
 ) -> Result<Element, String> {
+    let current: Option<(String, Option<String>)> = db
+        .conn()
+        .query_row(
+            "SELECT element_type, plugin_id FROM course_elements WHERE id = ?1",
+            params![element_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some((current_type, previous_plugin)) = current else {
+        return Err("element not found".into());
+    };
+    if let Some(next_type) = req.element_type.as_deref() {
+        if next_type != current_type
+            && (current_type == PACKAGE_ELEMENT_TYPE || next_type == PACKAGE_ELEMENT_TYPE)
+        {
+            return Err(format!(
+                "{SELF_REPORTED}: a package element keeps its type; its result is self-reported \
+                 and can never become an assessed element"
+            ));
+        }
+    }
+    let element_type = req.element_type.as_deref().unwrap_or(&current_type);
+    if element_type == PACKAGE_ELEMENT_TYPE {
+        if req.plugin_id.is_some() || req.plugin_config_cid.is_some() {
+            return Err(format!(
+                "{SELF_REPORTED}: a package element carries no grading configuration"
+            ));
+        }
+        if let Some(hash) = req.content_hash.as_deref() {
+            require_imported_package(db, hash)?;
+        }
+    }
+
     let mut set_clauses = Vec::new();
     let mut values: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
+
+    // Config and media belong to their original plugin. Rebinding the
+    // element must not disclose the old lesson to its replacement.
+    if req.plugin_id.is_some() && req.plugin_id != previous_plugin {
+        if req.content_inline.is_none() {
+            set_clauses.push("content_inline = NULL");
+        }
+        if req.content_hash.is_none() {
+            set_clauses.push("content_cid = NULL");
+        }
+        if req.plugin_config_cid.is_none() {
+            set_clauses.push("plugin_config_cid = NULL");
+        }
+    }
 
     if let Some(ref title) = req.title {
         set_clauses.push("title = ?");
@@ -188,12 +273,12 @@ fn update_element_db(
         set_clauses.push("content_inline = ?");
         values.push(Box::new(inline.clone()));
     }
-    if let Some(ref cid) = req.plugin_cid {
-        set_clauses.push("plugin_cid = ?");
-        values.push(Box::new(cid.clone()));
+    if let Some(ref id) = req.plugin_id {
+        set_clauses.push("plugin_id = ?");
+        values.push(Box::new(id.clone()));
     }
-    if let Some(ref v) = req.plugin_version {
-        set_clauses.push("plugin_version = ?");
+    if let Some(ref v) = req.plugin_min_version {
+        set_clauses.push("plugin_min_version = ?");
         values.push(Box::new(v.clone()));
     }
     if let Some(ref cfg) = req.plugin_config_cid {
@@ -226,7 +311,7 @@ fn update_element_db(
     db.conn()
         .query_row(
             "SELECT id, chapter_id, title, element_type, content_cid, content_inline, position, duration_seconds, \
-             plugin_cid, plugin_version, plugin_config_cid \
+             plugin_id, plugin_min_version, plugin_config_cid \
              FROM course_elements WHERE id = ?1",
             params![element_id],
             |row| {
@@ -239,8 +324,8 @@ fn update_element_db(
                     content_inline: row.get(5)?,
                     position: row.get(6)?,
                     duration_seconds: row.get(7)?,
-                    plugin_cid: row.get(8)?,
-                    plugin_version: row.get(9)?,
+                    plugin_id: row.get(8)?,
+                    plugin_min_version: row.get(9)?,
                     plugin_config_cid: row.get(10)?,
                 })
             },
@@ -252,6 +337,7 @@ fn update_element_db(
 mod tests {
     use super::*;
     use crate::db::Database;
+    use crate::domain::course_document::ASSESSED_ELEMENT_TYPES;
 
     fn test_db() -> Database {
         let db = Database::open_in_memory().expect("in-memory db");
@@ -486,6 +572,120 @@ mod tests {
             .unwrap();
         assert!(cid.is_none());
         assert!(dur.is_none());
+    }
+
+    const PACKAGE: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    /// A chapter holding one package element over an imported package.
+    fn package_element(db: &Database) -> Element {
+        setup_chapter(db);
+        db.conn()
+            .execute(
+                "INSERT INTO packages (hash, standard, title, description_json, archive_bytes, location, imported_at) \
+                 VALUES (?1, 'scorm12', 'Induction', '{}', 10, 'draft', '2026-11-20T00:00:00Z')",
+                [PACKAGE],
+            )
+            .unwrap();
+        create_element_db(
+            db,
+            "ch1".into(),
+            CreateElementRequest {
+                title: "Induction".into(),
+                element_type: "package".into(),
+                content_hash: Some(PACKAGE.into()),
+                duration_seconds: None,
+                content_inline: None,
+                plugin_id: None,
+                plugin_min_version: None,
+                plugin_config_cid: None,
+            },
+        )
+        .expect("a package element over an imported package")
+    }
+
+    fn change(element_type: Option<&str>, plugin_id: Option<&str>) -> UpdateElementRequest {
+        UpdateElementRequest {
+            title: None,
+            element_type: element_type.map(str::to_string),
+            content_hash: None,
+            position: None,
+            duration_seconds: None,
+            content_inline: None,
+            plugin_id: plugin_id.map(str::to_string),
+            plugin_min_version: None,
+            plugin_config_cid: None,
+        }
+    }
+
+    fn element_type(db: &Database, id: &str) -> String {
+        db.conn()
+            .query_row(
+                "SELECT element_type FROM course_elements WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn a_package_element_cannot_be_made_an_assessed_element() {
+        let db = test_db();
+        let element = package_element(&db);
+
+        for assessed in ASSESSED_ELEMENT_TYPES {
+            let error = update_element_db(&db, &element.id, change(Some(assessed), None))
+                .expect_err("refused");
+            assert!(error.starts_with("package_result_self_reported"), "{error}");
+        }
+        let error = update_element_db(&db, &element.id, change(None, Some("plugin-grader")))
+            .expect_err("no grading plugin on a package element");
+        assert!(error.starts_with("package_result_self_reported"), "{error}");
+        assert_eq!(element_type(&db, &element.id), "package");
+
+        // Saving it as what it is stays allowed.
+        update_element_db(&db, &element.id, change(Some("package"), None)).expect("same type");
+    }
+
+    #[test]
+    fn an_existing_element_cannot_be_turned_into_a_package() {
+        let db = test_db();
+        setup_chapter(&db);
+        insert_el(&db, "lesson-1", "ch1", 0);
+
+        let error =
+            update_element_db(&db, "lesson-1", change(Some("package"), None)).expect_err("refused");
+
+        assert!(error.starts_with("package_result_self_reported"), "{error}");
+        assert_ne!(element_type(&db, "lesson-1"), "package");
+    }
+
+    #[test]
+    fn a_package_element_names_only_a_package_this_profile_imported() {
+        let db = test_db();
+        let element = package_element(&db);
+        let unknown = "f".repeat(64);
+
+        let mut attach = change(None, None);
+        attach.content_hash = Some(unknown.clone());
+        let error = update_element_db(&db, &element.id, attach).expect_err("unknown package");
+        assert!(error.starts_with("not_a_package"), "{error}");
+
+        let error = create_element_db(
+            &db,
+            "ch1".into(),
+            CreateElementRequest {
+                title: "Other".into(),
+                element_type: "package".into(),
+                content_hash: Some(unknown),
+                duration_seconds: None,
+                content_inline: None,
+                plugin_id: None,
+                plugin_min_version: None,
+                plugin_config_cid: None,
+            },
+        )
+        .expect_err("unknown package");
+        assert!(error.starts_with("not_a_package"), "{error}");
     }
 }
 
@@ -737,13 +937,18 @@ fn list_video_chapters_db(
 /// Delete an element.
 #[tauri::command]
 pub async fn delete_element(state: State<'_, AppState>, element_id: String) -> Result<(), String> {
+    let store = super::plugins::device_store(&state)?;
     state
         .db_executor
         .execute(
             DatabaseWorkload::Instructor,
             state.profile_lease(),
             "elements.delete",
-            move |db| delete_element_db(db, &element_id),
+            move |db| {
+                delete_element_db(db, &element_id)?;
+                super::plugins::release_unused_plugins(db, &store);
+                Ok(())
+            },
         )
         .await
 }

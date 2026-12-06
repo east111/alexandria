@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "network_id": "preprod",
-  "profile_revision": 3,
+  "profile_revision": 6,
   "cardano_network": "preprod",
   "cardano_network_magic": 1,
   "relays": [
@@ -12,6 +12,9 @@
       "fallback_ips": [
         "168.220.86.30"
       ],
+      "transports": [
+        "tcp"
+      ],
       "registry_https_origin": "https://alexandria-relay.fly.dev"
     },
     {
@@ -20,6 +23,9 @@
       "port": 4001,
       "fallback_ips": [
         "66.51.123.68"
+      ],
+      "transports": [
+        "tcp"
       ],
       "registry_https_origin": "https://alexandria-relay-eu.fly.dev"
     }
@@ -48,6 +54,12 @@
   },
   "subject_qualification_policy_digests": [
     "aa865fde03b37ff6d49e8c45c655c68065d9e21fb1c834ad32bcc4146857eb40"
+  ],
+  "first_party_plugin_publishers": [
+    "did:key:z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z"
+  ],
+  "plugin_file_origins": [
+    "https://github.com/ifftu-dev/alexandria/releases/download"
   ],
   "cloud_https_origin": null,
   "cloud_service_id": null,

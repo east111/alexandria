@@ -131,6 +131,7 @@
       "archive": "Archive",
       "minProfile": "profile at least {value}",
       "minRung": "verification at least {value}",
+      "passMark": "pass mark {value}%",
       "probes": "follow-ups: {value}"
     },
     "issue": {
@@ -166,6 +167,10 @@
       "jobPlaceholder": "Operate production at scale…",
       "skillsLabel": "Skill IDs (comma-separated)",
       "policy": "Issuance policy",
+      "passMark": "Pass mark",
+      "passMarkPlaceholder": "70",
+      "passMarkHint": "The lowest score that earns this role's credential. Leave empty for 70%.",
+      "passMarkRange": "Enter a pass mark from 0 to 100%.",
       "minIntegrity": "Min integrity",
       "maxCritical": "Max critical",
       "maxWarning": "Max warning",
@@ -174,9 +179,11 @@
       "assuranceNone": "(none)",
       "minProfile": "Minimum trust profile",
       "minRung": "Minimum verification rung",
+      "liveNotOffered": "Live interview is not offered here: a live segment counts only for an attempt the organisation's hosted service runs, and a role made on this device keeps the answers on candidates' devices.",
       "probePolicy": "Follow-up questions",
       "noMinimum": "No minimum",
       "coverageTitle": "What a credential under this policy covers",
+      "custodyDevice": "Candidates' devices hold the answers. A role on this device can only have that answer custody, and its credentials say so.",
       "generatedProbeLabel": "Model connection",
       "generatedProbeOff": "Off",
       "generatedProbeNone": "No model connections are set up on this device.",
@@ -248,6 +255,74 @@
       "heading": "Sync history",
       "emptyTitle": "No sync history",
       "emptyBody": "Your sync history will show up here after your first sync."
+    }
+  },
+  "activityLog": {
+    "title": "Activity log",
+    "subtitle": "Every learning record Alexandria has written about you on this device. Records name you by your DID and stay here unless you send or share them.",
+    "size": {
+      "label": "Log size",
+      "records": "{count} record | {count} records",
+      "used": "{used} of {limit}",
+      "bytes": "{size} B",
+      "kilobytes": "{size} KB",
+      "megabytes": "{size} MB",
+      "interactions": "Responses from packages: {count}",
+      "explain": "Past the limit, the oldest responses from packages are removed first, then each attempt at an activity is kept as one summary."
+    },
+    "actions": {
+      "export": "Export",
+      "exportHint": "Saves a file of standard xAPI statements and a signature made with your key, so anyone you give them to can check they came from you unchanged.",
+      "deleteSelected": "Delete selected ({count})",
+      "deleteAll": "Delete everything",
+      "showMore": "Show more"
+    },
+    "exported": "Exported {count} record with your signature. | Exported {count} records with your signature.",
+    "exportFailed": "The export could not be made: {error}",
+    "loadFailed": "The activity log could not be read: {error}",
+    "deleteFailed": "Nothing was deleted: {error}",
+    "list": {
+      "label": "Learning records"
+    },
+    "row": {
+      "select": "Select {what}",
+      "delete": "Delete this record",
+      "response": "Response",
+      "summary": "Summary",
+      "score": "Score {score}",
+      "percent": "{percent} of the course",
+      "unknownCourse": "Course {id}"
+    },
+    "verbs": {
+      "registered": "Registered",
+      "launched": "Opened",
+      "progressed": "Progressed",
+      "completed": "Completed",
+      "passed": "Passed",
+      "failed": "Failed",
+      "scored": "Scored",
+      "responded": "Responded",
+      "voided": "Withdrawn",
+      "satisfied": "Met the requirements",
+      "abandoned": "Left unfinished"
+    },
+    "confirm": {
+      "oneTitle": "Delete this record?",
+      "someTitle": "Delete {count} record? | Delete {count} records?",
+      "allTitle": "Delete every record?",
+      "one": "This removes it from this device. A record waiting to be sent is not sent; a record already sent stays with whoever received it.",
+      "many": "This removes them from this device. Records waiting to be sent are not sent; records already sent stay with whoever received them.",
+      "delete": "Delete"
+    },
+    "sendFailures": {
+      "label": "Sending problems",
+      "summary": "{count} record was refused by a recipient at its last try. Records that fail to send stay here; check the destination or share they were going to. | {count} records were refused by a recipient at their last try. Records that fail to send stay here; check the destination or share they were going to.",
+      "row": "Refused by a recipient after {attempts} try: {error} | Refused by a recipient after {attempts} tries: {error}",
+      "notSent": "Not sent to a record share: it is about an activity outside the course."
+    },
+    "empty": {
+      "title": "No learning records yet",
+      "description": "Records appear here as you enrol in courses and work through them."
     }
   }
 }

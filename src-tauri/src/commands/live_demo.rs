@@ -227,11 +227,12 @@ fn credential(db: &Database, id: &str) -> VerifiableCredential {
 /// Issuing into an existing list changes no bit, so nothing may be pending.
 async fn publish_lists(db: &Database, issuer: &Issuer) {
     let did = issuer.did();
+    status_list::sign_changed(db.conn(), issuer, &now_rfc3339()).unwrap();
     let pending = status_list::pending(db.conn(), did).unwrap();
     if pending.is_empty() {
         return;
     }
-    let (accepted, errors) = status_list::push(&pending, issuer, &now_rfc3339()).await;
+    let (accepted, errors) = status_list::push(&pending, issuer).await;
     assert!(errors.is_empty(), "{errors:?}");
     status_list::mark_published(db.conn(), &accepted).unwrap();
     assert!(status_list::pending(db.conn(), did).unwrap().is_empty());
@@ -272,7 +273,13 @@ async fn the_whole_demo_path_works_against_a_live_cloud() {
         .iter()
         .find(|b| b.slug == "mcq")
         .unwrap();
-    crate::plugins::registry::install_builtin(&db, plugin_dir.path(), mcq).unwrap();
+    crate::plugins::registry::install_builtin(
+        &db,
+        plugin_dir.path(),
+        crate::plugins::files::test_store(),
+        mcq,
+    )
+    .unwrap();
     let key = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
     let issuer = Issuer::from_key(key.clone());
     let did = issuer.did().clone();
@@ -301,12 +308,16 @@ async fn the_whole_demo_path_works_against_a_live_cloud() {
     );
     let first = credential(&db, &first_id);
     let list_url = status::list_url(&base, &did, 1);
-    let reference = first.credential_status.clone().expect("status reference");
+    let reference = first
+        .status_entry("revocation")
+        .cloned()
+        .expect("status reference");
     assert_eq!(reference.status_list_credential, list_url);
+    status_list::sign_changed(db.conn(), &issuer, &now_rfc3339()).unwrap();
     assert_eq!(
         status_list::pending(db.conn(), &did).unwrap().len(),
-        1,
-        "a new list is pending"
+        2,
+        "a new pair of lists, revocation and suspension, is pending"
     );
     publish_lists(&db, &issuer).await;
     let (code, served) = cloud.open("GET", &list_url[base.len()..], None).await;
@@ -487,8 +498,8 @@ async fn the_whole_demo_path_works_against_a_live_cloud() {
         "accept",
         Some(invite.proposed_slots[0]),
         Some("Looking forward to it.".into()),
+        None,
         &key,
-        did.as_str(),
         chrono::Utc::now().timestamp(),
     )
     .unwrap();
@@ -647,6 +658,7 @@ async fn the_whole_demo_path_works_against_a_live_cloud() {
 
     // ── 8. Revoke: the hosted list flips, the verifier sees it ────────
     lifecycle::revoke(db.conn(), &did, &first_id, "live rehearsal", &now_rfc3339()).unwrap();
+    status_list::sign_changed(db.conn(), &issuer, &now_rfc3339()).unwrap();
     assert_eq!(
         status_list::pending(db.conn(), &did).unwrap().len(),
         1,
@@ -657,7 +669,7 @@ async fn the_whole_demo_path_works_against_a_live_cloud() {
     assert_eq!(exit, 3, "{out}");
     assert!(out.contains("status     revoked"), "{out}");
     // And the exported bundle still verifies on its own, revocation included.
-    let bundle = bundle::export_signed(db.conn(), Some(&issuer)).unwrap();
+    let bundle = bundle::export_all(db.conn(), &issuer, &now_rfc3339()).unwrap();
     let (accepted, total) = bundle::verify_bundle_offline(&bundle, &now_rfc3339()).unwrap();
     assert_eq!(
         (accepted, total),
@@ -974,7 +986,10 @@ mod ipc {
         )
         .unwrap();
         let list_url = status::list_url(&base, &did, 1);
-        let reference = first.credential_status.clone().expect("status reference");
+        let reference = first
+            .status_entry("revocation")
+            .cloned()
+            .expect("status reference");
         assert_eq!(reference.status_list_credential, list_url);
         let (code, served) = cloud.open("GET", &list_url[base.len()..], None).await;
         assert_eq!(code, 200, "grading published the list: {served}");

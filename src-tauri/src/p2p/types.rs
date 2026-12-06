@@ -55,9 +55,8 @@ pub const TOPIC_OPINIONS: &str = "/alexandria/opinions/1.0";
 pub const TOPIC_PEER_EXCHANGE: &str = "/alexandria/peer-exchange/1.0";
 
 // ---- VC-first migration (PRs 2–13) --------------------------------------
-/// DID document announcements + key rotation records (spec §5.3).
-/// Receivers reflect the DID registry into their local `key_registry`
-/// so historical verification survives across peers.
+/// DID announcements. A `did:key` is its key, so receivers record nothing;
+/// an announcement only promotes credentials waiting on that issuer.
 pub const TOPIC_VC_DID: &str = "/alexandria/vc-did/1.0";
 /// Bitstring Status List snapshots / deltas (§11.2).
 /// Versioned — receivers refuse older versions to prevent rollback.
@@ -231,12 +230,19 @@ pub enum P2pEvent {
     RelayReservation { relay_peer: String },
     /// A relayed connection was upgraded to a direct connection via DCUtR.
     DirectConnectionUpgraded { peer_id: String },
-    /// A guardian completed a link to this profile (the ward's side). The
-    /// link is already recorded; this is what lets the app tell the learner.
-    GuardianLinked {
+    /// A guardian-link exchange recorded a notification here: a guardian
+    /// completed a link (the ward's side), a ward asked for approval (the
+    /// guardian's side), or a guardian's answer arrived (the ward's side).
+    /// The change is already recorded; this is what lets the app tell the
+    /// profile's holder.
+    GuardianNotified {
         /// The profile session the link was recorded under.
         session: crate::profile::scope::ProfileSession,
         notification: Option<Box<crate::notifications::Recorded>>,
+        /// A guardian approval request changed here: a request arrived or
+        /// settled, or an answer applied. Set whether or not a
+        /// notification was recorded.
+        approvals_changed: bool,
     },
     /// A paired device's sync request changed these settings here. They are
     /// committed; this is what lets the app follow them as it follows a

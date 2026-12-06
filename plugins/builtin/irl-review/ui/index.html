@@ -1,234 +1,493 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>IRL Review</title>
     <style>
+      /* Colours come from the host's --theme-* tokens; the fallbacks only
+         show when the page is opened outside the app. */
       :root {
         color-scheme: light dark;
-        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
-        /* Theme tokens — supplied by the host (see PluginIframe).
-           Conservative defaults when no theme is applied. */
-        --theme-background: #ffffff;
-        --theme-foreground: #0f172a;
-        --theme-muted-foreground: #475569;
-        --theme-border: rgb(209, 211, 216);
-        --theme-accent: #4f46e5;
-        --theme-accent-foreground: #ffffff;
-        --theme-success: var(--theme-success);
-        --theme-warning: var(--theme-warning);
-        --theme-error: var(--theme-error);
+        --fb-bg: #fff;
+        --fb-fg: #14181d;
+        --fb-surface: #fff;
+        --fb-soft: #eceff3;
+        --fb-dim: #667085;
+        --fb-line: #dde2e8;
+        --bg: var(--theme-background, var(--fb-bg));
+        --fg: var(--theme-foreground, var(--fb-fg));
+        --surface: var(--theme-card, var(--fb-surface));
+        --soft: var(--theme-muted, var(--fb-soft));
+        --dim: var(--theme-muted-foreground, var(--fb-dim));
+        --line: var(--theme-border, var(--fb-line));
+        --brand: var(--theme-primary, var(--fb-fg));
+        --on-brand: var(--theme-primary-foreground, var(--fb-bg));
+        --ok: var(--theme-success, #1fb85a);
+        --wait: var(--theme-warning, #f5a30b);
+        --bad: var(--theme-error, #f04438);
+        font: 14px/1.45 system-ui, sans-serif;
+        color: var(--fg);
+        background: var(--bg);
       }
-      body {
-        margin: 0;
-        padding: 24px;
-        background: var(--theme-background);
-        color: var(--theme-foreground);
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --fb-bg: #101317;
+          --fb-fg: #eef1f4;
+          --fb-surface: #171b21;
+          --fb-soft: #0b0d10;
+          --fb-dim: #98a2b3;
+          --fb-line: #2a3038;
+        }
       }
-      h1 { font-size: 18px; margin: 0 0 4px; }
-      .sub { font-size: 12px; color: color-mix(in srgb, currentColor 60%, transparent); }
-
-      .prompt {
-        margin: 14px 0 16px;
-        padding: 12px 14px;
-        border-radius: 10px;
-        background: color-mix(in srgb, currentColor 6%, transparent);
-        font-size: 13px;
-        line-height: 1.5;
-      }
-
-      .field { margin-bottom: 16px; }
-      .field label {
-        display: block;
-        font-size: 12px;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        color: color-mix(in srgb, currentColor 55%, transparent);
-        margin-bottom: 6px;
-      }
-
-      .drop {
-        border: 1.5px dashed color-mix(in srgb, currentColor 30%, transparent);
-        border-radius: 10px;
-        padding: 16px;
-        text-align: center;
-        font-size: 13px;
-        cursor: pointer;
-        transition: border-color .15s, background .15s;
-      }
-      .drop:hover, .drop.drag-over {
-        border-color: var(--theme-accent);
-        background: color-mix(in srgb, var(--theme-accent) 10%, transparent);
-      }
-      .drop input[type=file] { display: none; }
-
-      .file-list { margin-top: 8px; }
-      .file-row {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        padding: 8px 10px;
-        background: color-mix(in srgb, currentColor 6%, transparent);
-        border-radius: 8px;
-        font-size: 12px;
-        margin-top: 6px;
-      }
-      .file-row .meta {
-        color: color-mix(in srgb, currentColor 60%, transparent);
-        margin-left: 8px;
-      }
-      .file-row button { padding: 4px 8px; font-size: 11px; }
-
-      textarea, input[type=text] {
-        width: 100%;
+      * {
         box-sizing: border-box;
-        padding: 10px;
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+      h1,
+      h2,
+      p,
+      ul {
+        margin: 0;
+        padding: 0;
+      }
+      button,
+      input,
+      textarea {
         font: inherit;
-        border-radius: 8px;
-        border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
-        background: color-mix(in srgb, currentColor 4%, transparent);
         color: inherit;
       }
-      textarea { min-height: 80px; resize: vertical; }
+      button {
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+      }
+      button:disabled {
+        cursor: default;
+        opacity: 0.5;
+      }
+      :focus-visible {
+        outline: 2px solid var(--brand);
+        outline-offset: 2px;
+      }
+      [hidden] {
+        display: none !important;
+      }
 
-      .skill-tags {
+      /* ---------- layout: the form beside its replies, or above them on a phone ---------- */
+      .app {
+        height: 100%;
+        display: grid;
+        grid-template-columns: minmax(0, 1.25fr) minmax(280px, 1fr);
+      }
+      .col {
+        min-width: 0;
+        min-height: 0;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        padding: 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      .replies {
+        border-left: 1px solid var(--line);
+        background: var(--surface);
+      }
+      @media (max-width: 719px) {
+        html,
+        body {
+          height: auto;
+        }
+        .app {
+          display: block;
+          height: auto;
+        }
+        .col {
+          overflow: visible;
+          padding: 16px;
+        }
+        .replies {
+          border-left: 0;
+          border-top: 1px solid var(--line);
+        }
+      }
+
+      h1 {
+        font-size: 18px;
+        line-height: 1.3;
+      }
+      h2 {
+        font-size: 15px;
+      }
+      .dim {
+        color: var(--dim);
+      }
+      .small {
+        font-size: 13px;
+      }
+      .label {
+        display: block;
+        margin-bottom: 6px;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .label i {
+        font-style: normal;
+        font-weight: 400;
+        color: var(--dim);
+      }
+      .prompt {
+        padding: 12px 14px;
+        border-radius: 12px;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-left: 3px solid var(--brand);
+        line-height: 1.55;
+      }
+
+      /* ---------- files ---------- */
+      .drop {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 2px;
+        width: 100%;
+        padding: 18px 12px;
+        border: 1.5px dashed color-mix(in srgb, var(--fg) 30%, transparent);
+        border-radius: 12px;
+        background: none;
+        text-align: center;
+      }
+      .drop:hover,
+      .drop.over {
+        border-color: var(--brand);
+        background: color-mix(in srgb, var(--brand) 8%, transparent);
+      }
+      .drop b {
+        font-size: 15px;
+      }
+      .files {
+        list-style: none;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .files:not(:empty) {
+        margin-top: 8px;
+      }
+      .file {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+        padding: 6px 6px 6px 8px;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        background: var(--surface);
+      }
+      .thumb {
+        flex: none;
+        width: 36px;
+        height: 36px;
+        border-radius: 7px;
+        background: var(--soft);
+        display: grid;
+        place-items: center;
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        color: var(--dim);
+        object-fit: cover;
+      }
+      .file .name {
+        flex: 1;
+        min-width: 0;
+      }
+      .file .name b {
+        display: block;
+        font-weight: 600;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      /* ---------- skills ---------- */
+      .chips {
         display: flex;
         flex-wrap: wrap;
         gap: 6px;
-        margin-top: 8px;
+        padding: 6px;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        background: var(--surface);
       }
-      .skill-tag {
+      .chips:focus-within {
+        border-color: var(--brand);
+      }
+      .chip {
         display: inline-flex;
         align-items: center;
-        gap: 4px;
-        padding: 4px 10px;
+        gap: 2px;
+        padding-left: 10px;
         border-radius: 999px;
-        background: color-mix(in srgb, var(--theme-accent) 18%, transparent);
-        font-size: 12px;
+        background: color-mix(in srgb, var(--brand) 14%, transparent);
+        font-weight: 500;
       }
-      .skill-tag button {
-        background: transparent;
+      .chip button {
+        width: 28px;
+        height: 28px;
         border: 0;
-        padding: 0;
-        color: inherit;
-        cursor: pointer;
-        font-size: 14px;
+        border-radius: 50%;
+        background: none;
+        font-size: 16px;
         line-height: 1;
+        opacity: 0.6;
       }
-
-      .actions {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        margin-top: 18px;
+      .chip button:hover {
+        opacity: 1;
       }
-      button.primary {
-        padding: 10px 18px;
-        border-radius: 8px;
-        border: 1px solid var(--theme-accent);
-        background: var(--theme-accent);
-        color: var(--theme-accent-foreground);
-        font: inherit;
-        cursor: pointer;
+      .chips input {
+        flex: 1;
+        min-width: 110px;
+        height: 28px;
+        padding: 0 6px;
+        border: 0;
+        background: none;
+        outline: none;
       }
-      button.primary[disabled] { opacity: 0.5; cursor: not-allowed; }
-      button.ghost {
-        padding: 8px 14px;
-        border-radius: 8px;
-        border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
-        background: transparent;
-        color: inherit;
-        font: inherit;
-        cursor: pointer;
-      }
-
-      .status {
-        margin-top: 8px;
-        font-size: 12px;
-        color: color-mix(in srgb, currentColor 70%, transparent);
-        min-height: 16px;
-      }
-
-      .reviews { margin-top: 22px; }
-      .reviews h2 {
-        font-size: 14px;
-        margin: 0 0 10px;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        color: color-mix(in srgb, currentColor 60%, transparent);
-      }
-      .review-card {
-        padding: 12px 14px;
+      textarea {
+        display: block;
+        width: 100%;
+        min-height: 84px;
+        padding: 10px 12px;
+        border: 1px solid var(--line);
         border-radius: 10px;
-        background: color-mix(in srgb, currentColor 6%, transparent);
-        margin-bottom: 10px;
+        background: var(--surface);
+        resize: vertical;
       }
-      .review-card .row {
+      textarea:focus-visible {
+        outline: none;
+        border-color: var(--brand);
+      }
+
+      /* ---------- buttons ---------- */
+      .btn {
+        min-height: 36px;
+        padding: 0 14px;
+        border-radius: 9px;
+        border: 1px solid var(--line);
+        background: var(--bg);
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .btn:hover:not(:disabled) {
+        background: var(--soft);
+      }
+      .btn.primary {
+        min-height: 44px;
+        padding: 0 20px;
+        background: var(--brand);
+        border-color: var(--brand);
+        color: var(--on-brand);
+      }
+      .btn.primary:hover:not(:disabled) {
+        background: var(--theme-primary-hover, var(--brand));
+      }
+      .btn.sm {
+        min-height: 30px;
+        padding: 0 10px;
+        font-size: 13px;
+      }
+      .btn.icon {
+        width: 32px;
+        min-height: 32px;
+        padding: 0;
+        border-color: transparent;
+        background: none;
+        font-size: 18px;
+        color: var(--dim);
+      }
+      .send {
         display: flex;
-        justify-content: space-between;
         align-items: center;
-        margin-bottom: 6px;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .say {
+        font-size: 13px;
+        color: var(--dim);
+      }
+      .say.bad {
+        color: color-mix(in srgb, var(--bad) 75%, var(--fg));
+      }
+      .say.good {
+        color: color-mix(in srgb, var(--ok) 60%, var(--fg));
+      }
+      @media (max-width: 719px) {
+        .send {
+          flex-direction: column-reverse;
+          align-items: stretch;
+        }
+      }
+
+      /* ---------- replies ---------- */
+      .head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .list {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .empty {
+        padding: 28px 16px;
+        border: 1px dashed var(--line);
+        border-radius: 12px;
+        text-align: center;
+        color: var(--dim);
+      }
+      .card {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        padding: 12px 14px;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: var(--bg);
       }
       .badge {
-        display: inline-block;
-        padding: 2px 8px;
-        font-size: 11px;
+        padding: 2px 9px;
         border-radius: 999px;
-      }
-      .badge.pending { background: color-mix(in srgb, var(--theme-warning) 30%, transparent); }
-      .badge.reviewed { background: color-mix(in srgb, var(--theme-success) 30%, transparent); }
-      .badge.rejected { background: color-mix(in srgb, var(--theme-error) 30%, transparent); }
-
-      .skill-ratings {
-        display: grid;
-        grid-template-columns: 1fr auto;
-        gap: 4px 12px;
         font-size: 12px;
-        margin-top: 8px;
+        font-weight: 600;
+        white-space: nowrap;
+        background: color-mix(in srgb, var(--tone) 18%, transparent);
+        color: color-mix(in srgb, var(--tone) 60%, var(--fg));
+      }
+      .badge.pending {
+        --tone: var(--wait);
+      }
+      .badge.reviewed {
+        --tone: var(--ok);
+      }
+      .badge.rejected {
+        --tone: var(--bad);
+      }
+      .score {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+      }
+      .score b {
+        font-size: 30px;
+        line-height: 1;
+        font-weight: 750;
+        font-variant-numeric: tabular-nums;
+      }
+      .rating {
+        display: grid;
+        grid-template-columns: minmax(0, auto) minmax(40px, 1fr) 4ch;
+        align-items: center;
+        gap: 6px 10px;
+        font-size: 13px;
+      }
+      .rating .track {
+        height: 6px;
+        border-radius: 3px;
+        background: var(--soft);
+        overflow: hidden;
+      }
+      .rating .track i {
+        display: block;
+        height: 100%;
+        border-radius: 3px;
+        background: var(--brand);
+      }
+      .rating .pct {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+        color: var(--dim);
+      }
+      .quote {
+        padding-left: 10px;
+        border-left: 2px solid var(--line);
+        line-height: 1.5;
+      }
+      .card .files {
+        margin: 0;
+      }
+      .card .file {
+        background: none;
+      }
+      /* Text under 16px makes iOS zoom the page when the keyboard opens. */
+      @media (pointer: coarse) {
+        .chips input,
+        textarea {
+          font-size: 16px;
+        }
+        .chip button,
+        .btn.icon {
+          width: 36px;
+          height: 36px;
+        }
+        .btn.sm {
+          min-height: 36px;
+        }
       }
     </style>
   </head>
   <body>
-    <h1>IRL Review</h1>
-    <p class="sub">Submit your work for a human review. An instructor will rate the skills you used.</p>
+    <main class="app">
+      <form class="col" id="form">
+        <header>
+          <h1>Send your work for review</h1>
+          <p class="dim small">A person looks at what you send and rates each skill.</p>
+        </header>
 
-    <div id="prompt" class="prompt" hidden></div>
+        <p id="prompt" class="prompt" hidden></p>
 
-    <form id="submit-form">
-      <div class="field">
-        <label>Attachments</label>
-        <label class="drop" id="drop">
-          <input type="file" id="files" multiple />
-          <div>Drop files here or click to browse</div>
-          <div class="sub" id="accept-hint" style="margin-top:4px"></div>
-        </label>
-        <div class="file-list" id="file-list"></div>
-      </div>
+        <div>
+          <span class="label">Your work</span>
+          <button type="button" class="drop" id="drop">
+            <b>Add files</b>
+            <span class="dim small" id="accepts"></span>
+          </button>
+          <ul class="files" id="files"></ul>
+        </div>
 
-      <div class="field">
-        <label>Skills you used</label>
-        <input type="text" id="skill-input" placeholder="Type a skill and press Enter" />
-        <div class="skill-tags" id="skill-tags"></div>
-      </div>
+        <div>
+          <label class="label" for="skill">Skills to rate</label>
+          <div class="chips" id="skills">
+            <input id="skill" type="text" placeholder="Add a skill" enterkeyhint="done" autocomplete="off" />
+          </div>
+        </div>
 
-      <div class="field">
-        <label>Comment</label>
-        <textarea id="comment" placeholder="Anything you want the reviewer to know…"></textarea>
-      </div>
+        <div>
+          <label class="label" for="comment">Note for your reviewer <i>· optional</i></label>
+          <textarea id="comment" placeholder="Anything they should know before they look"></textarea>
+        </div>
 
-      <div class="actions">
-        <button type="button" class="ghost" id="refresh" title="Check for instructor review replies">Check for review updates</button>
-        <button type="submit" class="primary" id="submit-btn">Submit for review</button>
-      </div>
-    </form>
+        <div class="send">
+          <p class="say" id="status" role="status"></p>
+          <button type="submit" class="btn primary" id="send" disabled>Send for review</button>
+        </div>
+      </form>
 
-    <p id="status" class="status"></p>
-
-    <div class="reviews">
-      <h2>My submissions</h2>
-      <div id="reviews-list"><p class="sub">No submissions yet.</p></div>
-    </div>
+      <aside class="col replies">
+        <div class="head">
+          <h2>What you have sent</h2>
+          <button type="button" class="btn sm" id="refresh">Check for replies</button>
+        </div>
+        <div class="list" id="list"></div>
+      </aside>
+    </main>
 
     <script src="app.js"></script>
   </body>

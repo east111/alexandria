@@ -51,7 +51,7 @@ vi.mock('@/composables/useGuardian', () => ({
 function mountOptions() {
   return { global: {
     plugins: [createI18n({ legacy: false, locale: 'en', messages: { en: { guardian, common, learn } } })],
-    stubs: { GuardianAiRequests: true, teleport: true },
+    stubs: { GuardianRequests: true, teleport: true },
   } }
 }
 

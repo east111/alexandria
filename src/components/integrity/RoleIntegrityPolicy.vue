@@ -1,8 +1,12 @@
 <script setup lang="ts">
 // A sponsor role's integrity minimums: trust profile, verification rung and
-// follow-up questions, each with plain language beside it, and below them
+// follow-up questions, each with plain language beside it, under the answer
+// custody every role on this device has (candidates' devices), and below them
 // the coverage statement a credential issued under these minimums names.
 // `llm` follow-ups also name the saved model connection that writes them.
+// The `live` rung is not offered: a live segment counts only for an attempt
+// the organisation's hosted service runs, and a role made here keeps the
+// answers on candidates' devices, so the backend refuses it.
 import { computed, onMounted, ref } from 'vue'
 import { useLocalApi } from '@/composables/useLocalApi'
 import CoverageStatementView from './CoverageStatementView.vue'
@@ -11,6 +15,9 @@ import { PROBE_POLICIES, TRUST_PROFILES, VERIFICATION_RUNGS, type RoleIntegrityC
 import type { CoverageStatement } from '@/types'
 
 const props = defineProps<{ modelValue: RoleIntegrityChoice }>()
+
+/** The rungs a role made on this device can require: every one but `live`. */
+const OFFERED_RUNGS = VERIFICATION_RUNGS.filter(r => r !== 'live')
 const emit = defineEmits<{ 'update:modelValue': [value: RoleIntegrityChoice] }>()
 
 const { invoke } = useLocalApi()
@@ -55,6 +62,7 @@ onMounted(async () => {
 
 <template>
   <div class="grid gap-3">
+    <p class="text-xs text-muted-foreground" data-testid="policy-custody">{{ $t('dashboard.sponsor.roleModal.custodyDevice') }}</p>
     <label class="text-xs text-muted-foreground">{{ $t('dashboard.sponsor.roleModal.minProfile') }}
       <select
         :value="modelValue.min_trust_profile"
@@ -75,9 +83,10 @@ onMounted(async () => {
         @change="set('min_verification_rung', selected($event) as RoleIntegrityChoice['min_verification_rung'])"
       >
         <option value="">{{ $t('dashboard.sponsor.roleModal.noMinimum') }}</option>
-        <option v-for="r in VERIFICATION_RUNGS" :key="r" :value="r">{{ $t(`sentinel.trust.rung.${r}`) }}</option>
+        <option v-for="r in OFFERED_RUNGS" :key="r" :value="r">{{ $t(`sentinel.trust.rung.${r}`) }}</option>
       </select>
       <span class="mt-1 block">{{ $t(`sentinel.trust.rungHint.${rung}`) }}</span>
+      <span class="mt-1 block" data-testid="policy-live-not-offered">{{ $t('dashboard.sponsor.roleModal.liveNotOffered') }}</span>
     </label>
     <label class="text-xs text-muted-foreground">{{ $t('dashboard.sponsor.roleModal.probePolicy') }}
       <select

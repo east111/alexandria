@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Workout Assist</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <main class="app">
+      <p class="lead" id="instruction"></p>
+      <section class="views" id="views">
+        <figure class="view" id="coach">
+          <div class="screen">
+            <video id="clip" playsinline muted hidden></video
+            ><canvas id="target" width="800" height="800"></canvas>
+            <figcaption id="target-label">Coach</figcaption>
+            <p class="idle" id="none" hidden></p>
+          </div>
+        </figure>
+        <figure class="view" id="you">
+          <div class="screen">
+            <video id="camera" playsinline muted></video
+            ><canvas id="live" width="800" height="800"></canvas>
+            <figcaption>You</figcaption>
+            <div class="meter" id="meter" hidden><i></i></div>
+            <p class="idle" id="idle">Your camera picture appears here. It stays on this device.</p>
+            <output class="cue" id="feedback" hidden></output>
+            <div class="count" id="count" hidden></div>
+          </div>
+        </figure>
+      </section>
+      <footer class="bottom">
+        <p role="status" id="status">Opening lesson…</p>
+        <div class="actions">
+          <button class="btn" id="preview" hidden>Replay demonstration</button>
+          <button class="btn" id="stop" hidden>Stop camera</button>
+          <button class="btn primary" id="start" disabled>Enable camera</button>
+          <button class="btn primary" id="record" hidden>Record movement</button>
+          <button class="btn primary" id="finish" hidden>Finish practice</button>
+        </div>
+      </footer>
+    </main>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

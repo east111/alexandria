@@ -20,7 +20,7 @@ struct SettingsChangedEvent<'a> {
     key: Option<&'a str>,
 }
 
-fn emit_changed(app: &AppHandle, key: Option<&str>) {
+pub(super) fn emit_changed(app: &AppHandle, key: Option<&str>) {
     let _ = app.emit("settings-changed", SettingsChangedEvent { key });
 }
 

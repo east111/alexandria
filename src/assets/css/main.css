@@ -13,6 +13,7 @@
 /* CSS Custom Properties — Light Mode (real color values for Tailwind v4) */
 :root {
   color-scheme: light;
+  --modal-layer-base: 300;
   --app-background: rgb(247, 246, 243);
   --app-foreground: rgb(23, 25, 35);
   --app-muted: rgb(233, 231, 226);
@@ -41,6 +42,8 @@
   --app-success-foreground: rgb(255, 255, 255);
   --app-warning: rgb(245, 158, 11);
   --app-warning-foreground: rgb(255, 255, 255);
+  /* Warning text on light surfaces: amber-500 text reads at about 2:1 there. */
+  --app-warning-text: rgb(146, 64, 14);
   --app-error: rgb(220, 38, 38);
   --app-error-foreground: rgb(255, 255, 255);
   --app-destructive: rgb(220, 38, 38);
@@ -64,8 +67,8 @@
   --mode-instructor-accent: rgb(180, 83, 9);
   --mode-guardian-accent: rgb(13, 148, 136);
 
-  /* Skill atlas fields: eight colours, each readable as text on cards. A field
-     takes the colour of its atlas slot modulo eight (see atlasPresentation.ts). */
+  /* Skill atlas fields: nine colours, each readable as text on cards. A field
+     takes the colour of its atlas slot modulo nine (see atlasPresentation.ts). */
   --atlas-field-0: #5561be;
   --atlas-field-1: #ad5b23;
   --atlas-field-2: #26776d;
@@ -74,6 +77,7 @@
   --atlas-field-5: #497598;
   --atlas-field-6: #72702d;
   --atlas-field-7: #8b6049;
+  --atlas-field-8: #3d7a3a;
 
   /* Typography.
      The Noto families carry non-Latin scripts (CJK, Devanagari, Bengali,
@@ -94,6 +98,13 @@
   --shadow: 0 1px 3px 0 rgb(0 0 0 / 0.12), 0 1px 2px -1px rgb(0 0 0 / 0.08);
   --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.08);
   --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.12), 0 4px 6px -4px rgb(0 0 0 / 0.08);
+
+  /* Dialogs (AppModal): the page behind is dimmed by the scrim, and the card is
+     lifted off it with an overlay shadow and an edge that reads against both
+     the card and the dimmed page. Dark sets its own values below. */
+  --modal-scrim: rgb(8 12 22 / 70%);
+  --modal-border: color-mix(in srgb, var(--app-foreground) 18%, var(--app-border));
+  --shadow-overlay: 0 0 0 1px rgb(0 0 0 / 5%), 0 10px 28px -8px rgb(0 0 0 / 30%), 0 32px 80px -16px rgb(0 0 0 / 50%);
 
   /* Focus Ring — WCAG 2.1 AA */
   --focus-ring: 0 0 0 2px var(--app-background), 0 0 0 4px var(--app-ring);
@@ -142,6 +153,7 @@
   --app-success-foreground: rgb(255, 255, 255);
   --app-warning: rgb(245, 158, 11);
   --app-warning-foreground: rgb(255, 255, 255);
+  --app-warning-text: rgb(245, 158, 11);
   --app-error: rgb(220, 38, 38);
   --app-error-foreground: rgb(255, 255, 255);
   --app-destructive: rgb(220, 38, 38);
@@ -169,11 +181,17 @@
   --atlas-field-5: #92bbdf;
   --atlas-field-6: #c6c885;
   --atlas-field-7: #d3b09a;
+  --atlas-field-8: #9fcf92;
 
   --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.4);
   --shadow: 0 1px 3px 0 rgb(0 0 0 / 0.5), 0 1px 2px -1px rgb(0 0 0 / 0.5);
   --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.5), 0 2px 4px -2px rgb(0 0 0 / 0.5);
   --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.5), 0 4px 6px -4px rgb(0 0 0 / 0.5);
+
+  /* A dark page barely dims, so the scrim is darker and the edge lighter. */
+  --modal-scrim: rgb(0 0 0 / 80%);
+  --modal-border: color-mix(in srgb, var(--app-foreground) 24%, var(--app-border));
+  --shadow-overlay: 0 0 0 1px rgb(255 255 255 / 7%), 0 10px 28px -8px rgb(0 0 0 / 60%), 0 32px 80px -12px rgb(0 0 0 / 80%);
 }
 
 /* Register custom colors with Tailwind v4 @theme —
@@ -199,6 +217,7 @@
   --color-success-foreground: var(--app-success-foreground);
   --color-warning: var(--app-warning);
   --color-warning-foreground: var(--app-warning-foreground);
+  --color-warning-text: var(--app-warning-text);
   --color-error: var(--app-error);
   --color-error-foreground: var(--app-error-foreground);
   --color-destructive: var(--app-destructive);
@@ -223,7 +242,9 @@ html {
 }
 
 html, body, #app {
-  height: 100%;
+  /* --app-height: the space above the iOS keyboard while it is open
+     (utils/keyboardViewport.ts). */
+  height: var(--app-height, 100%);
   margin: 0;
   padding: 0;
   overflow: hidden;
@@ -264,8 +285,83 @@ pre,
 }
 
 /* ============================================
+   Window drag strip — controls sit above it
+   ============================================ */
+
+/* `WindowDragStrip` is a clear band (z-index 1) over the top 48 pixels of a
+   screen with no top bar. Controls in that screen (the set Tauri's drag script
+   treats as clickable) are lifted above it, so the strip never takes their
+   presses. In @layer base, so a utility or component rule that positions a
+   control keeps its own position. A control inside an element that makes its
+   own stacking context (transform, opacity, backdrop filter, z-index) cannot
+   rise above the strip: keep such elements out of these screens' controls, or
+   lift the element itself.
+
+   A field drawn with a decoration beside it (a `relative` box holding the
+   control and an `absolute` prefix, suffix or icon, as in `AppInput`) is
+   lifted as one box instead, so the decoration keeps painting over its
+   control. Such a box makes its own stacking context: a menu opened inside it
+   stacks within the box. */
+@layer base {
+  :where(.window-drag-strip ~ *) :where(a, button, input, select, textarea, label, summary, [contenteditable]:not([contenteditable="false"]), [tabindex]:not([tabindex="-1"]), [role="button"], [role="link"], [role="menuitem"], [role="tab"], [role="checkbox"], [role="radio"], [role="switch"], [role="option"]) {
+    position: relative;
+    z-index: 2;
+  }
+
+  :where(.window-drag-strip ~ *) :where(.relative:has(> .absolute):has(> :is(a, button, input, select, textarea, label, summary, [contenteditable]:not([contenteditable="false"]), [tabindex]:not([tabindex="-1"]), [role="button"], [role="link"], [role="menuitem"], [role="tab"], [role="checkbox"], [role="radio"], [role="switch"], [role="option"]))) {
+    z-index: 2;
+  }
+
+  :where(.window-drag-strip ~ *) :where(.relative:has(> .absolute)) > :where(a, button, input, select, textarea, label, summary, [contenteditable]:not([contenteditable="false"]), [tabindex]:not([tabindex="-1"]), [role="button"], [role="link"], [role="menuitem"], [role="tab"], [role="checkbox"], [role="radio"], [role="switch"], [role="option"]) {
+    position: static;
+    z-index: auto;
+  }
+}
+
+/* WebView2 uses native caption hit testing. Match Tauri's interactive
+   elements here too, including controls rendered by child components. */
+.topbar--windows {
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+
+.topbar--windows :is(
+  a, button, input, select, textarea, label, summary,
+  [contenteditable]:not([contenteditable="false"]), [tabindex]:not([tabindex="-1"]),
+  [role="button"], [role="link"], [role="menuitem"], [role="tab"],
+  [role="checkbox"], [role="radio"], [role="switch"], [role="option"],
+  [data-tauri-drag-region="false"]
+) {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+/* Layers teleported out of the app (dialog scrims and cards, search, sheets,
+   tooltips) paint over the top bar. WebView2 applies caption regions in
+   document order, so each layer and everything in it opts out: a press on a
+   scrim, a dialog or its close button over the bar never moves the window. */
+body > :not(#app),
+body > :not(#app) *,
+[data-modal-layer],
+[data-modal-layer] * {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+/* ============================================
    Mobile / iOS — Touch handling & Safe Areas
    ============================================ */
+
+/* Android also supplies native insets on landscape phones and tablets wider
+   than the phone breakpoint. Keep these defaults below component utilities. */
+@layer base {
+  .safe-area-top { padding-top: var(--sat); }
+  .safe-area-bottom { padding-bottom: var(--sab); }
+  .safe-area-lr {
+    padding-left: var(--sal);
+    padding-right: var(--sar);
+  }
+}
 
 @media (max-width: 767px) {
   body {
@@ -278,12 +374,8 @@ pre,
     touch-action: manipulation;
   }
 
-  /* Safe area utility classes.
-     On iOS, env(safe-area-inset-*) works natively.
-     On Android, the WebView doesn't populate env() values, so
-     MainActivity.kt injects --sat/--sab/--sal/--sar as CSS custom
-     properties from the real WindowInsets.  var() with env() fallback
-     ensures both platforms work. */
+  /* The Android shell supplies the custom properties. Other phone WebViews
+     use their CSS environment values. */
   .safe-area-top {
     padding-top: var(--sat, env(safe-area-inset-top));
   }
@@ -292,14 +384,30 @@ pre,
     padding-bottom: var(--sab, env(safe-area-inset-bottom));
   }
 
+  /* iOS keyboard open (utils/keyboardViewport.ts): the keyboard covers the
+     home indicator, and bottom chrome would sit on top of the keyboard. */
+  .keyboard-open .safe-area-bottom {
+    padding-bottom: 0;
+  }
+
+  .keyboard-open .hide-with-keyboard {
+    display: none;
+  }
+
   .safe-area-lr {
     padding-left: var(--sal, env(safe-area-inset-left));
     padding-right: var(--sar, env(safe-area-inset-right));
   }
 
-  /* Main content area needs bottom padding for tab bar */
+  /* Scrolling pages end with room for the chat button floating above the
+     tab bar, so the last controls scroll clear of it. The tab bar sits in
+     flow below the content and clears the bottom inset itself. */
   .mobile-content-padding {
-    padding-bottom: calc(5rem + var(--sab, env(safe-area-inset-bottom)));
+    padding-bottom: 5.5rem;
+  }
+
+  .keyboard-open .mobile-content-padding {
+    padding-bottom: 1rem;
   }
 }
 
@@ -678,6 +786,11 @@ select optgroup {
   margin-bottom: 0.375rem;
 }
 
+/* Body portals sit above app chrome. Dialogs share the order of their focus stack. */
+[data-modal-layer] {
+  z-index: calc(var(--modal-layer-base) + var(--modal-depth));
+}
+
 /* Cards */
 .card {
   background-color: var(--app-card);
@@ -728,7 +841,7 @@ select optgroup {
 .alert-warning {
   background-color: color-mix(in srgb, var(--app-warning) 10%, transparent);
   border: 1px solid color-mix(in srgb, var(--app-warning) 20%, transparent);
-  color: var(--app-warning);
+  color: var(--app-warning-text);
 }
 
 .alert-info {
@@ -769,7 +882,7 @@ select optgroup {
 
 .badge-warning {
   background-color: color-mix(in srgb, var(--app-warning) 15%, transparent);
-  color: rgb(234 179 8);
+  color: var(--app-warning-text);
 }
 
 .badge-error {

@@ -223,8 +223,8 @@ impl GraderRuntime {
     /// that binding before compiling or deserializing; the CID is then the
     /// in-memory cache key.
     ///
-    /// `cwasm_path`, when supplied, points at the precompiled `.cwasm` sibling
-    /// of `grader.wasm` written at install time. On a cold cache the runtime
+    /// `cwasm_path`, when supplied, points at the precompiled `.cwasm` in the
+    /// plugin directory, written at install time. On a cold cache the runtime
     /// tries to deserialize the compiled artifact; if that fails or
     /// the file is absent it falls back to compiling `wasm_bytes` and rewrites
     /// the `.cwasm` for next time. Passing `None` always JIT-compiles.

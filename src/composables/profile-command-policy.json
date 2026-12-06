@@ -5,6 +5,7 @@
     "check_health": "Device readiness, including whether a database is open.",
     "integrity_coverage_statement": "Resolves a coverage statement bundled with the app by digest; reads no profile data.",
     "integrity_coverage_statements": "Lists the coverage statements bundled with the app; reads no profile data.",
+    "integrity_device_support": "Reports whether this build and platform can attest a session or pair a phone; reads no profile data.",
     "read_diag_log": "Device diagnostics; diagnostics policy is handled separately.",
     "frontend_log": "Device logging bridge.",
     "release_secure_input": "Recover device input when no profile is available.",
@@ -29,6 +30,15 @@
     "is_biometric_available": "Unlock-screen device capability check.",
     "tutoring_check_devices": "Device capability enumeration.",
     "tutoring_list_devices": "Device capability enumeration.",
-    "notifications_pending_open": "Validated recipient-bound tap available to the locked picker; contains only local routing IDs and destination. A matching admitted profile consumes it separately."
+    "notifications_pending_open": "Validated recipient-bound tap available to the locked picker; contains only local routing IDs and destination. A matching admitted profile consumes it separately.",
+    "search_pack_status": "Device-wide search model pack. Reads no profile data.",
+    "search_pack_install": "Device-wide search model pack. Reads no profile data.",
+    "search_pack_cancel": "Device-wide search model pack. Reads no profile data.",
+    "search_pack_remove": "Device-wide search model pack. Reads no profile data.",
+    "speech_packs_list": "Device-wide pronunciation-check language packs; reads no profile data.",
+    "speech_pack_install": "Device-wide language pack download; can run for minutes, so it must not hold a profile lease.",
+    "speech_pack_remove": "Device-wide language pack removal; touches no profile data.",
+    "speech_check": "On-device pronunciation check against a device-wide model; reads and stores no profile data.",
+    "network_is_metered": "Device connection state; reads no profile data."
   }
 }

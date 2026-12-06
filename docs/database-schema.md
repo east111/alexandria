@@ -9,8 +9,8 @@ Status: live
 > it with `--check` to see whether this file is stale.
 
 **Engine**: SQLCipher (rusqlite, `bundled-sqlcipher`) — each profile is its own encrypted database, opened with `PRAGMA key`.
-**Schema**: 40 migrations from a baseline, family `alexandria.profile`, epoch 1.
-**Objects**: 138 tables, 134 indexes, 1 view, 6 triggers.
+**Schema**: 67 migrations from a baseline, family `alexandria.profile`, epoch 1.
+**Objects**: 165 tables, 143 indexes, 2 views, 28 triggers.
 
 ---
 
@@ -63,6 +63,33 @@ and requires a database's history to be an exact prefix of this list:
 38. `llm_probes`
 39. `integrity_observed_items`
 40. `integrity_pending_flags`
+41. `key_registry_lookup_only`
+42. `status_list_valid_from`
+43. `exchange_requests`
+44. `packages`
+45. `package_attempts`
+46. `learning_records`
+47. `record_sending`
+48. `cmi5_sessions`
+49. `plugin_identity`
+50. `attempt_item_manifest`
+51. `hosted_attempt_keys`
+52. `learning_record_tombstones`
+53. `guardian_approvals`
+54. `guardian_approval_subjects`
+55. `unit_statement_outbox`
+56. `status_list_documents`
+57. `interview_panel_sent_scorecard`
+58. `search_history`
+59. `enrollment_last_lesson`
+60. `interview_consent_provenance`
+61. `chat_message_cached_input`
+62. `chat_title_origin`
+63. `reading_positions`
+64. `ranked_keyword_search`
+65. `meaning_search_vectors`
+66. `enrollment_bookmarks`
+67. `authenticated_interview_choices`
 
 A database is stamped with its schema family before any normal query runs:
 
@@ -116,6 +143,8 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - **Singleton identity per profile**: `local_identity` has `CHECK (id = 1)`. Each profile is its own database file, so the singleton is per profile, not per device.
 - **No server tables**: the app is profile-based and local-first.
 - **External content**: course content, published profiles and evidence bundles live in the iroh content store as BLAKE3-addressed blobs; SQLite holds metadata, references and caches.
+- **Standards packages**: a package archive lives in the content store, or as a draft in the profile's `packages/` directory, and its extracted files in `packagecache/`; SQLite holds package descriptions and attempt state.
+- **Package results never reach grading**: the four `package_element_*` triggers refuse a submission, a skill tag, a plugin or a plugin configuration on a package element, because a package's result is a self-report from untrusted script.
 - **Text timestamps**: ISO-8601 `TEXT`, for portability and inspection.
 - **Canonical source**: exact DDL, defaults, `CHECK` constraints and indexes are in `src-tauri/src/db/schema.rs`. This document is a rendering of it.
 
@@ -160,7 +189,7 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `activation_state` TEXT NOT NULL default `'active'`
 - `account_roles` TEXT NOT NULL default `'["learner"]'`
 
-### Guardianship (4)
+### Guardianship (6)
 
 #### `guardian_activity_rows`
 
@@ -170,17 +199,27 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `payload_json` TEXT NOT NULL
 - `updated_at` TEXT NOT NULL
 
-#### `guardian_ai_requests`
+#### `guardian_approval_deliveries`
 
-- `id` TEXT PK
+- `request_id` TEXT PK → `guardian_approval_requests.id`
 - `link_id` TEXT PK → `guardian_links.id`
-- `connection_name` TEXT NOT NULL
-- `endpoint` TEXT NOT NULL
-- `model` TEXT NOT NULL
 - `status` TEXT NOT NULL
-- `received_at` TEXT NOT NULL
+
+#### `guardian_approval_requests`
+
+- `id` TEXT PK — the request id both sides use
+- `kind` TEXT NOT NULL
+- `subject` TEXT NOT NULL — what it is about here: the connection, the pending destination or the access request
+- `payload_json` TEXT NOT NULL — what the guardian sees, as sent
+- `binding` TEXT NOT NULL — an answer applies only with this binding: a connection's endpoint, else a digest of the payload
+- `status` TEXT NOT NULL
+- `expires_at` TEXT — when it lapses (a grant's access request), RFC 3339
+- `decided_by_link` TEXT — the guardian link whose answer or withdrawal settled it
+- `decided_by_name` TEXT — that guardian's name as the link knew it
+- `note` TEXT — how its kind ended it, such as allowed_after_expiry
+- `requested_at` TEXT NOT NULL
 - `decided_at` TEXT
-- `delivered` INTEGER NOT NULL default `0`
+- `dismissed` INTEGER NOT NULL default `0` — the ward dismissed the notice of its outcome
 
 #### `guardian_links`
 
@@ -205,6 +244,45 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `shared_key` BLOB NOT NULL
 - `expires_at` TEXT NOT NULL
 - `created_at` TEXT NOT NULL default `datetime('now')`
+
+#### `guardian_ward_requests`
+
+- `id` TEXT PK
+- `link_id` TEXT PK → `guardian_links.id`
+- `kind` TEXT NOT NULL
+- `payload_json` TEXT NOT NULL
+- `binding` TEXT NOT NULL
+- `requested_at` TEXT NOT NULL
+- `expires_at` TEXT
+- `status` TEXT NOT NULL
+- `by_other` INTEGER NOT NULL default `0` — another guardian answered or withdrew it
+- `by_name` TEXT — that guardian, as the ward knows them
+- `answer` TEXT — this guardian's latest answer
+- `delivered` INTEGER NOT NULL default `0` — that answer reached the ward
+- `received_at` TEXT NOT NULL
+- `decided_at` TEXT
+
+### Palette search (3)
+
+#### `keyword_documents`
+
+- `rowid` INTEGER PK
+- `kind` TEXT NOT NULL
+- `entry_id` TEXT NOT NULL
+- `title` TEXT NOT NULL
+- `body` TEXT NOT NULL
+
+#### `keyword_search_fts`
+
+- `title` ANY
+- `body` ANY
+
+#### `meaning_vectors`
+
+- `document_id` INTEGER PK → `keyword_documents.rowid`
+- `input_hash` BLOB NOT NULL
+- `revision` TEXT NOT NULL
+- `vector` BLOB NOT NULL
 
 ### Taxonomy (6)
 
@@ -259,7 +337,7 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `signature` TEXT — Ed25519 signature
 - `applied_at` TEXT NOT NULL default `datetime('now')`
 
-### Courses and learning (9)
+### Courses and learning (11)
 
 #### `catalog`
 
@@ -299,9 +377,9 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `duration_seconds` INTEGER
 - `created_at` TEXT NOT NULL default `datetime('now')`
 - `content_inline` TEXT
-- `plugin_cid` TEXT
-- `plugin_version` TEXT
 - `plugin_config_cid` TEXT
+- `plugin_id` TEXT
+- `plugin_min_version` TEXT
 
 #### `course_notes`
 
@@ -341,6 +419,7 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `course_document_version` INTEGER
 - `completion_policy_json` TEXT
 - `draft_completion_policy_json` TEXT
+- `creator_did` TEXT
 
 #### `element_progress`
 
@@ -359,6 +438,12 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `skill_id` TEXT PK → `skills.id`
 - `weight` REAL NOT NULL default `1.0`
 
+#### `enrollment_bookmarks`
+
+- `id` TEXT PK → `enrollments.id`
+- `element_id` TEXT
+- `updated_at` TEXT NOT NULL
+
 #### `enrollments`
 
 - `id` TEXT PK — blake2b(stake_address + course_id)
@@ -370,6 +455,14 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `course_document_cid` TEXT
 - `course_document_version` INTEGER
 - `completion_policy_json` TEXT
+- `last_element_id` TEXT
+
+#### `reading_positions`
+
+- `course_id` TEXT PK → `courses.id`
+- `element_id` TEXT PK → `course_elements.id`
+- `scroll_top` REAL NOT NULL
+- `updated_at` TEXT NOT NULL default `datetime('now')`
 
 #### `video_chapters`
 
@@ -380,7 +473,7 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `position` INTEGER NOT NULL default `0`
 - `created_at` TEXT NOT NULL default `datetime('now')`
 
-### Assessments (7)
+### Assessments (8)
 
 #### `assessment_attempts`
 
@@ -409,6 +502,7 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `pass_threshold_snapshot` REAL
 - `role_assessment_id` TEXT → `role_assessments.id`
 - `llm_probe_consent` INTEGER NOT NULL default `0`
+- `request_policy_json` TEXT
 
 #### `assessment_item_probes`
 
@@ -432,7 +526,6 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `id` TEXT PK
 - `item_kind` TEXT NOT NULL
 - `skill_id` TEXT NOT NULL — Plugin providing the UI and grader. NULL for `mcq`, which resolves the built-in mcq-grader at grade time (it is installed at startup, so its CID is not knowable when this migration runs).
-- `plugin_cid` TEXT — Safe to send to a client: prompt, options, kind, starter code.
 - `content_public` TEXT NOT NULL — NEVER sent to a client. Answer keys, hidden test cases. Merged into the grade envelope host-side as `content.grader_private`.
 - `grader_private` TEXT
 - `difficulty` INTEGER NOT NULL default `2` — 1 (easy) .. 5 (hard) Populated in a follow-up once BloomLevel becomes a real enum; orthogonal to difficulty (an easy "create" item is possible).
@@ -443,6 +536,8 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `taxonomy_version` TEXT
 - `ratified` INTEGER NOT NULL default `0`
 - `created_at` TEXT NOT NULL default `datetime('now')`
+- `plugin_id` TEXT
+- `plugin_min_version` TEXT
 
 #### `assessment_probes`
 
@@ -454,7 +549,6 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `source` TEXT NOT NULL
 - `source_id` TEXT
 - `item_kind` TEXT NOT NULL
-- `plugin_cid` TEXT
 - `question_json` TEXT NOT NULL
 - `expectation_json` TEXT
 - `option_order` TEXT
@@ -470,6 +564,8 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `submission_cid` TEXT
 - `outcome` TEXT
 - `generation_json` TEXT
+- `plugin_id` TEXT
+- `plugin_min_version` TEXT
 
 #### `attempt_items`
 
@@ -486,6 +582,14 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `theta_after` REAL
 - `se_after` REAL
 - `graded_at` TEXT
+- `plugin_manifest_cid` TEXT
+
+#### `hosted_attempt_keys`
+
+- `origin` TEXT PK
+- `attempt_id` TEXT PK
+- `key_id` TEXT NOT NULL
+- `created_at` INTEGER NOT NULL
 
 #### `question_banks`
 
@@ -555,6 +659,7 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `grader_version` TEXT NOT NULL default `''`
 - `answers_json` TEXT
 - `evidence_published` INTEGER NOT NULL default `0`
+- `plugin_manifest_cid` TEXT
 
 #### `plugin_catalog`
 
@@ -578,12 +683,12 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 
 - `plugin_cid` TEXT PK → `plugin_installed.plugin_cid`
 - `dependency_id` TEXT PK — manifest id: did:key:<author>#<slug>
-- `dependency_cid` TEXT NOT NULL → `plugin_installed.plugin_cid`
+- `dependency_min_version` TEXT NOT NULL
 
 #### `plugin_element_state`
 
 - `element_id` TEXT PK
-- `plugin_cid` TEXT NOT NULL
+- `plugin_id` TEXT NOT NULL
 - `state_json` TEXT NOT NULL
 - `updated_at` TEXT NOT NULL default `datetime('now')`
 
@@ -598,11 +703,12 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `manifest_json` TEXT NOT NULL — full manifest at install time
 - `installed_at` TEXT NOT NULL default `datetime('now')`
 - `enabled` INTEGER NOT NULL default `1`
+- `plugin_id` TEXT NOT NULL default `''`
 
 #### `plugin_irl_submissions`
 
 - `id` TEXT PK
-- `plugin_cid` TEXT NOT NULL → `plugin_installed.plugin_cid`
+- `plugin_id` TEXT NOT NULL
 - `element_id` TEXT
 - `enrollment_id` TEXT
 - `learner_did` TEXT NOT NULL
@@ -619,13 +725,13 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 
 #### `plugin_permissions`
 
-- `plugin_cid` TEXT PK → `plugin_installed.plugin_cid`
+- `plugin_id` TEXT PK
 - `capability` TEXT PK
 - `scope` TEXT NOT NULL
 - `granted_at` TEXT NOT NULL default `datetime('now')`
 - `granted_until` TEXT — NULL for 'always'
 
-### Verifiable credentials (11)
+### Verifiable credentials (12)
 
 #### `anchor_batches`
 
@@ -684,9 +790,11 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `status_purpose` TEXT NOT NULL default `'revocation'`
 - `bits` BLOB NOT NULL — Bitstring Status List bitmap, most significant bit first
 - `bit_length` INTEGER NOT NULL default `0`
-- `signature` TEXT — issuer signature over (list_id, version, bits)
 - `updated_at` TEXT NOT NULL default `datetime('now')`
 - `published_version` INTEGER NOT NULL default `0`
+- `valid_from` INTEGER
+- `document` TEXT
+- `issued_here` INTEGER NOT NULL default `1`
 
 #### `credentials`
 
@@ -725,14 +833,19 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `signed_vc_json` TEXT NOT NULL
 - `received_at` TEXT NOT NULL default `datetime('now')`
 
+#### `exchange_requests`
+
+- `id` TEXT PK
+- `directory_url` TEXT NOT NULL
+- `request_json` TEXT NOT NULL
+- `expires_at` INTEGER NOT NULL
+- `verified_at` TEXT NOT NULL
+
 #### `key_registry`
 
 - `did` TEXT PK
-- `key_id` TEXT PK — '<did>#key-N' fragment
-- `public_key_hex` TEXT NOT NULL — raw 32-byte Ed25519 pubkey, hex
-- `valid_from` TEXT NOT NULL — ISO 8601 UTC
-- `valid_until` TEXT — NULL while active
-- `rotated_by` TEXT — DID of successor, if rotated
+- `key_id` TEXT PK
+- `public_key_hex` TEXT NOT NULL
 
 #### `pinboard_observations`
 
@@ -1068,7 +1181,7 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `ended_at` TEXT
 - `critical_count` INTEGER NOT NULL default `0`
 - `warning_count` INTEGER NOT NULL default `0`
-- `assurance_level` TEXT NOT NULL default `'local'` — local|device_attested (verified again at issuance)
+- `assurance_level` TEXT NOT NULL default `'local'` — local|companion_attested|device_attested (verified again at issuance)
 - `commitment_root` TEXT
 - `anchor_ref` TEXT
 - `purpose` TEXT NOT NULL default `'assessment'`
@@ -1191,6 +1304,11 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `consented_at` TEXT
 - `revoked_at` TEXT
 - `created_at` TEXT NOT NULL default `datetime('now')`
+- `consent_voice` INTEGER NOT NULL default `0`
+- `consent_source` TEXT
+- `member_id` TEXT
+- `this_device` INTEGER NOT NULL default `0`
+- `consent_message_ms` INTEGER
 
 #### `interview_sessions`
 
@@ -1217,6 +1335,9 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `cloud_panelist_id` TEXT
 - `cloud_panel_token` TEXT
 - `cloud_org` TEXT
+- `sent_scorecard_json` TEXT
+- `sent_scorecard_at` TEXT
+- `consent_opening` TEXT
 
 #### `interview_transcript_segments`
 
@@ -1247,7 +1368,7 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `responded_at` TEXT NOT NULL
 - `payload_json` TEXT NOT NULL
 
-### Organisation access (3)
+### Organisation access (4)
 
 #### `listing_publications`
 
@@ -1260,6 +1381,17 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `domain` TEXT PK
 - `descriptor_json` TEXT NOT NULL
 - `fetched_at` INTEGER NOT NULL
+
+#### `org_grant_requests`
+
+- `request_id` TEXT PK → `guardian_approval_requests.id`
+- `change` TEXT NOT NULL
+- `access_request_id` TEXT — the organisation's access request it answers, for a grant
+- `grant_id` TEXT — the grant once made, or the grant a change applies to
+- `choices_json` TEXT NOT NULL — what the learner chose, to sign once allowed
+- `state` TEXT NOT NULL default `'waiting'`
+- `last_error` TEXT — why sending failed last time; tried again
+- `created_at` TEXT NOT NULL
 
 #### `org_grants`
 
@@ -1533,6 +1665,22 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `updated_at` TEXT NOT NULL default `datetime('now')`
 - `scope` TEXT NOT NULL default `'sync'`
 
+### Search history (1)
+
+#### `search_history`
+
+- `id` TEXT PK
+- `entry` TEXT NOT NULL
+- `surface` TEXT
+- `query` TEXT
+- `query_key` TEXT
+- `item_kind` TEXT
+- `title` TEXT
+- `subtitle` TEXT
+- `icon` TEXT
+- `route` TEXT
+- `used_at` INTEGER NOT NULL
+
 ### Instructor studio (5)
 
 #### `course_lesson_feedback`
@@ -1573,19 +1721,7 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `messages` TEXT NOT NULL
 - `updated_at` TEXT NOT NULL default `datetime('now')`
 
-### AI chat (14)
-
-#### `ai_connection_approvals`
-
-- `id` TEXT PK
-- `connection_id` TEXT NOT NULL
-- `connection_name` TEXT NOT NULL
-- `endpoint` TEXT NOT NULL
-- `model` TEXT NOT NULL
-- `status` TEXT NOT NULL
-- `decided_by_link` TEXT
-- `requested_at` TEXT NOT NULL
-- `decided_at` TEXT
+### AI chat (13)
 
 #### `chat_artifacts`
 
@@ -1646,6 +1782,7 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `sources_json` TEXT NOT NULL default `'[]'`
 - `created_at` TEXT NOT NULL
 - `completed_at` TEXT
+- `cached_input_tokens` INTEGER
 
 #### `chat_practice_attempts`
 
@@ -1706,6 +1843,7 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `reviewed_scope` TEXT
 - `created_at` TEXT NOT NULL
 - `updated_at` TEXT NOT NULL
+- `title_origin` TEXT NOT NULL default `'placeholder'`
 
 #### `learning_memory`
 
@@ -1763,6 +1901,200 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `put_body` TEXT
 - `last_error_detail` TEXT
 
+### Standards packages (4)
+
+#### `package_activity_state`
+
+- `attempt_id` TEXT PK → `package_attempts.id`
+- `activity_id` TEXT PK — activity identifier from the package's activity tree
+- `runtime_json` TEXT NOT NULL — the last commit's run-time data, as the content stored it
+- `complete` INTEGER NOT NULL default `0` — whether the activity counts as complete under its standard's rule
+- `score` REAL — reported score normalised to 0..1, self-reported
+- `total_seconds` REAL NOT NULL default `0` — sum of the reported times of finished sessions
+- `session_seconds` REAL NOT NULL default `0` — reported time of the session still open, folded into total_seconds when it ends
+- `updated_at` TEXT NOT NULL
+
+#### `package_attempts`
+
+- `id` TEXT PK
+- `enrollment_id` TEXT NOT NULL → `enrollments.id`
+- `element_id` TEXT NOT NULL → `course_elements.id`
+- `package_hash` TEXT NOT NULL → `packages.hash` — the archive the element carried when the attempt began
+- `attempt_number` INTEGER NOT NULL — 1 for the first attempt at the element under this enrolment
+- `status` TEXT NOT NULL — completed: the package reported completion; closed: replaced by a fresh attempt
+- `started_at` TEXT NOT NULL
+- `ended_at` TEXT — when the attempt completed or was closed
+- `updated_at` TEXT NOT NULL
+
+#### `package_sequencing_state`
+
+- `attempt_id` TEXT PK → `package_attempts.id`
+- `state_json` TEXT NOT NULL — global objectives and tracking state, as the sequencing engine stores it
+- `updated_at` TEXT NOT NULL
+
+#### `packages`
+
+- `hash` TEXT PK — BLAKE3 of the archive's own bytes (hex); a package element's content hash
+- `standard` TEXT NOT NULL
+- `edition` TEXT — SCORM 2004 only
+- `title` TEXT NOT NULL
+- `description_json` TEXT NOT NULL — parsed package description, including the activity tree
+- `archive_bytes` INTEGER NOT NULL
+- `location` TEXT NOT NULL — draft: the profile's packages directory, never served; store: the served content store
+- `imported_at` TEXT NOT NULL
+- `last_opened_at` TEXT — last extraction for a launch; the idle check drops the extracted files after a period without one
+
+### Learning records (4)
+
+#### `learning_record_outbox`
+
+- `recipient_id` TEXT PK
+- `record_id` TEXT PK → `learning_records.id`
+- `state` TEXT NOT NULL default `'queued'` — failed: the last try failed; retried at next_attempt_at
+- `attempts` INTEGER NOT NULL default `0` — tries so far
+- `last_error` TEXT — why the last try failed, shown in the activity log
+- `next_attempt_at` TEXT — when to try again after a failure
+- `sent_at` TEXT
+- `created_at` TEXT NOT NULL
+- `updated_at` TEXT NOT NULL
+
+#### `learning_record_tombstones`
+
+- `id_hash` TEXT PK — BLAKE3 of the deleted record's local id (or unit statement id), hex
+- `registration` TEXT — the enrolment or package attempt the record belonged to; NULL: kept for the profile's life
+- `deleted_at` TEXT NOT NULL — when the learner deleted it, RFC 3339 UTC
+
+#### `learning_records`
+
+- `seq` INTEGER PK — write order; the oldest record has the lowest
+- `id` TEXT NOT NULL — the record's stable local id; each recipient's statement id is a keyed hash of it
+- `learner_did` TEXT NOT NULL — the learner the record is about, named by DID on the device
+- `kind` TEXT NOT NULL — interaction: a response a package reported, sent only under a scope that names it
+- `verb` TEXT NOT NULL — the event's verb (registered, launched, progressed, completed, passed, failed, scored, responded)
+- `course_id` TEXT NOT NULL
+- `element_id` TEXT — NULL for a course-level record
+- `registration` TEXT — the local enrolment or package attempt the record belongs to
+- `activity_id` TEXT NOT NULL — the activity's identifier (a DID URL under the course's creator)
+- `summary` INTEGER NOT NULL default `0` — 1: kept as the one summary of its attempt at this activity when the log was over its limit
+- `event_json` TEXT NOT NULL — the learning event, built into a statement per recipient
+- `bytes` INTEGER NOT NULL — size counted against the log's limit
+- `recorded_at` TEXT NOT NULL — when the event happened, RFC 3339 UTC
+
+#### `unit_statement_outbox`
+
+- `recipient_id` TEXT PK
+- `statement_id` TEXT PK → `cmi5_statements.id`
+- `state` TEXT NOT NULL default `'queued'` — failed: the last try failed; retried at next_attempt_at. skipped: a record share does not take it (its object is under no course); never tried again
+- `attempts` INTEGER NOT NULL default `0` — tries so far
+- `last_error` TEXT — why the last try failed, shown in the activity log
+- `next_attempt_at` TEXT — when to try again after a failure
+- `sent_at` TEXT
+- `created_at` TEXT NOT NULL
+- `updated_at` TEXT NOT NULL
+
+### Record sending (6)
+
+#### `record_access_log`
+
+- `seq` INTEGER PK — write order
+- `at` TEXT NOT NULL — when, RFC 3339 UTC
+- `recipient_id` TEXT NOT NULL
+- `recipient_kind` TEXT NOT NULL
+- `recipient_name` TEXT NOT NULL — what the learner knows the recipient as (a store's address, an organisation)
+- `action` TEXT NOT NULL — void: statements withdrawing records already sent, on removal
+- `course_ids` TEXT NOT NULL — the scope in force
+- `include_interactions` INTEGER NOT NULL
+- `record_count` INTEGER NOT NULL
+- `record_ids` TEXT NOT NULL — local ids of the records sent or voided; voiding on removal reads them
+- `identifier` TEXT NOT NULL — the account name the records carried
+- `outcome` TEXT NOT NULL
+- `detail` TEXT — why it failed
+
+#### `record_destination_request_secrets`
+
+- `request_id` TEXT PK → `record_destination_requests.request_id`
+- `secret` TEXT NOT NULL
+
+#### `record_destination_requests`
+
+- `request_id` TEXT PK → `guardian_approval_requests.id`
+- `recipient_id` TEXT NOT NULL — the destination's id once added
+- `endpoint` TEXT NOT NULL
+- `location` TEXT NOT NULL
+- `username` TEXT NOT NULL — the key the store issued to this learner
+- `identifier` TEXT NOT NULL
+- `actor_name` TEXT NOT NULL
+- `course_ids` TEXT NOT NULL
+- `include_interactions` INTEGER NOT NULL
+- `created_at` TEXT NOT NULL
+- `state` TEXT NOT NULL default `'waiting'`
+- `last_error` TEXT — why adding failed last time; tried again on the next pass
+- `voided` INTEGER — once removed after a withdrawal: records the store was asked to void
+- `void_error` TEXT
+
+#### `record_destination_secrets`
+
+- `recipient_id` TEXT PK → `record_destinations.recipient_id`
+- `secret` TEXT NOT NULL
+
+#### `record_destinations`
+
+- `recipient_id` TEXT PK → `record_recipients.id`
+- `endpoint` TEXT NOT NULL — the store's xAPI base address, normalised to end in a slash
+- `location` TEXT NOT NULL — where the address resolved when the learner approved it; sending stops if it resolves elsewhere
+- `username` TEXT NOT NULL — the key the store issued to this learner
+- `xapi_version` TEXT NOT NULL — the version negotiated with the store (2.0.0 or 1.0.3)
+
+#### `record_recipients`
+
+- `id` TEXT PK — the recipient id in learning_record_outbox
+- `kind` TEXT NOT NULL — destination: a store the learner named; share: a record share through the hosted service
+- `label` TEXT NOT NULL — every identifier the recipient sees is derived from this label (a destination's statement and registration identifiers from it and this row's id); never changes
+- `identifier` TEXT NOT NULL — the actor the recipient sees: one made for it, the learner's DID, or an account it proposed
+- `proposed_home_page` TEXT — the proposed account, when identifier = proposed
+- `proposed_name` TEXT
+- `actor_name` TEXT NOT NULL — the account name records carry at this recipient, as the learner saw it before approving
+- `course_ids` TEXT NOT NULL — scope: JSON array of the course ids whose records the recipient receives
+- `include_interactions` INTEGER NOT NULL default `0` — scope: 1 also sends interaction-level records (individual responses)
+- `created_at` TEXT NOT NULL — when the learner approved it
+
+### cmi5 sessions (3)
+
+#### `cmi5_sessions`
+
+- `id` TEXT PK — the session identifier the unit was given (UUID)
+- `attempt_id` TEXT NOT NULL → `package_attempts.id`
+- `activity_id` TEXT NOT NULL — the unit's identifier in the course structure
+- `status` TEXT NOT NULL default `'open'`
+- `launched_at` TEXT NOT NULL
+- `last_statement_at` TEXT — when the unit last sent a statement that was accepted
+- `ended_at` TEXT
+
+#### `cmi5_statements`
+
+- `seq` INTEGER PK — the order statements were stored in
+- `id` TEXT NOT NULL — the statement id (UUID)
+- `attempt_id` TEXT NOT NULL → `package_attempts.id`
+- `session_id` TEXT NOT NULL
+- `activity_id` TEXT NOT NULL — the unit, block or course the statement is about, by course structure identifier
+- `verb` TEXT — the cmi5 defined verb (launched, initialized, completed, passed, failed, terminated, abandoned, satisfied); NULL for a cmi5 allowed statement
+- `score` REAL — a passed or failed statement's score, normalised
+- `duration_seconds` REAL
+- `statement_json` TEXT NOT NULL
+- `stored_at` TEXT NOT NULL
+
+#### `xapi_documents`
+
+- `package_hash` TEXT PK
+- `kind` TEXT PK
+- `activity_id` TEXT PK default `''` — '' for an agent profile document
+- `registration` TEXT PK default `''` — state documents only; '' when none was named
+- `document_id` TEXT PK — the stateId or profileId
+- `content_type` TEXT NOT NULL
+- `body` BLOB NOT NULL
+- `etag` TEXT NOT NULL — SHA-256 of the body, quoted, for concurrency control
+- `updated_at` TEXT NOT NULL
+
 ---
 
 ## View and triggers
@@ -1774,7 +2106,25 @@ CREATE VIEW current_reputation_assertions AS
 SELECT * FROM reputation_assertions WHERE input_policy_state = 'valid';
 ```
 
-Triggers: `chat_message_search_delete`, `chat_message_search_insert`, `chat_message_search_update`, `completion_request_existing_journal`, `completion_request_journal_handoff`, `snapshot_submission_checkpoint`.
+**`meaning_documents`**
+
+```sql
+CREATE VIEW meaning_documents AS
+SELECT d.rowid AS document_id, d.kind, d.entry_id, d.title,
+    d.title || CASE WHEN trim(coalesce(s.description, c.description, a.description, r.description, '')) = ''
+        THEN '' ELSE '. ' || trim(coalesce(s.description, c.description, a.description, r.description)) END AS passage
+FROM keyword_documents d
+LEFT JOIN skills s ON d.kind = 'skill' AND s.id = d.entry_id
+LEFT JOIN courses c ON d.kind = 'course' AND c.id = d.entry_id
+LEFT JOIN catalog a ON d.kind = 'catalog' AND a.course_id = d.entry_id
+LEFT JOIN classrooms r ON d.kind = 'classroom' AND r.id = d.entry_id
+WHERE d.kind <> 'classroom' OR (r.status = 'active' AND EXISTS (
+    SELECT 1 FROM classroom_members m JOIN local_identity i ON i.id = 1 AND i.stake_address = m.stake_address
+    WHERE m.classroom_id = r.id
+));
+```
+
+Triggers: `chat_message_search_delete`, `chat_message_search_insert`, `chat_message_search_update`, `completion_request_existing_journal`, `completion_request_journal_handoff`, `invalidate_meaning_vector`, `keyword_catalog_delete`, `keyword_catalog_insert`, `keyword_catalog_update`, `keyword_classroom_delete`, `keyword_classroom_insert`, `keyword_classroom_update`, `keyword_course_delete`, `keyword_course_insert`, `keyword_course_update`, `keyword_document_delete`, `keyword_document_insert`, `keyword_document_update`, `keyword_skill_delete`, `keyword_skill_insert`, `keyword_skill_update`, `package_element_never_graded`, `package_element_never_skill_tagged`, `package_element_no_grading_insert`, `package_element_no_grading_update`, `reading_position_on_completed_insert`, `reading_position_on_completed_update`, `snapshot_submission_checkpoint`.
 
 ---
 
@@ -1818,6 +2168,8 @@ erDiagram
     classrooms ||--o{ classroom_join_requests : classroom_id
     classrooms ||--o{ classroom_members : classroom_id
     classroom_channels ||--o{ classroom_messages : channel_id
+    package_attempts ||--o{ cmi5_sessions : attempt_id
+    package_attempts ||--o{ cmi5_statements : attempt_id
     enrollments ||--o{ completion_claims : enrollment_id
     completion_claims ||--o{ completion_witness_requests : claim_id
     courses ||--o{ course_chapters : course_id
@@ -1843,9 +2195,12 @@ erDiagram
     course_elements ||--o{ element_skill_tags : element_id
     enrollments ||--o{ element_submissions : enrollment_id
     course_elements ||--o{ element_submissions : element_id
+    enrollments ||--o{ enrollment_bookmarks : id
     courses ||--o{ enrollments : course_id
     guardian_links ||--o{ guardian_activity_rows : link_id
-    guardian_links ||--o{ guardian_ai_requests : link_id
+    guardian_links ||--o{ guardian_approval_deliveries : link_id
+    guardian_approval_requests ||--o{ guardian_approval_deliveries : request_id
+    guardian_links ||--o{ guardian_ward_requests : link_id
     integrity_snapshots ||--o{ integrity_evidence : snapshot_id
     integrity_sessions ||--o{ integrity_evidence : session_id
     integrity_sessions ||--o{ integrity_evidence_consent : session_id
@@ -1866,11 +2221,22 @@ erDiagram
     interview_sessions ||--o{ interview_transcript_segments : session_id
     chat_messages ||--o{ learning_memory : source_message_id
     chat_threads ||--o{ learning_memory : thread_id
+    learning_records ||--o{ learning_record_outbox : record_id
+    keyword_documents ||--o{ meaning_vectors : document_id
     subject_fields ||--o{ opinions : subject_field_id
-    plugin_installed ||--o{ plugin_dependencies : dependency_cid
+    guardian_approval_requests ||--o{ org_grant_requests : request_id
+    package_attempts ||--o{ package_activity_state : attempt_id
+    packages ||--o{ package_attempts : package_hash
+    course_elements ||--o{ package_attempts : element_id
+    enrollments ||--o{ package_attempts : enrollment_id
+    package_attempts ||--o{ package_sequencing_state : attempt_id
     plugin_installed ||--o{ plugin_dependencies : plugin_cid
-    plugin_installed ||--o{ plugin_irl_submissions : plugin_cid
-    plugin_installed ||--o{ plugin_permissions : plugin_cid
+    course_elements ||--o{ reading_positions : element_id
+    courses ||--o{ reading_positions : course_id
+    record_destination_requests ||--o{ record_destination_request_secrets : request_id
+    guardian_approval_requests ||--o{ record_destination_requests : request_id
+    record_destinations ||--o{ record_destination_secrets : recipient_id
+    record_recipients ||--o{ record_destinations : recipient_id
     skills ||--o{ reputation_assertions : skill_id
     reputation_snapshots ||--o{ reputation_snapshot_inputs : snapshot_id
     credentials ||--o{ reputation_snapshots : credential_id
@@ -1885,5 +2251,6 @@ erDiagram
     courses ||--o{ studio_tutor_threads : course_id
     subject_fields ||--o{ subjects : subject_field_id
     devices ||--o{ sync_state : device_id
+    cmi5_statements ||--o{ unit_statement_outbox : statement_id
     course_elements ||--o{ video_chapters : element_id
 ```

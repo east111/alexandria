@@ -7,7 +7,7 @@
     "clear": "Effacer",
     "clearConfirm": "Supprimer toutes les notifications ? Cette action est irréversible.",
     "empty": "Rien à afficher",
-    "emptyHint": "Les invitations à des entretiens, les offres, les appels de classe et les nouveaux justificatifs apparaîtront ici.",
+    "emptyHint": "Les invitations à des entretiens, les offres, les appels de classe, les nouveaux justificatifs et les demandes de votre responsable légal ou de vos enfants apparaîtront ici.",
     "unreadLabel": "Non lue",
     "viaPush": "Notification push",
     "open": "Ouvrir"
@@ -56,6 +56,22 @@
     "guardian_request": {
       "title": "Un responsable légal est lié à votre compte",
       "body": "Un responsable légal supervise désormais ce compte."
+    },
+    "guardian_approval_requested": {
+      "title": "Demande d’autorisation",
+      "body": "Un enfant dont vous êtes responsable vous demande d’autoriser quelque chose. Ouvrez sa page pour répondre."
+    },
+    "guardian_approval_allowed": {
+      "title": "Demande autorisée",
+      "body": "Votre responsable légal a autorisé ce que vous avez demandé."
+    },
+    "guardian_approval_declined": {
+      "title": "Demande non autorisée",
+      "body": "Votre responsable légal n’a pas autorisé ce que vous avez demandé. Rien n’a été envoyé."
+    },
+    "guardian_approval_withdrawn": {
+      "title": "Autorisation retirée",
+      "body": "Votre responsable légal a retiré une autorisation. Elle a pris fin."
     },
     "generic": {
       "title": "Nouvelle activité",

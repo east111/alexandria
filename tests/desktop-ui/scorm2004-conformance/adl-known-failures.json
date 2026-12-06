@@ -1,0 +1,424 @@
+{
+  "CM-06": {
+    "row": "delivery",
+    "why": "The sequencing engine delivers a different activity from the one the suite's pseudo-code run expects; all but T-01b and SX-04b are differences the runtime documents as deliberate (completion of an activity with no content, an empty child set in all and none rollup, ifNotSkipped, a named objective's progress, post-condition rules after exit parent). In SX-04b the runtime applies skip rules when a choice of a cluster flows into it, where the standard's choice flow evaluates none.",
+    "failures": [
+      "Act3V1: expected activity 3, the player delivered activity 2"
+    ]
+  },
+  "CM-07a": {
+    "row": "choice",
+    "why": "The choices offered differ from the suite's: the runtime's choice validity (stopForwardTraversal on the current activity not stopping a forward choice, choiceExit and forwardOnly edge cases, a choice of the root it accepts where the suite expects none, adl.nav.request_valid answering true for requests the engine then refuses).",
+    "failures": [
+      "Act6V1: toc.enabled: answered Y, expected N",
+      "Act10V1: toc.enabled: answered Y, expected N"
+    ]
+  },
+  "CM-07b": {
+    "row": "choice",
+    "why": "The choices offered differ from the suite's: the runtime's choice validity (stopForwardTraversal on the current activity not stopping a forward choice, choiceExit and forwardOnly edge cases, a choice of the root it accepts where the suite expects none, adl.nav.request_valid answering true for requests the engine then refuses).",
+    "failures": [
+      "Act3V1: toc.enabled.selectable@the activity that corresponds to the root of \"LMS Test Content Package CM-07b\": answered Y, expected N"
+    ]
+  },
+  "CM-07c": {
+    "row": "choice",
+    "why": "The choices offered differ from the suite's: the runtime's choice validity (stopForwardTraversal on the current activity not stopping a forward choice, choiceExit and forwardOnly edge cases, a choice of the root it accepts where the suite expects none, adl.nav.request_valid answering true for requests the engine then refuses).",
+    "failures": [
+      "Act3V1: previous.disabled: answered N, expected Y",
+      "Act3V1: toc.enabled.selectable@the activity that corresponds to the root of \"LMS Test Content Package CM-07c\": answered Y, expected N",
+      "Act3V1: toc.enabled.selectable@Activity 2: answered Y, expected N",
+      "Act17V1: toc.enabled.selectable@Activity 13: answered Y, expected N",
+      "Act17V1: toc.enabled.selectable@the activity that corresponds to the root of \"LMS Test Content Package CM-07c\": answered Y, expected N",
+      "Act17V1: toc.enabled.selectable@Activity 11: answered Y, expected N",
+      "Act17V1: toc.enabled.selectable@Activity 12: answered Y, expected N"
+    ]
+  },
+  "CM-07e": {
+    "row": "choice",
+    "why": "The choices offered differ from the suite's: the runtime's choice validity (stopForwardTraversal on the current activity not stopping a forward choice, choiceExit and forwardOnly edge cases, a choice of the root it accepts where the suite expects none, adl.nav.request_valid answering true for requests the engine then refuses).",
+    "failures": [
+      "Act1V1: toc.enabled.selectable@Activity 4: answered N, expected Y",
+      "Act5V1: toc.enabled.selectable@Activity 3: answered N, expected Y",
+      "Act5V1: previous.enabled: answered Y, expected N",
+      "Act1V2: toc.enabled.selectable@Activity 4: answered N, expected Y"
+    ]
+  },
+  "CM-07f": {
+    "row": "choice",
+    "why": "The choices offered differ from the suite's: the runtime's choice validity (stopForwardTraversal on the current activity not stopping a forward choice, choiceExit and forwardOnly edge cases, a choice of the root it accepts where the suite expects none, adl.nav.request_valid answering true for requests the engine then refuses).",
+    "failures": [
+      "Act1V1: toc.enabled.selectable@Activity 1: answered N, expected Y",
+      "Act1V1: toc.enabled.selectable@Activity 3: answered Y, expected N",
+      "Act1V1: toc.enabled.selectable@Activity 2: answered Y, expected N",
+      "Act2V1: toc.enabled.selectable@Activity 1: answered N, expected Y",
+      "Act4V1: toc.enabled.selectable@Activity 1: answered N, expected Y"
+    ]
+  },
+  "CO-04c": {
+    "row": "delivery",
+    "why": "The sequencing engine delivers a different activity from the one the suite's pseudo-code run expects; all but T-01b and SX-04b are differences the runtime documents as deliberate (completion of an activity with no content, an empty child set in all and none rollup, ifNotSkipped, a named objective's progress, post-condition rules after exit parent). In SX-04b the runtime applies skip rules when a choice of a cluster flows into it, where the standard's choice flow evaluates none.",
+    "failures": [
+      "Act3V1: expected activity 3, the player delivered activity 2"
+    ]
+  },
+  "CO-07a": {
+    "row": "end",
+    "why": "An exit rule or exit-parent rule ends the attempt on the root, but the engine does not end the sequencing session; the player offers a choice instead.",
+    "failures": [
+      "after the last activity the player shows choose, not an ended session"
+    ]
+  },
+  "CO-07b": {
+    "row": "design",
+    "why": "By design: the case reads objectives or data an earlier package of the suite wrote (adlseq:objectivesGlobalToSystem, adlcp:sharedDataGlobalToSystem); each package keeps its own objectives and data, so the second package starts without them.",
+    "failures": [
+      "Act3V1: expected activity 3, the player delivered activity 1"
+    ]
+  },
+  "CO-13a": {
+    "row": "delivery",
+    "why": "The sequencing engine delivers a different activity from the one the suite's pseudo-code run expects; all but T-01b and SX-04b are differences the runtime documents as deliberate (completion of an activity with no content, an empty child set in all and none rollup, ifNotSkipped, a named objective's progress, post-condition rules after exit parent). In SX-04b the runtime applies skip rules when a choice of a cluster flows into it, where the standard's choice flow evaluates none.",
+    "failures": [
+      "Act3V1: expected activity 3, the player delivered activity 2"
+    ]
+  },
+  "DDM": {
+    "row": "design",
+    "why": "By design: the case reads objectives or data an earlier package of the suite wrote (adlseq:objectivesGlobalToSystem, adlcp:sharedDataGlobalToSystem); each package keeps its own objectives and data, so the second package starts without them.",
+    "failures": [
+      "Act2aV1: exitlaunch~DDMb: the case continues in another package, and each package keeps its own data"
+    ]
+  },
+  "DMI": {
+    "row": "validation",
+    "why": "The runtime accepts values the standard refuses (timestamps with a zone after minutes, more than two fraction digits or years past 2038; durations without T; identifiers such as \"urn:\"; unknown language tags; malformed response patterns), answers 403 or 0 instead of 301 for a read past the end of a list, and 408 where the suite expects 351.",
+    "failures": [
+      "Act1V1: SetValue(\"cmi.objectives.2.id!urn:\"): returned \"true\", expected \"false\"",
+      "Act1V1: GetValue(\"cmi.objectives.2.id\"): returned \"urn:\", expected \"\"",
+      "Act1V1: SetValue(\"cmi.objectives.2.id!urn:adl:lms Test/OBJ01\"): error 351, expected 406",
+      "Act1V1: GetValue(\"cmi.objectives.2.id\"): returned \"urn:\", expected \"\"",
+      "Act1V1: SetValue(\"cmi.objectives.2.id!urn:adl:lmsTest/OBJ01\"): returned \"false\", expected \"true\"",
+      "Act1V1: GetValue(\"cmi.objectives.2.id\"): returned \"urn:\", expected \"urn:adl:lmsTest/OBJ01\"",
+      "Act1V1: SetValue(\"cmi.session_time!P1Y6M14D4H15M6.34S\"): returned \"true\", expected \"false\"",
+      "Act1V1: SetValue(\"cmi.session_time!P1Y6M14DT\"): returned \"true\", expected \"false\"",
+      "Act2V1: SetValue(\"cmi.comments_from_learner.0.timestamp!2004-04-01T09:45Z\"): returned \"true\", expected \"false\"",
+      "Act2V1: SetValue(\"cmi.comments_from_learner.0.timestamp!2004-04-01T09:45+03\"): returned \"true\", expected \"false\"",
+      "Act2V1: GetValue(\"cmi.comments_from_learner.0.timestamp\"): returned \"2004-04-01T09:45+03\", expected \"2004-04-01T09:45\"",
+      "Act2V1: SetValue(\"cmi.comments_from_learner.0.timestamp!2004-04-01T09:45+03:30\"): returned \"true\", expected \"false\"",
+      "Act2V1: GetValue(\"cmi.comments_from_learner.0.timestamp\"): returned \"2004-04-01T09:45+03:30\", expected \"2004-04-01T09:45\"",
+      "Act2V1: SetValue(\"cmi.comments_from_learner.0.timestamp!2004-04-01T09:45-03\"): returned \"true\", expected \"false\"",
+      "Act2V1: GetValue(\"cmi.comments_from_learner.0.timestamp\"): returned \"2004-04-01T09:45-03\", expected \"2004-04-01T09:45\"",
+      "Act2V1: SetValue(\"cmi.comments_from_learner.0.timestamp!2004-04-01T09:45-03:30\"): returned \"true\", expected \"false\"",
+      "Act2V1: GetValue(\"cmi.comments_from_learner.0.timestamp\"): returned \"2004-04-01T09:45-03:30\", expected \"2004-04-01T09:45\"",
+      "Act2V1: GetValue(\"cmi.comments_from_learner.0.timestamp\"): returned \"2004-04-01T09:45-03:30\", expected \"2004-04-01T09:45\"",
+      "Act2V1: SetValue(\"cmi.comments_from_learner.0.timestamp!2004-04-01T09:45:58.025\"): returned \"true\", expected \"false\"",
+      "Act2V1: GetValue(\"cmi.comments_from_learner.0.timestamp\"): returned \"2004-04-01T09:45:58.025\", expected \"2004-04-01T09:45:58.55\"",
+      "Act2V1: SetValue(\"cmi.comments_from_learner.0.timestamp!2004-04-01T09:45:58Z\"): returned \"true\", expected \"false\"",
+      "Act2V1: GetValue(\"cmi.comments_from_learner.0.timestamp\"): returned \"2004-04-01T09:45:58Z\", expected \"2004-04-01T09:45:58.55-03:00\"",
+      "Act2V1: SetValue(\"cmi.comments_from_learner.0.timestamp!2004-04-01T09:45:58+02\"): returned \"true\", expected \"false\"",
+      "Act2V1: GetValue(\"cmi.comments_from_learner.0.timestamp\"): returned \"2004-04-01T09:45:58+02\", expected \"2004-04-01T09:45:58.55-03:00\"",
+      "Act2V1: SetValue(\"cmi.comments_from_learner.0.timestamp!2004-04-01T09:45:58+02:30\"): returned \"true\", expected \"false\"",
+      "Act2V1: GetValue(\"cmi.comments_from_learner.0.timestamp\"): returned \"2004-04-01T09:45:58+02:30\", expected \"2004-04-01T09:45:58.55-03:00\"",
+      "Act2V1: SetValue(\"cmi.comments_from_learner.0.timestamp!2004-04-01T09:45:58-03\"): returned \"true\", expected \"false\"",
+      "Act2V1: GetValue(\"cmi.comments_from_learner.0.timestamp\"): returned \"2004-04-01T09:45:58-03\", expected \"2004-04-01T09:45:58.55-03:00\"",
+      "Act2V1: SetValue(\"cmi.comments_from_learner.0.timestamp!2004-04-01T09:45:58-03:00\"): returned \"true\", expected \"false\"",
+      "Act2V1: GetValue(\"cmi.comments_from_learner.0.timestamp\"): returned \"2004-04-01T09:45:58-03:00\", expected \"2004-04-01T09:45:58.55-03:00\"",
+      "Act2V1: SetValue(\"cmi.comments_from_learner.0.timestamp!2004-04-01T09:45Z\"): returned \"true\", expected \"false\"",
+      "Act2V1: GetValue(\"cmi.comments_from_learner.0.timestamp\"): returned \"2004-04-01T09:45Z\", expected \"2004-04-01T09:45:58.55-03:00\"",
+      "Act2V1: SetValue(\"cmi.comments_from_learner.0.timestamp!2004-04-01T09:45+02\"): returned \"true\", expected \"false\"",
+      "Act2V1: GetValue(\"cmi.comments_from_learner.0.timestamp\"): returned \"2004-04-01T09:45+02\", expected \"2004-04-01T09:45:58.55-03:00\"",
+      "Act2V1: SetValue(\"cmi.comments_from_learner.0.timestamp!2004-04-01T09:45+02:30\"): returned \"true\", expected \"false\"",
+      "Act2V1: GetValue(\"cmi.comments_from_learner.0.timestamp\"): returned \"2004-04-01T09:45+02:30\", expected \"2004-04-01T09:45:58.55-03:00\"",
+      "Act2V1: SetValue(\"cmi.comments_from_learner.0.timestamp!2004-04-01T09:45-03\"): returned \"true\", expected \"false\"",
+      "Act2V1: GetValue(\"cmi.comments_from_learner.0.timestamp\"): returned \"2004-04-01T09:45-03\", expected \"2004-04-01T09:45:58.55-03:00\"",
+      "Act2V1: SetValue(\"cmi.comments_from_learner.0.timestamp!2004-04-01T09:45-03:00\"): returned \"true\", expected \"false\"",
+      "Act2V1: GetValue(\"cmi.comments_from_learner.0.timestamp\"): returned \"2004-04-01T09:45-03:00\", expected \"2004-04-01T09:45:58.55-03:00\"",
+      "Act2V1: GetValue(\"cmi.comments_from_learner.0.timestamp\"): returned \"2004-04-01T09:45-03:00\", expected \"2004-04-01T09:45:58.55-03:00\"",
+      "Act2V1: GetValue(\"cmi.comments_from_learner.0.timestamp\"): returned \"2004-04-01T09:45-03:00\", expected \"2004-04-01T09:45:58.55-03:00\"",
+      "Act2V1: GetValue(\"cmi.comments_from_learner.0.timestamp\"): returned \"2004-04-01T09:45-03:00\", expected \"2004-04-01T09:45:58.55-03:00\"",
+      "Act2V1: GetValue(\"cmi.comments_from_learner.0.timestamp\"): returned \"2004-04-01T09:45-03:00\", expected \"2004-04-01T09:45:58.55-03:00\"",
+      "Act2V1: GetValue(\"cmi.comments_from_learner.0.timestamp\"): returned \"2004-04-01T09:45-03:00\", expected \"2004-04-01T09:45:58.55-03:00\"",
+      "Act2V1: SetValue(\"cmi.comments_from_learner.0.timestamp!2039\"): returned \"true\", expected \"false\"",
+      "Act2V1: GetValue(\"cmi.comments_from_learner.0.timestamp\"): returned \"2039\", expected \"2038\"",
+      "Act2V1: SetValue(\"cmi.comments_from_learner.0.timestamp!3239\"): returned \"true\", expected \"false\"",
+      "Act2V1: GetValue(\"cmi.comments_from_learner.0.timestamp\"): returned \"3239\", expected \"2038\"",
+      "Act2V1: SetValue(\"cmi.comments_from_learner.100.timestamp!2004-04-01T09:45:58+02:30\"): returned \"true\", expected \"false\"",
+      "Act2V1: GetValue(\"cmi.comments_from_learner.100.timestamp\"): returned \"2004-04-01T09:45:58+02:30\", expected \"2004-04-01T15:21:45\"",
+      "Act3V1: SetValue(\"cmi.interactions.0.objectives.0.id!INTOBJ1\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.objectives.0.id\"): returned \"INTOBJ1\", expected \"\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.timestamp\"): error 403, expected 301",
+      "Act3V1: GetValue(\"cmi.interactions.0.weighting\"): error 403, expected 301",
+      "Act3V1: GetValue(\"cmi.interactions.0.learner_response\"): error 403, expected 301",
+      "Act3V1: SetValue(\"cmi.interactions.0.result!incorrect\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.result\"): returned \"incorrect\", expected \"\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.latency\"): error 403, expected 301",
+      "Act3V1: GetValue(\"cmi.interactions.0.description\"): error 403, expected 301",
+      "Act3V1: GetValue(\"cmi.interactions.0.objectives.0.id\"): returned \"INTOBJ1\", expected \"\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.result\"): returned \"incorrect\", expected \"\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.objectives.0.id\"): returned \"INTOBJ1\", expected \"\"",
+      "Act3V1: SetValue(\"cmi.interactions.0.objectives.0.id!urn:\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.objectives.0.id\"): returned \"urn:\", expected \"MYID01\"",
+      "Act3V1: SetValue(\"cmi.interactions.0.objectives.0.id!urn:adl:lms Test/OBJ01\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.objectives.0.id\"): returned \"urn:adl:lms Test/OBJ01\", expected \"MYID01\"",
+      "Act3V1: SetValue(\"cmi.interactions.0.timestamp!2004-04-01T09:45Z\"): returned \"true\", expected \"false\"",
+      "Act3V1: SetValue(\"cmi.interactions.0.timestamp!2004-04-01T09:45+03\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.timestamp\"): returned \"2004-04-01T09:45+03\", expected \"2004-04-01T09:45\"",
+      "Act3V1: SetValue(\"cmi.interactions.0.timestamp!2004-04-01T09:45+03:30\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.timestamp\"): returned \"2004-04-01T09:45+03:30\", expected \"2004-04-01T09:45\"",
+      "Act3V1: SetValue(\"cmi.interactions.0.timestamp!2004-04-01T09:45-03\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.timestamp\"): returned \"2004-04-01T09:45-03\", expected \"2004-04-01T09:45\"",
+      "Act3V1: SetValue(\"cmi.interactions.0.timestamp!2004-04-01T09:45-03:30\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.timestamp\"): returned \"2004-04-01T09:45-03:30\", expected \"2004-04-01T09:45\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.timestamp\"): returned \"2004-04-01T09:45-03:30\", expected \"2004-04-01T09:45\"",
+      "Act3V1: SetValue(\"cmi.interactions.0.timestamp!2004-04-01T09:45:58.025\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.timestamp\"): returned \"2004-04-01T09:45:58.025\", expected \"2004-04-01T09:45:58.55\"",
+      "Act3V1: SetValue(\"cmi.interactions.0.timestamp!2004-04-01T09:45:58Z\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.timestamp\"): returned \"2004-04-01T09:45:58Z\", expected \"2004-04-01T09:45:58.55-03:00\"",
+      "Act3V1: SetValue(\"cmi.interactions.0.timestamp!2004-04-01T09:45:58+02\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.timestamp\"): returned \"2004-04-01T09:45:58+02\", expected \"2004-04-01T09:45:58.55-03:00\"",
+      "Act3V1: SetValue(\"cmi.interactions.0.timestamp!2004-04-01T09:45:58+02:30\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.timestamp\"): returned \"2004-04-01T09:45:58+02:30\", expected \"2004-04-01T09:45:58.55-03:00\"",
+      "Act3V1: SetValue(\"cmi.interactions.0.timestamp!2004-04-01T09:45:58-03\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.timestamp\"): returned \"2004-04-01T09:45:58-03\", expected \"2004-04-01T09:45:58.55-03:00\"",
+      "Act3V1: SetValue(\"cmi.interactions.0.timestamp!2004-04-01T09:45:58-03:00\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.timestamp\"): returned \"2004-04-01T09:45:58-03:00\", expected \"2004-04-01T09:45:58.55-03:00\"",
+      "Act3V1: SetValue(\"cmi.interactions.0.timestamp!2004-04-01T09:45Z\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.timestamp\"): returned \"2004-04-01T09:45Z\", expected \"2004-04-01T09:45:58.55-03:00\"",
+      "Act3V1: SetValue(\"cmi.interactions.0.timestamp!2004-04-01T09:45+02\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.timestamp\"): returned \"2004-04-01T09:45+02\", expected \"2004-04-01T09:45:58.55-03:00\"",
+      "Act3V1: SetValue(\"cmi.interactions.0.timestamp!2004-04-01T09:45+02:30\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.timestamp\"): returned \"2004-04-01T09:45+02:30\", expected \"2004-04-01T09:45:58.55-03:00\"",
+      "Act3V1: SetValue(\"cmi.interactions.0.timestamp!2004-04-01T09:45-03\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.timestamp\"): returned \"2004-04-01T09:45-03\", expected \"2004-04-01T09:45:58.55-03:00\"",
+      "Act3V1: SetValue(\"cmi.interactions.0.timestamp!2004-04-01T09:45-03:00\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.timestamp\"): returned \"2004-04-01T09:45-03:00\", expected \"2004-04-01T09:45:58.55-03:00\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.timestamp\"): returned \"2004-04-01T09:45-03:00\", expected \"2004-04-01T09:45:58.55-03:00\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.timestamp\"): returned \"2004-04-01T09:45-03:00\", expected \"2004-04-01T09:45:58.55-03:00\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.timestamp\"): returned \"2004-04-01T09:45-03:00\", expected \"2004-04-01T09:45:58.55-03:00\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.timestamp\"): returned \"2004-04-01T09:45-03:00\", expected \"2004-04-01T09:45:58.55-03:00\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.timestamp\"): returned \"2004-04-01T09:45-03:00\", expected \"2004-04-01T09:45:58.55-03:00\"",
+      "Act3V1: SetValue(\"cmi.interactions.0.timestamp!2039\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.timestamp\"): returned \"2039\", expected \"2038\"",
+      "Act3V1: SetValue(\"cmi.interactions.0.timestamp!3239\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.timestamp\"): returned \"3239\", expected \"2038\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.result\"): returned \"incorrect\", expected \"\"",
+      "Act3V1: SetValue(\"cmi.interactions.0.latency!P1Y6M14D4H15M6.34S\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.latency\"): returned \"P1Y6M14D4H15M6.34S\", expected \"P1Y6MT4H15M\"",
+      "Act3V1: SetValue(\"cmi.interactions.0.latency!P1Y6M14DT\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.latency\"): returned \"P1Y6M14DT\", expected \"P1Y6MT6.34S\"",
+      "Act3V1: SetValue(\"cmi.interactions.2.learner_response!{}{[]}{}{[]}{}\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.2.learner_response\"): returned \"{}{[]}{}{[]}{}\", expected \"uri.uri.uri.abcd[,]testuri\"",
+      "Act3V1: SetValue(\"cmi.interactions.2.correct_responses.0.pattern!{}{[]}{}{[]}{}\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.2.correct_responses.0.pattern\"): returned \"{}{[]}{}{[]}{}\", expected \"a[,]asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk50asdfty\"... (616 characters)",
+      "Act3V1: SetValue(\"cmi.interactions.3.correct_responses.0.pattern!a[,]asdftyuio\"... (1326 characters)): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.3.correct_responses.0.pattern\"): returned \"a[,]asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk50asdfty\"... (1279 characters), expected \"{lang=en-US}z\"",
+      "Act3V1: SetValue(\"cmi.interactions.3.correct_responses.0.pattern!{lang=frl}z\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.3.correct_responses.0.pattern\"): returned \"{lang=frl}z\", expected \"{lang=en-US}z\"",
+      "Act3V1: SetValue(\"cmi.interactions.3.correct_responses.0.pattern!a[,]asdftyuio\"... (1326 characters)): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.3.correct_responses.0.pattern\"): returned \"a[,]asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk50asdfty\"... (1279 characters), expected \"{lang=en-US}z\"",
+      "Act3V1: SetValue(\"cmi.interactions.3.correct_responses.0.pattern!{lang=exg}z\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.3.correct_responses.0.pattern\"): returned \"{lang=exg}z\", expected \"{lang=en-US}z\"",
+      "Act3V1: SetValue(\"cmi.interactions.3.correct_responses.0.pattern!a[,]asdftyuio\"... (1321 characters)): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.3.correct_responses.0.pattern\"): returned \"a[,]asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk50asdfty\"... (1274 characters), expected \"{lang=en-US}z\"",
+      "Act3V1: SetValue(\"cmi.interactions.3.correct_responses.0.pattern!{lang=sp}z\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.3.correct_responses.0.pattern\"): returned \"{lang=sp}z\", expected \"{lang=en-US}z\"",
+      "Act3V1: SetValue(\"cmi.interactions.3.correct_responses.0.pattern!a[,]asdftyuio\"... (1341 characters)): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.3.correct_responses.0.pattern\"): returned \"a[,]asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk50asdfty\"... (1294 characters), expected \"{lang=en-US}z\"",
+      "Act3V1: SetValue(\"cmi.interactions.3.correct_responses.0.pattern!{lang=ruq-JM}z\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.3.correct_responses.0.pattern\"): returned \"{lang=ruq-JM}z\", expected \"{lang=en-US}z\"",
+      "Act3V1: GetValue(\"cmi.interactions.3.correct_responses.0.pattern\"): returned \"{order_matters=true}a[,]asdftyuioplkjhgfdsazxcvbnm0987654321\"... (633 characters), expected \"a[,]asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk50asdfty\"... (613 characters)",
+      "Act3V1: GetValue(\"cmi.interactions.3.correct_responses.0.pattern\"): returned \"{order_matters=true}z\", expected \"z\"",
+      "Act3V1: GetValue(\"cmi.interactions.3.correct_responses.0.pattern\"): returned \"{case_matters=false}a[,]asdftyuioplkjhgfdsazxcvbnm0987654321\"... (633 characters), expected \"a[,]asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk50asdfty\"... (613 characters)",
+      "Act3V1: GetValue(\"cmi.interactions.3.correct_responses.0.pattern\"): returned \"{case_matters=false}z\", expected \"z\"",
+      "Act3V1: GetValue(\"cmi.interactions.3.correct_responses.0.pattern\"): returned \"{case_matters=false}z\", expected \"z\"",
+      "Act3V1: GetValue(\"cmi.interactions.3.correct_responses.0.pattern\"): returned \"{case_matters=false}z\", expected \"z\"",
+      "Act3V1: GetValue(\"cmi.interactions.3.correct_responses.0.pattern\"): returned \"{case_matters=false}z\", expected \"z\"",
+      "Act3V1: GetValue(\"cmi.interactions.3.correct_responses.0.pattern\"): returned \"{case_matters=false}z\", expected \"z\"",
+      "Act3V1: GetValue(\"cmi.interactions.3.correct_responses.0.pattern\"): returned \"{order_matters=true}a[,]asdftyuioplkjhgfdsazxcvbnm0987654321\"... (663 characters), expected \"a[,]asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk50asdfty\"... (643 characters)",
+      "Act3V1: GetValue(\"cmi.interactions.3.correct_responses.0.pattern\"): returned \"{case_matters=false}{lang=en-US}{order_matters=false}z\", expected \"{lang=en-US}{order_matters=false}z\"",
+      "Act3V1: SetValue(\"cmi.interactions.3.correct_responses.0.pattern!{lang=frl}{or\"... (1381 characters)): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.3.correct_responses.0.pattern\"): returned \"{lang=frl}{order_matters=true-false}{case_matters=invalid}a[\"... (1334 characters), expected \"{lang=en-US}{case_matters=false}{order_matters=false}z\"",
+      "Act3V1: GetValue(\"cmi.interactions.3.correct_responses.0.pattern\"): returned \"{lang=frl}{order_matters=true-false}{case_matters=invalid}a[\"... (1334 characters), expected \"{lang=en-US}{case_matters=false}{order_matters=false}z\"",
+      "Act3V1: SetValue(\"cmi.interactions.3.correct_responses.0.pattern!{lang=frl}a[,\"... (735 characters)): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.3.correct_responses.0.pattern\"): returned \"{lang=frl}a[,]{lang=frl}asdftyuioplkjhgfdsazxcvbnm0987654321\"... (688 characters), expected \"{lang=en-US}{case_matters=false}{order_matters=false}z\"",
+      "Act3V1: SetValue(\"cmi.interactions.3.correct_responses.0.pattern!{lang=frl}{ca\"... (1355 characters)): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.3.correct_responses.0.pattern\"): returned \"{lang=frl}{case_matters=invalid}a[,]asdftyuioplkjhgfdsazxcvb\"... (1308 characters), expected \"{lang=en-US}{case_matters=false}{order_matters=false}z\"",
+      "Act3V1: SetValue(\"cmi.interactions.3.correct_responses.0.pattern!{lang=frl}{ca\"... (109 characters)): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.3.correct_responses.0.pattern\"): returned \"{lang=frl}{case_matters=true-false}{order_matters=true-false}z\", expected \"{lang=en-US}{case_matters=false}{order_matters=false}z\"",
+      "Act3V1: GetValue(\"cmi.interactions.3.correct_responses.0.pattern\"): returned \"{lang=frl}{case_matters=true-false}{order_matters=true-false}z\", expected \"{lang=en-US}{case_matters=false}{order_matters=false}z\"",
+      "Act3V1: SetValue(\"cmi.interactions.3.correct_responses.0.pattern!{lang=exg}{or\"... (1375 characters)): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.3.correct_responses.0.pattern\"): returned \"{lang=exg}{order_matters=invalid}{case_matters=invalid}a[,]a\"... (1328 characters), expected \"{lang=en-US}{case_matters=false}{order_matters=false}z\"",
+      "Act3V1: GetValue(\"cmi.interactions.3.correct_responses.0.pattern\"): returned \"{lang=exg}{order_matters=invalid}{case_matters=invalid}a[,]a\"... (1328 characters), expected \"{lang=en-US}{case_matters=false}{order_matters=false}z\"",
+      "Act3V1: SetValue(\"cmi.interactions.3.correct_responses.0.pattern!{lang=exg}a[,\"... (732 characters)): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.3.correct_responses.0.pattern\"): returned \"{lang=exg}a[,]{lang=exg}asdftyuioplkjhgfdsazxcvbnm0987654321\"... (685 characters), expected \"{lang=en-US}{case_matters=false}{order_matters=false}z\"",
+      "Act3V1: SetValue(\"cmi.interactions.3.correct_responses.0.pattern!{lang=exg}{ca\"... (1352 characters)): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.3.correct_responses.0.pattern\"): returned \"{lang=exg}{case_matters=invalid}a[,]asdftyuioplkjhgfdsazxcvb\"... (1305 characters), expected \"{lang=en-US}{case_matters=false}{order_matters=false}z\"",
+      "Act3V1: SetValue(\"cmi.interactions.3.correct_responses.0.pattern!{lang=exg}{ca\"... (103 characters)): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.3.correct_responses.0.pattern\"): returned \"{lang=exg}{case_matters=invalid}{order_matters=invalid}z\", expected \"{lang=en-US}{case_matters=false}{order_matters=false}z\"",
+      "Act3V1: GetValue(\"cmi.interactions.4.learner_response\"): returned \"{lang=en}\", expected \"\"",
+      "Act3V1: GetValue(\"cmi.interactions.4.correct_responses.0.pattern\"): returned \"{lang=en}\", expected \"\"",
+      "Act3V1: SetValue(\"cmi.interactions.4.correct_responses.0.pattern!{lang=frl}z\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.4.correct_responses.0.pattern\"): returned \"{lang=frl}z\", expected \"{lang=en-US}asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk\"... (4012 characters)",
+      "Act3V1: SetValue(\"cmi.interactions.4.correct_responses.0.pattern!{lang=frl}asd\"... (307 characters)): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.4.correct_responses.0.pattern\"): returned \"{lang=frl}asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk50\"... (260 characters), expected \"{lang=en-US}asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk\"... (4012 characters)",
+      "Act3V1: SetValue(\"cmi.interactions.4.correct_responses.0.pattern!{lang=frl}asd\"... (4057 characters)): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.4.correct_responses.0.pattern\"): returned \"{lang=frl}asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk50\"... (4010 characters), expected \"{lang=en-US}asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk\"... (4012 characters)",
+      "Act3V1: SetValue(\"cmi.interactions.4.correct_responses.0.pattern!{lang=exg}z\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.4.correct_responses.0.pattern\"): returned \"{lang=exg}z\", expected \"{lang=en-US}asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk\"... (4012 characters)",
+      "Act3V1: SetValue(\"cmi.interactions.4.correct_responses.0.pattern!{lang=exg}asd\"... (307 characters)): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.4.correct_responses.0.pattern\"): returned \"{lang=exg}asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk50\"... (260 characters), expected \"{lang=en-US}asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk\"... (4012 characters)",
+      "Act3V1: SetValue(\"cmi.interactions.4.correct_responses.0.pattern!{lang=exg}asd\"... (4057 characters)): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.4.correct_responses.0.pattern\"): returned \"{lang=exg}asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk50\"... (4010 characters), expected \"{lang=en-US}asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk\"... (4012 characters)",
+      "Act3V1: SetValue(\"cmi.interactions.4.correct_responses.0.pattern!{lang=sp}z\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.4.correct_responses.0.pattern\"): returned \"{lang=sp}z\", expected \"{lang=en-US}asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk\"... (4012 characters)",
+      "Act3V1: SetValue(\"cmi.interactions.4.correct_responses.0.pattern!{lang=sp}asdf\"... (306 characters)): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.4.correct_responses.0.pattern\"): returned \"{lang=sp}asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk50a\"... (259 characters), expected \"{lang=en-US}asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk\"... (4012 characters)",
+      "Act3V1: SetValue(\"cmi.interactions.4.correct_responses.0.pattern!{lang=sp}asdf\"... (4056 characters)): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.4.correct_responses.0.pattern\"): returned \"{lang=sp}asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk50a\"... (4009 characters), expected \"{lang=en-US}asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk\"... (4012 characters)",
+      "Act3V1: SetValue(\"cmi.interactions.4.correct_responses.0.pattern!{lang=ruq-JM}z\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.4.correct_responses.0.pattern\"): returned \"{lang=ruq-JM}z\", expected \"{lang=en-US}asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk\"... (4012 characters)",
+      "Act3V1: SetValue(\"cmi.interactions.4.correct_responses.0.pattern!{lang=ruq-JM}\"... (310 characters)): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.4.correct_responses.0.pattern\"): returned \"{lang=ruq-JM}asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuiopl\"... (263 characters), expected \"{lang=en-US}asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk\"... (4012 characters)",
+      "Act3V1: SetValue(\"cmi.interactions.4.correct_responses.0.pattern!{lang=ruq-JM}\"... (4060 characters)): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.4.correct_responses.0.pattern\"): returned \"{lang=ruq-JM}asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuiopl\"... (4013 characters), expected \"{lang=en-US}asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk\"... (4012 characters)",
+      "Act3V1: GetValue(\"cmi.interactions.4.correct_responses.0.pattern\"): returned \"{case_matters=false}z\", expected \"z\"",
+      "Act3V1: GetValue(\"cmi.interactions.4.correct_responses.0.pattern\"): returned \"{case_matters=false}asdftyuioplkjhgfdsazxcvbnm0987654321qwer\"... (270 characters), expected \"asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk50asdftyuiop\"... (250 characters)",
+      "Act3V1: GetValue(\"cmi.interactions.4.correct_responses.0.pattern\"): returned \"{case_matters=false}asdftyuioplkjhgfdsazxcvbnm0987654321qwer\"... (4020 characters), expected \"asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk50asdftyuiop\"... (4000 characters)",
+      "Act3V1: GetValue(\"cmi.interactions.4.correct_responses.0.pattern\"): returned \"{case_matters=false}asdftyuioplkjhgfdsazxcvbnm0987654321qwer\"... (4020 characters), expected \"asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk50asdftyuiop\"... (4000 characters)",
+      "Act3V1: GetValue(\"cmi.interactions.4.correct_responses.0.pattern\"): returned \"{case_matters=false}asdftyuioplkjhgfdsazxcvbnm0987654321qwer\"... (4020 characters), expected \"asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk50asdftyuiop\"... (4000 characters)",
+      "Act3V1: GetValue(\"cmi.interactions.4.correct_responses.0.pattern\"): returned \"{case_matters=false}asdftyuioplkjhgfdsazxcvbnm0987654321qwer\"... (4020 characters), expected \"asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk50asdftyuiop\"... (4000 characters)",
+      "Act3V1: GetValue(\"cmi.interactions.4.correct_responses.0.pattern\"): returned \"{case_matters=false}asdftyuioplkjhgfdsazxcvbnm0987654321qwer\"... (4020 characters), expected \"asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk50asdftyuiop\"... (4000 characters)",
+      "Act3V1: GetValue(\"cmi.interactions.4.correct_responses.0.pattern\"): returned \"{case_matters=false}asdftyuioplkjhgfdsazxcvbnm0987654321qwer\"... (4020 characters), expected \"asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk50asdftyuiop\"... (4000 characters)",
+      "Act3V1: GetValue(\"cmi.interactions.4.correct_responses.0.pattern\"): returned \"{case_matters=false}asdftyuioplkjhgfdsazxcvbnm0987654321qwer\"... (4020 characters), expected \"asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk50asdftyuiop\"... (4000 characters)",
+      "Act3V1: GetValue(\"cmi.interactions.4.correct_responses.0.pattern\"): returned \"{lang=eng}{case_matters=true}asdftyuioplkjhgfdsazxcvbnm09876\"... (4029 characters), expected \"{case_matters=true}{lang=eng}asdftyuioplkjhgfdsazxcvbnm09876\"... (4029 characters)",
+      "Act3V1: GetValue(\"cmi.interactions.4.correct_responses.0.pattern\"): returned \"{lang=eng}{case_matters=true}asdftyuioplkjhgfdsazxcvbnm09876\"... (279 characters), expected \"{case_matters=true}{lang=eng}asdftyuioplkjhgfdsazxcvbnm09876\"... (279 characters)",
+      "Act3V1: GetValue(\"cmi.interactions.4.correct_responses.0.pattern\"): returned \"{case_matters=false}{lang=en-US}z\", expected \"{lang=en-US}z\"",
+      "Act3V1: GetValue(\"cmi.interactions.4.correct_responses.0.pattern\"): returned \"{lang=en-US}{case_matters=false}asdftyuioplkjhgfdsazxcvbnm09\"... (4032 characters), expected \"{lang=en-US}asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk\"... (4012 characters)",
+      "Act3V1: GetValue(\"cmi.interactions.4.correct_responses.0.pattern\"): returned \"{lang=en-US}{case_matters=false}asdftyuioplkjhgfdsazxcvbnm09\"... (282 characters), expected \"{lang=en-US}asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk\"... (262 characters)",
+      "Act3V1: GetValue(\"cmi.interactions.4.correct_responses.0.pattern\"): returned \"{lang=en-US}{case_matters=false}asdftyuioplkjhgfdsazxcvbnm09\"... (282 characters), expected \"{lang=en-US}asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk\"... (262 characters)",
+      "Act3V1: SetValue(\"cmi.interactions.4.correct_responses.0.pattern!{lang=frl}{ca\"... (4082 characters)): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.4.correct_responses.0.pattern\"): returned \"{lang=frl}{case_matters=true-false}asdftyuioplkjhgfdsazxcvbn\"... (4035 characters), expected \"{lang=en-US}asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk\"... (262 characters)",
+      "Act3V1: SetValue(\"cmi.interactions.4.correct_responses.0.pattern!{lang=frl}{ca\"... (332 characters)): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.4.correct_responses.0.pattern\"): returned \"{lang=frl}{case_matters=true-false}asdftyuioplkjhgfdsazxcvbn\"... (285 characters), expected \"{lang=en-US}asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk\"... (262 characters)",
+      "Act3V1: GetValue(\"cmi.interactions.4.correct_responses.0.pattern\"): returned \"{lang=frl}{case_matters=true-false}asdftyuioplkjhgfdsazxcvbn\"... (285 characters), expected \"{lang=en-US}asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk\"... (262 characters)",
+      "Act3V1: SetValue(\"cmi.interactions.4.correct_responses.0.pattern!{lang=exg}{ca\"... (4079 characters)): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.4.correct_responses.0.pattern\"): returned \"{lang=exg}{case_matters=invalid}asdftyuioplkjhgfdsazxcvbnm09\"... (4032 characters), expected \"{lang=en-US}asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk\"... (262 characters)",
+      "Act3V1: SetValue(\"cmi.interactions.4.correct_responses.0.pattern!{lang=exg}{ca\"... (329 characters)): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.4.correct_responses.0.pattern\"): returned \"{lang=exg}{case_matters=invalid}asdftyuioplkjhgfdsazxcvbnm09\"... (282 characters), expected \"{lang=en-US}asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk\"... (262 characters)",
+      "Act3V1: GetValue(\"cmi.interactions.7.correct_responses.0.pattern\"): returned \"{order_matters=true}a[.]asdftyuioplkjhgfdsazxcvbnm0987654321\"... (2581 characters), expected \"a[.]asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk50asdfty\"... (2561 characters)",
+      "Act3V1: GetValue(\"cmi.interactions.7.correct_responses.0.pattern\"): returned \"{order_matters=true}asdftyuioplkjhgfdsazxcvbnm0987654321qwer\"... (373 characters), expected \"asdftyuioplkjhgfdsazxcvbnm0987654321qwertyuioplk50pikhtyuiop\"... (353 characters)",
+      "Act3V1: SetValue(\"cmi.interactions.9.correct_responses.0.pattern!300[:]1.5\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.9.correct_responses.0.pattern\"): returned \"300[:]1.5\", expected \"-0.45678[:]90000\"",
+      "Act3V1: SetValue(\"cmi.interactions.9.correct_responses.0.pattern!30[:]-4500\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.9.correct_responses.0.pattern\"): returned \"30[:]-4500\", expected \"-0.45678[:]90000\"",
+      "Act3V1: GetValue(\"cmi.interactions.9.correct_responses.0.pattern\"): returned \"30[:]-4500\", expected \"-0.45678[:]90000\"",
+      "Act3V1: GetValue(\"cmi.interactions.9.correct_responses.0.pattern\"): returned \"30[:]-4500\", expected \"-0.45678[:]90000\"",
+      "Act3V1: SetValue(\"cmi.interactions.0.id!urn:\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.id\"): returned \"urn:\", expected \"MYID01\"",
+      "Act3V1: SetValue(\"cmi.interactions.0.id!urn:adl:lms Test/OBJ01\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.0.id\"): returned \"urn:adl:lms Test/OBJ01\", expected \"MYID01\"",
+      "Act3V1: SetValue(\"cmi.interactions.249.timestamp!2004-04-01T09:45:58+02:30\"): returned \"true\", expected \"false\"",
+      "Act3V1: GetValue(\"cmi.interactions.249.timestamp\"): returned \"2004-04-01T09:45:58+02:30\", expected \"\"",
+      "Act4V1: SetValue(\"adl.data.8.store!illegal\"): returned \"true\", expected \"false\"",
+      "Act4V1: GetValue(\"adl.data.&tarID8&.store\"): error 0, expected 403",
+      "Act1V2: GetValue(\"cmi.objectives.2.id\"): returned \"urn:\", expected \"urn:adl:lmsTest/OBJ01\"",
+      "Act3V2: GetValue(\"cmi.interactions.3.correct_responses.1.pattern\"): error 301, expected 0",
+      "Act3V2: GetValue(\"cmi.interactions.3.correct_responses.2.pattern\"): error 301, expected 0",
+      "Act3V2: GetValue(\"cmi.interactions.3.correct_responses.3.pattern\"): error 301, expected 0",
+      "Act3V2: GetValue(\"cmi.interactions.3.correct_responses.4.pattern\"): error 301, expected 0",
+      "Act3V2: GetValue(\"cmi.interactions.4.correct_responses.1.pattern\"): error 301, expected 0",
+      "Act3V2: GetValue(\"cmi.interactions.4.correct_responses.2.pattern\"): error 301, expected 0",
+      "Act3V2: GetValue(\"cmi.interactions.4.correct_responses.3.pattern\"): error 301, expected 0",
+      "Act3V2: GetValue(\"cmi.interactions.4.correct_responses.4.pattern\"): error 301, expected 0",
+      "Act3V2: GetValue(\"cmi.interactions.9.correct_responses.0.pattern\"): returned \"30[:]-4500\", expected \"-0.45678[:]90000\""
+    ]
+  },
+  "OB-03c": {
+    "row": "design",
+    "why": "By design: the case reads objectives or data an earlier package of the suite wrote (adlseq:objectivesGlobalToSystem, adlcp:sharedDataGlobalToSystem); each package keeps its own objectives and data, so the second package starts without them.",
+    "failures": [
+      "Act9V1: expected activity 9, the player delivered activity 4"
+    ]
+  },
+  "OB-08a": {
+    "row": "end",
+    "why": "An exit rule or exit-parent rule ends the attempt on the root, but the engine does not end the sequencing session; the player offers a choice instead.",
+    "failures": [
+      "after the last activity the player shows choose, not an ended session"
+    ]
+  },
+  "OB-08b": {
+    "row": "end",
+    "why": "An exit rule or exit-parent rule ends the attempt on the root, but the engine does not end the sequencing session; the player offers a choice instead.",
+    "failures": [
+      "after the last activity the player shows choose, not an ended session"
+    ]
+  },
+  "OB-09a": {
+    "row": "end",
+    "why": "An exit rule or exit-parent rule ends the attempt on the root, but the engine does not end the sequencing session; the player offers a choice instead.",
+    "failures": [
+      "after the last activity the player shows choose, not an ended session"
+    ]
+  },
+  "OB-09b": {
+    "row": "design",
+    "why": "By design: the case reads objectives or data an earlier package of the suite wrote (adlseq:objectivesGlobalToSystem, adlcp:sharedDataGlobalToSystem); each package keeps its own objectives and data, so the second package starts without them.",
+    "failures": [
+      "Act3V1: expected activity 3, the player delivered activity 1"
+    ]
+  },
+  "RU-11": {
+    "row": "delivery",
+    "why": "The sequencing engine delivers a different activity from the one the suite's pseudo-code run expects; all but T-01b and SX-04b are differences the runtime documents as deliberate (completion of an activity with no content, an empty child set in all and none rollup, ifNotSkipped, a named objective's progress, post-condition rules after exit parent). In SX-04b the runtime applies skip rules when a choice of a cluster flows into it, where the standard's choice flow evaluates none.",
+    "failures": [
+      "Act1V2: expected activity 1, the player delivered activity 4"
+    ]
+  },
+  "RU-13d": {
+    "row": "delivery",
+    "why": "The sequencing engine delivers a different activity from the one the suite's pseudo-code run expects; all but T-01b and SX-04b are differences the runtime documents as deliberate (completion of an activity with no content, an empty child set in all and none rollup, ifNotSkipped, a named objective's progress, post-condition rules after exit parent). In SX-04b the runtime applies skip rules when a choice of a cluster flows into it, where the standard's choice flow evaluates none.",
+    "failures": [
+      "Act6V1: expected activity 6, the player delivered activity 2"
+    ]
+  },
+  "RU-15b": {
+    "row": "delivery",
+    "why": "The sequencing engine delivers a different activity from the one the suite's pseudo-code run expects; all but T-01b and SX-04b are differences the runtime documents as deliberate (completion of an activity with no content, an empty child set in all and none rollup, ifNotSkipped, a named objective's progress, post-condition rules after exit parent). In SX-04b the runtime applies skip rules when a choice of a cluster flows into it, where the standard's choice flow evaluates none.",
+    "failures": [
+      "Act1V2: expected activity 1, the player delivered activity 6"
+    ]
+  },
+  "RU-19b": {
+    "row": "delivery",
+    "why": "The sequencing engine delivers a different activity from the one the suite's pseudo-code run expects; all but T-01b and SX-04b are differences the runtime documents as deliberate (completion of an activity with no content, an empty child set in all and none rollup, ifNotSkipped, a named objective's progress, post-condition rules after exit parent). In SX-04b the runtime applies skip rules when a choice of a cluster flows into it, where the standard's choice flow evaluates none.",
+    "failures": [
+      "Act5V1: expected activity 5, the player delivered activity 2"
+    ]
+  },
+  "SX-04b": {
+    "row": "delivery",
+    "why": "The sequencing engine delivers a different activity from the one the suite's pseudo-code run expects; all but T-01b and SX-04b are differences the runtime documents as deliberate (completion of an activity with no content, an empty child set in all and none rollup, ifNotSkipped, a named objective's progress, post-condition rules after exit parent). In SX-04b the runtime applies skip rules when a choice of a cluster flows into it, where the standard's choice flow evaluates none.",
+    "failures": [
+      "Act1V2: expected activity 1, the player delivered activity 2"
+    ]
+  },
+  "SX-11c": {
+    "row": "design",
+    "why": "By design: the case reads objectives or data an earlier package of the suite wrote (adlseq:objectivesGlobalToSystem, adlcp:sharedDataGlobalToSystem); each package keeps its own objectives and data, so the second package starts without them.",
+    "failures": [
+      "Act1V1: GetValue(\"cmi.objectives.&obj&.score.raw\"): returned \"\", expected \"7\"",
+      "Act1V1: GetValue(\"cmi.objectives.&obj&.score.min\"): returned \"\", expected \"1\"",
+      "Act1V1: GetValue(\"cmi.objectives.&obj&.score.max\"): returned \"\", expected \"3.3333\"",
+      "Act1V1: GetValue(\"cmi.objectives.&obj&.progress_measure\"): returned \"\", expected \"0.011\""
+    ]
+  },
+  "T-01b": {
+    "row": "delivery",
+    "why": "The sequencing engine delivers a different activity from the one the suite's pseudo-code run expects; all but T-01b and SX-04b are differences the runtime documents as deliberate (completion of an activity with no content, an empty child set in all and none rollup, ifNotSkipped, a named objective's progress, post-condition rules after exit parent). In SX-04b the runtime applies skip rules when a choice of a cluster flows into it, where the standard's choice flow evaluates none.",
+    "failures": [
+      "Act18V1: expected activity 18, the player delivered activity 15"
+    ]
+  }
+}

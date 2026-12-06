@@ -6,6 +6,11 @@ fn main() {
     // doesn't track them by default.
     println!("cargo:rerun-if-changed=src/plugins/bootstrap.js");
     println!("cargo:rerun-if-changed=../plugins/builtin");
+    println!(
+        "cargo:rustc-env=ALEX_BUILTIN_PLUGINS_FINGERPRINT={}",
+        builtin_plugins_fingerprint(std::path::Path::new("../plugins/builtin"))
+    );
+    write_plugin_screen_index();
 
     // On iOS, the `if-watch` crate (pulled in by libp2p's QUIC transport)
     // references macOS-only SCDynamicStore symbols from SystemConfiguration.
@@ -80,4 +85,55 @@ fn main() {
         println!("cargo:rustc-link-lib=framework=AVFoundation");
         println!("cargo:rustc-link-lib=framework=CoreFoundation");
     }
+}
+
+/// The hash and size of every built-in screen file, embedded by
+/// `plugins::screen_index`. A device fetches each file by that hash.
+fn write_plugin_screen_index() {
+    let files = alexandria_plugin_screens::index(std::path::Path::new("../plugins/builtin"))
+        .expect("index the built-in plugin screen files");
+    let out = std::path::PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"))
+        .join(alexandria_plugin_screens::INDEX_FILENAME);
+    std::fs::write(
+        out,
+        serde_json::to_vec(&files).expect("serialize the screen index"),
+    )
+    .expect("write the screen index");
+}
+
+/// Fingerprint of every file under the embedded built-in plugin tree, so the
+/// app can tell whether this build carries different plugin bytes from the
+/// one that last refreshed a profile's installed plugins. Paths are sorted
+/// and length-prefixed so the value depends only on content.
+fn builtin_plugins_fingerprint(root: &std::path::Path) -> String {
+    use std::hash::Hasher;
+
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else {
+                out.push(path);
+            }
+        }
+    }
+
+    let mut files = Vec::new();
+    walk(root, &mut files);
+    files.sort();
+    let mut hasher = std::hash::DefaultHasher::new();
+    for path in files {
+        let rel = path.strip_prefix(root).unwrap_or(&path);
+        let rel = rel.to_string_lossy();
+        let bytes = std::fs::read(&path).unwrap_or_default();
+        hasher.write_usize(rel.len());
+        hasher.write(rel.as_bytes());
+        hasher.write_usize(bytes.len());
+        hasher.write(&bytes);
+    }
+    format!("{:016x}", hasher.finish())
 }

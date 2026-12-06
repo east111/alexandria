@@ -96,7 +96,59 @@
     "noKinds": "This plugin doesn't define any activities, so it can't run.",
     "noGrader": "This plugin is set up for grading but has no grader attached. The author needs to publish a fix.",
     "loadFailed": "Couldn't load the plugin: {error}",
+    "installFailed": "This activity's plugin couldn't be installed on this device: {error}",
     "graderUnavailable": "Grading runs on the desktop app. You can still run the tests here, but this device can't submit for a grade.",
-    "loading": "Loading plugin…"
+    "loading": "Loading plugin…",
+    "download": {
+      "downloadingTitle": "Getting {name} ready",
+      "progress": "{done} of {total}",
+      "wifiTitle": "Waiting for Wi-Fi",
+      "wifiBody": "{name} needs to download ({size}).",
+      "downloadNow": "Download now",
+      "offlineTitle": "Connect to the internet",
+      "offlineBody": "This activity needs to download first ({size}). It starts by itself once you're online.",
+      "spaceTitle": "Not enough space",
+      "spaceBody": "{name} needs {size}. Free up {needed} more on this device, then try again.",
+      "tryAgain": "Try again",
+      "updating": "A new version of this activity is downloading. You can keep going.",
+      "practiceOnly": "Practice only: this activity is updating, so this result won't count towards a credential yet."
+    }
+  },
+  "settingsPage": {
+    "back": "All plugins",
+    "openDocs": "Read the guide",
+    "openSetting": "{setting} in {plugin}",
+    "builtinProtected": "Built-in plugins can't be uninstalled.",
+    "settingsHeading": "Plugin settings",
+    "authorNote": "These settings come from the plugin's creator.",
+    "noSettings": "This plugin has no settings to change.",
+    "resetDefaults": "Restore defaults",
+    "saved": "Saved",
+    "saveFailed": "Couldn't save that setting: {error}",
+    "resetFailed": "Couldn't restore the defaults: {error}",
+    "loadFailed": "Couldn't load this plugin: {error}",
+    "notInstalled": "This plugin isn't installed on this device.",
+    "permissionsHeading": "Permissions",
+    "permissionsIntro": "What this plugin may ask to use. If you turn a permission off, the plugin asks again the next time it needs it.",
+    "permissionsEmpty": "This plugin doesn't ask for any permissions.",
+    "notGranted": "Not allowed",
+    "scope": {
+      "always": "Always allowed",
+      "session": "Allowed this session",
+      "once": "Allowed once"
+    },
+    "capability": {
+      "microphone": "Microphone",
+      "camera": "Camera",
+      "midi": "MIDI devices",
+      "fullscreen": "Full screen",
+      "clipboard": "Clipboard",
+      "storage": "Storage on this device",
+      "mlInference": "On-device AI",
+      "instructorReview": "Instructor review inbox"
+    },
+    "dependenciesHeading": "Dependencies",
+    "dependenciesEmpty": "This plugin doesn't need other plugins, and none need it.",
+    "requiredByHint": "Uninstall these first to remove this plugin."
   }
 }

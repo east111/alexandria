@@ -17,6 +17,13 @@ import type { UnlistenFn } from '@tauri-apps/api/event'
 import router from '@/router'
 import { useProfiles, onProfileReady } from '@/composables/useProfiles'
 import { isInAppPath, parseDeepLink, type DeepLinkTarget } from './parse'
+import { confirmInterviewLink } from './confirmInterviewLink'
+
+/** What the backend reads from a panel link without contacting its server. */
+interface PanelLinkCheck {
+  host: string
+  sessionId: string | null
+}
 
 let initialized = false
 let replayRegistered = false
@@ -108,11 +115,21 @@ async function navigate(target: DeepLinkTarget): Promise<boolean> {
     return pushForSession({ path: '/guardian', query: { accept: target.code } }, current)
   }
   if (target.kind === 'interview-panel') {
-    // The backend checks the link and fetches the interview; a bad link just
-    // lands the panelist on the organisations page with nothing opened.
+    // Opening the link contacts the server it names, so a link from outside
+    // the app is confirmed first, naming that host. A seat this device has
+    // already opened reopens without asking. A link the backend refuses is
+    // dropped with nothing opened.
     const { usePanel } = await import('@/composables/usePanel')
     if (!current()) return false
     try {
+      const check = await useLocalApi().invoke<PanelLinkCheck>('interview_panel_check_link', { link: target.link })
+      if (!current()) return false
+      if (!check.sessionId && !await confirmInterviewLink(check.host)) {
+        // Declined: the link is done with, not held for the next unlock.
+        if (pending === target) pending = null
+        return false
+      }
+      if (!current()) return false
       const seat = await usePanel().openLink(target.link)
       if (!current()) return false
       return await pushForSession(`/panel/${seat.sessionId}`, current)

@@ -48,10 +48,12 @@ function newAttempt(retry: boolean) {
   submitted.value = false
   result.value = null
   answers.value = {}
+  revealedHints.value = {}
   currentIndex.value = 0
   startTime.value = Date.now()
 }
 const answers = ref<Record<string, number[] | string>>({})
+const revealedHints = ref<Record<string, number>>({})
 const submitted = ref(false)
 const result = ref<QuizResult | null>(null)
 const startTime = ref(Date.now())
@@ -59,6 +61,24 @@ const startTime = ref(Date.now())
 const currentQuestion = computed(() => quiz.value?.questions[currentIndex.value] ?? null)
 const totalQuestions = computed(() => quiz.value?.questions.length ?? 0)
 const isLastQuestion = computed(() => currentIndex.value >= totalQuestions.value - 1)
+const currentHints = computed(() => {
+  if (props.elementType === 'assessment') return []
+  const hints = currentQuestion.value?.hints
+  return Array.isArray(hints) ? hints.filter(hint => typeof hint === 'string' && hint.trim()) : []
+})
+const revealedHintCount = computed(() =>
+  currentQuestion.value ? (revealedHints.value[currentQuestion.value.id] ?? 0) : 0,
+)
+const visibleHints = computed(() => currentHints.value.slice(0, revealedHintCount.value))
+const hasMoreHints = computed(() => revealedHintCount.value < currentHints.value.length)
+
+function revealNextHint() {
+  if (!currentQuestion.value || !hasMoreHints.value) return
+  revealedHints.value = {
+    ...revealedHints.value,
+    [currentQuestion.value.id]: revealedHintCount.value + 1,
+  }
+}
 
 const currentAnswer = computed(() => {
   if (!currentQuestion.value) return undefined
@@ -76,6 +96,7 @@ function parseAndResetQuiz(json: string) {
   quiz.value = parsed
   currentIndex.value = 0
   answers.value = {}
+  revealedHints.value = {}
   submitted.value = false
   result.value = null
   startTime.value = Date.now()
@@ -367,6 +388,31 @@ watch(() => [props.contentCid, props.contentInline, props.elementId, props.enrol
             :disabled="submitted || saving"
             @input="setTextAnswer(currentQuestion.id, ($event.target as HTMLInputElement).value)"
           />
+        </div>
+
+        <!-- Progressive hint ladder (practice quizzes only, offline) -->
+        <div v-if="currentHints.length > 0" class="space-y-2 border-t border-border pt-3" data-quiz-hints>
+          <ol v-if="visibleHints.length > 0" class="space-y-2">
+            <li
+              v-for="(hint, idx) in visibleHints"
+              :key="idx"
+              class="rounded-lg bg-muted/30 px-3 py-2 text-xs text-foreground"
+              data-quiz-hint
+            >
+              <span class="me-1.5 font-semibold text-muted-foreground">{{ $t('courses.quiz.hintStep', { step: idx + 1, total: currentHints.length }) }}</span>
+              <span>{{ hint }}</span>
+            </li>
+          </ol>
+          <AppButton
+            v-if="hasMoreHints"
+            type="button"
+            variant="secondary"
+            size="sm"
+            data-quiz-hint-next
+            @click="revealNextHint"
+          >
+            {{ revealedHintCount === 0 ? $t('courses.quiz.showHint') : $t('courses.quiz.nextHint', { shown: revealedHintCount, total: currentHints.length }) }}
+          </AppButton>
         </div>
 
         <!-- Explanation (after submit) -->

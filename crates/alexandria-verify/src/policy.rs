@@ -1,0 +1,695 @@
+//! The issuance policy and the one rule that judges it.
+//!
+//! A sponsor's role carries an [`IssuancePolicy`]: bounds on the integrity
+//! session behind a credential. [`evaluate`] judges the part of it a
+//! verifier can see, from the credential's integrity assertion and the
+//! attestation outcome a verifier established for that credential, and
+//! returns the first unmet requirement as a [`PolicyRefusal`] with a stable
+//! [`code`](PolicyRefusal::code). The issuing app and the hosted service
+//! both call it, so a role means the same thing on a sponsor's device and in
+//! the service.
+//!
+//! The rule trusts only what it can check. The required assurance level is
+//! judged against the verified level ([`AttestationOutcome::
+//! verified_assurance_level`]), never the level the assertion states, so
+//! `device_attested` is met only by credential-bound evidence from the
+//! attempt's own device that verifies. A paired phone's credential-bound
+//! evidence verifies as `companion_attested`, which meets a required
+//! `companion_attested` and never a required `device_attested`.
+//! A floor's device attestation signal counts only when the evidence verifies
+//! (credential- or session-bound: either proves the session was attested)
+//! and comes from the device the attempt ran on. A paired phone's evidence,
+//! either binding, says a genuine phone was present and nothing about the
+//! desktop, so it never carries the signal.
+//! The camera counts towards a floor when the assertion states its coverage
+//! (`cameraCoverage`) at or above
+//! [`MIN_CAMERA_COVERAGE`](crate::integrity::MIN_CAMERA_COVERAGE), even while
+//! it is listed as degraded: a few windows without camera checks are
+//! tolerated, and every verifier sees how many. An assertion without the
+//! field (issued before it existed) gets the strict reading: a degraded
+//! camera never carries a floor. Any other degraded signal never does.
+//!
+//! The required answer custody is judged against the custody the rule can
+//! prove, not the one the assertion states: `issuer` is met only by an
+//! assertion stating `issuer` beside a [`HostedAttemptEvidence`] entry that
+//! says the issuer held the answers and graded ([`evaluate_hosted`]). Anyone
+//! can sign an assertion stating `issuer`, a candidate with a second key
+//! among them, so [`evaluate`] and [`evaluate_assessed`] credit `device`
+//! whatever the assertion states. The entry is the issuer's word: a verifier
+//! relies on it as far as it relies on the issuer, which for an
+//! organisation's credential means its organisation backing
+//! ([`crate::org::organisation_backing`]).
+//! The required rung (`min_verification_rung`) is judged on the strict
+//! ladder: the stated rung counts as far as the assertion shows its
+//! evidence, so `probed` and every rung above it need a probe step whose
+//! every probe was satisfied, and without one the rule credits `process`.
+//!
+//! A role credential issued on an assessed credential is judged by
+//! [`evaluate_assessed`]: its assurance comes from the
+//! [`AssessedCredentialEvidence`] entry naming that credential. One issued
+//! from a hosted attempt is judged by [`evaluate_hosted`]: its assurance and
+//! probe outcome come from the [`HostedAttemptEvidence`] entry.
+//!
+//! Every policy has a pass mark ([`IssuancePolicy::pass_mark`], 0.7 unless
+//! the role sets another), judged right after custody against the score the
+//! rule can see: the issuer's grade in a [`HostedAttemptEvidence`] entry, the
+//! score an [`AssessedCredentialEvidence`] entry states, or the score the
+//! caller of [`evaluate`] passes in (the credential's skill claim,
+//! [`claim_score`]). A pass mark is distinct from a question bank's pass
+//! threshold, which decides whether a learner's own assessment passed.
+//!
+//! Where a role's policy is created or saved, [`IssuancePolicy::
+//! check_role_policy`] refuses a policy no candidate could meet.
+//!
+//! What needs the session itself stays with the issuing app: that the floor
+//! judged at attempt start agrees with the one judged at issuance, and that
+//! the assertion was re-derived from the session.
+
+use serde::{Deserialize, Serialize};
+
+use crate::assessed::AssessedCredentialEvidence;
+use crate::attestation::{AttestationOutcome, VerifiedAssuranceLevel};
+use crate::custody::HostedAttemptEvidence;
+use crate::integrity::{
+    camera_coverage_counts, AnswerCustody, ProfileSignal, TrustProfile, VerificationRung,
+};
+use crate::vc::{IntegrityAssertion, ProbeSummary, SkillClaim, VerifiableCredential};
+
+/// The pass mark of a policy that sets none: the lowest score, as a fraction
+/// of the attempt, a role accepts by default.
+pub const DEFAULT_PASS_MARK: f64 = 0.7;
+
+/// Where an attempt's probes come from. Set per assessment and per role (the
+/// role's issuance policy); a role's policy other than `none` wins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProbePolicy {
+    #[default]
+    None,
+    Reseed,
+    Authored,
+    Plugin,
+    /// Generated by the role's model connection. Enterprise only: it needs a
+    /// role whose issuance policy names the connection.
+    Llm,
+}
+
+impl ProbePolicy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Reseed => "reseed",
+            Self::Authored => "authored",
+            Self::Plugin => "plugin",
+            Self::Llm => "llm",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s {
+            "none" => Ok(Self::None),
+            "reseed" => Ok(Self::Reseed),
+            "authored" => Ok(Self::Authored),
+            "plugin" => Ok(Self::Plugin),
+            "llm" => Ok(Self::Llm),
+            other => Err(format!("unknown probe policy '{other}'")),
+        }
+    }
+}
+
+/// Bounds a credential's integrity session must meet for a role. Every field
+/// but the pass mark is opt-in; the default policy asks for a score of at
+/// least [`DEFAULT_PASS_MARK`] and nothing else. Serialized with snake_case
+/// field names, the shape stored with a role.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct IssuancePolicy {
+    /// Minimum final integrity score in `[0,1]`.
+    #[serde(default)]
+    pub min_integrity: Option<f64>,
+    /// Maximum tolerated critical flags.
+    #[serde(default)]
+    pub max_critical: Option<i64>,
+    /// Maximum tolerated warning flags.
+    #[serde(default)]
+    pub max_warning: Option<i64>,
+    /// If true, the session status must be `completed` (clean): `review`,
+    /// `flagged`, `suspended` and any other value are refused.
+    #[serde(default)]
+    pub require_clean: bool,
+    /// Minimum verified assurance level: `local` (met by any credential),
+    /// `companion_attested` (met by verified credential-bound evidence from
+    /// a paired phone or from the attempt's own device) or `device_attested`
+    /// (met only by verified credential-bound evidence from the attempt's own
+    /// device). The reserved levels `anchored` and `high_assurance` have no
+    /// verified path and are never met.
+    #[serde(default)]
+    pub required_assurance_level: Option<String>,
+    /// Probe policy for attempts made for this role. Overrides the
+    /// assessment's own policy when set to anything but `none`, and chooses
+    /// which probes run after submission. Anything but `none` requires that
+    /// the probe step ran under it and that no probe failed; a skipped probe
+    /// never counts against the learner (require a satisfied one with
+    /// `min_verification_rung: probed`).
+    #[serde(default)]
+    pub probe_policy: Option<ProbePolicy>,
+    /// The model connection that writes generated probes under the `llm`
+    /// policy: a saved model connection on the device that runs the attempt.
+    /// Not judged by [`evaluate`], and never part of a credential request
+    /// ([`IssuancePolicy::for_request`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub probe_connection_id: Option<String>,
+    /// Minimum trust profile (the policy floor).
+    #[serde(default)]
+    pub min_trust_profile: Option<TrustProfile>,
+    /// Minimum verification rung.
+    #[serde(default)]
+    pub min_verification_rung: Option<VerificationRung>,
+    /// Required answer custody: `issuer` is met only by a credential from a
+    /// hosted attempt ([`evaluate_hosted`]) whose assertion states `issuer`;
+    /// `device` accepts either. [`evaluate`] and [`evaluate_assessed`] credit
+    /// `device` whatever the assertion states. Omitted from the stored shape
+    /// while unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required_answer_custody: Option<AnswerCustody>,
+    /// The lowest score the role accepts, as a fraction of the attempt in
+    /// `[0,1]`; [`DEFAULT_PASS_MARK`] while unset. A stored pass mark that
+    /// is not finite or lies outside `[0,1]` is never met. Omitted from the
+    /// stored shape while unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pass_mark: Option<f64>,
+}
+
+impl IssuancePolicy {
+    /// The policy as an organisation sends it in a credential request
+    /// ([`crate::exchange::CredentialRequest`]): everything but the
+    /// device-local `probe_connection_id`, which a request never carries.
+    pub fn for_request(&self) -> Self {
+        Self {
+            probe_connection_id: None,
+            ..self.clone()
+        }
+    }
+
+    /// The pass mark the rule judges: the policy's, or [`DEFAULT_PASS_MARK`]
+    /// while unset.
+    pub fn effective_pass_mark(&self) -> f64 {
+        self.pass_mark.unwrap_or(DEFAULT_PASS_MARK)
+    }
+
+    /// Whether a role could ever issue under this policy, for the places a
+    /// role's policy is created or saved (not for judging credentials): the
+    /// `live` rung requires `issuer` answer custody, since a live segment
+    /// counts only for an attempt the organisation's hosted service runs,
+    /// and a pass mark is a finite fraction from 0 to 1 inclusive. Returns
+    /// the first defect.
+    pub fn check_role_policy(&self) -> Result<(), RolePolicyDefect> {
+        if self.min_verification_rung == Some(VerificationRung::Live)
+            && self.required_answer_custody != Some(AnswerCustody::Issuer)
+        {
+            return Err(RolePolicyDefect::LiveRequiresIssuerCustody);
+        }
+        if let Some(pass_mark) = self.pass_mark {
+            if !is_fraction(pass_mark) {
+                return Err(RolePolicyDefect::PassMarkOutOfRange { pass_mark });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Why a role's [`IssuancePolicy`] cannot be saved: no candidate could ever
+/// meet it. Found by [`IssuancePolicy::check_role_policy`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, thiserror::Error)]
+#[serde(tag = "code", rename_all = "snake_case")]
+pub enum RolePolicyDefect {
+    /// The role requires the `live` rung without `issuer` answer custody.
+    #[error(
+        "a role that requires the 'live' rung must require 'issuer' answer custody: a live \
+         segment counts only for an attempt the organisation's hosted service runs from an \
+         item bank it holds"
+    )]
+    LiveRequiresIssuerCustody,
+    /// The pass mark is not a finite fraction from 0 to 1.
+    #[error("pass mark {pass_mark} is outside 0 to 1 (0% to 100%)")]
+    PassMarkOutOfRange { pass_mark: f64 },
+}
+
+impl RolePolicyDefect {
+    /// The stable code naming the defect.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::LiveRequiresIssuerCustody => "live_requires_issuer_custody",
+            Self::PassMarkOutOfRange { .. } => "pass_mark_out_of_range",
+        }
+    }
+}
+
+/// Whether `value` is a finite fraction in `[0,1]`.
+fn is_fraction(value: f64) -> bool {
+    value.is_finite() && (0.0..=1.0).contains(&value)
+}
+
+/// The score [`evaluate`] judges for `credential`: its skill claim's score,
+/// or `None` when it carries no skill claim.
+pub fn claim_score(credential: &VerifiableCredential) -> Option<f64> {
+    SkillClaim::extract(&credential.credential_subject).map(|claim| claim.score)
+}
+
+/// The first requirement of an [`IssuancePolicy`] a credential does not
+/// meet. On the wire, `code` names the requirement and the remaining fields
+/// say why.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, thiserror::Error)]
+#[serde(tag = "code", rename_all = "snake_case")]
+pub enum PolicyRefusal {
+    #[error("issuance policy: session status is '{status}', requires 'completed'")]
+    NotClean { status: String },
+    #[error("issuance policy: integrity score {score:.3} below minimum {min:.3}")]
+    IntegrityBelowMinimum { score: f64, min: f64 },
+    #[error("issuance policy: minimum integrity required but session has no score")]
+    NoIntegrityScore,
+    #[error("issuance policy: {count} critical flags exceed maximum {max}")]
+    TooManyCritical { count: i64, max: i64 },
+    #[error("issuance policy: {count} warning flags exceed maximum {max}")]
+    TooManyWarnings { count: i64, max: i64 },
+    /// `level` is the verified level, not the one the assertion states.
+    #[error("issuance policy: assurance level '{level}' does not meet required '{required}'")]
+    AssuranceBelowRequired { level: String, required: String },
+    /// `profile` is the assertion's trust profile, or `none`.
+    #[error("issuance policy: trust profile '{profile}' does not meet the '{required}' floor")]
+    TrustProfileBelowFloor { profile: String, required: String },
+    /// `rung` is the rung the rule credits: the assertion's, at most
+    /// `process` when its probe step does not show every probe satisfied,
+    /// `none` when it states none, or an unknown rung as stated.
+    #[error("issuance policy: verification rung '{rung}' does not meet the '{required}' minimum")]
+    RungBelowMinimum { rung: String, required: String },
+    #[error("issuance policy: the '{policy}' probe step did not run in the session")]
+    ProbePolicyNotRun { policy: String },
+    #[error("issuance policy: a '{policy}' probe failed")]
+    ProbeFailed { policy: String },
+    /// `custody` is the answer custody the rule credits: the assertion's
+    /// only on a credential from a hosted attempt, else `device`.
+    #[error("issuance policy: answer custody '{custody}' does not meet required '{required}'")]
+    CustodyBelowRequired { custody: String, required: String },
+    /// `pass_mark` is the one the rule judged: the policy's, or
+    /// [`DEFAULT_PASS_MARK`] while unset.
+    #[error("issuance policy: score {score:.3} below the pass mark {pass_mark:.3}")]
+    ScoreBelowPass { score: f64, pass_mark: f64 },
+    /// The rule has no score to judge: none was stated, or the one stated is
+    /// not a fraction from 0 to 1.
+    #[error("issuance policy: a pass mark applies but the credential states no score")]
+    NoScore,
+}
+
+impl PolicyRefusal {
+    /// The stable code naming the unmet requirement.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NotClean { .. } => "not_clean",
+            Self::IntegrityBelowMinimum { .. } => "integrity_below_minimum",
+            Self::NoIntegrityScore => "no_integrity_score",
+            Self::TooManyCritical { .. } => "too_many_critical",
+            Self::TooManyWarnings { .. } => "too_many_warnings",
+            Self::AssuranceBelowRequired { .. } => "assurance_below_required",
+            Self::TrustProfileBelowFloor { .. } => "trust_profile_below_floor",
+            Self::RungBelowMinimum { .. } => "rung_below_minimum",
+            Self::ProbePolicyNotRun { .. } => "probe_policy_not_run",
+            Self::ProbeFailed { .. } => "probe_failed",
+            Self::CustodyBelowRequired { .. } => "custody_below_required",
+            Self::ScoreBelowPass { .. } => "score_below_pass",
+            Self::NoScore => "no_score",
+        }
+    }
+}
+
+/// Judge `policy` against a credential's `integrity` assertion, the
+/// `attestation` outcome a verifier established for the same credential and
+/// the `score` it states (its skill claim's, [`claim_score`]).
+/// Requirements are judged in a fixed order (custody, pass mark, status,
+/// integrity score, flags, assurance, floor, rung, probes); the first unmet
+/// one is returned. Custody comes first because no retake of the same kind of
+/// attempt can meet it. Answer custody is credited as `device` whatever the
+/// assertion states: only a hosted attempt entry proves `issuer`
+/// ([`evaluate_hosted`]).
+pub fn evaluate(
+    policy: &IssuancePolicy,
+    integrity: &IntegrityAssertion,
+    attestation: &AttestationOutcome,
+    score: Option<f64>,
+) -> Result<(), PolicyRefusal> {
+    judge(
+        policy,
+        integrity,
+        attestation,
+        attestation.verified_assurance_level(),
+        integrity.probe.as_ref(),
+        AnswerCustody::Device,
+        score,
+    )
+}
+
+/// [`evaluate`] for a role credential issued on an assessed credential: the
+/// verified assurance level and the device attestation a floor credits are
+/// the ones its [`AssessedCredentialEvidence`] entry records, the issuer's
+/// signed statement of what it verified about the assessed credential. The
+/// role credential's own attestation evidence (none, or session-bound: the
+/// issuer's device cannot bind the candidate's session) is not judged.
+/// The entry's level counts only as far as its own outcome verifies it
+/// ([`AssessedCredentialEvidence::assurance_level`]). Answer custody is
+/// credited as `device`: an assessed credential is the candidate's own. The
+/// score judged against the pass mark is the one the entry states
+/// ([`AssessedCredentialEvidence::score`]).
+pub fn evaluate_assessed(
+    policy: &IssuancePolicy,
+    integrity: &IntegrityAssertion,
+    assessed: &AssessedCredentialEvidence,
+) -> Result<(), PolicyRefusal> {
+    judge(
+        policy,
+        integrity,
+        &assessed.attestation,
+        assessed.assurance_level(),
+        integrity.probe.as_ref(),
+        AnswerCustody::Device,
+        assessed.score,
+    )
+}
+
+/// [`evaluate`] for a role credential issued from a hosted attempt: the
+/// verified assurance level, the device attestation a floor credits and the
+/// probe outcome are the ones its [`HostedAttemptEvidence`] entry records,
+/// the issuer's signed statement of what it found. The issuer graded,
+/// timed and probed the attempt itself, so the probe step judged (for the
+/// probe policy and for the rung's evidence) is the entry's, never the probe
+/// summary the device reported in the assertion. Status, score, flags,
+/// trust profile and rung are read from the assertion, which the issuer
+/// writes; its answer custody counts only when the entry says what a hosted
+/// attempt is (the issuer held the answers and graded), else `device`. The
+/// entry's level counts only as far as its own outcome verifies it
+/// ([`HostedAttemptEvidence::assurance_level`]). The score judged against the
+/// pass mark is the issuer's grade the entry states
+/// ([`HostedAttemptEvidence::score`]).
+pub fn evaluate_hosted(
+    policy: &IssuancePolicy,
+    integrity: &IntegrityAssertion,
+    hosted: &HostedAttemptEvidence,
+) -> Result<(), PolicyRefusal> {
+    judge(
+        policy,
+        integrity,
+        &hosted.attestation,
+        hosted.assurance_level(),
+        hosted.probe.as_ref(),
+        hosted_custody(integrity, hosted),
+        hosted.score,
+    )
+}
+
+/// The custody [`evaluate_hosted`] credits: the assertion's, when the entry
+/// says what a hosted attempt is (the issuer held the answers and graded);
+/// otherwise `device`.
+fn hosted_custody(integrity: &IntegrityAssertion, hosted: &HostedAttemptEvidence) -> AnswerCustody {
+    if hosted.states_a_hosted_attempt() {
+        integrity.answer_custody()
+    } else {
+        AnswerCustody::Device
+    }
+}
+
+fn judge(
+    policy: &IssuancePolicy,
+    integrity: &IntegrityAssertion,
+    attestation: &AttestationOutcome,
+    level: VerifiedAssuranceLevel,
+    probe: Option<&ProbeSummary>,
+    custody: AnswerCustody,
+    score: Option<f64>,
+) -> Result<(), PolicyRefusal> {
+    let a = integrity;
+    if let Some(required) = policy.required_answer_custody {
+        if custody < required {
+            return Err(PolicyRefusal::CustodyBelowRequired {
+                custody: custody.as_str().to_string(),
+                required: required.as_str().to_string(),
+            });
+        }
+    }
+    // A score that is not a fraction says nothing the rule can judge, and a
+    // stored pass mark outside `[0,1]` is never met.
+    let pass_mark = policy.effective_pass_mark();
+    match score.filter(|s| is_fraction(*s)) {
+        None => return Err(PolicyRefusal::NoScore),
+        Some(score) if !is_fraction(pass_mark) || score < pass_mark => {
+            return Err(PolicyRefusal::ScoreBelowPass { score, pass_mark });
+        }
+        Some(_) => {}
+    }
+    if policy.require_clean && a.status != "completed" {
+        return Err(PolicyRefusal::NotClean {
+            status: a.status.clone(),
+        });
+    }
+    if let Some(min) = policy.min_integrity {
+        match a.integrity_score {
+            Some(score) if score >= min => {}
+            Some(score) => return Err(PolicyRefusal::IntegrityBelowMinimum { score, min }),
+            None => return Err(PolicyRefusal::NoIntegrityScore),
+        }
+    }
+    if let Some(max) = policy.max_critical {
+        if a.critical_count > max {
+            return Err(PolicyRefusal::TooManyCritical {
+                count: a.critical_count,
+                max,
+            });
+        }
+    }
+    if let Some(max) = policy.max_warning {
+        if a.warning_count > max {
+            return Err(PolicyRefusal::TooManyWarnings {
+                count: a.warning_count,
+                max,
+            });
+        }
+    }
+    if let Some(required) = &policy.required_assurance_level {
+        if !meets_assurance(level, required) {
+            return Err(PolicyRefusal::AssuranceBelowRequired {
+                level: level.as_str().to_string(),
+                required: required.clone(),
+            });
+        }
+    }
+    if let Some(floor) = policy.min_trust_profile {
+        let profile = a.trust_profile.as_deref().and_then(TrustProfile::parse);
+        let met = profile.is_some_and(|p| {
+            floor
+                .signals()
+                .iter()
+                .all(|s| p.includes(*s) && credited(a, attestation, *s))
+        });
+        if !met {
+            return Err(PolicyRefusal::TrustProfileBelowFloor {
+                profile: a.trust_profile.clone().unwrap_or_else(|| "none".into()),
+                required: floor.as_str().to_string(),
+            });
+        }
+    }
+    if let Some(required) = policy.min_verification_rung {
+        let (rung, named) = credited_rung(a, probe);
+        if rung < required {
+            return Err(PolicyRefusal::RungBelowMinimum {
+                rung: named,
+                required: required.as_str().to_string(),
+            });
+        }
+    }
+    if let Some(probe_policy) = policy.probe_policy.filter(|p| *p != ProbePolicy::None) {
+        let name = probe_policy.as_str().to_string();
+        match probe {
+            Some(p) if p.policies.contains(&name) => {
+                if p.failed > 0 {
+                    return Err(PolicyRefusal::ProbeFailed { policy: name });
+                }
+            }
+            _ => return Err(PolicyRefusal::ProbePolicyNotRun { policy: name }),
+        }
+    }
+    Ok(())
+}
+
+/// The rung the rule credits, and its name for a refusal. The stated rung
+/// counts as far as the assertion shows its evidence: `probed` and every rung
+/// above it stand on a probe step whose every probe was satisfied
+/// ([`probe_evidence_holds`]); without one the rule credits `process`, the
+/// highest rung below `probed`, whose evidence a verifier cannot see. An
+/// unknown stated rung counts as `none` and is named as stated.
+fn credited_rung(
+    a: &IntegrityAssertion,
+    probe: Option<&ProbeSummary>,
+) -> (VerificationRung, String) {
+    let stated = a.verification_rung.as_deref();
+    let Some(rung) = stated.and_then(VerificationRung::parse) else {
+        let named = stated.unwrap_or(VerificationRung::None.as_str());
+        return (VerificationRung::None, named.to_string());
+    };
+    let rung = if rung >= VerificationRung::Probed && !probe_evidence_holds(probe) {
+        VerificationRung::Process
+    } else {
+        rung
+    };
+    (rung, rung.as_str().to_string())
+}
+
+/// Whether a probe step shows the `probed` rung's evidence: it ran, at least
+/// one probe was satisfied, and none failed or was skipped. Its policies are
+/// not judged: an authored variant served under `reseed` asks a question the
+/// candidate had not answered and earns the rung, and the summary does not
+/// say which kind of probe ran.
+fn probe_evidence_holds(probe: Option<&ProbeSummary>) -> bool {
+    probe.is_some_and(|p| {
+        p.outcome == "satisfied" && p.satisfied > 0 && p.failed == 0 && p.skipped == 0
+    })
+}
+
+/// Whether the verified `level` is at least `required` on the assurance
+/// ladder `local` < `companion_attested` < `device_attested`. Levels beyond
+/// `device_attested`, and unknown ones, are never met.
+fn meets_assurance(level: VerifiedAssuranceLevel, required: &str) -> bool {
+    VerifiedAssuranceLevel::parse(required).is_some_and(|required| level >= required)
+}
+
+/// Whether `signal` counts towards a floor: the assertion says the profile
+/// ran it; a device attestation's evidence verifies, comes from the device
+/// the attempt ran on (a paired phone's evidence says nothing about the
+/// desktop) and the attestation was not degraded; the camera's stated coverage meets the minimum or, with no
+/// coverage stated, the camera was not degraded.
+fn credited(
+    a: &IntegrityAssertion,
+    attestation: &AttestationOutcome,
+    signal: ProfileSignal,
+) -> bool {
+    let name = signal.as_str();
+    let listed = |signals: &[String]| signals.iter().any(|s| s == name);
+    let ran = listed(&a.signals_run) && !listed(&a.signals_not_run);
+    let counts = match signal {
+        ProfileSignal::DeviceAttestation => {
+            !listed(&a.signals_degraded)
+                && matches!(
+                    attestation,
+                    AttestationOutcome::VerifiedCredentialBound {
+                        companion: false,
+                        ..
+                    } | AttestationOutcome::VerifiedSessionBound {
+                        companion: false,
+                        ..
+                    }
+                )
+        }
+        ProfileSignal::Camera => match a.camera_coverage {
+            Some(coverage) => camera_coverage_counts(coverage),
+            None => !listed(&a.signals_degraded),
+        },
+    };
+    ran && counts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn role(rung: Option<VerificationRung>, custody: Option<AnswerCustody>) -> IssuancePolicy {
+        IssuancePolicy {
+            min_verification_rung: rung,
+            required_answer_custody: custody,
+            ..Default::default()
+        }
+    }
+
+    /// `live` stands only on an attempt the organisation's hosted service
+    /// runs, so a role requiring it must hold the answers.
+    #[test]
+    fn live_requires_issuer_custody() {
+        for custody in [None, Some(AnswerCustody::Device)] {
+            let defect = role(Some(VerificationRung::Live), custody)
+                .check_role_policy()
+                .unwrap_err();
+            assert_eq!(defect, RolePolicyDefect::LiveRequiresIssuerCustody);
+            assert_eq!(defect.code(), "live_requires_issuer_custody");
+            assert!(defect.to_string().contains("hosted service"), "{defect}");
+        }
+        assert_eq!(
+            role(Some(VerificationRung::Live), Some(AnswerCustody::Issuer)).check_role_policy(),
+            Ok(())
+        );
+    }
+
+    /// Every other rung stands with either custody.
+    #[test]
+    fn other_rungs_accept_either_custody() {
+        for rung in [
+            None,
+            Some(VerificationRung::None),
+            Some(VerificationRung::Process),
+            Some(VerificationRung::Probed),
+            Some(VerificationRung::Consistent),
+        ] {
+            for custody in [
+                None,
+                Some(AnswerCustody::Device),
+                Some(AnswerCustody::Issuer),
+            ] {
+                assert_eq!(role(rung, custody).check_role_policy(), Ok(()), "{rung:?}");
+            }
+        }
+    }
+
+    /// A pass mark is a finite fraction from 0 to 1 inclusive.
+    #[test]
+    fn a_pass_mark_lies_from_zero_to_one() {
+        let with = |pass_mark: f64| IssuancePolicy {
+            pass_mark: Some(pass_mark),
+            ..Default::default()
+        };
+        for ok in [0.0, 0.7, 0.85, 1.0] {
+            assert_eq!(with(ok).check_role_policy(), Ok(()), "{ok}");
+        }
+        for bad in [-0.1, 1.5, f64::NAN, f64::INFINITY] {
+            let defect = with(bad).check_role_policy().unwrap_err();
+            assert_eq!(defect.code(), "pass_mark_out_of_range", "{bad}");
+        }
+        assert_eq!(IssuancePolicy::default().check_role_policy(), Ok(()));
+    }
+
+    /// The wire tag is the stable code.
+    #[test]
+    fn defects_serialize_with_their_codes() {
+        for defect in [
+            RolePolicyDefect::LiveRequiresIssuerCustody,
+            RolePolicyDefect::PassMarkOutOfRange { pass_mark: 1.5 },
+        ] {
+            assert_eq!(
+                serde_json::to_value(&defect).unwrap()["code"],
+                defect.code()
+            );
+        }
+    }
+
+    /// An unset pass mark is judged at the default, left out of the stored
+    /// shape, and carried into a request when set.
+    #[test]
+    fn the_pass_mark_defaults_and_travels() {
+        let policy = IssuancePolicy::default();
+        assert_eq!(policy.effective_pass_mark(), DEFAULT_PASS_MARK);
+        assert!(serde_json::to_value(&policy)
+            .unwrap()
+            .get("pass_mark")
+            .is_none());
+        let set = IssuancePolicy {
+            pass_mark: Some(0.85),
+            probe_connection_id: Some("conn".into()),
+            ..Default::default()
+        };
+        assert_eq!(set.for_request().pass_mark, Some(0.85));
+        assert_eq!(serde_json::to_value(&set).unwrap()["pass_mark"], 0.85);
+    }
+}

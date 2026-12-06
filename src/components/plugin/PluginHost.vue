@@ -3,7 +3,9 @@
  * Top-level host for an element that dispatches to a community plugin.
  *
  * Responsibilities:
- *  - Load the manifest and permission grants for the plugin CID
+ *  - Resolve the lesson's plugin (manifest id + oldest accepted version) to
+ *    the installed version that plays it, then load that version's manifest
+ *    and the plugin's permission grants
  *    referenced by the element.
  *  - Mount `PluginIframe` with the current granted-capability set.
  *  - Present `PermissionPrompt` when the plugin requests a capability.
@@ -15,17 +17,34 @@
  * the host calls `plugin_submit_and_grade` to run the grader inside the
  * deterministic Wasmtime sandbox, persists the reproducibility bundle,
  * and emits `scored-complete` with the resulting score.
+ *
+ * Hosted attempts (`hosted`): the item belongs to an organisation's hosted
+ * service, which grades the submission with the same bundled grader over test
+ * cases this device never receives. The host only hands the plugin's
+ * submission to the page (`submission`); it grades nothing, stores no plugin
+ * state for the item and announces no credential. The plugin's submit stays
+ * pending: the page replaces the item once the service has the answer.
  */
 
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog'
 import { readFile } from '@tauri-apps/plugin-fs'
+import { listen } from '@tauri-apps/api/event'
+import type { UnlistenFn } from '@tauri-apps/api/event'
 import { useLocalApi } from '@/composables/useLocalApi'
+import { useNetwork, waitsForWifi } from '@/composables/useNetwork'
+import { WIFI_RECHECK_MS } from '@/composables/useCourseDownloads'
+import { parseDownloadError } from '@/utils/pluginDownload'
+import PluginDownloadState, { type DownloadView } from './PluginDownloadState.vue'
+import PluginProgressCard from './PluginProgressCard.vue'
+import type { PluginProgress } from '@/utils/pluginProgress'
 import { announceCredentialsChanged } from '@/composables/credentialEvents'
 import PluginIframe from './PluginIframe.vue'
 import PermissionPrompt from './PermissionPrompt.vue'
-import { AppSpinner, AppAlert } from '@/components/ui'
+import { AppSpinner, AppAlert, AppButton } from '@/components/ui'
+import type { SpeechCheckResult } from '@/types'
 import type {
   Element,
   InstalledPlugin,
@@ -34,12 +53,16 @@ import type {
   PluginCapability,
   PluginPermissionRecord,
   PluginPermissionScope,
+  PluginSettingValues,
 } from '@/types'
 
 interface ScoreRecord {
   version: string
   score: number
   details: unknown
+  /** Set when the activity ran on an earlier build's screen: graded as
+   *  practice, no credential until the update arrives. */
+  practice?: 'screen_updating' | null
 }
 
 const props = defineProps<{
@@ -54,15 +77,32 @@ const props = defineProps<{
   /** In `review` mode, the id of the submission being reviewed. The plugin's
    *  review UI submits its verdict and the host posts it against this row. */
   reviewSubmissionId?: string | null
+  /** A hosted attempt's plugin item: submissions go to the page, nothing is
+   *  graded or stored here. */
+  hosted?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'complete'): void
   (e: 'scored-complete', score: number): void
+  (e: 'submission', submission: unknown): void
+  (e: 'author-config', json: string): void
 }>()
 
 const { t } = useI18n()
 const { invoke } = useLocalApi()
+const { refresh: refreshNetwork } = useNetwork()
+
+/** What `plugin_download_state` reports before the plugin is stored. */
+interface DownloadInfo {
+  name: string
+  /** Bytes still to download; zero when everything is on this device. */
+  bytes: number
+  /** An earlier build's screen serves while this build's downloads. */
+  updating: boolean
+}
+/** How often an activity that needs a connection tries again. */
+const OFFLINE_RETRY_MS = 30_000
 
 const manifest = ref<PluginManifest | null>(null)
 const permissions = ref<PluginPermissionRecord[]>([])
@@ -72,8 +112,22 @@ const loading = ref(true)
 // Keep a skeleton over the frame until it handshakes (`ready`) so the user
 // never sees a blank rectangle.
 const pluginReady = ref(false)
+/** The plugin's own setup progress (`alex.progress`), shown over the frame. */
+const pluginProgress = ref<PluginProgress | null>(null)
 const loadError = ref<string | null>(null)
+/** Storing the plugin on this device failed (disk full, a write error). Shown
+ *  in the activity frame with a retry instead of falling through to the
+ *  manifest lookup, which would only report "not installed". */
+const installError = ref<string | null>(null)
 const refusalReason = ref<string | null>(null)
+/** Shown in the activity's place while its plugin is not on this device. */
+const download = ref<{ view: DownloadView; name: string; bytes: number; done: number; needed: number } | null>(null)
+/** The learner chose "Download now" on mobile data. */
+const downloadAnyway = ref(false)
+/** An update to this activity is downloading; the earlier screen runs. */
+const updating = ref(false)
+let recheckTimer: ReturnType<typeof setInterval> | null = null
+let unlistenDownload: UnlistenFn | null = null
 /** Non-fatal notice shown alongside a running plugin — currently the
  *  "grading runs on desktop" message on mobile. Unlike `refusalReason` this
  *  does not replace the iframe: the plugin stays usable, only grading is off. */
@@ -82,6 +136,9 @@ const gradeNotice = ref<string | null>(null)
 // unsubmitted source). Loaded before the iframe mounts so it reaches the
 // plugin's `init`; the iframe is keyed on it so a late load still re-inits.
 const elementState = ref<unknown>(null)
+// The plugin's manifest-declared settings (Settings → Plugins → this plugin),
+// defaults filled in. Loaded with the manifest so they reach `init.settings`.
+const pluginSettings = ref<PluginSettingValues>({})
 
 // Session-scoped capability grants live in-memory only. Database rows
 // are for 'always' grants (persistent across vault sessions).
@@ -103,7 +160,17 @@ const pendingQueue = ref<PendingCapability[]>([])
 
 const iframeRef = ref<InstanceType<typeof PluginIframe> | null>(null)
 
-const pluginCid = computed(() => props.element.plugin_cid ?? '')
+/** The activity is graded here, so an update in progress makes it practice. */
+const gradesForCredential = computed(
+  () => !props.hosted && !!manifest.value?.grader && (manifest.value?.kinds ?? []).includes('graded'),
+)
+
+/** The plugin the lesson names, and the oldest version it accepts. */
+const pluginId = computed(() => props.element.plugin_id ?? '')
+const minVersion = computed(() => props.element.plugin_min_version ?? '')
+/** The installed version that plays the lesson (`plugin_resolve`): its
+ *  manifest, settings and files. Grants and saved state follow `pluginId`. */
+const pluginCid = ref('')
 
 /** Parsed `content_inline` JSON passed to the iframe in `init`. Plugins
  *  see this as `msg.payload.content` and use it to configure their UI
@@ -114,8 +181,9 @@ const pluginCid = computed(() => props.element.plugin_cid ?? '')
  *  hidden test expectations there; the learner can read anything the iframe
  *  receives, but the deterministic grader still gets the full content because
  *  `submitElement` passes the raw `content_inline` to `plugin_submit_and_grade`. */
+const publishedConfig = ref<string | null>(null)
 const elementContent = computed<unknown>(() => {
-  const raw = props.element.content_inline
+  const raw = props.element.content_inline ?? publishedConfig.value
   if (!raw) return null
   let parsed: unknown
   try {
@@ -131,35 +199,141 @@ const elementContent = computed<unknown>(() => {
   return parsed
 })
 
+/** Capabilities the mounted version may use. Grants are stored per plugin
+ *  and capability, so consent carries to a newer version; only what this
+ *  version's manifest declares counts, so a version that drops a capability
+ *  cannot use an old grant for it, and one that adds a capability is asked. */
 const grantedCapabilities = computed<PluginCapability[]>(() => {
+  const declared = new Set(manifest.value?.capabilities ?? [])
   const granted = new Set<PluginCapability>()
   for (const p of permissions.value) {
     if (p.scope === 'always') granted.add(p.capability)
   }
   for (const c of sessionGrants.value) granted.add(c)
   for (const c of onceGrants.value) granted.add(c)
-  return Array.from(granted)
+  return Array.from(granted).filter((c) => declared.has(c))
 })
 
 // When granting a `once` capability we also need to actually emit it
 // to the iframe for this single render. We clear it on teardown.
 
-onMounted(async () => {
-  void invoke('frontend_log', { message: `[PluginHost] onMounted pluginCid=${pluginCid.value || '<empty>'} elementId=${props.element.id}` })
-  if (!pluginCid.value) {
+onMounted(() => {
+  void invoke('frontend_log', { message: `[PluginHost] onMounted pluginId=${pluginId.value || '<empty>'} elementId=${props.element.id}` })
+  void load()
+})
+
+function stopRecheck() {
+  if (recheckTimer) clearInterval(recheckTimer)
+  recheckTimer = null
+  window.removeEventListener('online', onOnline)
+}
+
+function onOnline() {
+  void load()
+}
+
+/** Waiting for Wi-Fi: start by itself once the connection is unmetered.
+ *  Needing a connection: try again when the device comes online. */
+function recheckWhile(view: 'wifi' | 'offline') {
+  stopRecheck()
+  if (view === 'wifi') {
+    recheckTimer = setInterval(async () => {
+      if (!(await refreshNetwork())) void load()
+    }, WIFI_RECHECK_MS)
+  } else {
+    window.addEventListener('online', onOnline)
+    recheckTimer = setInterval(() => void load(), OFFLINE_RETRY_MS)
+  }
+}
+
+function downloadNow() {
+  downloadAnyway.value = true
+  void load()
+}
+
+/** Store the plugin on this device, showing the download states on the way.
+ *  Returns whether the activity can go on to mount. */
+async function store(): Promise<boolean> {
+  const lesson = { pluginId: pluginId.value, minVersion: minVersion.value }
+  const info = await invoke<DownloadInfo | null>('plugin_download_state', lesson).catch(() => null)
+  updating.value = info?.updating ?? false
+  const name = info?.name ?? pluginId.value
+  const bytes = info?.bytes ?? 0
+  if (bytes > 0) {
+    if (!downloadAnyway.value && waitsForWifi(bytes, await refreshNetwork())) {
+      download.value = { view: 'wifi', name, bytes, done: 0, needed: 0 }
+      recheckWhile('wifi')
+      return false
+    }
+    download.value = { view: 'downloading', name, bytes, done: 0, needed: 0 }
+    unlistenDownload = await listen<{ plugin_id: string; done: number; total: number }>(
+      'plugin-download-progress',
+      (event) => {
+        if (event.payload.plugin_id !== pluginId.value || download.value?.view !== 'downloading') return
+        download.value = { ...download.value, done: event.payload.done, bytes: event.payload.total || bytes }
+      },
+    ).catch(() => null)
+  }
+  // A plugin is stored on this device the first time one of its activities
+  // opens. A plugin the app does not ship resolves `false` and fails below as
+  // not installed. Short of space or of a source, the activity says so and
+  // tries again; any other failed write is shown with a retry.
+  try {
+    await invoke<boolean>('plugin_ensure_installed', lesson)
+  } catch (e) {
+    const failure = parseDownloadError(e)
+    if (failure?.kind === 'need-space') {
+      download.value = { view: 'space', name, bytes, done: 0, needed: failure.needed }
+    } else if (failure?.kind === 'unavailable') {
+      download.value = { view: 'offline', name, bytes, done: 0, needed: 0 }
+      recheckWhile('offline')
+    } else {
+      download.value = null
+      installError.value = t('plugins.host.installFailed', { error: String(e) })
+    }
+    return false
+  } finally {
+    unlistenDownload?.()
+    unlistenDownload = null
+  }
+  download.value = null
+  return true
+}
+
+async function load() {
+  stopRecheck()
+  loading.value = true
+  loadError.value = null
+  installError.value = null
+  if (!pluginId.value || !minVersion.value) {
     loadError.value = t('plugins.host.noCid')
     loading.value = false
     return
   }
+  if (!(await store())) {
+    loading.value = false
+    return
+  }
   try {
-    const [list, m, perms, savedState] = await Promise.all([
-      invoke<InstalledPlugin[]>('plugin_list'),
+    const installed = await invoke<InstalledPlugin | null>('plugin_resolve', {
+      pluginId: pluginId.value,
+      minVersion: minVersion.value,
+    })
+    if (!installed) throw new Error(`${pluginId.value} ${minVersion.value} is not installed`)
+    pluginCid.value = installed.plugin_cid
+    const [m, perms, savedState, settings] = await Promise.all([
       invoke<PluginManifest>('plugin_get_manifest', { pluginCid: pluginCid.value }),
-      invoke<PluginPermissionRecord[]>('plugin_list_permissions', { pluginCid: pluginCid.value }),
-      invoke<string | null>('plugin_load_element_state', { elementId: props.element.id }).catch(
-        () => null,
+      invoke<PluginPermissionRecord[]>('plugin_list_permissions', { pluginId: pluginId.value }),
+      props.hosted || props.mode === 'author'
+        ? Promise.resolve(null)
+        : invoke<string | null>('plugin_load_element_state', { elementId: props.element.id }).catch(
+          () => null,
+        ),
+      invoke<PluginSettingValues>('plugin_get_settings', { pluginCid: pluginCid.value }).catch(
+        () => ({}) as PluginSettingValues,
       ),
     ])
+    pluginSettings.value = settings ?? {}
     if (savedState) {
       try {
         elementState.value = JSON.parse(savedState)
@@ -167,12 +341,16 @@ onMounted(async () => {
         // Corrupt/legacy blob — ignore and start fresh.
       }
     }
-    const installed = list.find((p) => p.plugin_cid === pluginCid.value)
-    if (installed && !installed.enabled) {
+    if (!installed.enabled) {
       refusalReason.value = t('plugins.host.disabled')
       manifest.value = m
       permissions.value = perms
       return
+    }
+    if (m.authoring && !props.element.content_inline && props.element.content_cid) {
+      const hash = props.element.content_cid
+      if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error('Invalid lesson content hash')
+      publishedConfig.value = await invoke<string>('content_resolve_text', { identifier: hash, maxBytes: 2_000_000 })
     }
     manifest.value = m
     permissions.value = perms
@@ -190,7 +368,7 @@ onMounted(async () => {
   } finally {
     loading.value = false
   }
-})
+}
 
 // Mirror the granted media capabilities into the platform layer.
 //
@@ -218,6 +396,8 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  stopRecheck()
+  unlistenDownload?.()
   // Once-grants do not persist beyond a single plugin mount.
   onceGrants.value.clear()
   pendingCapability.value = null
@@ -235,6 +415,12 @@ function onReady(declared: string[]) {
 }
 
 function onRequestCapability(requestId: number, name: PluginCapability, reason: string) {
+  // The manifest is the consent boundary: an undeclared capability is refused
+  // without a prompt.
+  if (!(manifest.value?.capabilities ?? []).includes(name)) {
+    iframeRef.value?.resolveCapabilityRequest(requestId, false)
+    return
+  }
   // Already granted (always / session / once for this mount)? Auto-resolve
   // without re-prompting the user — the consent has been recorded.
   if (grantedCapabilities.value.includes(name)) {
@@ -287,13 +473,13 @@ async function onPermissionDecision(decision: 'once' | 'session' | 'always' | 'd
   if (decision === 'always') {
     try {
       await invoke('plugin_grant_capability', {
-        pluginCid: pluginCid.value,
+        pluginId: pluginId.value,
         capability: pending.name,
         scope: 'always' as PluginPermissionScope,
       })
       // Reload permissions so the granted-capability computed updates.
       permissions.value = await invoke<PluginPermissionRecord[]>('plugin_list_permissions', {
-        pluginCid: pluginCid.value,
+        pluginId: pluginId.value,
       })
     } catch (e) {
       console.error('[alex] failed to persist capability grant', e)
@@ -343,15 +529,48 @@ function onPersistState(blob: unknown) {
   // (e.g. a code editor's source) survives navigating away and restarting
   // the app. Best-effort + fire-and-forget: a failed save must not disrupt the
   // plugin. Reloaded into the plugin's `init` payload on next mount.
+  if (props.mode === 'author') return
   elementState.value = blob
+  // A hosted item's work stays in memory: nothing about it is stored here.
+  if (props.hosted) return
   void invoke('plugin_save_element_state', {
     elementId: props.element.id,
-    pluginCid: pluginCid.value,
+    pluginId: pluginId.value,
     stateJson: JSON.stringify(blob),
   }).catch((e) => console.debug('[alex] persist_state save failed', e))
 }
 
+const router = useRouter()
+
+/** `speech_check` payload: `{ lang, text, pcm16_b64 }`, all non-empty strings. */
+function speechCheckArgs(payload: unknown): { lang: string; text: string; pcm16B64: string } | null {
+  if (!payload || typeof payload !== 'object') return null
+  const { lang, text, pcm16_b64: pcm } = payload as Record<string, unknown>
+  if (typeof lang !== 'string' || typeof text !== 'string' || typeof pcm !== 'string') return null
+  if (!lang || !text.trim() || !pcm) return null
+  return { lang, text, pcm16B64: pcm }
+}
+
 async function onEmitEvent(requestId: number, type: string, payload: unknown) {
+  if (type === 'author_config') {
+    if (props.mode !== 'author' || !manifest.value?.authoring || !payload || typeof payload !== 'object') {
+      iframeRef.value?.resolveEvent(requestId, null, 'Author configuration unavailable')
+      return
+    }
+    // An authored configuration is published by hash for anyone to read.
+    if ('grader_private' in payload) {
+      iframeRef.value?.resolveEvent(requestId, null, 'Lesson configuration is public and cannot hold grader_private')
+      return
+    }
+    const json = JSON.stringify(payload)
+    if (new TextEncoder().encode(json).length > 2_000_000) {
+      iframeRef.value?.resolveEvent(requestId, null, 'Lesson configuration is too large')
+      return
+    }
+    emit('author-config', json)
+    iframeRef.value?.resolveEvent(requestId, null)
+    return
+  }
   if (type === 'debug_log') {
     const msg = (payload as { msg?: string } | null)?.msg ?? ''
     void invoke('frontend_log', { message: `[plugin:${manifest.value?.name}] ${msg}` })
@@ -362,11 +581,39 @@ async function onEmitEvent(requestId: number, type: string, payload: unknown) {
   if (type === 'irl_refresh') {
     try {
       const submissions = await invoke<IrlSubmission[]>('irl_list_my_submissions', {
-        pluginCid: pluginCid.value,
+        pluginId: pluginId.value,
       })
       iframeRef.value?.resolveEvent(requestId, { submissions })
     } catch (e) {
       iframeRef.value?.resolveEvent(requestId, null, String(e))
+    }
+    return
+  }
+  // On-device pronunciation check (src-tauri/src/speech). Gated on the
+  // plugin's ml_inference grant; a missing language pack fails with an error
+  // starting `speech_pack_missing:` that the plugin keys on.
+  if (type === 'speech_check') {
+    if (!grantedCapabilities.value.includes('ml_inference')) {
+      iframeRef.value?.resolveEvent(requestId, null, 'ml_inference not granted')
+      return
+    }
+    const args = speechCheckArgs(payload)
+    if (!args) {
+      iframeRef.value?.resolveEvent(requestId, null, 'speech_check needs { lang, text, pcm16_b64 }')
+      return
+    }
+    try {
+      const result = await invoke<SpeechCheckResult>('speech_check', args)
+      iframeRef.value?.resolveEvent(requestId, result)
+    } catch (e) {
+      iframeRef.value?.resolveEvent(requestId, null, String(e))
+    }
+    return
+  }
+  if (type === 'open_plugin_settings') {
+    iframeRef.value?.resolveEvent(requestId, null)
+    if (pluginCid.value) {
+      void router.push(`/settings/plugins/${encodeURIComponent(pluginCid.value)}`)
     }
     return
   }
@@ -384,7 +631,19 @@ async function onSubmit(requestId: number, submission: unknown, metadata: unknow
     return
   }
 
+  if (props.mode === 'author') {
+    iframeRef.value?.resolveSubmit(requestId, null, 'Submissions are unavailable in author mode')
+    return
+  }
+
   const meta = (metadata as Record<string, unknown> | null) ?? null
+
+  // Hosted attempt — the service grades. Left pending: the page moves on to
+  // the next item once the service has the answer.
+  if (props.hosted) {
+    emit('submission', submission ?? {})
+    return
+  }
 
   // Review mode — the instructor's review UI is posting its verdict for the
   // submission being reviewed. Route to the generalized review-post IPC.
@@ -427,7 +686,7 @@ async function onSubmit(requestId: number, submission: unknown, metadata: unknow
     const skills = Array.isArray(meta?.skills) ? (meta.skills as unknown[]) : []
     try {
       const submissionId = await invoke<string>('irl_submit_for_review', {
-        pluginCid: pluginCid.value,
+        pluginId: pluginId.value,
         elementId: props.element.id,
         enrollmentId: props.enrollmentId ?? null,
         submissionJson: JSON.stringify(submission ?? {}),
@@ -452,12 +711,14 @@ async function onSubmit(requestId: number, submission: unknown, metadata: unknow
     return
   }
 
-  const contentJson = props.element.content_inline ?? '{}'
+  // A course from another author carries an authored configuration by hash.
+  const contentJson = props.element.content_inline ?? publishedConfig.value ?? '{}'
   const submissionJson = JSON.stringify(submission ?? {})
 
   try {
     const score = await invoke<ScoreRecord>('plugin_submit_and_grade', {
-      pluginCid: pluginCid.value,
+      pluginId: pluginId.value,
+      minVersion: minVersion.value,
       elementId: props.element.id,
       enrollmentId: props.enrollmentId,
       contentJson,
@@ -468,9 +729,16 @@ async function onSubmit(requestId: number, submission: unknown, metadata: unknow
       // world-readable. Backend defaults to private when this is false/omitted.
       publishEvidence: false,
     })
-    gradeNotice.value = null
-    // A passing grade issues a credential; the atlas recounts on this event.
-    announceCredentialsChanged()
+    if (score.practice === 'screen_updating') {
+      // Graded on an earlier screen: practice only, so no credential changed.
+      // The practice banner says why.
+      updating.value = true
+      gradeNotice.value = null
+    } else {
+      gradeNotice.value = null
+      // A passing grade issues a credential; the atlas recounts on this event.
+      announceCredentialsChanged()
+    }
     iframeRef.value?.resolveSubmit(requestId, { score: score.score })
     iframeRef.value?.sendSubmitAck(blake3HexHint(), score.score)
     emit('scored-complete', score.score)
@@ -515,6 +783,10 @@ function onComplete(progress: number, advisoryScore: number | null) {
   }
 }
 
+function onProgress(progress: PluginProgress | null) {
+  pluginProgress.value = progress
+}
+
 function onIframeError(msg: string) {
   console.error('[alex] plugin iframe error:', msg)
 }
@@ -522,9 +794,29 @@ function onIframeError(msg: string) {
 
 <template>
   <div class="plugin-host flex flex-col h-full min-h-0">
-    <div v-if="loading" class="flex items-center justify-center p-10">
+    <PluginDownloadState
+      v-if="download"
+      :state="download.view"
+      :name="download.name"
+      :bytes="download.bytes"
+      :done="download.done"
+      :needed="download.needed"
+      @download-now="downloadNow"
+      @retry="load"
+    />
+
+    <div v-else-if="loading" class="flex items-center justify-center p-10">
       <AppSpinner size="lg" :label="$t('plugins.host.loading')" />
     </div>
+
+    <AppAlert v-else-if="installError" variant="error" role="alert">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <span>{{ installError }}</span>
+        <AppButton size="sm" variant="outline" data-testid="plugin-install-retry" @click="load">
+          {{ $t('common.actions.retry') }}
+        </AppButton>
+      </div>
+    </AppAlert>
 
     <AppAlert v-else-if="loadError" variant="error">
       {{ loadError }}
@@ -540,6 +832,24 @@ function onIframeError(msg: string) {
       <AppAlert v-if="gradeNotice" variant="warning" class="mb-3">
         {{ gradeNotice }}
       </AppAlert>
+
+      <!-- An update is downloading while the earlier screen runs. A graded
+           activity says its results are practice until it finishes. -->
+      <p
+        v-if="updating && gradesForCredential"
+        class="alert alert-warning mb-3 text-xs"
+        data-testid="plugin-practice-only"
+      >
+        {{ $t('plugins.host.download.practiceOnly') }}
+      </p>
+      <p
+        v-else-if="updating"
+        class="mb-3 flex items-center gap-2 rounded-lg bg-muted px-3 py-2 text-xs text-foreground"
+        data-testid="plugin-updating"
+      >
+        <span class="ph-update-bar h-1 w-12 shrink-0 overflow-hidden rounded-full bg-border" aria-hidden="true"><i class="ph-update-bar__fill" data-progress /></span>
+        <span>{{ $t('plugins.host.download.updating') }}</span>
+      </p>
 
       <div class="relative flex-1 min-h-0 flex flex-col">
         <!-- Skeleton over the frame until the plugin handshakes. -->
@@ -562,6 +872,7 @@ function onIframeError(msg: string) {
           :granted-capabilities="grantedCapabilities"
           :content="elementContent"
           :state="elementState"
+          :settings="pluginSettings"
           :mode="props.mode ?? 'learn'"
           :element-id="props.element.id"
           class="flex-1 min-h-0"
@@ -572,8 +883,18 @@ function onIframeError(msg: string) {
           @submit="onSubmit"
           @complete="onComplete"
           @pick-files="onPickFiles"
+          @progress="onProgress"
           @error="onIframeError"
         />
+        <div
+          v-if="pluginReady && pluginProgress"
+          class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-4"
+          data-testid="plugin-progress-overlay"
+        >
+          <!-- Floats over the activity without blocking it, so the plugin's
+               own controls (Stop, Cancel) stay usable while it works. -->
+          <PluginProgressCard v-bind="pluginProgress" />
+        </div>
       </div>
     </template>
 
@@ -617,6 +938,24 @@ function onIframeError(msg: string) {
 
 .plugin-fade-leave-active { transition: opacity var(--transition-base); }
 .plugin-fade-leave-to { opacity: 0; }
+
+/* The update banner's bar: a short segment sliding along, since an update's
+   progress is not shown in numbers. */
+.ph-update-bar {
+  position: relative;
+}
+.ph-update-bar__fill {
+  position: absolute;
+  inset-block: 0;
+  width: 40%;
+  border-radius: 9999px;
+  background: var(--app-primary);
+  animation: ph-slide 1.6s ease-in-out infinite alternate;
+}
+@keyframes ph-slide {
+  from { inset-inline-start: 0; }
+  to { inset-inline-start: 60%; }
+}
 
 /* Reduced and Off: the shared progress rule (main.css) slows the dots to
    --duration-progress-reduced or holds them still beside the loading text. */

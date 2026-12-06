@@ -2,10 +2,12 @@
 import { ref, computed, onMounted, nextTick, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter, useRoute } from 'vue-router'
+import { usePhoneTopBar } from '@/composables/usePhoneTopBar'
 import { useLocalApi } from '@/composables/useLocalApi'
 import { useAuth } from '@/composables/useAuth'
 import { useProfiles } from '@/composables/useProfiles'
 import { useP2P } from '@/composables/useP2P'
+import { useSetting } from '@/composables/useSettings'
 import { useTheme } from '@/composables/useTheme'
 import { useSettleIn } from '@/composables/useMotion'
 import {
@@ -22,7 +24,7 @@ import {
   storeVaultPasswordForBiometric,
 } from '@/composables/useBiometricVault'
 import MotionSettings from '@/components/ui/MotionSettings.vue'
-import { AppButton, AppInput, AppTextarea, AppModal, AppAlert } from '@/components/ui'
+import { AppButton, AppInput, AppTextarea, AppModal, AppAlert, AppSwitch } from '@/components/ui'
 import DeveloperSeedsPanel from '@/components/settings/DeveloperSeedsPanel.vue'
 import AdvancedSettingsPanel from '@/components/settings/AdvancedSettingsPanel.vue'
 import PersonhoodLabPanel from '@/components/settings/PersonhoodLabPanel.vue'
@@ -30,14 +32,19 @@ import RelayManager from '@/components/settings/RelayManager.vue'
 import UpdatePanel from '@/components/settings/UpdatePanel.vue'
 import NotificationsPanel from '@/components/settings/NotificationsPanel.vue'
 import PluginsPanel from '@/components/settings/PluginsPanel.vue'
+import SearchPackSetting from '@/components/settings/SearchPackSetting.vue'
+import PluginSettingsView from '@/components/settings/PluginSettingsView.vue'
 import GuardianPanel from '@/components/settings/GuardianPanel.vue'
 import OrganisationsSettings from '@/components/organisations/OrganisationsSettings.vue'
 import CloudOriginField from '@/components/settings/CloudOriginField.vue'
 import IntegrityHistorySection from '@/components/integrity/IntegrityHistorySection.vue'
 import AssistantAccessPanel from '@/components/settings/AssistantAccessPanel.vue'
+import SearchHistoryPrivacy from '@/components/settings/SearchHistoryPrivacy.vue'
 import LanguageSelector from '@/components/settings/LanguageSelector.vue'
 import type { SettingsSectionId } from '@/composables/useSettingsModal'
-import type { Identity, SeedCatalog } from '@/types'
+import type { Identity, PluginSettingsIndexEntry, SeedCatalog } from '@/types'
+import { matchesAllTerms, searchPlugins, searchTerms, type PluginSearchResult } from '@/utils/settingsSearch'
+import { pluginMonogram, pluginThumbGradient } from '@/utils/pluginThumb'
 
 const { t } = useI18n()
 const { invoke } = useLocalApi()
@@ -57,8 +64,27 @@ interface SectionMeta {
   desc: string
   /** Free-text terms the search box matches against, beyond label/desc. */
   keywords: string[]
+  /** Groups a search can land on: when every search term occurs in one of
+   *  these, opening the section scrolls to that group (`?group=<id>`). */
+  groups?: { id: string, keywords: string[] }[]
 }
 const developerEnabled = ref(false)
+const localDecisionsOnly = useSetting<boolean>('dev.local_decisions_only')
+const savingDecisionSetting = ref(false)
+const decisionSettingError = ref('')
+
+async function setLocalDecisionsOnly(enabled: boolean) {
+  savingDecisionSetting.value = true
+  decisionSettingError.value = ''
+  try {
+    await localDecisionsOnly.set(enabled)
+  } catch (error) {
+    decisionSettingError.value = String(error)
+  } finally {
+    savingDecisionSetting.value = false
+  }
+}
+
 // Heroicons outline paths (24px, stroke), one per settings section.
 const SECTION_ICONS: Record<SettingsSectionId, string> = {
   account: 'M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14c-4.418 0-8 2.239-8 5v1h16v-1c0-2.761-3.582-5-8-5z',
@@ -78,11 +104,13 @@ const SECTION_IDS: SettingsSectionId[] = [
   'organisations', 'assistants', 'advanced', 'developer',
 ]
 const SECTIONS = computed<SectionMeta[]>(() => [
-  ...(developerEnabled.value ? [{ id: 'developer' as const, label: 'Developer', desc: 'Test data and selective seeding', keywords: ['seed', 'test', 'demo', 'resources'] }] : []),
+  ...(developerEnabled.value ? [{ id: 'developer' as const, label: 'Developer', desc: 'Test data and selective seeding', keywords: ['seed', 'test', 'demo', 'resources', 'Jev', t('settings.developer.localDecisions')] }] : []),
   { id: 'account', label: t('settings.nav.sections.account.label'), desc: t('settings.nav.sections.account.desc'),
     keywords: ['display name', 'bio', 'stake address', 'payment address', 'peer id', 'profile hash', 'publish', 'did'] },
   { id: 'security', label: t('settings.nav.sections.security.label'), desc: t('settings.nav.sections.security.desc'),
-    keywords: ['recovery phrase', 'mnemonic', 'export', 'seed', 'lock wallet', 'vault', 'biometric', 'touch id', 'face id', 'password'] },
+    keywords: ['recovery phrase', 'mnemonic', 'export', 'seed', 'lock wallet', 'vault', 'biometric', 'touch id', 'face id', 'password',
+               'search history', 'recent searches', 'clear'],
+    groups: [{ id: 'privacy', keywords: ['privacy', 'search history', 'recent searches', 'clear'] }] },
   { id: 'personalization', label: t('settings.nav.sections.personalization.label'), desc: t('settings.nav.sections.personalization.desc'),
     keywords: ['language', 'locale', 'translation', 'idioma', 'langue', 'भाषा', 'motion', 'animation', 'reduced', 'theme', 'light', 'dark', 'system', 'appearance', 'keyboard shortcuts', 'keybindings', 'hotkeys'] },
   { id: 'system', label: t('settings.nav.sections.system.label'), desc: t('settings.nav.sections.system.desc'),
@@ -114,13 +142,41 @@ function themeLabel(opt: 'light' | 'dark' | 'system'): string {
 // ---- Search ----
 const searchQuery = ref('')
 const filteredSections = computed<SectionMeta[]>(() => {
-  const q = searchQuery.value.trim().toLowerCase()
-  if (!q) return SECTIONS.value
-  return SECTIONS.value.filter((s) => {
-    const hay = [s.label, s.desc, ...s.keywords].join(' ').toLowerCase()
-    return q.split(/\s+/).every((term) => hay.includes(term))
-  })
+  const terms = searchTerms(searchQuery.value)
+  if (!terms.length) return SECTIONS.value
+  return SECTIONS.value.filter((s) => matchesAllTerms([s.label, s.desc, ...s.keywords], terms))
 })
+
+// Installed plugins and their manifest-declared settings join the search.
+// The index is reloaded each time a search starts, so a plugin installed or
+// renamed since the page opened is found.
+const pluginIndex = ref<PluginSettingsIndexEntry[]>([])
+const pluginThumbs = ref<Record<string, string>>({})
+async function loadPluginIndex() {
+  try {
+    pluginIndex.value = await invoke<PluginSettingsIndexEntry[]>('plugin_settings_index')
+  } catch {
+    pluginIndex.value = []
+  }
+}
+const pluginResults = computed<PluginSearchResult[]>(() => searchPlugins(pluginIndex.value, searchQuery.value))
+watch(() => searchQuery.value.trim() !== '', (searching) => {
+  if (searching) void loadPluginIndex()
+})
+watch(pluginResults, async (results) => {
+  for (const r of results) {
+    if (!r.icon_path || r.plugin_cid in pluginThumbs.value) continue
+    pluginThumbs.value = { ...pluginThumbs.value, [r.plugin_cid]: '' }
+    const url = await invoke<string>('plugin_read_asset_data_url', { pluginCid: r.plugin_cid, path: r.icon_path }).catch(() => '')
+    if (url) pluginThumbs.value = { ...pluginThumbs.value, [r.plugin_cid]: url }
+  }
+})
+const searchHasResults = computed(() => filteredSections.value.length > 0 || pluginResults.value.length > 0)
+
+/** Open a plugin's settings page, scrolled to one setting when given. */
+function openPluginSettings(cid: string, settingKey: string | null) {
+  void router.push({ path: `/settings/plugins/${cid}`, query: settingKey ? { setting: settingKey } : {} })
+}
 
 /** Per-section match terms shown as chips under a section in search mode,
  *  so the user sees WHY a section matched (e.g. searching "touch id" under
@@ -132,9 +188,21 @@ function matchedKeywords(s: SectionMeta): string[] {
   return s.keywords.filter((k) => terms.some((t) => k.toLowerCase().includes(t))).slice(0, 4)
 }
 
+/** The group of `s` the current search lands on, if any. */
+function matchedGroup(s: SectionMeta): string | undefined {
+  const terms = searchTerms(searchQuery.value)
+  if (!terms.length) return undefined
+  return s.groups?.find((g) => matchesAllTerms(g.keywords, terms))?.id
+}
+
 function onSearchEnter() {
   const first = filteredSections.value[0]
-  if (first) setSection(first.id)
+  if (first) {
+    setSection(first.id, matchedGroup(first))
+    return
+  }
+  const plugin = pluginResults.value[0]
+  if (plugin) openPluginSettings(plugin.plugin_cid, plugin.target_setting)
 }
 
 // Active section is driven by the route param so settings is deep-linkable
@@ -146,24 +214,49 @@ const activeSection = computed<SettingsSectionId>(() => {
     : 'account'
 })
 
-function setSection(id: SettingsSectionId) {
-  if (route.params.section === id) return
-  void router.push(`/settings/${id}`)
+function setSection(id: SettingsSectionId, group?: string) {
+  if (route.params.section === id && !activePluginCid.value && route.query.group === group) return
+  void router.push({ path: `/settings/${id}`, query: group ? { group } : {} })
 }
 
+/** `/settings/plugins/:cid` — one plugin's settings page inside the shell. */
+const activePluginCid = computed<string | null>(() =>
+  activeSection.value === 'plugins' && typeof route.params.cid === 'string' && route.params.cid
+    ? route.params.cid
+    : null,
+)
+
 const showingSection = computed(() => typeof route.params.section === 'string' && SECTION_IDS.includes(route.params.section as SettingsSectionId))
+const sectionTitle = computed(() => SECTIONS.value.find(s => s.id === activeSection.value)?.label ?? t('settings.nav.heading'))
+usePhoneTopBar(() => ({
+  title: showingSection.value ? sectionTitle.value : t('settings.nav.heading'),
+  backTo: showingSection.value ? (activePluginCid.value ? '/settings/plugins' : '/settings') : undefined,
+}))
+
 const contentScroll = ref<HTMLElement | null>(null)
 const sectionHeading = ref<HTMLElement | null>(null)
 const navigationHeading = ref<HTMLElement | null>(null)
 // The new section settles in where the old one stood; focus and scroll
 // never wait for it.
 const settleSection = useSettleIn()
-watch(() => route.params.section, async () => {
+// `?group=<id>` (a search that named a group) scrolls to that group instead
+// of the top of the section.
+function revealGroup(): boolean {
+  const group = typeof route.query.group === 'string' ? route.query.group : null
+  const el = group ? contentScroll.value?.querySelector<HTMLElement>(`[data-settings-group="${CSS.escape(group)}"]`) : null
+  el?.scrollIntoView({ block: 'start' })
+  return Boolean(el)
+}
+watch(() => [route.params.section, route.params.cid, route.query.group], async () => {
   await nextTick()
-  contentScroll.value?.scrollTo?.({ top: 0 })
+  if (!revealGroup()) contentScroll.value?.scrollTo?.({ top: 0 })
   if (showingSection.value) sectionHeading.value?.focus({ preventScroll: true })
   else navigationHeading.value?.focus({ preventScroll: true })
   settleSection(showingSection.value ? contentScroll.value : null)
+})
+onMounted(async () => {
+  await nextTick()
+  revealGroup()
 })
 
 // ---- Profile ----
@@ -422,7 +515,7 @@ async function lockWallet() {
   locking.value = true
   try {
     await authLock()
-    router.replace('/unlock')
+    router.replace('/profiles')
   } catch (e) {
     console.error('Failed to lock:', e)
   } finally {
@@ -496,8 +589,8 @@ async function copyText(value: string | undefined | null) {
   }
 }
 
-function onSectionClick(id: SettingsSectionId) {
-  setSection(id)
+function onSectionClick(s: SectionMeta) {
+  setSection(s.id, matchedGroup(s))
 }
 </script>
 
@@ -505,8 +598,8 @@ function onSectionClick(id: SettingsSectionId) {
   <div class="settings-page flex w-full flex-1 min-h-0 flex-col md:flex-row overflow-hidden bg-background" :class="{ 'settings-page--detail': showingSection }">
             <!-- Sidebar nav -->
             <aside class="settings-sidebar min-h-0 md:w-64 md:border-e border-border bg-muted/20 flex flex-col">
-              <div class="px-4 pt-5 pb-3">
-                <h2 ref="navigationHeading" tabindex="-1" class="text-2xl md:text-sm font-semibold md:tracking-wide md:uppercase text-foreground md:text-muted-foreground mb-4">
+              <div class="px-4 py-3 md:pt-5">
+                <h2 ref="navigationHeading" tabindex="-1" class="hidden md:block md:text-sm font-semibold md:tracking-wide md:uppercase text-foreground md:text-muted-foreground mb-4">
                   {{ $t('settings.nav.heading') }}
                 </h2>
                 <!-- Search -->
@@ -519,7 +612,7 @@ function onSectionClick(id: SettingsSectionId) {
                     type="search"
                     :aria-label="$t('settings.nav.searchPlaceholder')"
                     :placeholder="$t('settings.nav.searchPlaceholder')"
-                    class="w-full rounded-lg border border-border bg-background min-h-11 py-2 ps-8 pe-11 text-base md:text-sm text-foreground outline-none focus:border-primary"
+                    class="w-full rounded-lg border border-border bg-background h-11 min-h-11 md:h-auto py-2 ps-8 pe-11 text-base md:text-sm text-foreground outline-none focus:border-primary"
                     @keyup.enter="onSearchEnter"
                   >
                   <button
@@ -536,7 +629,7 @@ function onSectionClick(id: SettingsSectionId) {
               </div>
 
               <nav class="min-h-0 flex-1 overflow-y-auto px-3 pb-4 md:px-2" :aria-label="$t('settings.nav.heading')">
-                <p v-if="filteredSections.length === 0" class="px-3 py-4 text-xs text-muted-foreground">
+                <p v-if="!searchHasResults" class="px-3 py-4 text-xs text-muted-foreground">
                   {{ $t('settings.nav.noMatch', { query: searchQuery }) }}
                 </p>
                 <button
@@ -545,7 +638,7 @@ function onSectionClick(id: SettingsSectionId) {
                   class="settings-nav-item pressable selection-indicator"
                   :class="{ 'settings-nav-item--active': activeSection === s.id && showingSection }"
                   :aria-current="activeSection === s.id && showingSection ? 'page' : undefined"
-                  @click="onSectionClick(s.id)"
+                  @click="onSectionClick(s)"
                 >
                   <span class="settings-nav-icon" aria-hidden="true">
                     <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75">
@@ -565,18 +658,57 @@ function onSectionClick(id: SettingsSectionId) {
                   </span>
                   <svg class="h-4 w-4 shrink-0 text-muted-foreground md:hidden rtl:rotate-180" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
                 </button>
+
+                <!-- Search mode: installed plugins and their settings -->
+                <div v-if="pluginResults.length" role="group" aria-labelledby="settings-plugin-results" class="mt-2">
+                  <p id="settings-plugin-results" class="px-3 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    {{ $t('settings.nav.sections.plugins.label') }}
+                  </p>
+                  <div v-for="r in pluginResults" :key="r.plugin_cid">
+                    <button
+                      class="settings-nav-item pressable selection-indicator"
+                      :class="{ 'settings-nav-item--active': activePluginCid === r.plugin_cid }"
+                      :aria-current="activePluginCid === r.plugin_cid ? 'page' : undefined"
+                      @click="openPluginSettings(r.plugin_cid, r.target_setting)"
+                    >
+                      <span
+                        class="settings-nav-icon settings-plugin-thumb"
+                        aria-hidden="true"
+                        :style="pluginThumbs[r.plugin_cid] ? undefined : { background: pluginThumbGradient(r.plugin_cid) }"
+                      >
+                        <img v-if="pluginThumbs[r.plugin_cid]" :src="pluginThumbs[r.plugin_cid]" alt="" class="h-full w-full object-cover">
+                        <span v-else>{{ pluginMonogram(r.name) }}</span>
+                      </span>
+                      <span class="flex flex-1 flex-col text-start min-w-0">
+                        <span class="text-sm font-medium truncate">{{ r.name }}</span>
+                        <span v-if="r.description" class="mt-1 text-xs leading-relaxed text-muted-foreground md:truncate md:text-[11px]">{{ r.description }}</span>
+                      </span>
+                      <svg class="h-4 w-4 shrink-0 text-muted-foreground md:hidden rtl:rotate-180" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+                    </button>
+                    <span v-if="r.matched_settings.length" class="settings-plugin-matches flex flex-wrap gap-1 pb-2">
+                      <button
+                        v-for="m in r.matched_settings"
+                        :key="m.key"
+                        type="button"
+                        class="settings-setting-chip pressable rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary hover:bg-primary/20"
+                        :aria-label="$t('plugins.settingsPage.openSetting', { setting: m.label, plugin: r.name })"
+                        @click="openPluginSettings(r.plugin_cid, m.key)"
+                      >{{ m.label }}</button>
+                    </span>
+                  </div>
+                </div>
               </nav>
             </aside>
 
             <!-- Content panel -->
             <section class="settings-content flex-1 flex flex-col min-w-0 min-h-0">
-              <header class="settings-section-header shrink-0 border-b border-border px-4 py-3 md:px-6 md:py-4">
-                <router-link to="/settings" class="mb-1 inline-flex min-h-11 items-center gap-1 text-sm font-medium text-primary md:hidden">
-                  <svg class="h-5 w-5 rtl:rotate-180" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>
-                  {{ $t('settings.nav.heading') }}
+              <header class="settings-section-header hidden md:block shrink-0 border-b border-border px-4 py-3 md:px-6 md:py-4">
+                <router-link v-if="activePluginCid" to="/settings/plugins" class="mb-1 inline-flex min-h-11 md:min-h-0 items-center gap-1 text-sm font-medium text-primary">
+                  <svg class="h-5 w-5 md:h-4 md:w-4 rtl:rotate-180" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>
+                  {{ $t('plugins.settingsPage.back') }}
                 </router-link>
                 <h3 ref="sectionHeading" tabindex="-1" class="text-xl md:text-base font-semibold text-foreground outline-none">
-                  {{ SECTIONS.find(s => s.id === activeSection)?.label }}
+                  {{ sectionTitle }}
                 </h3>
               </header>
 
@@ -603,7 +735,7 @@ function onSectionClick(id: SettingsSectionId) {
                           <AppButton variant="ghost" size="sm" @click="editingUsername = false">{{ $t('common.actions.cancel') }}</AppButton>
                         </div>
                         <p v-if="usernameMessage" class="mt-1 text-xs text-muted-foreground">{{ usernameMessage }}</p>
-                        <p v-if="editingUsername" class="mt-1 text-xs text-warning">
+                        <p v-if="editingUsername" class="mt-1 text-xs text-warning-text">
                           {{ $t('settings.profile.usernameWarning') }}
                         </p>
                       </div>
@@ -776,6 +908,11 @@ function onSectionClick(id: SettingsSectionId) {
                       </p>
                     </div>
                   </div>
+
+                  <div data-settings-group="privacy" class="scroll-mt-4">
+                    <h4 class="settings-group-title">{{ $t('settings.security.privacyTitle') }}</h4>
+                    <SearchHistoryPrivacy />
+                  </div>
                 </template>
 
                 <!-- ──────────── Personalization ──────────── -->
@@ -858,6 +995,7 @@ function onSectionClick(id: SettingsSectionId) {
                 <template v-else-if="activeSection === 'system'">
                   <UpdatePanel />
                   <NotificationsPanel />
+                  <SearchPackSetting />
 
                   <div>
                     <h4 class="settings-group-title">{{ $t('settings.storage.title') }}</h4>
@@ -958,7 +1096,8 @@ function onSectionClick(id: SettingsSectionId) {
 
                 <!-- ──────────── Plugins ──────────── -->
                 <template v-else-if="activeSection === 'plugins'">
-                  <PluginsPanel />
+                  <PluginSettingsView v-if="activePluginCid" :key="activePluginCid" :cid="activePluginCid" @changed="loadPluginIndex" />
+                  <PluginsPanel v-else />
                 </template>
 
                 <!-- ──────────── Guardian (oversight transparency) ──────────── -->
@@ -982,9 +1121,29 @@ function onSectionClick(id: SettingsSectionId) {
                   <AssistantAccessPanel />
                 </template>
 
+                <template v-else-if="activeSection === 'developer' && developerEnabled">
+                  <CloudOriginField class="mt-5" />
+                  <div v-if="localDecisionsOnly.value !== null" class="shrink-0 rounded-xl border border-border bg-card p-4">
+                    <div class="flex items-center justify-between gap-4">
+                      <div>
+                        <p class="text-sm font-medium text-foreground">{{ t('settings.developer.localDecisions') }}</p>
+                        <p id="local-decisions-help" class="mt-1 text-xs text-muted-foreground">{{ t('settings.developer.localDecisionsHelp') }}</p>
+                      </div>
+                      <AppSwitch
+                        :model-value="localDecisionsOnly.value"
+                        :label="t('settings.developer.localDecisions')"
+                        aria-describedby="local-decisions-help"
+                        :disabled="savingDecisionSetting"
+                        @update:model-value="setLocalDecisionsOnly"
+                      />
+                    </div>
+                    <p v-if="decisionSettingError" role="alert" class="mt-2 text-xs text-destructive">{{ decisionSettingError }}</p>
+                  </div>
+                  <DeveloperSeedsPanel />
+                </template>
+
                 <!-- ──────────── Advanced — every registered setting ──────────── -->
-                <template v-else-if="activeSection === 'developer' && developerEnabled"><CloudOriginField class="mt-5" /><DeveloperSeedsPanel /></template>
-          <template v-else-if="activeSection === 'advanced'">
+                <template v-else-if="activeSection === 'advanced'">
                   <PersonhoodLabPanel />
                   <!-- Release builds have no Developer section; the Cloud address
                        lives here instead, where Organisations points. -->
@@ -1075,6 +1234,7 @@ function onSectionClick(id: SettingsSectionId) {
 .settings-sidebar h2:focus, .settings-section-header h3:focus { box-shadow: none; }
 .settings-body { overscroll-behavior: contain; overflow-wrap: anywhere; }
 .settings-body--developer { display: flex; flex-direction: column; overflow: hidden; padding-block: 0; }
+@media (max-width: 767px) { .settings-body--developer { display: block; overflow-y: auto; } }
 .settings-nav-item:focus-visible { outline: 2px solid var(--app-primary); outline-offset: -2px; }
 
 
@@ -1111,6 +1271,18 @@ function onSectionClick(id: SettingsSectionId) {
 .settings-nav-item--active .settings-nav-icon {
   color: var(--app-primary);
 }
+
+.settings-plugin-thumb {
+  overflow: hidden;
+  border-radius: 0.375rem;
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+/* Matched-setting chips sit under the plugin result, aligned with its text. */
+.settings-plugin-matches { padding-inline-start: 2.875rem; }
+.settings-setting-chip:focus-visible { outline: 2px solid var(--app-primary); outline-offset: 1px; }
 
 .settings-nav-icon {
   display: inline-flex;
@@ -1235,6 +1407,8 @@ function onSectionClick(id: SettingsSectionId) {
   .settings-page--detail .settings-content { display: flex; }
   .settings-nav-item { padding: 1rem 0.75rem; border-bottom: 1px solid var(--app-border); border-radius: 0; }
   .settings-nav-icon { width: 2.5rem; height: 2.5rem; border-radius: 0.75rem; background: var(--app-muted); }
+  .settings-plugin-matches { padding-inline-start: 3.875rem; padding-block: 0.5rem; border-bottom: 1px solid var(--app-border); }
+  .settings-setting-chip { min-height: 32px; font-size: 0.75rem; }
   .settings-body :deep(.btn), .settings-body :deep(summary), .settings-copy-btn { min-height: 44px; }
   .settings-body :deep(.btn) { white-space: normal; }
   .settings-body :deep(input:not([type="checkbox"]):not([type="radio"]):not([type="range"])),
@@ -1242,9 +1416,6 @@ function onSectionClick(id: SettingsSectionId) {
   .settings-body :deep(input[type="checkbox"]) { width: 20px; height: 20px; flex-shrink: 0; }
   .settings-action-row { flex-wrap: wrap; }
   .settings-action-row > div { flex: 1 1 12rem; }
-  .settings-section-header { display: flex; align-items: center; gap: 1rem; padding-block: 0.5rem; }
-  .settings-section-header > a { margin: 0; flex-shrink: 0; }
-  .settings-section-header > h3 { font-size: 1.125rem; line-height: 1.5rem; }
 }
 
 </style>

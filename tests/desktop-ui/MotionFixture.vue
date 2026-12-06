@@ -16,9 +16,9 @@ const { mode } = useMotion()
 const streamingAnswer: ChatMessage = {
   id: 'specimen-answer', thread_id: 'specimen', position: 1, role: 'assistant', reply_to: null, version: 1,
   content: '', status: 'streaming', error: null, connection_id: null, connection_name: null, model_id: null,
-  location: null, input_tokens: null, output_tokens: null, sources: [], created_at: '2026-11-05T00:00:00Z', completed_at: null,
+  location: null, input_tokens: null, output_tokens: null, cached_input_tokens: null, sources: [], created_at: '2026-11-05T00:00:00Z', completed_at: null,
 }
-const pluginElement = { id: 'specimen-element', plugin_cid: 'specimen-plugin', content_inline: null } as unknown as Element
+const pluginElement = { id: 'specimen-element', plugin_id: 'did:key:specimen#specimen', plugin_min_version: '0.1.0', content_inline: null } as unknown as Element
 let boot: ReturnType<typeof setTimeout>
 onMounted(() => { boot = setTimeout(() => { ready.value = true }, Number(params.get('boot') ?? 0)) })
 onBeforeUnmount(() => clearTimeout(boot))

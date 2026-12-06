@@ -174,7 +174,8 @@
       "errNeedQuestion": "অন্তত একটি প্রশ্ন যোগ করুন।",
       "errNoPrompt": "প্রশ্ন {number}-এর কোনো নির্দেশনা নেই।",
       "errTooFewOptions": "প্রশ্ন {number}-এর অন্তত দুটি অপশন প্রয়োজন।",
-      "errNoCorrect": "প্রশ্ন {number}-এ কোনো সঠিক উত্তর চিহ্নিত করা হয়নি।"
+      "errNoCorrect": "প্রশ্ন {number}-এ কোনো সঠিক উত্তর চিহ্নিত করা হয়নি।",
+      "hintsHeading": "ইঙ্গিত"
     },
     "text": {
       "heading": "পাঠের অংশ (মার্কডাউন)",
@@ -198,13 +199,15 @@
     },
     "plugin": {
       "heading": "প্লাগইন বাইন্ডিং",
-      "installedLabel": "ইনস্টলকৃত প্লাগইন",
+      "installedLabel": "প্লাগইন",
       "pickOption": "একটি প্লাগইন বেছে নিন…",
       "noneInstalled": "কোনো সক্রিয় প্লাগইন ইনস্টল করা নেই — সেটিংস → প্লাগইন-এ একটি যোগ করুন।",
       "configLabel": "উপাদান কনফিগ (init-এ প্লাগইনে পাঠানো JSON — যেমন একটি codejudge সমস্যার সংজ্ঞা)",
       "invalidJson": "অবৈধ JSON।",
       "errPickFirst": "প্রথমে একটি প্লাগইন বেছে নিন।",
-      "errFixConfig": "সংরক্ষণের আগে কনফিগ JSON ঠিক করুন।"
+      "errFixConfig": "সংরক্ষণের আগে কনফিগ JSON ঠিক করুন।",
+      "installFailed": "প্লাগইনটি ইনস্টল করা যায়নি: {error}",
+      "downloadsOnSave": "পাঠটি সংরক্ষণ করলে {name} ডাউনলোড হবে ({size})।"
     }
   },
   "studio": {
@@ -350,8 +353,16 @@
     "emptyLesson": "This lesson is empty.",
     "assistantMoved": "Access for external MCP assistants is now in Settings.",
     "openAssistantAccess": "Open assistant access",
-    "decisionTitle": "Optional AI checks",
-    "decisionDisclosure": "এআই যাচাই চালু থাকলে, আপনার বেছে নেওয়া লেখা আপনার এআই প্রদানকারীর কাছে পাঠানো হয়, তুলনার জন্য শুধু পেছনে চলা যাচাইসহ। ফলাফলগুলো কেবল পরামর্শ, কখনো কোনো দক্ষতা প্রমাণ করে না।",
+    "draftSource": "খসড়ার বক্তব্যের পক্ষে উৎসে প্রমাণ আছে কি না দেখুন।",
+    "draftOutcome": "খসড়াটি শেখার লক্ষ্য কীভাবে পূরণ করে তা দেখুন।",
+    "draftPrerequisites": "শিক্ষার্থীদের প্রয়োজনীয় পূর্বজ্ঞান আছে কি না দেখুন।",
+    "draftExample": "ধাপে ধাপে ব্যাখ্যাসহ একটি সমাধান করা উদাহরণ যোগ করার কথা ভাবুন।",
+    "tutorPrerequisite": "মূল ধারণাটি সংক্ষেপে বুঝিয়ে দিতে বলুন।",
+    "tutorOutside": "পাঠের নির্দিষ্ট কোনো অংশ নিয়ে প্রশ্ন করুন।",
+    "tutorAssessment": "অনুশীলনের জন্য একটি উদাহরণ চান।",
+    "tutorSource": "এই উত্তরটি পাঠের বাইরেও যেতে পারে। পাঠের সঙ্গে মিলিয়ে দেখুন।",
+    "decisionTitle": "পরামর্শ",
+    "decisionDisclosure": "হোস্টেড প্রক্রিয়াকরণ চালু থাকলে নির্বাচিত প্রতিটি কাজের জন্য প্রয়োজনীয় বিষয়বস্তু নির্ধারিত সেবাদাতার কাছে পাঠানো হয়। আপনি যেকোনো সময় এই সেটিংস বদলাতে পারেন।",
     "decisionCloud": "Allow hosted processing for this profile",
     "decisionSave": "Save decision settings",
     "decisionKey": "AI provider API key (leave blank to keep saved key)",
@@ -360,7 +371,6 @@
     "decisionShadow": "Shadow comparison",
     "decisionAssist": "Reviewed suggestions",
     "decisionTasks": "Tasks",
-    "decisionRun": "Check with AI",
     "decisionEvidence": "Source evidence",
     "decisionAdd": "Add suggestion for review",
     "decisionShadowComplete": "Shadow check completed; local suggestions are unchanged.",
@@ -372,6 +382,111 @@
     "decisionStudio": "Studio review",
     "decisionSearch": "Search ranking",
     "decisionTutor": "Tutor support",
-    "decisionClearKey": "Remove saved key"
+    "decisionClearKey": "Remove saved key",
+    "drafts": {
+      "embeddedOnly": "PNG বা JPEG ছবি সংযুক্ত আছে এমন পাঠ বেছে নিন।",
+      "draftImage": "ছবির বর্ণনার খসড়া তৈরি করুন",
+      "description": "ছবির বর্ণনা",
+      "lessonImage": "পাঠের ছবি",
+      "imageNumber": "ছবি {n}",
+      "supportsImages": "এই মডেল ছবি গ্রহণ করে",
+      "noImages": "এই সংযোগ ছবি গ্রহণ করে না।",
+      "preview": "অনুরোধের পূর্বরূপ",
+      "imageSendsTo": "বাছাই করা ছবি ও আশপাশের লেখা {name} ({location}, {host})-এ পাঠানো হবে।",
+      "keepAlt": "রাখলে বর্ণনাটি ছবির বিকল্প লেখা হিসেবে সংরক্ষিত হবে।",
+      "draftSummary": "সারাংশের খসড়া তৈরি করুন",
+      "setupTitle": "মূল শব্দসহ সারাংশের খসড়া তৈরি করুন",
+      "setupHelp": "আপনার সেট করা মডেল এই পাঠের একটি ছোট সারাংশ ও মূল শব্দ তৈরি করে। আপনি না রাখা পর্যন্ত পাঠে কিছুই যুক্ত হয় না।",
+      "connection": "মডেল",
+      "noConnections": "খসড়া চাইতে AI সেটিংসে একটি মডেল সংযোগ যোগ করুন।",
+      "sendsTo": "পাঠের শিরোনাম ও লেখা {name} ({location}, {host})-এ পাঠায়।",
+      "ask": "খসড়া চান",
+      "retry": "আবার চেষ্টা করুন",
+      "panelTitle": "সারাংশের খসড়া",
+      "machineMade": "যন্ত্রে তৈরি · পর্যালোচনা করুন",
+      "reviewed": "পর্যালোচিত",
+      "editedReviewed": "সম্পাদিত ও পর্যালোচিত",
+      "summary": "সারাংশ",
+      "keyTerms": "মূল শব্দ",
+      "term": "শব্দ",
+      "definition": "সংজ্ঞা",
+      "addTerm": "শব্দ যোগ করুন",
+      "removeTerm": "{term} সরান",
+      "keep": "রাখুন",
+      "edit": "সম্পাদনা করুন",
+      "keepEdited": "পরিবর্তন রাখুন",
+      "discard": "বাতিল করুন",
+      "keepHelp": "রাখলে সারাংশ ও মূল শব্দ পাঠের শেষে যুক্ত হয়।",
+      "kept": "পাঠের শেষে যুক্ত করা হয়েছে।",
+      "blocker": "এই পাঠগুলির যন্ত্রে তৈরি খসড়া রাখুন, সম্পাদনা করুন বা বাতিল করুন: {lessons}",
+      "states": {
+        "prepared": "এখনও পাঠানো হয়নি",
+        "failed": "মনোযোগ প্রয়োজন",
+        "review": "আপনার পর্যালোচনার অপেক্ষায়",
+        "applied": "পাঠে রাখা হয়েছে",
+        "undone": "পরিবর্তন বাতিল হয়েছে"
+      },
+      "location": {
+        "local": "এই ডিভাইসে",
+        "private_network": "আপনার নেটওয়ার্কে",
+        "cloud": "হোস্ট করা"
+      },
+      "draftForLesson": "পাঠের জন্য খসড়া",
+      "draftHints": "ইঙ্গিতের খসড়া",
+      "draftType": "কী খসড়া করবেন",
+      "kinds": {
+        "summary": "মূল শব্দসহ সারাংশ",
+        "quiz": "অনুশীলন কুইজ",
+        "hint_ladder": "তিন ধাপের ইঙ্গিত",
+        "flashcards": "ফ্ল্যাশকার্ড"
+      },
+      "setupTitles": {
+        "summary": "মূল শব্দসহ সারাংশের খসড়া তৈরি করুন",
+        "quiz": "অনুশীলন কুইজের খসড়া তৈরি করুন",
+        "hint_ladder": "তিন ধাপের ইঙ্গিতের খসড়া তৈরি করুন",
+        "flashcards": "ফ্ল্যাশকার্ডের খসড়া তৈরি করুন"
+      },
+      "setupHelps": {
+        "summary": "আপনার সেট করা মডেল এই পাঠের একটি ছোট সারাংশ ও মূল শব্দ তৈরি করে। আপনি না রাখা পর্যন্ত পাঠে কিছুই যুক্ত হয় না।",
+        "quiz": "আপনার সেট করা মডেল এই পাঠ থেকে একক-উত্তর অনুশীলন প্রশ্ন তৈরি করে। আপনি না রাখা পর্যন্ত কোর্সে কিছুই যুক্ত হয় না।",
+        "hint_ladder": "আপনার সেট করা মডেল একটি প্রশ্নের জন্য তিনটি ক্রমিক ইঙ্গিত তৈরি করে। আপনি না রাখা পর্যন্ত কুইজে কিছুই যুক্ত হয় না।",
+        "flashcards": "আপনার সেট করা মডেল এই পাঠের জন্য অনুশীলন ফ্ল্যাশকার্ড তৈরি করে। আপনি না রাখা পর্যন্ত পাঠে কিছুই যুক্ত হয় না।"
+      },
+      "sendsQuestionTo": "এই প্রশ্ন, এর বিকল্পগুলো ও উত্তর {name} ({location}, {host})-এ পাঠায়।",
+      "noQuestionsForHints": "ইঙ্গিত চাওয়ার আগে কমপক্ষে একটি প্রশ্ন যোগ করে সংরক্ষণ করুন।",
+      "panelTitles": {
+        "summary": "সারাংশের খসড়া",
+        "quiz": "কুইজের খসড়া",
+        "hint_ladder": "ইঙ্গিতের খসড়া",
+        "flashcards": "ফ্ল্যাশকার্ডের খসড়া"
+      },
+      "keepHelps": {
+        "summary": "রাখলে সারাংশ ও মূল শব্দ পাঠের শেষে যুক্ত হয়।",
+        "quiz": "রাখলে এই পাঠের ঠিক পরে একটি অনুশীলন কুইজ যুক্ত হয়।",
+        "hint_ladder": "রাখলে এই তিনটি ইঙ্গিত প্রশ্নটিতে যুক্ত হয়। প্রকাশিত কোর্সে এই অনুশীলনের প্রশ্ন, এর উত্তর ও ইঙ্গিতগুলি থাকবে।",
+        "flashcards": "রাখলে এই ফ্ল্যাশকার্ডগুলো পাঠের শেষে যুক্ত হয়।"
+      },
+      "keptMessages": {
+        "summary": "পাঠের শেষে যুক্ত করা হয়েছে।",
+        "quiz": "এই পাঠের পরে অনুশীলন কুইজ হিসেবে যুক্ত করা হয়েছে।",
+        "hint_ladder": "প্রশ্নটিতে যুক্ত করা হয়েছে।",
+        "flashcards": "পাঠের শেষে যুক্ত করা হয়েছে।"
+      },
+      "quizTitle": "{lesson} কুইজ",
+      "question": "প্রশ্ন",
+      "questionNumber": "প্রশ্ন {number}",
+      "addQuestion": "প্রশ্ন যোগ করুন",
+      "removeQuestion": "প্রশ্ন {number} সরান",
+      "optionNumber": "বিকল্প {number}",
+      "correctOption": "সঠিক",
+      "addOption": "বিকল্প যোগ করুন",
+      "removeOption": "বিকল্প {number} সরান",
+      "hintStep": "ইঙ্গিত {step}",
+      "flashcards": "ফ্ল্যাশকার্ড",
+      "cardFront": "সামনে",
+      "cardBack": "পিছনে",
+      "addCard": "কার্ড যোগ করুন",
+      "removeCard": "{front} সরান"
+    }
   }
 }

@@ -293,6 +293,15 @@ const router = createRouter({
       component: () => import('@/pages/interviews/Review.vue'),
       meta: { layout: 'app' },
     },
+    // The candidate's interviews: invitations, the next interview, offers,
+    // panel seats held here and answers sent. No Instructor mode: anyone can
+    // be invited. Distinct from the interviewer's `/interviews` list.
+    {
+      path: '/my-interviews',
+      name: 'candidate-interviews',
+      component: () => import('@/pages/interviews/Mine.vue'),
+      meta: { layout: 'app' },
+    },
     // The candidate's way into an interview held in Alexandria.
     {
       path: '/interview-room/:id',
@@ -312,6 +321,12 @@ const router = createRouter({
       path: '/skills/import',
       name: 'skills-import',
       component: () => import('@/pages/skills/BootstrapUpload.vue'),
+      meta: { layout: 'app' },
+    },
+    {
+      path: '/assessment/hosted/:requestId',
+      name: 'hosted-assessment',
+      component: () => import('@/pages/learn/HostedAttempt.vue'),
       meta: { layout: 'app' },
     },
     {
@@ -380,6 +395,12 @@ const router = createRouter({
       path: '/credentials/:id',
       name: 'credential-detail',
       component: () => import('@/pages/dashboard/CredentialDetail.vue'),
+      meta: { layout: 'app' },
+    },
+    {
+      path: '/activity-log',
+      name: 'activity-log',
+      component: () => import('@/pages/dashboard/ActivityLog.vue'),
       meta: { layout: 'app' },
     },
     {
@@ -464,8 +485,11 @@ const router = createRouter({
     },
 
     // Settings — full-page, section-deep-linkable (/settings/:section).
+    // `/settings/plugins/:cid` renders one plugin's settings page inside the
+    // same shell (one route record, so the Settings page and its search stay
+    // mounted when opening a plugin).
     {
-      path: '/settings/:section?',
+      path: '/settings/:section?/:cid?',
       name: 'settings',
       component: () => import('@/pages/Settings.vue'),
       meta: { layout: 'app' },

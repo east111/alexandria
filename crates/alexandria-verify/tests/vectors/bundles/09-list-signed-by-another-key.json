@@ -1,0 +1,98 @@
+{
+  "description": "The list document names the credential's issuer but was signed with another key. The issuer's did:key resolves to its own key, the proof does not verify against it, and the credential is pending with status_list_unavailable.",
+  "verificationTime": "2026-06-01T00:00:00Z",
+  "policy": {
+    "reject_expired": true,
+    "require_integrity_anchor": false,
+    "allowed_types": [
+      "FormalCredential",
+      "AssessmentCredential",
+      "AttestationCredential",
+      "RoleCredential",
+      "DerivedCredential",
+      "SelfAssertion"
+    ],
+    "reject_suspended": true,
+    "reject_superseded": true
+  },
+  "bundle": {
+    "credentials": [
+      {
+        "@context": [
+          "https://www.w3.org/ns/credentials/v2"
+        ],
+        "credentialStatus": [
+          {
+            "id": "urn:uuid:bundle-revocation-list#revocation-9",
+            "statusListCredential": "urn:uuid:bundle-revocation-list",
+            "statusListIndex": "9",
+            "statusPurpose": "revocation",
+            "type": "BitstringStatusListEntry"
+          }
+        ],
+        "credentialSubject": {
+          "evidenceRefs": [],
+          "id": "did:key:z6MknENeHzKx2gvkZPqYvz8B7xCyTeJHfH6FvnHSBJAEeagD",
+          "level": 3,
+          "score": 0.9,
+          "skillId": "skill_vector"
+        },
+        "id": "urn:uuid:bundle-credential-impostor-signed",
+        "issuer": "did:key:z6MkvwtuLDu19TcdGubq4U8c81JmgULwCSrdExbBCCZ6oVQT",
+        "proof": {
+          "created": "2026-01-01T00:00:00Z",
+          "cryptosuite": "eddsa-jcs-2022",
+          "proofPurpose": "assertionMethod",
+          "proofValue": "zr2Wx8br3ZC1aFxP2zBNnvdGpB1VaDvssiQ7xVEJXZ1sXz5tdQxJfBjdZu5esAzASHWFFFyBUvN9KdxWcBd3mZqo",
+          "type": "DataIntegrityProof",
+          "verificationMethod": "did:key:z6MkvwtuLDu19TcdGubq4U8c81JmgULwCSrdExbBCCZ6oVQT#z6MkvwtuLDu19TcdGubq4U8c81JmgULwCSrdExbBCCZ6oVQT"
+        },
+        "type": [
+          "VerifiableCredential",
+          "FormalCredential"
+        ],
+        "validFrom": "2026-01-01T00:00:00Z"
+      }
+    ],
+    "format_version": "alexandria-credential-bundle/2.0",
+    "status_list_credentials": [
+      {
+        "@context": [
+          "https://www.w3.org/ns/credentials/v2"
+        ],
+        "credentialSubject": {
+          "encodedList": "uH4sIAAAAAAAA_-3AMQEAAADCoPVPbQwfKAAAAAAAAAAAAAAAAAAAAOBthtJUqwBAAAA",
+          "id": "urn:uuid:bundle-revocation-list#list",
+          "statusPurpose": "revocation",
+          "type": "BitstringStatusList"
+        },
+        "id": "urn:uuid:bundle-revocation-list",
+        "issuer": "did:key:z6MkvwtuLDu19TcdGubq4U8c81JmgULwCSrdExbBCCZ6oVQT",
+        "proof": {
+          "created": "2026-05-20T00:00:00Z",
+          "cryptosuite": "eddsa-jcs-2022",
+          "proofPurpose": "assertionMethod",
+          "proofValue": "z3DYhqemV9X6jCSafkj3go5HnHziou5LipxTKJjWRtzBhvWUJZZzzWsvNYZ37vMKgxctfHbwxQ3PjDVuRvA8RE7aN",
+          "type": "DataIntegrityProof",
+          "verificationMethod": "did:key:z6MkvwtuLDu19TcdGubq4U8c81JmgULwCSrdExbBCCZ6oVQT#z6MkvtN8qxd1nuj34vCnADHDAXCTMW2cbyooMvxuy9hBdmKB"
+        },
+        "type": [
+          "VerifiableCredential",
+          "BitstringStatusListCredential"
+        ],
+        "validFrom": "2026-05-20T00:00:00Z"
+      }
+    ]
+  },
+  "expect": [
+    {
+      "credentialId": "urn:uuid:bundle-credential-impostor-signed",
+      "acceptanceDecision": "pending",
+      "pendingReasons": [
+        "status_list_unavailable"
+      ],
+      "revoked": false,
+      "suspended": false
+    }
+  ]
+}

@@ -82,13 +82,27 @@ impl AudioBackend {
         input_device_id: Option<DeviceId>,
         output_device_id: Option<DeviceId>,
     ) -> Self {
+        Self::with_microphone(input_device_id, output_device_id, true)
+    }
+
+    /// With the microphone off, start only the playback device.
+    pub fn with_microphone(
+        input_device_id: Option<DeviceId>,
+        output_device_id: Option<DeviceId>,
+        microphone: bool,
+    ) -> Self {
         let (tx, rx) = mpsc::channel(32);
         let _handle = spawn_thread("audiodriver", move || {
             // A failed stream build must not abort the process. The most common
             // cause is a denied microphone permission (on Android cpal reports
             // it as a BackendSpecific "Internal" error), and under panic=abort
             // an unwrap here would take the whole app down mid-session.
-            match AudioDriver::try_new_with_devices(rx, input_device_id, output_device_id) {
+            match AudioDriver::try_new_with_devices(
+                rx,
+                input_device_id,
+                output_device_id,
+                microphone,
+            ) {
                 Ok(mut driver) => driver.run(),
                 Err(e) => {
                     tracing::error!("audio driver unavailable: {e:#}");
@@ -347,7 +361,7 @@ struct AudioDriver {
     /// With AEC: this is the AecCaptureNode. Without AEC: this is graph_in directly.
     input_anchor: NodeID,
     playback: CpalConfig,
-    input_config: CpalInputConfig,
+    input_config: Option<CpalInputConfig>,
     capturing: bool,
     readers: Vec<std::sync::Weak<Mutex<StreamReaderState>>>,
     peak_meters: HashMap<NodeID, Arc<Mutex<PeakMeterSmoother<2>>>>,
@@ -357,13 +371,14 @@ struct AudioDriver {
 impl AudioDriver {
     #[allow(dead_code)]
     fn new(rx: mpsc::Receiver<DriverMessage>) -> Result<Self> {
-        Self::try_new_with_devices(rx, None, None)
+        Self::try_new_with_devices(rx, None, None, true)
     }
 
     fn try_new_with_devices(
         rx: mpsc::Receiver<DriverMessage>,
         input_device_id: Option<DeviceId>,
         output_device_id: Option<DeviceId>,
+        microphone: bool,
     ) -> Result<Self> {
         let config = FirewheelConfig {
             num_graph_inputs: ChannelCount::new(1).unwrap(),
@@ -424,11 +439,11 @@ impl AudioDriver {
             cx,
             rx,
             playback: config,
-            input_config: CpalInputConfig {
+            input_config: microphone.then_some(CpalInputConfig {
                 device_id: input_device_id,
                 fail_on_no_input: true,
                 ..Default::default()
-            },
+            }),
             capturing: false,
             readers: Vec::new(),
             #[cfg(feature = "aec")]
@@ -453,7 +468,7 @@ impl AudioDriver {
         }
         let mut config = self.playback.clone();
         if enabled {
-            config.input = Some(self.input_config.clone());
+            config.input.clone_from(&self.input_config);
         }
         if let Err(error) = self.cx.start_stream(config) {
             if enabled {
@@ -660,6 +675,7 @@ impl AudioDriver {
     ) -> Result<(StreamReaderHandle, Arc<Mutex<PeakMeterSmoother<1>>>)> {
         let sample_rate = format.sample_rate;
         let channel_count = format.channel_count;
+        anyhow::ensure!(self.input_config.is_some(), "microphone is off");
         if !self.capturing {
             self.switch_capture(true)?;
         }

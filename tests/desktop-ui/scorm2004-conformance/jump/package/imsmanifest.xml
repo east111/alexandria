@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Jump: three lessons in forward-only flow with choice off, so only a
+     lesson's own jump request reaches a lesson out of order. -->
+<manifest identifier="dev.alexandria.fixture.scorm2004-jump" version="1.0"
+    xmlns="http://www.imsglobal.org/xsd/imscp_v1p1"
+    xmlns:adlcp="http://www.adlnet.org/xsd/adlcp_v1p3"
+    xmlns:adlseq="http://www.adlnet.org/xsd/adlseq_v1p3"
+    xmlns:imsss="http://www.imsglobal.org/xsd/imsss">
+  <metadata>
+    <schema>ADL SCORM</schema>
+    <schemaversion>2004 4th Edition</schemaversion>
+  </metadata>
+  <organizations default="jump">
+    <organization identifier="jump">
+      <title>Jump</title>
+      <item identifier="a" identifierref="res-a">
+        <title>Lesson A</title>
+      </item>
+      <item identifier="b" identifierref="res-b">
+        <title>Lesson B</title>
+      </item>
+      <item identifier="c" identifierref="res-c">
+        <title>Lesson C</title>
+      </item>
+      <imsss:sequencing>
+        <imsss:controlMode choice="false" flow="true" forwardOnly="true"/>
+      </imsss:sequencing>
+    </organization>
+  </organizations>
+  <resources>
+    <resource identifier="res-a" type="webcontent" adlcp:scormType="sco" href="probe.html?act=a">
+      <file href="probe.html"/>
+    </resource>
+    <resource identifier="res-b" type="webcontent" adlcp:scormType="sco" href="probe.html?act=b">
+      <file href="probe.html"/>
+    </resource>
+    <resource identifier="res-c" type="webcontent" adlcp:scormType="sco" href="probe.html?act=c">
+      <file href="probe.html"/>
+    </resource>
+  </resources>
+</manifest>

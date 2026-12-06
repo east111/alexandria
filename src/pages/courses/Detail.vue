@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { listen } from '@tauri-apps/api/event'
 import type { UnlistenFn } from '@tauri-apps/api/event'
+import { usePhoneTopBar } from '@/composables/usePhoneTopBar'
 import { useLocalApi } from '@/composables/useLocalApi'
 import { useProfiles } from '@/composables/useProfiles'
 import { AppButton, StatusBadge, EmptyState, ProvenanceBadge } from '@/components/ui'
@@ -11,6 +12,10 @@ import EnrollPluginDialog, {
   type RequiredPlugin,
   type PluginProgress,
 } from '@/components/course/EnrollPluginDialog.vue'
+import LeaveCourseDialog from '@/components/course/LeaveCourseDialog.vue'
+import { useNetwork } from '@/composables/useNetwork'
+import { useCourseDownloads } from '@/composables/useCourseDownloads'
+import { parseDownloadError } from '@/utils/pluginDownload'
 import type { Course, Chapter, Element, Enrollment } from '@/types'
 
 const { t } = useI18n()
@@ -18,8 +23,13 @@ const { invoke } = useLocalApi()
 const route = useRoute()
 const router = useRouter()
 const { stakeAddress } = useProfiles()
+const { metered, refresh: refreshNetwork } = useNetwork()
+const { deferUntilWifi } = useCourseDownloads()
 
 const course = ref<Course | null>(null)
+usePhoneTopBar(() => ({
+  title: course.value && course.value.id === route.params.id ? course.value.title : t('courses.index.title'),
+}))
 const chapters = ref<Chapter[]>([])
 const elements = ref<Record<string, Element[]>>({})
 const enrollment = ref<Enrollment | null>(null)
@@ -52,9 +62,9 @@ onMounted(async () => {
   try {
     const c = await invoke<Course | null>('get_course', { courseId })
     // Tutorials have no meaningful detail/enroll step — clicking one should
-    // start playing immediately. Whatever entry point routed here, hand off to
-    // the player, which auto-enrolls tutorials and resumes the first element.
-    if (c?.kind === 'tutorial') {
+    // start playing immediately. The player's explicit Back to course action
+    // opens the overview so the learner can leave the full-screen task.
+    if (c?.kind === 'tutorial' && route.query.overview !== '1') {
       router.replace(`/learn/${courseId}`)
       return
     }
@@ -64,7 +74,9 @@ onMounted(async () => {
     ])
     course.value = c
     chapters.value = chs
-    enrollment.value = enrollments.find(e => e.course_id === courseId) ?? null
+    // An active run wins over an earlier completed or left one.
+    const forCourse = enrollments.filter(e => e.course_id === courseId)
+    enrollment.value = forCourse.find(e => e.status === 'active') ?? forCourse[0] ?? null
 
     // Load elements for each chapter
     for (const ch of chs) {
@@ -85,6 +97,16 @@ const installProgress = ref<Record<string, PluginProgress>>({})
 const installError = ref<string | null>(null)
 let unlistenProgress: UnlistenFn | null = null
 
+/** A first enrolment, or starting a finished run again. */
+async function startRun(): Promise<Enrollment> {
+  if (!course.value) throw new Error('no course')
+  const previous = enrollment.value
+  if (previous && previous.status !== 'active') {
+    return invoke<Enrollment>('restart_course', { enrollmentId: previous.id })
+  }
+  return invoke<Enrollment>('enroll', { courseId: course.value.id })
+}
+
 async function enroll() {
   if (!course.value) return
   enrolling.value = true
@@ -100,11 +122,13 @@ async function enroll() {
 
     // No plugins, or all already installed → enroll directly, no dialog.
     if (plugins.length === 0 || plugins.every(p => p.installed)) {
-      enrollment.value = await invoke<Enrollment>('enroll', { courseId: course.value.id })
+      enrollment.value = await startRun()
       return
     }
 
-    // Otherwise show the pre-flight dialog and let the user Continue/Cancel.
+    // Otherwise show the pre-flight dialog: what downloads, and on mobile
+    // data whether it waits for Wi-Fi.
+    await refreshNetwork()
     requiredPlugins.value = plugins
     installProgress.value = {}
     installError.value = null
@@ -122,20 +146,26 @@ async function confirmEnrollWithPlugins() {
   installing.value = true
   installError.value = null
 
-  unlistenProgress = await listen<{ plugin_cid: string } & PluginProgress>(
+  unlistenProgress = await listen<{ plugin_id: string } & PluginProgress>(
     'plugin-install-progress',
     (event) => {
-      const { plugin_cid, step, index, total } = event.payload
+      const { plugin_id, step, index, total } = event.payload
       installProgress.value = {
         ...installProgress.value,
-        [plugin_cid]: { step, index, total },
+        [plugin_id]: { step, index, total },
       }
     },
   )
 
   try {
-    await invoke('install_course_plugins', { courseId: course.value.id })
-    enrollment.value = await invoke<Enrollment>('enroll', { courseId: course.value.id })
+    try {
+      await invoke('install_course_plugins', { courseId: course.value.id })
+    } catch (e) {
+      // Enrolment never waits on a download: offline or short of space, each
+      // activity says so and downloads once it can.
+      if (!parseDownloadError(e)) throw e
+    }
+    enrollment.value = await startRun()
     pluginDialogOpen.value = false
   } catch (e) {
     installError.value = String(e)
@@ -146,6 +176,54 @@ async function confirmEnrollWithPlugins() {
       unlistenProgress()
       unlistenProgress = null
     }
+  }
+}
+
+/** "Enroll, download on Wi-Fi": enroll now, download once unmetered. */
+async function enrollAndDownloadOnWifi() {
+  if (!course.value || installing.value) return
+  installing.value = true
+  installError.value = null
+  try {
+    enrollment.value = await startRun()
+    deferUntilWifi(course.value.id)
+    pluginDialogOpen.value = false
+  } catch (e) {
+    installError.value = String(e)
+  } finally {
+    installing.value = false
+  }
+}
+
+// --- Leaving a finished course frees the plugins only it used ---
+const leaveDialogOpen = ref(false)
+const leavePluginNames = ref<string[]>([])
+const leaving = ref(false)
+const leaveError = ref<string | null>(null)
+
+async function askToLeave() {
+  if (!course.value) return
+  leaveError.value = null
+  try {
+    const plugins = await invoke<RequiredPlugin[]>('course_required_plugins', { courseId: course.value.id })
+    leavePluginNames.value = plugins.map(p => p.name)
+  } catch {
+    leavePluginNames.value = []
+  }
+  leaveDialogOpen.value = true
+}
+
+async function confirmLeave() {
+  if (!enrollment.value || leaving.value) return
+  leaving.value = true
+  leaveError.value = null
+  try {
+    enrollment.value = await invoke<Enrollment>('leave_course', { enrollmentId: enrollment.value.id })
+    leaveDialogOpen.value = false
+  } catch (e) {
+    leaveError.value = String(e)
+  } finally {
+    leaving.value = false
   }
 }
 
@@ -185,6 +263,7 @@ function elementTypeLabel(elementType: string): string {
     case 'subjective_mcq': return t('courses.detail.elementTypes.subjective')
     case 'essay': return t('courses.detail.elementTypes.essay')
     case 'interactive': return t('courses.detail.elementTypes.interactive')
+    case 'plugin': return t('instructor.elementTypes.plugin')
     default: return elementType
   }
 }
@@ -263,7 +342,7 @@ function elementTypeLabel(elementType: string): string {
             class="w-full sm:w-auto"
             @click="enroll"
           >
-            <svg class="w-4 h-4 me-1" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
             </svg>
             {{ needsDocument && ownDraft ? $t('courses.detail.prepareAndEnroll') : $t('courses.detail.enroll') }}
@@ -274,14 +353,43 @@ function elementTypeLabel(elementType: string): string {
             class="w-full sm:w-auto"
             @click="router.push(`/learn/${course.id}`)"
           >
-            <svg class="w-4 h-4 me-1" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <path stroke-linecap="round" stroke-linejoin="round" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
             </svg>
             {{ $t('courses.detail.continueLearning') }}
           </AppButton>
-          <div v-else class="flex justify-end">
-            <StatusBadge :status="enrollment.status" />
-          </div>
+          <template v-else>
+            <div class="flex justify-end">
+              <span
+                class="badge"
+                :class="enrollment.status === 'completed' ? 'badge-success' : 'badge-secondary'"
+                data-testid="enrollment-status"
+              >
+                {{ enrollment.status === 'completed' ? $t('courses.leave.statusCompleted') : $t('courses.leave.statusLeft') }}
+              </span>
+            </div>
+            <AppButton
+              :loading="enrolling"
+              variant="primary"
+              class="w-full sm:w-auto"
+              data-testid="restart-course"
+              @click="enroll"
+            >
+              <svg class="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+              </svg>
+              {{ $t('courses.leave.restart') }}
+            </AppButton>
+            <AppButton
+              v-if="enrollment.status === 'completed'"
+              variant="ghost"
+              size="sm"
+              data-testid="leave-course"
+              @click="askToLeave"
+            >
+              {{ $t('courses.leave.leaveCourse') }}
+            </AppButton>
+          </template>
           <AppButton
             variant="ghost"
             size="sm"
@@ -316,7 +424,8 @@ function elementTypeLabel(elementType: string): string {
           <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
             <path stroke-linecap="round" stroke-linejoin="round" :d="elementTypeIcon(type as string)" />
           </svg>
-          {{ count }} {{ elementTypeLabel(type as string) }}
+          {{ elementTypeLabel(type as string) }}
+          <span class="font-medium tabular-nums text-foreground">{{ count }}</span>
         </span>
       </div>
 
@@ -407,13 +516,24 @@ function elementTypeLabel(elementType: string): string {
       </div>
     </div>
 
+    <LeaveCourseDialog
+      :open="leaveDialogOpen"
+      :course-title="course?.title ?? ''"
+      :plugin-names="leavePluginNames"
+      :leaving="leaving"
+      :error="leaveError"
+      @leave="confirmLeave"
+      @keep="leaveDialogOpen = false"
+    />
     <EnrollPluginDialog
       :open="pluginDialogOpen"
       :plugins="requiredPlugins"
       :installing="installing"
       :progress="installProgress"
       :error="installError"
+      :metered="metered"
       @continue="confirmEnrollWithPlugins"
+      @defer="enrollAndDownloadOnWifi"
       @cancel="cancelEnroll"
     />
   </div>

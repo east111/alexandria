@@ -17,6 +17,8 @@ onMounted(async () => {
 const grouped = computed<Record<string, SettingEntry[]>>(() => {
   const out: Record<string, SettingEntry[]> = {}
   for (const e of entries.value) {
+    // The palette records its one-time offer here. It is not a user preference.
+    if (e.key === 'ui.search_pack_offer_seen') continue
     if (!out[e.category]) out[e.category] = []
     out[e.category]!.push(e)
   }

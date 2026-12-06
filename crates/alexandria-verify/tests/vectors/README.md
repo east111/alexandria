@@ -36,8 +36,9 @@ by the signature like any other field, and nothing expands or dereferences it.
    `eddsa-jcs-2022`, `proofPurpose` is `assertionMethod`, and
    `verificationMethod` is `<issuer DID>#<fragment>` — a method the issuer
    controls. For `did:key` the fragment is the key's own multibase identifier.
-6. Apply the remaining checks: expiry, subject binding, status list, local
-   suspension, supersession, and the supplied verification policy.
+6. Apply the remaining checks: expiry, subject binding, the revocation and
+   suspension status lists, supersession, the coverage statement cross-check,
+   answer custody, and the supplied verification policy.
 7. Return `accept`, `pending`, or `reject`. Missing issuer-key or referenced
    status-list evidence is pending. A failed cryptographic/policy check or an
    invalid status reference is rejected.
@@ -60,27 +61,26 @@ lookup is required in the common case. Decode the multibase (`z`, base58btc),
 strip the `0xed 0x01` multicodec prefix, and the remaining 32 bytes are the
 Ed25519 public key.
 
-If the vector supplies `store.keyRegistry`, prefer an entry whose
-`[validFrom, validUntil)` window contains the verification time. That is what
-makes a credential signed before a key rotation still verify afterwards — see
-`08-rotated-issuer-key.json`, where self-resolution alone gives the wrong key
-and fails.
+A `did:key` always resolves to the key in its identifier. `store.keyRegistry`
+is consulted only for a DID method that is not self-resolving, and an entry
+for a `did:key` is ignored: `08-did-key-ignores-registry.json` supplies one
+naming another key and still accepts.
+
+The issuer is either the DID string or an object whose `id` is the DID, with
+other properties (an organisation's `name` and `domain`) covered by the proof
+like any other field. Resolve the key and check the verification method
+against `id`.
 
 ## What a bare credential cannot tell you
 
-`did:key` is self-resolving, so most credentials verify with nothing but the
-document in front of you. Two cases need more, and both are inherent rather than
-defects:
-
-- **A rotated issuer key** — self-resolution returns the pre-rotation key, so a
-  credential signed after a rotation needs the registry entry covering the
-  verification time. An identifier that embeds one key cannot embed its
-  successors. See `08-rotated-issuer-key.json`.
-- **Revocation** — a credential names its status list; it does not carry it.
-
-Neither requires contacting Alexandria. Both require having been given the data,
-which is what a credential *bundle* is for: it carries the key registry and the
-status lists next to the credentials, and verifies entirely offline. A status
+`did:key` is self-resolving, so the signature verifies with nothing but the
+document in front of you. Status does not: a credential names its revocation
+and suspension lists; it does not carry them. That needs no contact with
+Alexandria, only having been given the lists, which is what a credential
+*bundle* is for: it carries the issuer's signed status list documents next to
+the credentials, and verifies entirely offline. A list in a bundle counts only
+when the credential's issuer signed it; see [Bundle vectors](#bundle-vectors).
+A status
 list named by an `https` URL (`{origin}/status-lists/{issuer}/{n}`) can also be
 fetched from that URL: the document served there is the signed
 `BitstringStatusListCredential` whose `id` is the URL. A verifier that fetches
@@ -91,8 +91,11 @@ The vectors themselves stay offline: their lists are supplied in `store`.
 
 ## Status lists
 
-`credentialStatus` is a [Bitstring Status List](https://www.w3.org/TR/vc-bitstring-status-list/)
-entry (`BitstringStatusListEntry`). `statusListIndex` is a bit index into the
+`credentialStatus` is one [Bitstring Status List](https://www.w3.org/TR/vc-bitstring-status-list/)
+entry (`BitstringStatusListEntry`) or a list of them. Alexandria issues two at
+the same index: `statusPurpose` `revocation` (list number 1) and `suspension`
+(list number 2). Each entry's bit decides only its own purpose; an entry of
+another purpose is skipped. `statusListIndex` is a bit index into the
 list named by `statusListCredential`. Bit *n* is byte `n / 8`, bit `n % 8`
 counted **from the most significant bit** — so index 9 is byte 1, mask `0x40`.
 Getting this backwards is the single most common interoperability bug, which
@@ -101,10 +104,62 @@ is why `07-revoked.json` exists. The published list is a
 and multibase base64url encoded (`u…`); the vectors supply the decoded bytes as hex.
 
 A status list the verifier does not have is not evidence of revocation or active
-status. The verifier returns `pending` with `status_list_missing`; it does not
-accept the credential or label it revoked. A storage failure is separately
-reported as `status_list_unavailable`. A malformed or out-of-range bit index
+status. The verifier returns `pending` with `status_list_missing` (or
+`suspension_list_missing` for the suspension entry); it does not accept the
+credential or label it revoked. A storage failure is separately reported as
+`status_list_unavailable` (`suspension_list_unavailable`). A malformed or out-of-range bit index
 sets `statusValid` to false and rejects the credential.
+
+## Coverage statements
+
+An integrity assertion names the coverage statement it was issued under by
+`coverageStatementDigest` (`blake3:` + 64 hex). A credential may name it again
+in `relatedResource` as `{ id, digestSRI, mediaType }`, where `id` is
+`urn:alexandria:coverage-statement:{digest}` or a URL ending in
+`/coverage-statements/{digest}`. When the digest in any such `id` differs from
+`coverageStatementDigest`, the credential names two statements: set
+`coverageStatementMismatch` and reject. The check needs no registry and no
+BLAKE3. `digestSRI` is for readers who fetch the statement bytes; the
+statement texts themselves are in the crate's `coverage` registry.
+
+## Answer custody
+
+An integrity assertion may state `answerCustody`: `device` when the candidate's
+device held the items and their answers, `issuer` when the answers never left
+the issuer. An assertion without it reads as `device`. A credential is
+self-issued when its issuer DID is its subject's.
+
+An organisation's role credential from a hosted attempt carries one `evidence`
+entry of type `HostedAttemptEvidence`: `attemptId`, `answerCustody` (`issuer`),
+`gradedBy` (`issuer`), the issuer's `score` (a fraction in [0,1], omitted when
+it states none), the issuer's `probe` summary (omitted when no probe step ran),
+the `attestation` outcome and the `verifiedAssuranceLevel` the issuer found.
+
+Set `custodyDefects` (omitted from `expect` while empty), in this order, and
+reject when any is set:
+
+| Code | When |
+|---|---|
+| `issuer_custody_self_issued` | A self-issued credential states `issuer` custody: nobody holds answers away from themselves |
+| `issuer_custody_unproven` | A credential that is not self-issued states `issuer` custody with no `HostedAttemptEvidence` entry: only a hosted attempt shows the issuer held the answers, and a candidate's second key is not self-issued by the DID test |
+| `hosted_attempt_self_issued` | A self-issued credential carries a `HostedAttemptEvidence` entry |
+| `hosted_attempt_invalid` | More than one entry, or one that does not parse, does not say `answerCustody` and `gradedBy` `issuer`, or states a `score` outside [0,1] |
+| `hosted_attempt_custody_mismatch` | An entry beside an assertion that does not state `issuer` custody, or beside no assertion |
+
+## Organisation backing
+
+A vector may supply `organisationDescriptor`, the `alexandria-org/1` record an
+organisation publishes in its domain's DNS TXT record (`domain`, `name`,
+`keys`: one to eight `did:key` identifiers), and `expectOrganisationBacking`.
+Backing is judged apart from the verification result, which it never changes:
+
+| Outcome | When |
+|---|---|
+| `descriptor_not_supplied` | No descriptor was given |
+| `invalid_descriptor` | The descriptor fails its own checks (format, normalised domain, name, key list) |
+| `wrong_domain` | The issuer object names a different `domain` |
+| `key_not_listed` | The descriptor does not list the issuer key. The signature still verifies |
+| `verified` | Listed: report the descriptor's `name` and `domain`, not the issuer object's |
 
 ## File format
 
@@ -115,17 +170,22 @@ sets `statusValid` to false and rejects the credential.
   "policy": { ... },                            // acceptance rules
   "credential": { ... },                        // the signed credential
   "store": {                                    // optional; empty = no local context
-    "keyRegistry":  [ { "did", "keyId", "publicKeyHex", "validFrom", "validUntil" } ],
-    "statusLists":  { "<list id>": "<hex bytes>" },
-    "suspended":    { "<credential id>": "<until>|null" },
+    "keyRegistry":  [ { "did", "keyId", "publicKeyHex" } ],  // non-did:key issuers only
+    "statusLists":  { "<list id>": "<hex bytes>" },  // revocation and suspension lists
     "superseded":   [ "<credential id>" ]
   },
+  "organisationDescriptor": { ... },            // optional, see above
+  "expectOrganisationBacking": { "outcome": ... },  // optional
   "expect": { ... }                             // the required result
 }
 ```
 
 Compare at least `validSignature`, `issuerResolved`, `statusValid`, `expired`,
-`revoked`, `subjectBound`, `pendingReasons`, and `acceptanceDecision`. The
+`revoked`, `suspended`, `subjectBound`, `coverageStatementMismatch` (omitted
+from `expect` while false), `custodyDefects` (omitted while empty),
+`pendingReasons`, and `acceptanceDecision`. Every
+`expect` here also carries `attestation` (`not_supplied`) and
+`verifiedAssuranceLevel` (`local`); the attestation set below exercises them. The
 booleans matter independently of the decision: policy changes the decision,
 never the facts. `09` and `05` are the same expired credential, and differ only
 in what the policy does about it.
@@ -141,15 +201,180 @@ in what the policy does about it.
 | `05-expired` | `validUntil` precedes the verification time |
 | `06-non-did-subject` | Subject id is not a DID, so nothing is bound |
 | `07-revoked` | Status-list bit set. Pins the bit-order convention |
-| `08-rotated-issuer-key` | Signed with a rotated key; only the registry resolves it |
+| `08-did-key-ignores-registry` | Registry state names another key for a `did:key` issuer; it is ignored and the credential accepted |
 | `09-expired-permissive-policy` | Same expired credential, policy does not reject. `expired` stays true |
 | `10-type-not-allowed` | Every cryptographic check passes; policy still rejects |
 | `11-missing-status-list` | Signature verifies, but the referenced status list is absent; decision is pending |
 | `12-missing-issuer-key` | A non-self-resolving issuer has no supplied key binding; decision is pending |
+| `13-coverage-statement-v1` | A version-1 statement named by digest alone; accepted |
+| `14-coverage-statement-v2` | A version-2 statement named by digest and by a `relatedResource` URL; accepted |
+| `15-coverage-statement-mismatch` | `relatedResource` names a different statement; rejected with `coverageStatementMismatch` |
+| `16-suspended` | Revocation and suspension entries; the suspension bit is set, so rejected and not revoked |
+| `17-reinstated` | The same credential with the suspension bit cleared; accepted |
+| `18-suspension-list-missing` | Suspension list absent; pending with `suspension_list_missing` |
+| `19-object-issuer` | Issuer object with `name` and `domain`; accepted, backing `descriptor_not_supplied` |
+| `20-organisation-backing-verified` | The descriptor lists the key; backing `verified` with the descriptor's name |
+| `21-organisation-key-not-listed` | The key was removed from the descriptor; backing `key_not_listed`, still accepted |
+| `22-organisation-wrong-domain` | A descriptor for another domain; backing `wrong_domain` |
+| `23-organisation-invalid-descriptor` | A descriptor that fails its checks; backing `invalid_descriptor` |
+| `24-device-custody-self-issued` | A self-issued credential stating `device` custody under a version-3 statement; accepted |
+| `25-issuer-custody-self-issued` | A self-issued credential stating `issuer` custody; rejected with `issuer_custody_self_issued` |
+| `26-hosted-attempt-issuer-signed` | An organisation's role credential with a `HostedAttemptEvidence` entry and `issuer` custody; accepted |
+| `27-hosted-attempt-self-issued` | A hosted attempt entry on a self-issued credential; rejected with `issuer_custody_self_issued` and `hosted_attempt_self_issued` |
+| `28-hosted-attempt-custody-mismatch` | A hosted attempt entry beside `device` custody; rejected with `hosted_attempt_custody_mismatch` |
+| `29-hosted-attempt-graded-by-device` | A hosted attempt entry that says the device graded; rejected with `hosted_attempt_invalid` |
+| `30-issuer-custody-unproven` | A credential signed by a key other than its subject's stating `issuer` custody with no hosted attempt entry; rejected with `issuer_custody_unproven` |
+| `31-hosted-attempt-score-out-of-range` | A hosted attempt entry stating a score above 1; rejected with `hosted_attempt_invalid` |
 
 The suite contains accepted, rejected, and pending cases, including independent
-signature, expiry, subject-binding, revocation, type-policy, key-registry, and
-missing-evidence outcomes.
+signature, expiry, subject-binding, revocation, suspension, type-policy,
+coverage-statement, answer-custody, organisation-backing and missing-evidence
+outcomes.
+
+## Bundle vectors
+
+`bundles/` holds whole credential bundles, as a presenter would hand them
+over. Each file is a `description`, a `verificationTime`, a `policy`, the
+`bundle`, and `expect`: one entry per credential, in bundle order, with
+`credentialId`, `acceptanceDecision`, `pendingReasons`, `revoked`, `suspended`
+and, when a dated list was read, `statusValidFrom`.
+
+A bundle comes from the person presenting it, so a list in its
+`status_list_credentials` counts for a credential only when all four hold: its
+proof verifies against its issuer's `did:key`, its issuer is the credential's
+issuer, its `id` is the list the credential's status entry names, and its
+`statusPurpose` is the entry's purpose. A list document present under that
+`id` that fails any of them is pending with `status_list_unavailable`
+(`suspension_list_unavailable`); an absent list, including one carried only as
+an unsigned `status_lists` row in a format 1.0 bundle, is pending with
+`status_list_missing` (`suspension_list_missing`). A reject still outranks a
+pending reason. `statusValidFrom` is the earliest `validFrom` among the lists
+read for the credential.
+
+| Vector | Asserts |
+|---|---|
+| `01-signed-lists-clear` | Both lists signed by the issuer, neither bit set; accepted, dated by the earlier list |
+| `02-signed-revocation-set` | The signed revocation list has the bit set; rejected |
+| `03-legacy-unsigned-row` | Format 1.0, the list only as an unsigned row clearing a revoked credential; pending with `status_list_missing` |
+| `04-altered-bits` | The list's `encodedList` replaced after signing; pending with `status_list_unavailable` |
+| `05-list-from-another-issuer` | The list is genuinely signed, by another issuer under its own DID; pending with `status_list_unavailable` |
+| `06-list-of-the-wrong-purpose` | The issuer's list, but a suspension list where a revocation list is named; pending with `status_list_unavailable` |
+| `07-revoked-with-bad-suspension-list` | Revoked on a good list, suspension list altered; rejected, still reporting `suspension_list_unavailable` |
+| `08-one-bad-list-among-several` | Three credentials, one naming an altered list; only that one is pending |
+| `09-list-signed-by-another-key` | The list names the credential's issuer but another key signed it; pending with `status_list_unavailable` |
+| `10-legacy-signed-document` | Format 1.0 with a clearing row and the issuer's signed document with the bit set; the row is not read, rejected |
+
+`tests/bundle_vectors.rs` runs them against `alexandria_verify::bundle`, and
+the app's demo verifier (`scripts/demo/verify-credential.test.mjs`) and the
+browser build (`crates/alexandria-verify-wasm`) must agree.
+The independent verifier below does not check this set.
+
+## Access vectors
+
+`access/` holds signed access grants (`alexandria-grant/1`), including record
+shares. Each file is a `description`, `now`, the `signed` grant statement,
+optionally the `request` it answers or the `current` statement it follows, and
+`expect`: `accept`, `malformed`, `bad_signature`, `stale`, `mismatch` or
+`expired`. The outcome is the first refusal of: verifying the signature and
+freshness at `now`, validating the request and checking the grant answers it,
+then checking an update follows the current statement.
+
+A record scope names 1 to 64 distinct courses and kinds that always include
+`completion`; a grant must name the account its records carry. A grant may not
+share a course or kind that was not asked for, and an update may narrow the
+scope but may not widen it or change the account.
+
+| Vector | Asserts |
+|---|---|
+| `01-skills-grant-without-records` | A skills grant with no `records` field keeps its bytes; accepted |
+| `02-record-share-derived-account` | A record-only share under the account the app derived; accepted |
+| `03-record-share-narrowed` | One of two courses, completion only; accepted |
+| `04-record-share-proposed-account` | The account the organisation proposed; accepted |
+| `05-record-share-wider-courses` | A course that was not asked for; `mismatch` |
+| `06-record-share-unrequested-kind` | Interaction records when only completion was asked for; `mismatch` |
+| `07-records-not-asked-for` | Records in answer to a skills-only request; `mismatch` |
+| `08-grants-nothing` | No skills and no records; `malformed` |
+| `09-record-scope-without-completion` | Interaction records alone; `malformed` |
+| `10-record-scope-duplicate-course` | One course named twice; `malformed` |
+| `11-grant-without-account` | No account for the records; `malformed` |
+| `12-record-scope-tampered` | A course added after signing; `bad_signature` |
+| `13-update-narrows-records` | An update dropping a course and the interaction records; accepted |
+| `14-update-widens-records` | An update adding interaction records back; `mismatch` |
+| `15-update-changes-account` | An update moving the records to another account; `mismatch` |
+| `16-revoke-record-share` | A revoke with no skills and no scope; accepted |
+| `17-record-share-stale` | Signed an hour before it is checked; `stale` |
+
+`tests/access_vectors.rs` runs them, and the hosted service runs the same files
+from its vendored copy. The independent verifier below does not check this set.
+
+## Record export vectors
+
+`record-export/` holds exact-byte statement files, detached signature files and
+`manifest.json`, which pairs each statement file with a signature file and the
+outcome it must produce: `accept` (with the expected `signer`), `wrong_file`,
+`bad_signature`, `unknown_format`, `malformed` or `invalid_signer`. A signature
+file is `{format, signer, sha256, signature}` with `format`
+`alexandria-record-export/1`; the signature is Ed25519 by the signer's
+`did:key` over the ASCII format tag, one zero byte, then the statement file's
+exact bytes. `tests/record_export.rs` runs them against
+`alexandria_verify::record_export`. The independent verifier below does not
+check this set.
+
+## Attestation vectors
+
+`attestation/` holds credentials with and without a `DeviceAttestationEvidence`
+entry in `evidence`. Each file adds `trust`, the inputs a verifier is given:
+`apple` (`rootPem`, `appId`, `allowDevelopment`) and `playIntegrity`
+(`packageName`, response `keys`). The roots and keys are synthetic stand-ins for
+Apple's and Google's. `expect` holds `attestation` (`outcome`, plus `platform`
+or the invalid `reason`), `verifiedAssuranceLevel` and `acceptanceDecision`.
+
+The cases cover not supplied, credential-bound on iOS, Android and a companion
+phone, session-bound from the device and from a companion phone, unverifiable without Play Integrity keys, and invalid
+evidence (untrusted chain, wrong nonce, wrong app id, evidence lifted from
+another credential, a companion binding for another learner, duplicate
+entries). Only verified credential-bound evidence from the attempt's own device
+reads `device_attested`; a companion phone's reads `companion_attested`, and
+either binding from a companion says `companion: true`; invalid evidence
+rejects; every other outcome leaves the decision to the rest
+of verification. The binding digest, the per-platform proofs and the outcome
+rules are documented in the crate's `attestation` module and in
+`tests/attestation_vectors.rs`. The independent verifier below does not check
+this set.
+
+## Issuance policy vectors
+
+`issuance-policy/` holds the shared issuance rule that an issuing app and a
+hosted service both apply. Each file is a `policy`, the `integrity` assertion,
+the `attestation` outcome a verifier established and, for a role credential,
+the `assessed` entry naming the credential it was issued on or the `hosted`
+entry naming the hosted attempt it was issued from, and the `score` the
+credential states (its skill claim's; a role credential's entry states its own
+`score` instead). `expect.refusal` is `null` or the first unmet requirement
+with its stable `code`, in the order custody (`custody_below_required`), pass
+mark (`score_below_pass`, `no_score`), status, integrity score, flags,
+assurance, floor, rung, probes. The pass mark is the policy's `pass_mark`, or
+0.7 while unset; a score at it meets it, a stored one outside 0 to 1 is never
+met, and the rule refuses `no_score` when there is no score to judge (54–71). A required answer custody of `issuer` is met only by a role
+credential from a hosted attempt: an assertion stating `issuer` beside a
+`hosted` entry that says the issuer held the answers and graded. Without such
+an entry the rule credits `device` whatever the assertion states, since anyone
+can sign an assertion stating `issuer`; `device` accepts either (vectors
+32–36, 52–53). A required
+assurance level is met only by the verified level, and a companion phone's
+evidence verifies `companion_attested`. A floor's device attestation signal
+counts only for verified evidence from the attempt's own device, never a
+companion's (47–48). A degraded signal never carries a floor, except the
+camera when the assertion states a `cameraCoverage` from 0.9 to 1 (23–26). The
+required rung (`min_verification_rung`) is judged on the strict ladder: a
+stated `probed` or higher counts only beside a probe step with outcome
+`satisfied`, at least one satisfied probe and none failed or skipped, whatever
+its policies (an authored variant served under `reseed` earns `probed`);
+otherwise the rule credits `process`, and the refusal names the credited rung
+(37–46). A hosted entry supplies the verified level, the floor's attestation
+and the probe step judged, in place of the assertion's own (49–51).
+`tests/policy_vectors.rs` documents the format.
+
 
 ## Untrusted input limits
 
@@ -222,20 +447,37 @@ satisfied when the count reaches `required_attestors`.
 
 `independent-verifier.mjs` in this directory is a complete verifier written from
 this document alone — no Alexandria library, nothing but Node's standard crypto,
-JCS implemented by hand. It passes all twelve vectors.
+JCS implemented by hand. It passes every credential vector in this directory
+(including organisation backing), the limit vectors and the endorsement
+vectors, and runs from any directory.
 
 ```sh
-node independent-verifier.mjs
+node crates/alexandria-verify/tests/vectors/independent-verifier.mjs
 ```
 
 It is here as evidence, not as shipped code. If it stops passing, either this
 document has drifted from the format or the format changed without the document
 being updated — and both are bugs in the promise that anyone can verify.
 
+## The browser build
+
+`crates/alexandria-verify-wasm`, this verifier compiled for the browser, runs
+every credential vector (fed its `store` as `tests/vectors.rs` does), every
+bundle vector and every attestation vector in its own tests, and must give the
+same decision, pending reasons and flags. It applies the default policy, so
+`09` and `10` differ in the decision only, and its tests name them.
+
 ## Regenerating
 
 ```sh
 ALEXANDRIA_REGENERATE_VECTORS=1 cargo test -p alexandria-verify --test vectors
+ALEXANDRIA_REGENERATE_VECTORS=1 cargo test -p alexandria-verify --test limit_vectors
+ALEXANDRIA_REGENERATE_VECTORS=1 cargo test -p alexandria-verify --test endorsement_vectors
+ALEXANDRIA_REGENERATE_VECTORS=1 cargo test -p alexandria-verify --test policy_vectors
+ALEXANDRIA_REGENERATE_VECTORS=1 cargo test -p alexandria-verify --test bundle_vectors
+ALEXANDRIA_REGENERATE_VECTORS=1 cargo test -p alexandria-verify --test access_vectors
+ALEXANDRIA_REGENERATE_VECTORS=1 cargo test -p alexandria-verify --test record_export
+ALEXANDRIA_REGENERATE_VECTORS=1 cargo test -p alexandria-verify --features attestation --test attestation_vectors
 ```
 
 Signing keys derive from fixed byte patterns, so regeneration is deterministic

@@ -3,10 +3,11 @@
 // evidence) or paste its text, confirm the extracted skills, and claim them as
 // provenance-tagged self-asserted credentials. Emits `claimed` with the count.
 // Used both in onboarding and on the standalone /skills/bootstrap page.
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { onProfileLocked } from '@/composables/useProfiles'
 import { useI18n } from 'vue-i18n'
 import { useSkillBootstrap, type DocType } from '@/composables/useSkillBootstrap'
-import LearningDecisionReview from '@/components/LearningDecisionReview.vue'
+import { useReviewedSkills } from '@/composables/useReviewedSkills'
 import { AppButton, AppBadge } from '@/components/ui'
 import type { SkillSuggestion } from '@/types'
 
@@ -23,25 +24,47 @@ const docTypes = computed<{ id: DocType; label: string; hint: string }[]>(() => 
 ])
 
 const text = ref('')
+const reviewSource = ref('')
+let submission = 0
 const fileName = ref('')
 const contentHash = ref<string | undefined>(undefined)
 const suggestions = ref<SkillSuggestion[]>([])
+const visibleSuggestions = useReviewedSkills(reviewSource, () => 'document_claim', suggestions)
 const chosen = ref<Set<string>>(new Set())
 const busy = ref(false)
 const error = ref('')
+/** The picked file gave no text (too large, too slow, unreadable or scanned). */
+const noTextFromFile = ref(false)
 
-watch(text, () => { suggestions.value = []; chosen.value = new Set() })
+watch([text, docType], () => {
+  submission++
+  reviewSource.value = ''
+  suggestions.value = []
+  chosen.value = new Set()
+  busy.value = false
+}, { flush: 'sync' })
+const remove = onProfileLocked(() => {
+  submission++
+  text.value = ''
+  fileName.value = ''
+  contentHash.value = undefined
+})
+onBeforeUnmount(() => { submission++; remove() })
 
 async function chooseFile() {
   error.value = ''
+  const request = ++submission
   const path = await pickFile()
-  if (!path) return
+  if (!path || request !== submission) return
   busy.value = true
+  noTextFromFile.value = false
   try {
     const picked = await readFile(path)
+    if (request !== submission) return
     contentHash.value = picked.hash
     fileName.value = path.split('/').pop() ?? path
     if (picked.text.trim()) text.value = picked.text
+    else noTextFromFile.value = true
   } catch (err) {
     error.value = String(err)
   } finally {
@@ -50,17 +73,23 @@ async function chooseFile() {
 }
 
 async function findSkills() {
+  const request = ++submission
+  const source = text.value
+  reviewSource.value = ''
   busy.value = true
   error.value = ''
   suggestions.value = []
   try {
-    suggestions.value = await extract(text.value)
+    const matches = await extract(source)
+    if (request !== submission) return
+    suggestions.value = matches
+    reviewSource.value = source
     chosen.value = new Set(suggestions.value.filter((s) => s.score >= 0.6).map((s) => s.skill_id))
     if (!suggestions.value.length) error.value = t('skills.bootstrap.noSkillsFound')
   } catch (err) {
-    error.value = String(err)
+    if (request === submission) error.value = String(err)
   } finally {
-    busy.value = false
+    if (request === submission) busy.value = false
   }
 }
 
@@ -71,7 +100,7 @@ function toggle(id: string) {
 }
 
 async function claim() {
-  const ids = suggestions.value.filter((s) => chosen.value.has(s.skill_id)).map((s) => s.skill_id)
+  const ids = visibleSuggestions.value.filter((s) => chosen.value.has(s.skill_id)).map((s) => s.skill_id)
   if (!ids.length) return
   busy.value = true
   try {
@@ -79,6 +108,7 @@ async function claim() {
     suggestions.value = []
     text.value = ''
     fileName.value = ''
+    noTextFromFile.value = false
     emit('claimed', n)
   } catch (err) {
     error.value = String(err)
@@ -107,6 +137,13 @@ async function claim() {
       <AppButton variant="outline" :loading="busy" @click="chooseFile">{{ $t('skills.bootstrap.chooseFile') }}</AppButton>
       <span class="text-muted-foreground">{{ fileName || $t('skills.bootstrap.filePlaceholder') }}</span>
     </div>
+    <p
+      v-if="noTextFromFile"
+      role="status"
+      class="-mt-2 rounded-md border border-warning/25 bg-warning/10 px-3 py-2 text-sm text-foreground"
+    >
+      {{ $t('skills.bootstrap.noTextFromFile') }}
+    </p>
     <textarea
       v-model="text"
       rows="6"
@@ -117,11 +154,10 @@ async function claim() {
       {{ $t('skills.bootstrap.findSkills') }}
     </AppButton>
 
-    <LearningDecisionReview :source="text" task="document_claim" @suggestion="s => { if (!suggestions.some(item => item.skill_id === s.skill_id)) suggestions.push(s) }" />
-    <div v-if="suggestions.length" class="space-y-2">
+    <div v-if="visibleSuggestions.length" class="space-y-2">
       <p class="text-sm text-muted-foreground">{{ $t('skills.bootstrap.confirmPrompt') }}</p>
       <label
-        v-for="s in suggestions"
+        v-for="s in visibleSuggestions"
         :key="s.skill_id"
         class="flex items-center gap-3 rounded-lg border border-border p-2.5 text-sm"
       >
@@ -135,6 +171,6 @@ async function claim() {
       </AppButton>
     </div>
 
-    <p v-if="error" class="text-sm text-error">{{ error }}</p>
+    <p v-if="error && !(visibleSuggestions.length && error === t('skills.bootstrap.noSkillsFound'))" class="text-sm text-error">{{ error }}</p>
   </div>
 </template>

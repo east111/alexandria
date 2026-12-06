@@ -331,7 +331,7 @@ pub fn submit_adaptive_impl(
     conn.execute(
         "UPDATE attempt_items SET submission_json = ?1, grader_cid = ?2, content_cid = ?3, \
              submission_cid = ?4, score = ?5, score_details = ?6, theta_after = ?7, \
-             se_after = ?8, graded_at = ?9 \
+             se_after = ?8, graded_at = ?9, plugin_manifest_cid = ?12 \
            WHERE attempt_id = ?10 AND item_id = ?11",
         params![
             serde_json::to_string(&serde_json::json!({ "selected_positions": selected }))
@@ -346,6 +346,7 @@ pub fn submit_adaptive_impl(
             now,
             attempt_id,
             item_id,
+            grade.manifest_cid,
         ],
     )
     .map_err(|e| e.to_string())?;
@@ -396,23 +397,101 @@ pub async fn assessment_finalize_adaptive(
         .await
         .map_err(|e| e.to_string())?;
     let now = now_rfc3339();
+    let trust = crate::sentinel::attestation::TrustConfig::from_profile();
+    // As in grading: a rehearsal learns what the credential will ask the
+    // platform for, the platform is asked with no database job running, and
+    // the committed pass uses the answer.
+    let request = {
+        let (issuer, attempt_id, now, trust) = (
+            issuer.clone(),
+            attempt_id.clone(),
+            now.clone(),
+            trust.clone(),
+        );
+        state
+            .db_executor
+            .execute(
+                DatabaseWorkload::Learner,
+                state.profile_lease(),
+                "assessment.finalize_adaptive.rehearse",
+                move |db| adaptive_evidence_request(db, &issuer, &attempt_id, &now, &trust),
+            )
+            .await?
+    };
+    let prepared = tokio::task::spawn_blocking(move || {
+        crate::credentials::PreparedEvidence::obtain(
+            request,
+            &crate::sentinel::attestation::NativeAttester,
+        )
+    })
+    .await
+    .map_err(|e| format!("evidence worker failed: {e}"))?;
     state
         .db_executor
         .execute(
             DatabaseWorkload::Learner,
             state.profile_lease(),
             "assessment.finalize_adaptive",
-            move |db| finalize_adaptive_impl(db, &issuer, &attempt_id, &now),
+            move |db| {
+                let evidence = crate::credentials::EvidenceSource {
+                    trust,
+                    attester: &prepared,
+                };
+                finalize_adaptive_pass(db, &issuer, &attempt_id, &now, &evidence, true)
+            },
         )
         .await
 }
 
-/// Core of `assessment_finalize_adaptive`, separated from Tauri state.
+/// Core of `assessment_finalize_adaptive`, separated from Tauri state, with
+/// this device's own platform as the evidence source.
 pub fn finalize_adaptive_impl(
     db: &crate::db::Database,
     issuer: &Issuer,
     attempt_id: &str,
     now: &str,
+) -> Result<GradeResult, String> {
+    let source = crate::credentials::EvidenceSource::native();
+    let request = adaptive_evidence_request(db, issuer, attempt_id, now, &source.trust)?;
+    let prepared = crate::credentials::PreparedEvidence::obtain(request, source.attester);
+    let evidence = crate::credentials::EvidenceSource {
+        trust: source.trust,
+        attester: &prepared,
+    };
+    finalize_adaptive_pass(db, issuer, attempt_id, now, &evidence, true)
+}
+
+/// The evidence a passing adaptive attempt's credential will ask for,
+/// learned from a finalize pass that is rolled back; `None` without a
+/// stored session attestation (no rehearsal is run).
+fn adaptive_evidence_request(
+    db: &crate::db::Database,
+    issuer: &Issuer,
+    attempt_id: &str,
+    now: &str,
+    trust: &crate::sentinel::attestation::TrustConfig,
+) -> Result<Option<crate::credentials::BindRequest>, String> {
+    if !crate::commands::assessment::attempt_session_attested(db.conn(), attempt_id)? {
+        return Ok(None);
+    }
+    let recorder = crate::credentials::RecordingAttester::default();
+    let rehearsal = crate::credentials::EvidenceSource {
+        trust: trust.clone(),
+        attester: &recorder,
+    };
+    finalize_adaptive_pass(db, issuer, attempt_id, now, &rehearsal, false)?;
+    Ok(recorder.take())
+}
+
+/// One finalize pass in a write transaction, committed only when `commit`
+/// is set; a rehearsal's writes are rolled back.
+fn finalize_adaptive_pass(
+    db: &crate::db::Database,
+    issuer: &Issuer,
+    attempt_id: &str,
+    now: &str,
+    evidence: &crate::credentials::EvidenceSource<'_>,
+    commit: bool,
 ) -> Result<GradeResult, String> {
     let issuer_did = issuer.did();
     let conn = db.conn();
@@ -512,6 +591,7 @@ pub fn finalize_adaptive_impl(
     )?;
 
     let mut credential_id = None;
+    let mut attestation_evidence = None;
     if passed {
         // Carry the per-item reproducibility triples and the ability estimate
         // into the credential, same shape as the fixed path.
@@ -530,6 +610,22 @@ pub fn finalize_adaptive_impl(
             .map_err(|e| e.to_string())?;
         for (g, c, s) in triples {
             evidence_refs.push(format!("grade:{g}:{c}:{s}"));
+        }
+        // The manifest hash of each plugin version that graded, as the fixed
+        // path and plugin credentials record it.
+        let manifests: Vec<String> = conn
+            .prepare(
+                "SELECT DISTINCT plugin_manifest_cid FROM attempt_items \
+                  WHERE attempt_id = ?1 AND score IS NOT NULL \
+                    AND plugin_manifest_cid IS NOT NULL ORDER BY plugin_manifest_cid",
+            )
+            .and_then(|mut s| {
+                s.query_map(params![attempt_id], |r| r.get(0))
+                    .and_then(|rows| rows.collect::<Result<Vec<_>, _>>())
+            })
+            .map_err(|e| e.to_string())?;
+        for manifest in manifests {
+            evidence_refs.push(format!("plugin_manifest:{manifest}"));
         }
         evidence_refs.push(format!("theta:{:.4}:se:{:.4}", estimate.theta, estimate.se));
         if let Some(ord) = attempt_ordinal {
@@ -555,8 +651,15 @@ pub fn finalize_adaptive_impl(
             integrity_session_id: integrity_session_id.clone(),
             integrity_policy: None,
         };
-        let vc = crate::credentials::issue(conn, issuer, &req, now).map_err(|e| e.to_string())?;
-        credential_id = Some(vc.id.ok_or("issued assessment credential has no ID")?);
+        let issued = crate::credentials::issue_with(conn, issuer, &req, now, evidence)
+            .map_err(|e| e.to_string())?;
+        credential_id = Some(
+            issued
+                .credential
+                .id
+                .ok_or("issued assessment credential has no ID")?,
+        );
+        attestation_evidence = Some(issued.evidence);
     }
 
     conn.execute(
@@ -566,6 +669,16 @@ pub fn finalize_adaptive_impl(
     )
     .map_err(|e| e.to_string())?;
 
+    if !commit {
+        // A rehearsal: everything above is rolled back with the transaction.
+        drop(tx);
+        return Ok(GradeResult {
+            score,
+            passed,
+            credential_id,
+            attestation_evidence,
+        });
+    }
     if passed {
         crate::aggregation::store::recompute_all_impl(conn, now).map_err(|e| e.to_string())?;
     }
@@ -575,6 +688,7 @@ pub fn finalize_adaptive_impl(
         score,
         passed,
         credential_id,
+        attestation_evidence,
     })
 }
 
@@ -735,7 +849,8 @@ mod tests {
             .iter()
             .find(|b| b.slug == "mcq")
             .unwrap();
-        registry::install_builtin(&db, dir.path(), mcq).unwrap();
+        registry::install_builtin(&db, dir.path(), crate::plugins::files::test_store(), mcq)
+            .unwrap();
 
         db.conn()
             .execute_batch(
@@ -857,33 +972,35 @@ mod tests {
         assert!(result.credential_id.is_some());
     }
 
+    /// An adaptive credential names the exact plugin version that graded
+    /// its items: the manifest hash of the installed MCQ plugin.
     #[test]
-    fn a_rotated_issuer_earns_the_credential_for_its_own_did() {
+    fn an_adaptive_credential_records_the_manifest_hash_that_graded() {
         let ctx = setup();
-        let rotated = SigningKey::from_bytes(&[10u8; 32]);
-        crate::crypto::key_registry::rotate_key(ctx.db.conn(), &ctx.did, &rotated).unwrap();
-        // A rotation takes effect at the wall clock; finalize after it.
-        let now = now_rfc3339();
-        let issuer = Issuer::rotated(ctx.db.conn(), ctx.did.clone(), rotated, &now).unwrap();
         let mut step = start(&ctx);
-        while !step.finished {
+        let mut guard = 0;
+        while !step.finished && guard < 20 {
             step = answer(&ctx, &step, true);
+            guard += 1;
         }
-        let result = finalize_adaptive_impl(&ctx.db, &issuer, &step.attempt_id, &now)
-            .expect("a rotated issuer finalizes its own attempt");
-        let json: String = ctx
+        let result = finalize_adaptive_impl(&ctx.db, &ctx.issuer, &step.attempt_id, NOW).unwrap();
+        let vc_json: String = ctx
             .db
             .conn()
             .query_row(
                 "SELECT signed_vc_json FROM credentials WHERE id = ?1",
-                [result.credential_id.unwrap()],
-                |r| r.get(0),
+                params![result.credential_id.unwrap()],
+                |row| row.get(0),
             )
             .unwrap();
-        let vc: serde_json::Value = serde_json::from_str(&json).unwrap();
-        let rotated_did = serde_json::json!(ctx.did.as_str());
-        assert_eq!(vc.pointer("/issuer"), Some(&rotated_did));
-        assert_eq!(vc.pointer("/credentialSubject/id"), Some(&rotated_did));
+        let reference = format!(
+            "plugin_manifest:{}",
+            crate::plugins::builtins::mcq_plugin_cid()
+        );
+        assert!(
+            vc_json.contains(&reference),
+            "credential should name {reference}: {vc_json}"
+        );
     }
 
     #[test]
@@ -934,11 +1051,6 @@ mod tests {
         )
         .unwrap_err()
         .contains("another learner"));
-        // A key that is not the learner's cannot sign as the learner at all.
-        assert!(matches!(
-            Issuer::rotated(ctx.db.conn(), ctx.did.clone(), other_key, NOW),
-            Err(crate::credentials::CredentialError::NotCurrentKey(_))
-        ));
         assert!(
             finalize_adaptive_impl(&ctx.db, &ctx.issuer, &step.attempt_id, NOW)
                 .unwrap()

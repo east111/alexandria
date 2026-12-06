@@ -32,6 +32,7 @@
 use std::time::Duration;
 
 use alexandria_ai::model::Limits;
+use alexandria_ai::{ModelChoices, Protocol};
 use alexandria_studio::{gate, provider as studio_provider};
 use serde::Serialize;
 use tauri::ipc::Channel;
@@ -43,7 +44,8 @@ use crate::ai_chat::store::{self, ChatBinding, ChatThread};
 use crate::ai_chat::turn::{self, PreparedMessage, StartedRun};
 use crate::ai_chat::vocab::{refuse, refused, ChatErrorCode};
 use crate::ai_chat::{action, error_code, now, ops};
-use crate::db::executor::DatabaseWorkload;
+use crate::db::executor::{DatabaseExecutor, DatabaseWorkload};
+use crate::profile::scope::ProfileLease;
 use crate::profile::scope::ProfileState as State;
 use crate::AppState;
 
@@ -211,17 +213,10 @@ pub async fn chat_save_draft(
     .await
 }
 
-/// Lists models offered by a connection. Sends no learning data.
-#[tauri::command]
-pub async fn chat_list_models(
-    state: State<'_, AppState>,
-    connection_id: String,
-) -> Result<Vec<String>, String> {
-    let (connection, key) = with_conn(&state, "chat.list-models", move |conn| {
-        ops::models_source(conn, &connection_id).map_err(|e| e.to_string())
-    })
-    .await?;
-    let target = studio_provider::connection(&connection).map_err(|e| {
+fn resolve_target(
+    connection: &alexandria_studio::model::StudioConnection,
+) -> Result<alexandria_ai::Connection, String> {
+    studio_provider::connection(connection).map_err(|e| {
         let reason = match &e {
             alexandria_studio::Error::Invalid(m) | alexandria_studio::Error::Unavailable(m) => {
                 m.clone()
@@ -229,27 +224,105 @@ pub async fn chat_list_models(
             other => other.to_string(),
         };
         refuse(ChatErrorCode::of_connection(&e), reason)
-    })?;
+    })
+}
+
+async fn list_saved_models(
+    executor: &DatabaseExecutor,
+    lease: &ProfileLease,
+    connection_id: String,
+) -> Result<Vec<String>, String> {
+    let (connection, key) = executor
+        .execute(
+            DatabaseWorkload::Learner,
+            lease.clone(),
+            "chat.list-models",
+            move |db| ops::models_source(db.conn(), &connection_id).map_err(|e| e.to_string()),
+        )
+        .await?;
+    let target = resolve_target(&connection)?;
     // A bad endpoint is refused before a sign-in is renewed.
     let resolved = target
         .resolve()
         .await
         .map_err(|e| format!("{}: {e}", error_code(&e)))?;
-    let key = crate::ai_auth::credential::bearer_for(
-        &state.db_executor,
-        &state.profile_lease(),
-        &connection,
-        key,
-        || Ok(()),
-    )
-    .await?;
+    let key = crate::ai_auth::credential::bearer_for(executor, lease, &connection, key, || Ok(()))
+        .await?;
+    listed_models(resolved, key.as_deref())
+        .await
+        .map(|choices| choices.models)
+}
+
+async fn listed_models(
+    resolved: alexandria_ai::Resolved,
+    key: Option<&str>,
+) -> Result<ModelChoices, String> {
     let adapter = resolved
-        .connect(key.as_deref(), Limits::default())
+        .connect(key, Limits::default())
         .map_err(|e| format!("{}: {e}", error_code(&e)))?;
     adapter
         .list_models()
         .await
+        .map(ModelChoices::from_listing)
         .map_err(|e| format!("{}: {e}", error_code(&e)))
+}
+
+async fn preview_models(
+    executor: &DatabaseExecutor,
+    lease: &ProfileLease,
+    endpoint: String,
+    location: String,
+    protocol: Protocol,
+    api_key: Option<String>,
+) -> Result<ModelChoices, String> {
+    let draft = executor
+        .execute(
+            DatabaseWorkload::Learner,
+            lease.clone(),
+            "chat.preview-models",
+            move |db| {
+                ops::preview_models_target(db.conn(), &endpoint, &location, protocol)
+                    .map_err(|e| e.to_string())
+            },
+        )
+        .await?;
+    let target = resolve_target(&draft)?;
+    let resolved = target
+        .resolve()
+        .await
+        .map_err(|e| format!("{}: {e}", error_code(&e)))?;
+    let key = api_key.as_deref().map(str::trim).filter(|k| !k.is_empty());
+    listed_models(resolved, key).await
+}
+
+/// Lists models offered by a saved connection. Sends no learning data.
+#[tauri::command]
+pub async fn chat_list_models(
+    state: State<'_, AppState>,
+    connection_id: String,
+) -> Result<Vec<String>, String> {
+    list_saved_models(&state.db_executor, &state.profile_lease(), connection_id).await
+}
+
+/// Lists models offered by an unsaved connection during setup and suggests a
+/// small model when one is listed. Saves nothing and sends no learning data.
+#[tauri::command]
+pub async fn chat_preview_models(
+    state: State<'_, AppState>,
+    endpoint: String,
+    location: String,
+    protocol: Protocol,
+    api_key: Option<String>,
+) -> Result<ModelChoices, String> {
+    preview_models(
+        &state.db_executor,
+        &state.profile_lease(),
+        endpoint,
+        location,
+        protocol,
+        api_key,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -387,7 +460,8 @@ pub async fn chat_start_run(
         let _ = on_event.send(event);
     };
     let lease = db.lease.clone();
-    let task = run::Run::new(begun, db, source, sink, slot);
+    let titles = run::ProviderTitle { db: db.clone() };
+    let task = run::Run::new(begun, db, source, sink, slot).titled_by(titles);
     state
         .profile_operations
         .spawn_job(async move {
@@ -588,4 +662,111 @@ pub async fn chat_list_artifacts(
         ops::saved_artifacts(conn).map_err(|e| e.to_string())
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use alexandria_ai::Protocol;
+    use alexandria_studio::model::StudioConnection;
+    use alexandria_studio::store as studio_store;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use super::*;
+    use crate::ai_chat::turn::fixtures::connection;
+    use crate::db::executor::DatabaseExecutor;
+    use crate::db::Database;
+    use crate::profile::scope::{Admission, ProfileLease};
+
+    struct TestEnv {
+        shared: Arc<Mutex<Option<Database>>>,
+        executor: DatabaseExecutor,
+        lease: ProfileLease,
+    }
+
+    impl TestEnv {
+        fn new() -> Self {
+            let db = Database::open_in_memory().unwrap();
+            db.run_migrations().unwrap();
+            let shared = Arc::new(Mutex::new(Some(db)));
+            let admission = Admission::default();
+            let session = admission.close();
+            assert!(admission.open(&session));
+            let lease = admission.admit(&session).unwrap();
+            Self {
+                executor: DatabaseExecutor::new(shared.clone()),
+                shared,
+                lease,
+            }
+        }
+
+        fn conn<T>(&self, f: impl FnOnce(&rusqlite::Connection) -> T) -> T {
+            let guard = self.shared.lock().unwrap();
+            f(guard.as_ref().unwrap().conn())
+        }
+    }
+
+    async fn serve_models(body: &'static str) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 2048];
+            let _ = socket.read(&mut buf).await;
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = socket.write_all(reply.as_bytes()).await;
+        });
+        endpoint
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn relisting_models_for_a_saved_connection_leaves_the_saved_model_unchanged() {
+        let endpoint = serve_models(
+            r#"{"data":[{"id":"qwen3-32b"},{"id":"llama3.2:3b"},{"id":"jev-1.13.0"}]}"#,
+        )
+        .await;
+        let env = TestEnv::new();
+        env.conn(|c| connection(c, "c1", "local", &endpoint, None));
+        let before = env.conn(|c| studio_store::connection(c, "c1").unwrap());
+        assert_eq!(before.value.model, "llama3.1:8b");
+
+        let choices = list_saved_models(&env.executor, &env.lease, "c1".into())
+            .await
+            .unwrap();
+        assert_eq!(choices, ["llama3.2:3b", "qwen3-32b"]);
+
+        let after = env.conn(|c| studio_store::connection(c, "c1").unwrap());
+        assert_eq!(after.value.model, before.value.model);
+        assert_eq!(after.revision, before.revision);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn previewing_models_for_setup_suggests_a_small_model_without_saving() {
+        let endpoint = serve_models(
+            r#"{"data":[{"id":"llama3.1:70b"},{"id":"llama3.2:3b"},{"id":"provider/jev-1.14.0"}]}"#,
+        )
+        .await;
+        let env = TestEnv::new();
+
+        let choices = preview_models(
+            &env.executor,
+            &env.lease,
+            endpoint,
+            "local".into(),
+            Protocol::Compatible,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(choices.suggested.as_deref(), Some("llama3.2:3b"));
+        assert_eq!(choices.models, vec!["llama3.1:70b", "llama3.2:3b"]);
+
+        let saved: Vec<alexandria_studio::model::StudioDocument<StudioConnection>> =
+            env.conn(|c| studio_store::list(c, "connection").unwrap());
+        assert!(saved.is_empty());
+    }
 }

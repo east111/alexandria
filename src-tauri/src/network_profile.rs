@@ -58,10 +58,23 @@ pub struct NetworkProfile {
     pub stake_registry_founder_keys: Vec<NamedVerifyingKey>,
     pub signed_bootstrap_registry_identity: ResourceIdentity,
     pub subject_qualification_policy_digests: Vec<String>,
+    /// `did:key` DIDs whose plugins are first-party (the built-ins' publisher).
+    /// Read through [`crate::plugins::publisher::is_first_party`].
+    pub first_party_plugin_publishers: Vec<String>,
+    /// Web sources of built-in plugin screen files, tried in order after the
+    /// device's own store and its peers. A file is fetched from
+    /// `{origin}/{release tag}/{BLAKE3}`; see [`Self::plugin_file_urls`].
+    #[serde(default)]
+    pub plugin_file_origins: Vec<String>,
     #[serde(default)]
     pub default_governance_anchor: Option<GovernanceAnchorIdentity>,
     pub cloud_https_origin: Option<String>,
     pub cloud_service_id: Option<String>,
+    /// The public verify page a share link points at: the link is this
+    /// address, `#`, then the share file. Absent until the page can read
+    /// share links; Share then offers the file only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verify_page_https_url: Option<String>,
     /// Play Integrity response keys from the Play Console. Absent until the
     /// developer downloads them; Android sessions then stay `local`.
     pub play_integrity_response_keys: Option<crate::sentinel::attestation::PlayIntegrityKeys>,
@@ -148,7 +161,34 @@ pub struct RelayProfile {
     pub dns_name: String,
     pub port: u16,
     pub fallback_ips: Vec<IpAddr>,
+    /// The transports the relay serves: at least one, none repeated, `tcp`
+    /// always among them. Bootstrap dials QUIC only to relays that list it.
+    pub transports: Vec<RelayTransport>,
     pub registry_https_origin: String,
+}
+
+impl RelayProfile {
+    /// Whether the relay serves `transport`.
+    pub fn serves(&self, transport: RelayTransport) -> bool {
+        self.transports.contains(&transport)
+    }
+}
+
+/// A transport a relay in the profile serves.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum RelayTransport {
+    Tcp,
+    Quic,
+}
+
+impl std::fmt::Display for RelayTransport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            RelayTransport::Tcp => "tcp",
+            RelayTransport::Quic => "quic",
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -287,6 +327,7 @@ impl NetworkProfile {
                     ));
                 }
             }
+            validate_relay_transports(&relay.dns_name, &relay.transports)?;
             validate_https_origin(&relay.registry_https_origin)?;
         }
 
@@ -341,6 +382,34 @@ impl NetworkProfile {
             "subject qualification policy digest",
             &self.subject_qualification_policy_digests,
         )?;
+        if self.first_party_plugin_publishers.is_empty() {
+            return invalid("at least one first-party plugin publisher is required");
+        }
+        let mut publishers = HashSet::new();
+        for publisher in &self.first_party_plugin_publishers {
+            alexandria_verify::did::parse_did_key(publisher).map_err(|e| {
+                NetworkProfileError::Invalid(format!(
+                    "invalid first-party plugin publisher {publisher}: {e}"
+                ))
+            })?;
+            if !publishers.insert(publisher.as_str()) {
+                return invalid(format!(
+                    "duplicate first-party plugin publisher: {publisher}"
+                ));
+            }
+        }
+        let mut origins = HashSet::new();
+        for origin in &self.plugin_file_origins {
+            validate_https_page(origin)?;
+            if origin.ends_with('/') {
+                return invalid(format!(
+                    "plugin file origin must not end with '/': {origin}"
+                ));
+            }
+            if !origins.insert(origin.as_str()) {
+                return invalid(format!("duplicate plugin file origin: {origin}"));
+            }
+        }
         if let Some(anchor) = &self.default_governance_anchor {
             decode_32_byte_hex("default governance DAO id", &anchor.dao_id)?;
             decode_32_byte_hex(
@@ -356,6 +425,10 @@ impl NetworkProfile {
                 validate_identifier("cloud_service_id", service_id)?;
             }
             _ => return invalid("cloud_https_origin and cloud_service_id must be set together"),
+        }
+
+        if let Some(page) = &self.verify_page_https_url {
+            validate_https_page(page)?;
         }
 
         if let Some(keys) = &self.play_integrity_response_keys {
@@ -422,6 +495,15 @@ impl NetworkProfile {
 
         reject_placeholders(self)?;
         Ok(())
+    }
+
+    /// Where to download the screen file with BLAKE3 `blake3` of the release
+    /// tagged `release_tag`, one address per origin, in profile order.
+    pub fn plugin_file_urls(&self, release_tag: &str, blake3: &str) -> Vec<String> {
+        self.plugin_file_origins
+            .iter()
+            .map(|origin| format!("{origin}/{release_tag}/{blake3}"))
+            .collect()
     }
 
     pub fn verify_embedded_resources(&self) -> Result<(), NetworkProfileError> {
@@ -513,6 +595,32 @@ fn validate_identifier(field: &str, value: &str) -> Result<(), NetworkProfileErr
     Ok(())
 }
 
+/// A relay's `transports`: at least one, none repeated, and `tcp` among
+/// them, since circuit addresses and the PROXY protocol path are TCP only.
+/// Unknown values never get here: the decoder refuses them.
+fn validate_relay_transports(
+    dns_name: &str,
+    transports: &[RelayTransport],
+) -> Result<(), NetworkProfileError> {
+    if transports.is_empty() {
+        return invalid(format!("relay {dns_name} must list at least one transport"));
+    }
+    let mut seen = HashSet::new();
+    for transport in transports {
+        if !seen.insert(transport) {
+            return invalid(format!(
+                "relay {dns_name} lists transport {transport} more than once"
+            ));
+        }
+    }
+    if !transports.contains(&RelayTransport::Tcp) {
+        return invalid(format!(
+            "relay {dns_name} must list tcp among its transports"
+        ));
+    }
+    Ok(())
+}
+
 fn validate_dns_name(value: &str) -> Result<(), NetworkProfileError> {
     reject_blank("relay dns_name", value)?;
     if value.len() > 253
@@ -534,19 +642,34 @@ fn validate_dns_name(value: &str) -> Result<(), NetworkProfileError> {
 }
 
 fn validate_https_origin(value: &str) -> Result<(), NetworkProfileError> {
+    let url = public_https_url("origin", value)?;
+    if !matches!(url.path(), "" | "/") {
+        return invalid(format!("invalid public HTTPS origin: {value}"));
+    }
+    Ok(())
+}
+
+/// A public HTTPS page address that a `#` fragment can be appended to: an
+/// origin, optionally with a path.
+fn validate_https_page(value: &str) -> Result<(), NetworkProfileError> {
+    public_https_url("page", value).map(drop)
+}
+
+/// `value` parsed as an `https` URL with a host and no credentials, query or
+/// fragment.
+fn public_https_url(what: &str, value: &str) -> Result<Url, NetworkProfileError> {
     let url = Url::parse(value)
-        .map_err(|e| NetworkProfileError::Invalid(format!("invalid HTTPS origin: {e}")))?;
+        .map_err(|e| NetworkProfileError::Invalid(format!("invalid HTTPS {what}: {e}")))?;
     if url.scheme() != "https"
         || url.host_str().is_none()
         || !url.username().is_empty()
         || url.password().is_some()
         || url.query().is_some()
         || url.fragment().is_some()
-        || !matches!(url.path(), "" | "/")
     {
-        return invalid(format!("invalid public HTTPS origin: {value}"));
+        return invalid(format!("invalid public HTTPS {what}: {value}"));
     }
-    Ok(())
+    Ok(url)
 }
 
 fn decode_32_byte_hex(field: &str, value: &str) -> Result<[u8; 32], NetworkProfileError> {
@@ -632,6 +755,7 @@ fn reject_placeholders(profile: &NetworkProfile) -> Result<(), NetworkProfileErr
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn valid_profile() -> NetworkProfile {
         NetworkProfile::parse(EMBEDDED_PREPROD_JSON).unwrap()
@@ -677,6 +801,57 @@ mod tests {
         assert_eq!(profile.protocol_namespace, "/alexandria/preprod");
         assert!(profile.cloud_https_origin.is_none());
         assert!(profile.committee_instance_id.is_none());
+    }
+
+    #[test]
+    fn first_party_publishers_must_be_unique_did_keys() {
+        let profile = valid_profile();
+        assert!(!profile.first_party_plugin_publishers.is_empty());
+
+        let mut empty = profile.clone();
+        empty.first_party_plugin_publishers.clear();
+        assert!(empty.validate().is_err());
+
+        let mut malformed = profile.clone();
+        malformed.first_party_plugin_publishers = vec!["did:web:example.com".into()];
+        assert!(malformed.validate().is_err());
+
+        let mut duplicated = profile.clone();
+        let publisher = duplicated.first_party_plugin_publishers[0].clone();
+        duplicated.first_party_plugin_publishers.push(publisher);
+        assert!(duplicated.validate().is_err());
+    }
+
+    #[test]
+    fn plugin_file_origins_are_unique_public_https_addresses() {
+        let profile = valid_profile();
+        assert!(!profile.plugin_file_origins.is_empty());
+        let origin = profile.plugin_file_origins[0].clone();
+        assert!(origin.starts_with("https://"));
+        assert_eq!(
+            profile.plugin_file_urls("v1.2.3", "ab12"),
+            vec![format!("{origin}/v1.2.3/ab12")]
+        );
+
+        for bad in [
+            "http://example.com/files",
+            "https://example.com/files/",
+            "https://example.com/files?x=1",
+            "https://user@example.com/files",
+            "not a url",
+        ] {
+            let mut profile = valid_profile();
+            profile.plugin_file_origins = vec![bad.into()];
+            assert!(profile.validate().is_err(), "{bad} was accepted");
+        }
+
+        let mut duplicated = valid_profile();
+        duplicated.plugin_file_origins.push(origin);
+        assert!(duplicated.validate().is_err());
+
+        let mut none = valid_profile();
+        none.plugin_file_origins.clear();
+        none.validate().unwrap();
     }
 
     #[test]
@@ -830,6 +1005,28 @@ mod tests {
     }
 
     #[test]
+    fn the_verify_page_is_an_https_address_a_fragment_can_follow() {
+        assert!(valid_profile().verify_page_https_url.is_none());
+        for good in ["https://verify.example", "https://verify.example/check"] {
+            let mut profile = valid_profile();
+            profile.verify_page_https_url = Some(good.into());
+            assert!(profile.validate().is_ok(), "{good}");
+        }
+        for bad in [
+            "http://verify.example/check",
+            "https://verify.example/check#v1.",
+            "https://verify.example/check#",
+            "https://verify.example/check?share=1",
+            "https://user@verify.example/check",
+            "verify.example/check",
+        ] {
+            let mut profile = valid_profile();
+            profile.verify_page_https_url = Some(bad.into());
+            assert!(profile.validate().is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn protocol_namespace_is_bound_to_network_identity() {
         let mut profile = valid_profile();
         profile.network_id = "other-network".into();
@@ -844,6 +1041,82 @@ mod tests {
         profile.cloud_https_origin = Some("https://placeholder.example".into());
         profile.cloud_service_id = Some("cloud-a".into());
         assert!(profile.validate().is_err());
+    }
+
+    /// The embedded profile with the first relay's `transports` replaced by
+    /// `value` (or removed when `None`), parsed.
+    fn parse_with_transports(
+        value: Option<serde_json::Value>,
+    ) -> Result<NetworkProfile, NetworkProfileError> {
+        let mut doc: serde_json::Value = serde_json::from_slice(EMBEDDED_PREPROD_JSON).unwrap();
+        let relay = doc["relays"][0].as_object_mut().unwrap();
+        match value {
+            Some(value) => relay.insert("transports".into(), value),
+            None => relay.remove("transports"),
+        };
+        NetworkProfile::parse(&serde_json::to_vec(&doc).unwrap())
+    }
+
+    #[test]
+    fn embedded_relays_list_tcp() {
+        let profile = valid_profile();
+        for relay in &profile.relays {
+            assert!(
+                relay.serves(RelayTransport::Tcp),
+                "relay {} does not list tcp",
+                relay.dns_name
+            );
+        }
+    }
+
+    #[test]
+    fn relay_transports_accept_tcp_alone_or_with_quic() {
+        for good in [
+            json!(["tcp"]),
+            json!(["tcp", "quic"]),
+            json!(["quic", "tcp"]),
+        ] {
+            let profile = parse_with_transports(Some(good.clone()))
+                .unwrap_or_else(|e| panic!("{good} refused: {e}"));
+            assert_eq!(
+                profile.relays[0].serves(RelayTransport::Quic),
+                good.as_array().unwrap().contains(&json!("quic"))
+            );
+        }
+    }
+
+    #[test]
+    fn relay_transports_refuse_a_missing_field_or_an_unknown_value() {
+        for (value, what) in [
+            (None, "missing field"),
+            (Some(json!(["tcp", "udp"])), "unknown value"),
+            (Some(json!(["TCP"])), "unknown value"),
+            (Some(json!("tcp")), "not a list"),
+            (Some(json!(null)), "null"),
+        ] {
+            assert!(
+                matches!(
+                    parse_with_transports(value),
+                    Err(NetworkProfileError::InvalidJson(_))
+                ),
+                "{what} was accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn relay_transports_refuse_an_empty_repeated_or_tcp_less_list() {
+        for (value, expected) in [
+            (json!([]), "at least one transport"),
+            (json!(["tcp", "tcp"]), "more than once"),
+            (json!(["tcp", "quic", "quic"]), "more than once"),
+            (json!(["quic"]), "must list tcp"),
+        ] {
+            let error = parse_with_transports(Some(value.clone()))
+                .expect_err("profile accepted")
+                .to_string();
+            assert!(error.contains(expected), "{value}: {error}");
+        }
     }
 
     #[test]

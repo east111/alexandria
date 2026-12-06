@@ -86,6 +86,7 @@ pub(super) const PROPOSALS: &[(&str, &str, &str, &str)] = &[
     ("web", "sf_web", "Proposal: set a performance budget for published web development projects", "Testing proposal: Web Development capstone submissions should ship under an agreed performance budget measured on a mid-range phone. Propose the budget, the measurement tool and the exceptions process."),
     ("civics", "sf_civics", "Proposal: require a source list on civic engagement discussion posts", "Testing proposal: posts in Civic Engagement that make factual claims should link their sources, with moderators able to request them before a post is promoted. Discuss the trade-off between rigour and participation."),
     ("leadership", "sf_leadership", "Proposal: require a written decision record for team-wide changes", "Testing proposal: Leadership & Management courses should teach a short decision record (options, choice, reasons, who decided) and ask learners to write one for any change that affects a whole team. Discuss how long it should be and when it is overkill."),
+    ("languages", "sf_languages", "Proposal: pair every spoken-English review task with a peer reviewer", "Testing proposal: Languages courses that ask learners to record speaking tasks should let a peer who has finished the course review them when no tutor is available, using the same pronunciation, fluency and grammar rubric. Discuss how peer reviews should count and how to keep them kind and useful."),
 ];
 
 fn subject_field_name(conn: &Connection, id: &str) -> Result<Option<String>, String> {
@@ -143,18 +144,29 @@ pub(super) fn catalog(db: &Database) -> Result<Vec<SeedResource>, String> {
         .filter(|c| c["kind"] == "course")
     {
         let id = c["id"].as_str().ok_or("Missing course ID")?;
-        let dependencies = if id == "course_plugin_demo" {
-            vec![
+        let mut dependencies: Vec<String> = match id {
+            "course_plugin_demo" => vec![
                 "plugin:music-reviews",
+                "plugin:workout-assist",
+                "plugin:model-explorer",
+                "plugin:chart-maker",
+                "plugin:language-lab",
                 "plugin:irl-review",
                 "plugin:editors",
-            ]
-            .into_iter()
-            .map(str::to_owned)
-            .collect()
-        } else {
-            vec![]
-        };
+            ],
+            "course_english_hindi_101" => vec!["plugin:irl-review", "plugin:language-lab"],
+            _ => vec![],
+        }
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        if id == "course_english_hindi_101" {
+            dependencies.extend(
+                super::demo_resources::lesson_videos()?
+                    .iter()
+                    .map(|v| format!("media:{}", v.id)),
+            );
+        }
         add(
             format!("course:{id}"),
             c["title"].as_str().unwrap_or(id).into(),
@@ -219,6 +231,17 @@ pub(super) fn catalog(db: &Database) -> Result<Vec<SeedResource>, String> {
                 exists(db.conn(), table, column, &row_id)?,
             );
         }
+    }
+    for video in super::demo_resources::lesson_videos()? {
+        let cid = super::demo_resources::media_cid(&video.id)?;
+        add(
+            format!("media:{}", video.id),
+            video.title,
+            "Media",
+            "Bundled narrated lesson video with synthetic narration.".into(),
+            vec![],
+            exists(db.conn(), "pins", "cid", &cid)?,
+        );
     }
     for r in resources["media"]
         .as_array()
@@ -396,12 +419,19 @@ pub(super) fn install(
     plugins_dir: &std::path::Path,
     item: &SeedResource,
 ) -> Result<(), String> {
-    install_prepared(db, plugins_dir, item, None)
+    install_prepared(
+        db,
+        plugins_dir,
+        crate::plugins::files::test_store(),
+        item,
+        None,
+    )
 }
 
 fn install_prepared(
     db: &Database,
     plugins_dir: &std::path::Path,
+    store: &crate::plugins::files::DeviceStore,
     item: &SeedResource,
     prepared: Option<&PreparedGrader>,
 ) -> Result<(), String> {
@@ -418,7 +448,13 @@ fn install_prepared(
                 .iter()
                 .find(|b| b.slug == id)
                 .ok_or("Unknown plugin")?;
-            crate::plugins::registry::install_builtin_prepared(db, plugins_dir, bundle, prepared)?;
+            crate::plugins::registry::install_builtin_prepared(
+                db,
+                plugins_dir,
+                store,
+                bundle,
+                prepared,
+            )?;
             let manifest = crate::plugins::manifest::parse_and_validate(bundle.manifest_json)?;
             let cid = crate::plugins::verifier::compute_plugin_cid(bundle.manifest_json);
             let announcement = crate::plugins::catalog::announcement_from_manifest(
@@ -527,6 +563,7 @@ pub async fn dev_seed_run(
         )
         .await?;
     let plugins_dir = state.plugins_dir()?;
+    let store = super::plugins::device_store(&state)?;
     let mut results = vec![];
     let mut failed = BTreeSet::new();
     let total = items.len();
@@ -568,6 +605,7 @@ pub async fn dev_seed_run(
                 if existing {
                     return Ok("kept".to_string());
                 }
+                super::plugins::fetch_screen(&state, bundle).await?;
                 if let Some(bytes) = bundle.grader_wasm {
                     report(results.len(), SeedPhase::Compiling);
                     let lease = state.profile_lease();
@@ -614,6 +652,7 @@ pub async fn dev_seed_run(
                 }
             }
             let dir = plugins_dir.clone();
+            let store = store.clone();
             let item = item.clone();
             state
                 .db_executor
@@ -628,7 +667,7 @@ pub async fn dev_seed_run(
                             .ok_or("Resource no longer available")?
                             .installed;
                         if !existing {
-                            install_prepared(db, &dir, &item, prepared.as_ref())?;
+                            install_prepared(db, &dir, &store, &item, prepared.as_ref())?;
                         }
                         Ok(if existing { "kept" } else { "added" }.to_string())
                     },
@@ -786,11 +825,14 @@ mod tests {
         for item in &selected {
             install(&db, dir.path(), item).unwrap();
         }
-        assert_eq!(count(&db, "courses"), 11);
+        assert_eq!(count(&db, "courses"), 12);
         assert_eq!(count(&db, "classrooms"), 3);
-        assert_eq!(count(&db, "plugin_installed"), 9);
-        assert_eq!(count(&db, "question_banks"), 15);
-        assert_eq!(count(&db, "developer_discussion_drafts"), 14);
+        assert_eq!(
+            count(&db, "plugin_installed"),
+            crate::plugins::builtins::BUILTIN_PLUGINS.len() as i64
+        );
+        assert_eq!(count(&db, "question_banks"), 25);
+        assert_eq!(count(&db, "developer_discussion_drafts"), 15);
         assert_eq!(count(&db, "discussion_events"), 0);
         assert_eq!(count(&db, "assessment_attempts"), 0);
         assert_eq!(count(&db, "credentials"), 0);

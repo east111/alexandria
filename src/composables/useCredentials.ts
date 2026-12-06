@@ -6,7 +6,8 @@ import type {
   CreatePresentationRequest,
   CredentialAnchorState,
   CredentialBundle,
-  CredentialTrust,
+  CredentialShare,
+  CredentialTrustView,
   DerivedSkillState,
   IssueCredentialRequest,
   PinboardCommitment,
@@ -102,10 +103,14 @@ export function useCredentials() {
     )
   }
 
-  /** Provenance of a stored credential; `null` when it is not stored locally. */
+  /**
+   * What the credential views state about a stored credential's trust:
+   * provenance, suspension and coverage statement. `null` when it is not
+   * stored locally.
+   */
   async function trust(credentialId: string) {
     return run(() =>
-      invoke<CredentialTrust | null>('get_credential_trust', { credentialId }),
+      invoke<CredentialTrustView | null>('get_credential_trust', { credentialId }),
     )
   }
 
@@ -142,6 +147,15 @@ export function useCredentials() {
   /** Returns the JCS-canonical bundle string, ready to write to disk. */
   async function exportBundle() {
     return run(() => invoke<string>('export_credentials_bundle'))
+  }
+
+  /**
+   * Share one credential: its share file, the share link when one can be
+   * offered (else `link_withheld` says why), and the share file verified as
+   * a checker would.
+   */
+  async function share(credentialId: string) {
+    return run(() => invoke<CredentialShare>('share_credential', { credentialId }))
   }
 
   // --- Selective-disclosure presentations ---
@@ -234,6 +248,7 @@ export function useCredentials() {
     verify,
     trust,
     exportBundle,
+    share,
     coverageStatement,
 
     // integrity anchors

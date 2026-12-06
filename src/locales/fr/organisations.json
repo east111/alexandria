@@ -13,6 +13,9 @@
     "noCloud": "Aucun Alexandria Cloud n'est encore configuré pour ce réseau : les organisations ne peuvent donc pas vous joindre ici.",
     "noCloudDev": "Les développeurs peuvent en indiquer un dans les réglages développeur.",
     "openDeveloper": "Ouvrir les réglages développeur",
+    "interviewsTitle": "Entretiens",
+    "interviewsDesc": "Les invitations, les entretiens à venir et les offres des organisations, ainsi que vos places dans un jury, se trouvent sur la page Entretiens.",
+    "interviewsOpen": "Ouvrir Entretiens",
     "cloudLabel": "Adresse d'Alexandria Cloud",
     "cloudDesc": "Utiliser un autre Alexandria Cloud, par exemple un serveur local. Laisser vide pour celui du réseau.",
     "cloudSaved": "Enregistré.",
@@ -28,13 +31,9 @@
     "checking": "Vérification…",
     "empty": "Rien ne vous attend.",
     "expires": "Expire le {when}",
-    "noteLabel": "Note à l'organisation (facultatif)",
-    "answered": "Réponse envoyée : {status}",
     "kind": {
       "access": "Souhaite voir vos compétences",
-      "assessment": "Demande d'évaluation",
-      "interview": "Invitation à un entretien",
-      "offer": "Offre"
+      "assessment": "Demande d'évaluation"
     },
     "access": {
       "purpose": "Motif : {purpose}",
@@ -48,7 +47,14 @@
       "syncNote": "Garder à jour leur envoie une copie actualisée chaque fois que ces compétences changent, jusqu'à ce que vous arrêtiez de partager.",
       "notNowNote": "« Pas maintenant » masque cette demande jusqu'au redémarrage de l'application. Ils n'en sont pas informés.",
       "shared": "Partagé avec {org}.",
-      "sharedSync": "Partagé avec {org}. Ce sera tenu à jour."
+      "sharedSync": "Partagé avec {org}. Ce sera tenu à jour.",
+      "ask": "Demander à {guardian} d'autoriser",
+      "askSeveral": "Demander à vos tuteurs d'autoriser",
+      "askSync": "Demander à partager et garder à jour",
+      "askNote": "{guardian} répond sur son propre appareil. {org} n'est pas informé de votre demande.",
+      "askNoteSeveral": "Vos tuteurs répondent sur leurs propres appareils. {org} n'est pas informé de votre demande.",
+      "asked": "{guardian} a reçu la demande d'autoriser le partage avec {org}.",
+      "askedSeveral": "Vos tuteurs ont reçu la demande d'autoriser le partage avec {org}."
     },
     "assessment": {
       "skill": "Compétence : {skill}",
@@ -61,37 +67,30 @@
       "share": "Partager avec cette organisation",
       "received": "Reçu. Leur vérification : {outcome}"
     },
-    "interview": {
-      "where": "Où",
-      "meetingLink": "Lien de la réunion",
-      "inAlexandria": "Dans Alexandria",
-      "toBeArranged": "À organiser par l'organisation",
-      "followsRun": "Fait suite à votre évaluation",
-      "chooseTime": "Choisissez un horaire",
-      "accept": "Accepter",
-      "decline": "Refuser",
-      "mode": {
-        "video": "Appel vidéo",
-        "call": "Appel téléphonique",
-        "inPerson": "En personne",
-        "alexandria": "Dans Alexandria"
+    "guardian": {
+      "waiting": "En attente de {guardian}",
+      "waitingSeveral": "En attente de vos tuteurs",
+      "waitingNote": "Rien n'est envoyé à {org} tant que {guardian} n'a pas autorisé. {org} n'est pas informé de votre demande.",
+      "waitingNoteSeveral": "Rien n'est envoyé à {org} tant que l'un de vos tuteurs n'a pas autorisé. {org} n'est pas informé de votre demande.",
+      "chose": "Votre choix",
+      "choseRecords": "Traces d'apprentissage : {courses}",
+      "choseResponses": "réponses individuelles comprises",
+      "choseSync": "Mis à jour chaque fois que ces compétences changent",
+      "identifier": {
+        "pairwise": "Les traces portent un identifiant créé uniquement pour {org}",
+        "real_did": "Les traces portent votre identité Alexandria",
+        "proposed": "Les traces portent l'identifiant proposé par {org}"
       },
-      "integrityAsked": "Ils vous demandent de lancer la vérification d'intégrité d'Alexandria pendant l'appel. Vous décidez en rejoignant, et vous pouvez refuser."
-    },
-    "offer": {
-      "starts": "Début le {date}",
-      "accept": "Accepter l'offre",
-      "decline": "Refuser l'offre"
-    },
-    "history": {
-      "title": "Vos réponses ({count})",
-      "accepted": "Acceptée",
-      "declined": "Refusée"
-    },
-    "upcoming": {
-      "title": "Entretiens à venir",
-      "join": "Rejoindre l'entretien",
-      "opensSoon": "Ouvre 15 minutes avant"
+      "cancel": "Annuler la demande",
+      "declined": "{guardian} n'a pas autorisé ce partage. Rien n'a été envoyé à {org}. Vous pouvez choisir à nouveau et redemander.",
+      "dismiss": "Masquer",
+      "expiredLabel": "Expirée",
+      "expired": "Cette demande a expiré avant la réponse de {guardian}. Rien n'a été envoyé à {org}.",
+      "expiredSeveral": "Cette demande a expiré avant la réponse de vos tuteurs. Rien n'a été envoyé à {org}.",
+      "expiredAfterAllow": "{guardian} a autorisé ce partage après l'expiration de la demande : rien n'a été envoyé. {org} peut vous envoyer une nouvelle demande.",
+      "allowedSending": "Autorisé par {guardian}. Partage avec {org} en cours.",
+      "allowedFailed": "Envoi impossible pour l'instant : {error}. Il sera retenté.",
+      "noGuardian": "Associez d'abord un tuteur dans les Réglages, puis demandez-lui d'autoriser ce partage."
     }
   },
   "access": {
@@ -124,12 +123,25 @@
       "withdraw": "Retirer"
     },
     "views": {
-      "heading": "Consultations récentes",
+      "heading": "Accès récents",
       "empty": "Personne n'a encore consulté.",
       "named": "{who} de {where} a ouvert votre dossier",
       "aggregate": "{where} vous a compté dans un rapport qui ne nommait personne",
-      "module": "sur {module}"
-    }
+      "module": "sur {module}",
+      "forwarded": "Copié dans le propre entrepôt d'enregistrements de {organisation}",
+      "recordStore": "Lu via l'entrepôt d'enregistrements de {organisation}",
+      "roles": {
+        "instructor": "Un formateur",
+        "administrator": "Un administrateur",
+        "someone": "Quelqu'un"
+      }
+    },
+    "allowedBy": "Autorisé par {guardian} · {date}",
+    "withdrawnNotice": "{guardian} a retiré le partage avec {org}. Plus rien n'est envoyé, et l'Alexandria Cloud de {org} supprime ce qu'il a reçu dans le cadre de ce partage.",
+    "withdrawnOn": "Retiré par {guardian} le {date}",
+    "syncWaiting": "En attente de l'autorisation de {guardian} pour garder ce partage à jour.",
+    "syncWaitingSeveral": "En attente de l'autorisation de vos tuteurs pour garder ce partage à jour.",
+    "dismiss": "Masquer"
   },
   "problems": {
     "heading": "Vérification impossible",
@@ -145,5 +157,10 @@
     "nothingToPublish": "Choisissez au moins une compétence et enregistrez avant de publier.",
     "keepUpToDate": "Garder ma fiche à jour",
     "keepNote": "Republie automatiquement votre fiche chaque fois que les compétences choisies changent."
+  },
+  "panelLink": {
+    "title": "Ouvrir cet entretien ?",
+    "body": "Ce lien ouvre un entretien hébergé sur {host}. Alexandria contactera ce serveur, qui verra votre adresse réseau.",
+    "open": "Ouvrir l'entretien"
   }
 }

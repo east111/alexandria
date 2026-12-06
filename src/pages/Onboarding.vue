@@ -150,6 +150,11 @@ const importMnemonic = ref('')
 const password = ref('')
 const confirmPassword = ref('')
 const error = ref('')
+// A submit-time summary goes stale as soon as the learner edits the fields it
+// describes (it kept saying the passwords differ after they matched).
+watch([username, displayName, password, confirmPassword], () => {
+  if (step.value === 'password') error.value = ''
+})
 const biometricHint = ref('')
 const biometricAvailable = ref(false)
 const enableBiometricOnSetup = ref(false)
@@ -484,7 +489,7 @@ function enterApp() {
       <Starfield />
     </div>
 
-    <div class="relative z-10 flex flex-1 flex-col">
+    <div class="relative flex flex-1 flex-col">
       <div class="onb-frame grid flex-1 lg:grid-cols-[300px_minmax(0,1fr)]" :class="{ 'onb-frame--macos': isMac }">
         <aside class="onb-rail hidden lg:flex lg:flex-col">
           <div class="onb-glyph">
@@ -582,7 +587,7 @@ function enterApp() {
         <button
           v-if="vaultExists"
           class="w-full mt-3 py-2 text-sm text-primary hover:underline transition-colors"
-          @click="router.replace('/unlock')"
+          @click="router.replace('/profiles')"
         >
           {{ $t('onboarding.welcome.signIn') }}
         </button>
@@ -675,7 +680,7 @@ function enterApp() {
         </div>
 
         <div v-if="isMinor" class="card p-4 mb-4 border-warning bg-warning/5">
-          <p class="text-sm text-warning font-medium">
+          <p class="text-sm text-warning-text font-medium">
             {{ $t('onboarding.birthdate.minorNotice') }}
           </p>
         </div>
@@ -760,7 +765,7 @@ function enterApp() {
                   class="w-full ps-8 pe-3 py-2 text-sm rounded-md border border-border bg-background focus:outline-none focus:ring-2 focus:ring-ring"
                 >
               </div>
-              <p class="mt-1 text-xs" :class="username && !usernameValid ? 'text-warning' : 'text-muted-foreground'">
+              <p class="mt-1 text-xs" :class="username && !usernameValid ? 'text-warning-text' : 'text-muted-foreground'">
                 {{ $t('onboarding.password.usernameHint') }}
               </p>
               <p v-if="availability === 'checking'" class="mt-0.5 text-xs text-muted-foreground">
@@ -772,7 +777,7 @@ function enterApp() {
               <p v-else-if="availability === 'taken'" class="mt-0.5 text-xs text-error">
                 {{ $t('onboarding.password.usernameTaken', { handle: username.trim().toLowerCase() }) }}
               </p>
-              <p v-else-if="availability === 'unknown'" class="mt-0.5 text-xs text-warning">
+              <p v-else-if="availability === 'unknown'" class="mt-0.5 text-xs text-warning-text">
                 {{ $t('onboarding.password.usernameUnknown') }}
               </p>
             </div>
@@ -838,7 +843,7 @@ function enterApp() {
         </div>
 
         <div class="card p-4 mb-4 border-warning bg-warning/5">
-          <p class="text-sm text-warning font-medium">
+          <p class="text-sm text-warning-text font-medium">
             {{ $t('onboarding.password.noRecoveryWarning') }}
           </p>
         </div>
@@ -970,7 +975,7 @@ function enterApp() {
         </div>
 
         <div class="card p-4 mb-6 border-warning bg-warning/5">
-          <p class="text-sm text-warning font-medium">
+          <p class="text-sm text-warning-text font-medium">
             {{ $t('onboarding.backup.warning') }}
           </p>
         </div>
@@ -1106,7 +1111,7 @@ function enterApp() {
         </p>
 
         <div v-if="isMinor" class="card p-4 mb-4 border-warning bg-warning/5 text-start">
-          <p class="text-sm text-warning font-medium">
+          <p class="text-sm text-warning-text font-medium">
             {{ $t('guardian.consent.terms') }}
           </p>
         </div>
@@ -1152,8 +1157,19 @@ function enterApp() {
 }
 .onb-rail {
   padding: 1.875rem 1.75rem;
-  background: linear-gradient(180deg, rgb(20, 27, 42), rgb(15, 21, 34));
+  /* A panel in the theme's card colour, beside the page background. */
+  background: var(--app-card);
   border-inline-end: 1px solid var(--app-border);
+}
+/* Keep the step rail in place while a long step scrolls; otherwise its
+   heading slides up under the macOS traffic lights. */
+@media (min-width: 1024px) {
+  .onb-rail {
+    position: sticky;
+    top: 0;
+    align-self: start;
+    min-height: 100vh;
+  }
 }
 /* macOS: the window uses an Overlay title bar with traffic-light controls at
    top-left (see tauri.conf trafficLightPosition). This page is full-bleed with
@@ -1176,20 +1192,18 @@ function enterApp() {
   box-shadow: 0 6px 18px -6px var(--app-primary);
   margin-bottom: 1.625rem;
 }
-/* The rail is a fixed dark navy panel (matching the study) in both themes, so
-   its text is pinned light rather than following the theme foreground token. */
 .onb-lead {
   font-size: 1.1875rem;
   font-weight: 650;
   line-height: 1.32;
   letter-spacing: -0.015em;
-  color: rgb(249, 250, 251);
+  color: var(--app-card-foreground);
   margin: 0;
   text-wrap: balance;
 }
 .onb-lead-sub {
   font-size: 0.8125rem;
-  color: rgb(156, 163, 175);
+  color: var(--app-muted-foreground);
   margin: 0.375rem 0 1.875rem;
   line-height: 1.5;
 }
@@ -1207,7 +1221,7 @@ function enterApp() {
   gap: 0.75rem;
   padding: 0.5625rem 0;
   font-size: 0.8125rem;
-  color: rgb(156, 163, 175);
+  color: var(--app-muted-foreground);
 }
 .onb-step__n {
   width: 1.5rem;
@@ -1218,7 +1232,7 @@ function enterApp() {
   place-items: center;
   font-size: 0.6875rem;
   font-weight: 700;
-  border: 1.5px solid rgb(55, 65, 81);
+  border: 1.5px solid var(--app-border);
   background: transparent;
   transition: border-color var(--duration-fast), background-color var(--duration-fast), box-shadow var(--duration-fast);
 }
@@ -1226,7 +1240,7 @@ function enterApp() {
   font-weight: 500;
 }
 .onb-step--done {
-  color: rgb(249, 250, 251);
+  color: var(--app-card-foreground);
 }
 .onb-step--done .onb-step__n {
   background: var(--app-primary);
@@ -1234,7 +1248,7 @@ function enterApp() {
   border-color: var(--app-primary);
 }
 .onb-step--now {
-  color: rgb(249, 250, 251);
+  color: var(--app-card-foreground);
   font-weight: 600;
 }
 .onb-step--now .onb-step__n {

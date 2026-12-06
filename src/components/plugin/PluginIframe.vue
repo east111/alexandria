@@ -41,6 +41,7 @@
 
 import { ref, shallowRef, onMounted, onBeforeUnmount, watch, computed } from 'vue'
 import type { PluginCapability } from '@/types'
+import { parsePluginProgress, type PluginProgress } from '@/utils/pluginProgress'
 import { isAndroid, currentPlatform } from '@/composables/usePlatform'
 
 const props = defineProps<{
@@ -71,6 +72,9 @@ const props = defineProps<{
   content: unknown
   /** Opaque persisted state (JSON-serializable). */
   state: unknown
+  /** Current values of the plugin's manifest-declared settings (defaults
+   *  filled in, host widgets excluded). Sent as `init.settings`. */
+  settings?: Record<string, unknown>
   /** `learn` | `author` | `review`. Passed through in init. */
   mode: 'learn' | 'author' | 'review'
   locale?: string
@@ -104,6 +108,8 @@ const emit = defineEmits<{
   /** Plugin requested the host's native file picker. Host resolves via
    *  [`resolvePickFiles`] with the selected files. */
   (e: 'pick-files', requestId: number, options: unknown): void
+  /** Plugin started, updated or (with `null`) ended its setup progress. */
+  (e: 'progress', progress: PluginProgress | null): void
   /** Host-internal error (sandbox escape attempt, malformed message, etc.). */
   (e: 'error', message: string): void
 }>()
@@ -293,6 +299,7 @@ function onPluginMessage(ev: MessageEvent) {
         payload: {
           content: props.content,
           state: props.state,
+          settings: props.settings ?? {},
           mode: props.mode,
           granted_capabilities: props.grantedCapabilities,
           locale: props.locale ?? 'en',
@@ -354,6 +361,11 @@ function onPluginMessage(ev: MessageEvent) {
           ? (payload.optional_advisory_score as number)
           : null
       emit('complete', progress, advisory)
+      sendResponse(msg.request_id, null)
+      return
+    }
+    case 'progress': {
+      emit('progress', parsePluginProgress(msg.payload))
       sendResponse(msg.request_id, null)
       return
     }
@@ -462,7 +474,15 @@ function resolveSubmit(requestId: number, payload: unknown, error?: string) {
 
 function resolvePickFiles(requestId: number, payload: unknown, error?: string) {
   if (!pendingResponses.delete(requestId)) return
-  sendResponse(requestId, payload, error)
+  // Posted as-is: file bytes are typed arrays, which the JSON round-trip in
+  // `sendResponse` would turn into empty objects. The host builds this payload
+  // from plain values, so there are no reactive proxies to strip.
+  hostPort.value?.postMessage({
+    api_version: API_VERSION,
+    response_id: requestId,
+    payload,
+    error: error ?? null,
+  })
 }
 
 /** Host resolves a pending `emit_event` request with a custom payload

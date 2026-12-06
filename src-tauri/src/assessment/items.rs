@@ -49,6 +49,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::db::Database;
 use crate::plugins::grade_contract::{ProbeRecord, ScoreRecord};
+use crate::plugins::identity::PluginRef;
 use crate::plugins::registry;
 
 #[cfg(desktop)]
@@ -98,8 +99,8 @@ pub struct GradeEngine<'a> {
 pub struct GradeEngine<'a>(std::marker::PhantomData<&'a ()>);
 
 /// Kind of gradeable item. `Mcq` is host-provided and graded by the built-in
-/// `mcq-grader`; `Plugin` delegates to the grader named by the item's
-/// `plugin_cid`.
+/// `mcq-grader`; `Plugin` delegates to the grader of the plugin the item
+/// names (manifest id + minimum version).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ItemKind {
@@ -131,7 +132,8 @@ pub struct AssessmentItem {
     pub id: String,
     pub item_kind: ItemKind,
     pub skill_id: String,
-    pub plugin_cid: Option<String>,
+    /// The plugin a `plugin` item is shown and graded in. `None` for `mcq`.
+    pub plugin: Option<PluginRef>,
     pub content_public: serde_json::Value,
     pub grader_private: Option<serde_json::Value>,
     pub difficulty: u8,
@@ -154,6 +156,8 @@ pub struct ServedItem {
 pub struct ItemGrade {
     pub score: f64,
     pub details: serde_json::Value,
+    /// Manifest hash of the exact plugin version that graded.
+    pub manifest_cid: String,
     pub grader_cid: String,
     pub content_cid: String,
     pub submission_cid: String,
@@ -164,20 +168,24 @@ pub fn load_item(db: &Database, item_id: &str) -> Result<Option<AssessmentItem>,
     let row = db
         .conn()
         .query_row(
-            "SELECT id, item_kind, skill_id, plugin_cid, content_public, grader_private, \
-                    difficulty, points \
+            "SELECT id, item_kind, skill_id, plugin_id, plugin_min_version, content_public, \
+                    grader_private, difficulty, points \
                FROM assessment_items WHERE id = ?1",
             [item_id],
             |r| {
+                let plugin = r
+                    .get::<_, Option<String>>(3)?
+                    .zip(Some(r.get::<_, Option<String>>(4)?.unwrap_or_default()))
+                    .map(|(id, min)| PluginRef::new(id, min));
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                    r.get::<_, String>(4)?,
-                    r.get::<_, Option<String>>(5)?,
-                    r.get::<_, i64>(6)?,
-                    r.get::<_, f64>(7)?,
+                    plugin,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, Option<String>>(6)?,
+                    r.get::<_, i64>(7)?,
+                    r.get::<_, f64>(8)?,
                 ))
             },
         )
@@ -187,7 +195,7 @@ pub fn load_item(db: &Database, item_id: &str) -> Result<Option<AssessmentItem>,
             other => Err(other.to_string()),
         })?;
 
-    let Some((id, kind, skill_id, plugin_cid, public, private, difficulty, points)) = row else {
+    let Some((id, kind, skill_id, plugin, public, private, difficulty, points)) = row else {
         return Ok(None);
     };
 
@@ -195,7 +203,7 @@ pub fn load_item(db: &Database, item_id: &str) -> Result<Option<AssessmentItem>,
         id,
         item_kind: ItemKind::parse(&kind)?,
         skill_id,
-        plugin_cid,
+        plugin,
         content_public: serde_json::from_str(&public)
             .map_err(|e| format!("item content_public is not valid JSON: {e}"))?,
         grader_private: private
@@ -272,36 +280,42 @@ pub fn map_selection_to_original(selected_positions: &[usize], option_order: &[u
 /// Where a grader's bytes live on disk, plus the CID that must match them.
 struct ResolvedGrader {
     cid: String,
+    /// Manifest hash of the installed version that grades.
+    plugin_cid: String,
     #[cfg(desktop)]
     install_path: String,
 }
 
-/// Resolve which grader runs an item.
+/// Resolve which grader runs an item: the installed version that serves the
+/// plugin the item names ([`registry::resolve`]).
 ///
 /// `Mcq` items resolve to the built-in `mcq` plugin, which is installed at
-/// startup — its CID is derived from the embedded manifest bytes, so it
-/// cannot be recorded in a migration that runs before installation.
+/// startup, at the version this binary ships.
 fn resolve_grader(db: &Database, item: &AssessmentItem) -> Result<ResolvedGrader, String> {
-    let plugin_cid = match item.item_kind {
-        ItemKind::Mcq => crate::plugins::builtins::mcq_plugin_cid(),
+    let plugin_ref = match item.item_kind {
+        ItemKind::Mcq => crate::plugins::builtins::mcq_plugin_ref(),
         ItemKind::Plugin => item
-            .plugin_cid
+            .plugin
             .clone()
-            .ok_or_else(|| format!("plugin item {} has no plugin_cid", item.id))?,
+            .ok_or_else(|| format!("plugin item {} names no plugin", item.id))?,
     };
 
-    let installed = registry::get_installed(db, &plugin_cid)?
-        .ok_or_else(|| format!("grader plugin not installed: {plugin_cid}"))?;
-    let manifest = registry::get_manifest(db, &plugin_cid)?;
+    let installed = registry::resolve(db, &plugin_ref)?.ok_or_else(|| {
+        format!(
+            "grader plugin not installed: {} {}",
+            plugin_ref.plugin_id, plugin_ref.min_version
+        )
+    })?;
+    let manifest =
+        crate::plugins::manifest::parse_and_validate(installed.manifest_json.as_bytes())?;
     let grader = manifest
         .grader
         .as_ref()
-        .ok_or_else(|| format!("plugin {plugin_cid} declares no grader"))?;
-    #[cfg(not(desktop))]
-    let _ = installed;
+        .ok_or_else(|| format!("plugin {} declares no grader", plugin_ref.plugin_id))?;
 
     Ok(ResolvedGrader {
         cid: grader.cid.clone(),
+        plugin_cid: installed.plugin_cid,
         #[cfg(desktop)]
         install_path: installed.install_path,
     })
@@ -345,6 +359,7 @@ pub fn grade_item(
         // reason to reject the attempt — clamp and carry on.
         score: record.score.clamp(0.0, 1.0),
         details: record.details,
+        manifest_cid: resolved.plugin_cid,
         grader_cid: resolved.cid,
         content_cid,
         submission_cid,
@@ -384,10 +399,10 @@ fn run_prober(
 ) -> Result<Option<ProbeRecord>, String> {
     use std::path::Path;
 
-    let wasm_path = Path::new(&resolved.install_path).join(registry::GRADER_FILENAME);
-    let cwasm_path = Path::new(&resolved.install_path).join(registry::grader_cwasm_filename());
-    let wasm_bytes = std::fs::read(&wasm_path)
-        .map_err(|e| format!("failed to read grader.wasm for item {}: {e}", item.id))?;
+    let bundle_dir = Path::new(&resolved.install_path);
+    let cwasm_path = bundle_dir.join(registry::grader_cwasm_filename());
+    let wasm_bytes = registry::load_grader(bundle_dir, &resolved.plugin_cid, &resolved.cid)
+        .map_err(|e| format!("grader for item {}: {e}", item.id))?;
     let envelope = crate::plugins::grade_contract::ProbeInput {
         version: crate::plugins::grade_contract::PROBE_ENVELOPE_VERSION.to_string(),
         content: content.clone(),
@@ -433,22 +448,12 @@ fn run_grader(
 ) -> Result<ScoreRecord, String> {
     use std::path::Path;
 
-    let wasm_path = Path::new(&resolved.install_path).join(registry::GRADER_FILENAME);
-    let cwasm_path = Path::new(&resolved.install_path).join(registry::grader_cwasm_filename());
-
-    let wasm_bytes = std::fs::read(&wasm_path)
-        .map_err(|e| format!("failed to read grader.wasm for item {}: {e}", item.id))?;
-
-    // Re-check the bytes against the declared CID. Install already verified
-    // the manifest signature, but a grader.wasm swapped on disk next to a
-    // valid manifest would otherwise grade unnoticed.
-    let computed = blake3::hash(&wasm_bytes).to_hex().to_string();
-    if computed != resolved.cid {
-        return Err(format!(
-            "grader.wasm hash mismatch for item {}: manifest declared {}, on-disk is {computed}",
-            item.id, resolved.cid
-        ));
-    }
+    // Built-ins load from the binary, community graders from disk; both are
+    // checked against the declared CID before they run.
+    let bundle_dir = Path::new(&resolved.install_path);
+    let cwasm_path = bundle_dir.join(registry::grader_cwasm_filename());
+    let wasm_bytes = registry::load_grader(bundle_dir, &resolved.plugin_cid, &resolved.cid)
+        .map_err(|e| format!("grader for item {}: {e}", item.id))?;
 
     let envelope = GradeInput {
         version: "1".to_string(),
@@ -551,7 +556,7 @@ mod tests {
             id: "item_1".into(),
             item_kind: ItemKind::Mcq,
             skill_id: "skill_x".into(),
-            plugin_cid: None,
+            plugin: None,
             content_public: serde_json::json!({
                 "kind": if correct.len() == 1 { "single" } else { "multi" },
                 "prompt": "q?",
@@ -665,7 +670,7 @@ mod tests {
     fn normalize_passes_non_mcq_submissions_through() {
         let mut item = mcq(&[0], 2);
         item.item_kind = ItemKind::Plugin;
-        item.plugin_cid = Some("cid".into());
+        item.plugin = Some(PluginRef::new("did:key:z6MkAuthor#editor", "1.0.0"));
         let submitted = serde_json::json!({ "source": "print(1)" });
         let out = normalize_submission(&item, &submitted, None).unwrap();
         assert_eq!(out, submitted);
@@ -727,7 +732,8 @@ mod e2e {
             .iter()
             .find(|b| b.slug == "mcq")
             .expect("mcq bundle is a builtin");
-        registry::install_builtin(&db, dir.path(), mcq).expect("install mcq");
+        registry::install_builtin(&db, dir.path(), crate::plugins::files::test_store(), mcq)
+            .expect("install mcq");
 
         Fixture {
             db,
@@ -881,7 +887,7 @@ mod e2e {
     }
 
     #[test]
-    fn plugin_item_without_a_plugin_cid_is_rejected() {
+    fn plugin_item_naming_no_plugin_is_rejected() {
         let f = fixture();
         f.db.conn()
             .execute(
@@ -895,7 +901,7 @@ mod e2e {
         let err = grade_item(&f.db, &f.engine(), &item, &serde_json::json!({}), None)
             .unwrap_err()
             .to_string();
-        assert!(err.contains("no plugin_cid"), "unexpected error: {err}");
+        assert!(err.contains("names no plugin"), "unexpected error: {err}");
     }
 
     #[test]

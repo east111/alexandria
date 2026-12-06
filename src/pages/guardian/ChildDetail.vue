@@ -12,7 +12,7 @@ import NotebookTime from '@/components/guardian/NotebookTime.vue'
 import NotebookEvidence from '@/components/guardian/NotebookEvidence.vue'
 import { useGuardianNotebookRefresh } from '@/composables/useGuardianNotebookRefresh'
 import type { GuardianActivityItemRecord, GuardianNotebook, GuardianLinkInfo } from '@/types'
-import GuardianAiRequests from '@/components/guardian/GuardianAiRequests.vue'
+import GuardianRequests from '@/components/guardian/GuardianRequests.vue'
 
 const { invoke } = useLocalApi()
 const route = useRoute()
@@ -215,7 +215,7 @@ function pct(v: number | null): string {
           <div aria-hidden="true" class="mt-1 h-3 rounded-sm border border-border"><div class="notebook-pattern h-full" :style="{ width: pct(point.score) }" /></div>
         </div>
       </section>
-      <GuardianAiRequests :link-id="linkId" />
+      <GuardianRequests :link-id="linkId" :ward-name="book?.display_name || link?.peer_display_name || $t('guardian.detail.unnamedChild')" />
       <section class="space-y-2 rounded-xl border border-border bg-card p-5">
         <h2 class="font-semibold">{{ $t('guardian.detail.recentActivity') }}</h2>
         <p v-if="!history.length">{{ $t('guardian.notebook.nothing') }}</p>

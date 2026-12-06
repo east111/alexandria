@@ -128,7 +128,13 @@ export function shortcutName(def: ShortcutDefinition): string {
 /** Reactive map of id → ShortcutDefinition. Shared across all consumers. */
 const shortcuts: Record<string, ShortcutDefinition> = reactive({})
 /** Registered action handlers keyed by shortcut id. */
-const handlers = new Map<string, Set<() => void>>()
+/**
+ * A handler for a shortcut. One with `when` is scoped: it runs only while
+ * `when` holds, and then it takes the key from the unscoped handlers (the
+ * search of the surface that has focus, ahead of the app-wide search).
+ */
+interface ActionHandler { run: () => void; when?: () => boolean }
+const handlers = new Map<string, Set<ActionHandler>>()
 let listenerInstalled = false
 let initialized = false
 
@@ -250,10 +256,12 @@ function onKeydown(e: KeyboardEvent) {
     if (!matches(e, def.keys)) continue
     // For non-modifier shortcuts (like "/"), skip when typing in a field.
     if (!def.keys.mod && isEditableTarget(e.target)) continue
-    const actionHandlers = handlers.get(id)
-    if (actionHandlers && actionHandlers.size > 0) {
+    const all = [...handlers.get(id) ?? []]
+    const scoped = all.filter(handler => handler.when?.())
+    const due = scoped.length > 0 ? scoped : all.filter(handler => !handler.when)
+    if (due.length > 0) {
       e.preventDefault()
-      for (const fn of actionHandlers) fn()
+      for (const handler of due) handler.run()
       return
     }
   }
@@ -274,15 +282,18 @@ function installListener() {
 
 /**
  * Register a handler for a named shortcut. Multiple components can
- * register for the same id; all handlers fire. Automatically unregistered
- * when the calling component unmounts.
+ * register for the same id; all handlers fire. A handler given `when` is
+ * scoped: while `when` returns true it runs instead of the unscoped ones,
+ * and otherwise it does not run. Automatically unregistered when the
+ * calling component unmounts.
  */
-function registerAction(id: string, handler: () => void) {
+function registerAction(id: string, handler: () => void, options: { when?: () => boolean } = {}) {
+  const entry: ActionHandler = { run: handler, when: options.when }
   if (!handlers.has(id)) handlers.set(id, new Set())
-  handlers.get(id)!.add(handler)
+  handlers.get(id)!.add(entry)
 
   onUnmounted(() => {
-    handlers.get(id)?.delete(handler)
+    handlers.get(id)?.delete(entry)
     if (handlers.get(id)?.size === 0) handlers.delete(id)
   })
 }

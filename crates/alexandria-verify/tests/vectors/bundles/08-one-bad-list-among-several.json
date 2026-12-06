@@ -1,0 +1,212 @@
+{
+  "description": "Three credentials. The first and third name a good signed list on which neither is set; the second names a list whose document was altered. Only the second is pending: one bad list does not hide the other results.",
+  "verificationTime": "2026-06-01T00:00:00Z",
+  "policy": {
+    "reject_expired": true,
+    "require_integrity_anchor": false,
+    "allowed_types": [
+      "FormalCredential",
+      "AssessmentCredential",
+      "AttestationCredential",
+      "RoleCredential",
+      "DerivedCredential",
+      "SelfAssertion"
+    ],
+    "reject_suspended": true,
+    "reject_superseded": true
+  },
+  "bundle": {
+    "credentials": [
+      {
+        "@context": [
+          "https://www.w3.org/ns/credentials/v2"
+        ],
+        "credentialStatus": [
+          {
+            "id": "urn:uuid:bundle-revocation-list#revocation-1",
+            "statusListCredential": "urn:uuid:bundle-revocation-list",
+            "statusListIndex": "1",
+            "statusPurpose": "revocation",
+            "type": "BitstringStatusListEntry"
+          }
+        ],
+        "credentialSubject": {
+          "evidenceRefs": [],
+          "id": "did:key:z6MknENeHzKx2gvkZPqYvz8B7xCyTeJHfH6FvnHSBJAEeagD",
+          "level": 3,
+          "score": 0.9,
+          "skillId": "skill_vector"
+        },
+        "id": "urn:uuid:bundle-credential-first",
+        "issuer": "did:key:z6MkvwtuLDu19TcdGubq4U8c81JmgULwCSrdExbBCCZ6oVQT",
+        "proof": {
+          "created": "2026-01-01T00:00:00Z",
+          "cryptosuite": "eddsa-jcs-2022",
+          "proofPurpose": "assertionMethod",
+          "proofValue": "z2jN6d1PEJEQeHmMJKvp6RTJ4DZ1oCyHWrPmCcpgzt6XkC8B9aAt7bMNmutT3CrQ8yiaL347pewZXGotbJB8Bog73",
+          "type": "DataIntegrityProof",
+          "verificationMethod": "did:key:z6MkvwtuLDu19TcdGubq4U8c81JmgULwCSrdExbBCCZ6oVQT#z6MkvwtuLDu19TcdGubq4U8c81JmgULwCSrdExbBCCZ6oVQT"
+        },
+        "type": [
+          "VerifiableCredential",
+          "FormalCredential"
+        ],
+        "validFrom": "2026-01-01T00:00:00Z"
+      },
+      {
+        "@context": [
+          "https://www.w3.org/ns/credentials/v2"
+        ],
+        "credentialStatus": [
+          {
+            "id": "urn:uuid:bundle-revocation-list-2#revocation-2",
+            "statusListCredential": "urn:uuid:bundle-revocation-list-2",
+            "statusListIndex": "2",
+            "statusPurpose": "revocation",
+            "type": "BitstringStatusListEntry"
+          }
+        ],
+        "credentialSubject": {
+          "evidenceRefs": [],
+          "id": "did:key:z6MknENeHzKx2gvkZPqYvz8B7xCyTeJHfH6FvnHSBJAEeagD",
+          "level": 3,
+          "score": 0.9,
+          "skillId": "skill_vector"
+        },
+        "id": "urn:uuid:bundle-credential-second",
+        "issuer": "did:key:z6MkvwtuLDu19TcdGubq4U8c81JmgULwCSrdExbBCCZ6oVQT",
+        "proof": {
+          "created": "2026-01-01T00:00:00Z",
+          "cryptosuite": "eddsa-jcs-2022",
+          "proofPurpose": "assertionMethod",
+          "proofValue": "z53kzUULoNTsATjaUd4Ndxa8u9P8eJu7wR13rpnziuck2ArL4qTy3mVu3a3DR2RLMezYy77a6oFg4UTpddLShTNUD",
+          "type": "DataIntegrityProof",
+          "verificationMethod": "did:key:z6MkvwtuLDu19TcdGubq4U8c81JmgULwCSrdExbBCCZ6oVQT#z6MkvwtuLDu19TcdGubq4U8c81JmgULwCSrdExbBCCZ6oVQT"
+        },
+        "type": [
+          "VerifiableCredential",
+          "FormalCredential"
+        ],
+        "validFrom": "2026-01-01T00:00:00Z"
+      },
+      {
+        "@context": [
+          "https://www.w3.org/ns/credentials/v2"
+        ],
+        "credentialStatus": [
+          {
+            "id": "urn:uuid:bundle-revocation-list#revocation-4",
+            "statusListCredential": "urn:uuid:bundle-revocation-list",
+            "statusListIndex": "4",
+            "statusPurpose": "revocation",
+            "type": "BitstringStatusListEntry"
+          }
+        ],
+        "credentialSubject": {
+          "evidenceRefs": [],
+          "id": "did:key:z6MknENeHzKx2gvkZPqYvz8B7xCyTeJHfH6FvnHSBJAEeagD",
+          "level": 3,
+          "score": 0.9,
+          "skillId": "skill_vector"
+        },
+        "id": "urn:uuid:bundle-credential-third",
+        "issuer": "did:key:z6MkvwtuLDu19TcdGubq4U8c81JmgULwCSrdExbBCCZ6oVQT",
+        "proof": {
+          "created": "2026-01-01T00:00:00Z",
+          "cryptosuite": "eddsa-jcs-2022",
+          "proofPurpose": "assertionMethod",
+          "proofValue": "z55qzogSt6Liog7Tu75r8m1sPhnUMw6bTy6tzLfRHCBU37x2gqRecXQeejyLWLiVXK34gxXPLr2c2JmtAazhp1TMp",
+          "type": "DataIntegrityProof",
+          "verificationMethod": "did:key:z6MkvwtuLDu19TcdGubq4U8c81JmgULwCSrdExbBCCZ6oVQT#z6MkvwtuLDu19TcdGubq4U8c81JmgULwCSrdExbBCCZ6oVQT"
+        },
+        "type": [
+          "VerifiableCredential",
+          "FormalCredential"
+        ],
+        "validFrom": "2026-01-01T00:00:00Z"
+      }
+    ],
+    "format_version": "alexandria-credential-bundle/2.0",
+    "status_list_credentials": [
+      {
+        "@context": [
+          "https://www.w3.org/ns/credentials/v2"
+        ],
+        "credentialSubject": {
+          "encodedList": "uH4sIAAAAAAAA_-3AMQEAAADCoPVPbQwfKAAAAAAAAAAAAAAAAAAAAOBthtJUqwBAAAA",
+          "id": "urn:uuid:bundle-revocation-list#list",
+          "statusPurpose": "revocation",
+          "type": "BitstringStatusList"
+        },
+        "id": "urn:uuid:bundle-revocation-list",
+        "issuer": "did:key:z6MkvwtuLDu19TcdGubq4U8c81JmgULwCSrdExbBCCZ6oVQT",
+        "proof": {
+          "created": "2026-05-20T00:00:00Z",
+          "cryptosuite": "eddsa-jcs-2022",
+          "proofPurpose": "assertionMethod",
+          "proofValue": "zBLD8CRW67kZGjQX2DydbSFs6C4h1QvLJxp97dkUT5wN8gpi9Sbso18DC2cE7RMs9KVHczKJhcQ5ZQE1XHzjGHdG",
+          "type": "DataIntegrityProof",
+          "verificationMethod": "did:key:z6MkvwtuLDu19TcdGubq4U8c81JmgULwCSrdExbBCCZ6oVQT#z6MkvwtuLDu19TcdGubq4U8c81JmgULwCSrdExbBCCZ6oVQT"
+        },
+        "type": [
+          "VerifiableCredential",
+          "BitstringStatusListCredential"
+        ],
+        "validFrom": "2026-05-20T00:00:00Z"
+      },
+      {
+        "@context": [
+          "https://www.w3.org/ns/credentials/v2"
+        ],
+        "credentialSubject": {
+          "encodedList": "uH4sIAAAAAAAA_-3AMQEAAADCoPVPbQwfKAAAAAAAAAAAAAAAAAAAAOBthtJUqwBAAAA",
+          "id": "urn:uuid:bundle-revocation-list-2#list",
+          "statusPurpose": "revocation",
+          "type": "BitstringStatusList"
+        },
+        "id": "urn:uuid:bundle-revocation-list-2",
+        "issuer": "did:key:z6MkvwtuLDu19TcdGubq4U8c81JmgULwCSrdExbBCCZ6oVQT",
+        "proof": {
+          "created": "2026-05-20T00:00:00Z",
+          "cryptosuite": "eddsa-jcs-2022",
+          "proofPurpose": "assertionMethod",
+          "proofValue": "z5WRLL5Nv9JqyauNkMpRCuyRdv8gAEHpRBqUpAkxdag9osJmZyS7VG7UzztwGrrVjPQeLiHT7apiBMpaKz8HMQzXY",
+          "type": "DataIntegrityProof",
+          "verificationMethod": "did:key:z6MkvwtuLDu19TcdGubq4U8c81JmgULwCSrdExbBCCZ6oVQT#z6MkvwtuLDu19TcdGubq4U8c81JmgULwCSrdExbBCCZ6oVQT"
+        },
+        "type": [
+          "VerifiableCredential",
+          "BitstringStatusListCredential"
+        ],
+        "validFrom": "2026-05-20T00:00:00Z"
+      }
+    ]
+  },
+  "expect": [
+    {
+      "credentialId": "urn:uuid:bundle-credential-first",
+      "acceptanceDecision": "accept",
+      "pendingReasons": [],
+      "revoked": false,
+      "suspended": false,
+      "statusValidFrom": "2026-05-20T00:00:00Z"
+    },
+    {
+      "credentialId": "urn:uuid:bundle-credential-second",
+      "acceptanceDecision": "pending",
+      "pendingReasons": [
+        "status_list_unavailable"
+      ],
+      "revoked": false,
+      "suspended": false
+    },
+    {
+      "credentialId": "urn:uuid:bundle-credential-third",
+      "acceptanceDecision": "accept",
+      "pendingReasons": [],
+      "revoked": false,
+      "suspended": false,
+      "statusValidFrom": "2026-05-20T00:00:00Z"
+    }
+  ]
+}

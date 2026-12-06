@@ -14,6 +14,35 @@ pub const SUPPORTED_API_VERSION: &str = "1";
 /// Default iframe entry if the manifest doesn't override it.
 pub const DEFAULT_ENTRY: &str = "ui/index.html";
 
+/// Every platform the app runs on, in manifest spelling.
+pub const ALL_PLATFORMS: [&str; 5] = ["macos", "windows", "linux", "ios", "android"];
+
+/// Longest accepted `test_record` reference.
+pub const MAX_TEST_RECORD_LEN: usize = 2048;
+
+/// The platforms a manifest leaves out, in [`ALL_PLATFORMS`] order.
+pub fn missing_platforms(manifest: &PluginManifest) -> Vec<&'static str> {
+    ALL_PLATFORMS
+        .iter()
+        .copied()
+        .filter(|p| !manifest.platforms.iter().any(|q| q == p))
+        .collect()
+}
+
+/// Community plugins must declare every platform (spec decision 16): a
+/// learner on any device can take a course that uses one. Installing one
+/// that does not is refused, and a publishing tool can run the same check.
+pub fn require_every_platform(manifest: &PluginManifest) -> Result<(), String> {
+    let missing = missing_platforms(manifest);
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "this plugin does not declare every platform Alexandria runs on; its manifest leaves out: {}",
+        missing.join(", ")
+    ))
+}
+
 /// Parse the manifest JSON bytes and run structural validation.
 /// Does *not* verify the signature — that's `verifier::verify_manifest`.
 pub fn parse_and_validate(bytes: &[u8]) -> Result<PluginManifest, String> {
@@ -43,6 +72,7 @@ pub fn validate(manifest: &PluginManifest) -> Result<(), String> {
     if manifest.version.trim().is_empty() {
         return Err("plugin manifest 'version' must be non-empty".into());
     }
+    crate::plugins::identity::parse_version(&manifest.version)?;
     if manifest.kinds.is_empty() {
         return Err("plugin manifest must declare at least one kind".into());
     }
@@ -84,13 +114,26 @@ pub fn validate(manifest: &PluginManifest) -> Result<(), String> {
     // We don't reject the manifest here — the *load* path is the
     // right place to decide what a Phase-1 host will actually run.
 
+    // A visual editor runs in the plugin's screen, so it needs one. A graded
+    // plugin may have one too: its saved configuration is public (published
+    // by hash), so it must hold nothing the grader keeps secret. The host
+    // refuses an `author_config` carrying `grader_private`.
+    if manifest.authoring && !manifest.kinds.contains(&PluginKind::Interactive) {
+        return Err("visual authoring requires an interactive plugin".into());
+    }
+
     // Platforms must be a subset of the known set.
     for p in &manifest.platforms {
-        if !matches!(
-            p.as_str(),
-            "macos" | "windows" | "linux" | "ios" | "android"
-        ) {
+        if !ALL_PLATFORMS.contains(&p.as_str()) {
             return Err(format!("unknown platform '{p}' in manifest"));
+        }
+    }
+
+    if let Some(record) = &manifest.test_record {
+        if record.trim().is_empty() || record.len() > MAX_TEST_RECORD_LEN {
+            return Err(format!(
+                "test_record must be a non-empty reference of at most {MAX_TEST_RECORD_LEN} characters"
+            ));
         }
     }
 
@@ -119,6 +162,10 @@ pub fn validate(manifest: &PluginManifest) -> Result<(), String> {
             return Err(format!("duplicate dependency declared: {dep}"));
         }
     }
+
+    // Settings: bounded, uniquely keyed, defaults within their own rules.
+    // Unknown setting types parse (forward compatibility) and are skipped.
+    crate::plugins::settings::validate_specs(&manifest.settings)?;
 
     // Entry path must be relative, no traversal. This is re-checked
     // at the asset-protocol layer too, but fail early on install.
@@ -237,6 +284,16 @@ mod tests {
         assert_eq!(m.name, "Pitch Trainer");
         assert!(m.kinds.contains(&PluginKind::Interactive));
         assert_eq!(m.capabilities.len(), 1);
+    }
+
+    /// Lessons accept newer versions within a major, so a version has to be
+    /// comparable.
+    #[test]
+    fn rejects_a_version_that_is_not_semantic() {
+        let json =
+            sample_manifest_json("1").replace("\"version\": \"0.1.0\"", "\"version\": \"first\"");
+        let err = parse_and_validate(json.as_bytes()).unwrap_err();
+        assert!(err.contains("semantic version"), "{err}");
     }
 
     #[test]
@@ -393,5 +450,50 @@ mod tests {
             "capabilities": ["shell_exec"]
         }"#;
         assert!(parse_and_validate(bad.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn a_test_record_reference_is_optional_but_never_blank() {
+        let parse = |extra: serde_json::Value| {
+            let mut m: serde_json::Value =
+                serde_json::from_str(&sample_manifest_json("1")).unwrap();
+            m.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            parse_and_validate(m.to_string().as_bytes())
+        };
+        let three = parse(serde_json::json!({})).unwrap();
+        assert!(three.test_record.is_none());
+        assert_eq!(missing_platforms(&three), ["ios", "android"]);
+        let err = require_every_platform(&three).unwrap_err();
+        assert!(err.ends_with("leaves out: ios, android"), "{err}");
+
+        let five = parse(serde_json::json!({"platforms": ALL_PLATFORMS})).unwrap();
+        assert!(require_every_platform(&five).is_ok());
+
+        assert!(parse(serde_json::json!({"test_record": "bafy-record"})).is_ok());
+        assert!(parse(serde_json::json!({"test_record": "  "})).is_err());
+        let long = "x".repeat(MAX_TEST_RECORD_LEN + 1);
+        assert!(parse(serde_json::json!({ "test_record": long })).is_err());
+    }
+
+    #[test]
+    fn visual_authoring_needs_an_interactive_screen_and_may_be_graded() {
+        let grader = format!(
+            r#""grader": {{ "cid": "{0}", "blake3": "{0}", "entrypoint": "alex_grade" }},"#,
+            "a".repeat(64)
+        );
+        let with = |kinds: &str, grader: &str| {
+            sample_manifest_json("1").replace(
+                "\"kinds\": [\"interactive\"],",
+                &format!("\"kinds\": {kinds}, \"authoring\": true, {grader}"),
+            )
+        };
+        assert!(parse_and_validate(with(r#"["interactive"]"#, "").as_bytes()).is_ok());
+        let graded = parse_and_validate(with(r#"["graded", "interactive"]"#, &grader).as_bytes())
+            .expect("an interactive challenge with a grader can carry an editor");
+        assert!(graded.authoring && graded.grader.is_some());
+        // An editor needs a screen to run in: a grader alone has none.
+        assert!(parse_and_validate(with(r#"["graded"]"#, &grader).as_bytes()).is_err());
     }
 }

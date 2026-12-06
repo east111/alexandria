@@ -8,6 +8,33 @@ import type { NotificationKind, NotificationSource, PushErrorCode } from '@/gene
 
 export type { ChatLocation }
 
+// ---- Search history ----
+
+export interface OpenedItem {
+  id: string
+  kind: 'skill' | 'course' | 'catalog' | 'classroom'
+  title: string
+  subtitle: string | null
+  icon: string | null
+  route: string
+}
+
+export interface RecentItem extends OpenedItem {
+  used_at: number
+}
+
+export interface RecentSearch {
+  id: string
+  surface: string
+  query: string
+  used_at: number
+}
+
+export interface SearchHistory {
+  searches: RecentSearch[]
+  items: RecentItem[]
+}
+
 // ---- Identity & Profile ----
 
 export interface Identity {
@@ -222,11 +249,12 @@ export interface Element {
   content_inline: string | null
   position: number
   duration_seconds: number | null
-  /** Plugin bundle CID (Phase 1+ of the community plugin system).
-   *  Non-null when `element_type === 'plugin'`. */
-  plugin_cid?: string | null
-  /** Human-readable version string for display. Dispatch is by CID. */
-  plugin_version?: string | null
+  /** Manifest id (`did:key:<author>#<slug>`) of the plugin the lesson plays
+   *  in. Non-null when `element_type === 'plugin'`. */
+  plugin_id?: string | null
+  /** Oldest plugin version the lesson accepts: any compatible installed version
+   *  (semver caret) at least this one plays it (`plugin_resolve`). */
+  plugin_min_version?: string | null
   /** CID of per-element plugin configuration passed at `init`. */
   plugin_config_cid?: string | null
 }
@@ -237,8 +265,8 @@ export interface CreateElementRequest {
   content_hash?: string | null
   duration_seconds?: number | null
   content_inline?: string | null
-  plugin_cid?: string | null
-  plugin_version?: string | null
+  plugin_id?: string | null
+  plugin_min_version?: string | null
   plugin_config_cid?: string | null
 }
 
@@ -249,14 +277,535 @@ export interface UpdateElementRequest {
   position?: number | null
   duration_seconds?: number | null
   content_inline?: string | null
-  plugin_cid?: string | null
-  plugin_version?: string | null
+  plugin_id?: string | null
+  plugin_min_version?: string | null
   plugin_config_cid?: string | null
 }
 
 export interface PublishCourseResult {
   content_hash: string
   size: number
+}
+
+// ---- Standards packages (src-tauri/src/domain/package.rs) ----
+// A package element has `element_type === 'package'` and its `content_cid`
+// is the archive hash.
+
+export type PackageStandard = 'scorm12' | 'scorm2004' | 'cmi5'
+export type PackageEdition = '2nd' | '3rd' | '4th'
+
+export interface PackageLaunch {
+  /** Archive path, '/'-separated, percent-decoded. */
+  path: string
+  /** Starts with '?' or '#'; appended verbatim after the path. */
+  parameters?: string
+  kind: 'sco' | 'asset' | 'assignable_unit'
+  launch_data?: string
+  /** On the scale of the package's own standard. */
+  mastery_score?: number
+  max_time_allowed?: string
+  time_limit_action?: string
+}
+
+export interface PackageActivity {
+  id: string
+  title: string
+  visible: boolean
+  /** Absent for a heading. */
+  launch?: PackageLaunch
+  prerequisites?: string
+  /** SCORM 2004 `imsss:sequencing`, any sequencing collection already applied. */
+  sequencing?: PackageSequencing
+  /** SCORM 2004 `adlcp:completionThreshold`. */
+  completion_threshold?: PackageCompletionThreshold
+  /** SCORM 2004 `adlnav:hideLMSUI`: player controls hidden while this activity is delivered. */
+  hide_lms_ui?: PackageNavigationControl[]
+  /** SCORM 2004 `adlcp:data`. */
+  shared_data?: PackageSharedDataMap[]
+  children?: PackageActivity[]
+  /** cmi5 blocks and assignable units only (`Cmi5Activity` in the studio crate). */
+  cmi5?: PackageCmi5Activity
+}
+
+/** What a cmi5 course structure says about a block or unit beyond the tree. */
+export interface PackageCmi5Activity {
+  /** Units only: when the unit counts as satisfied. */
+  move_on?: 'passed' | 'completed' | 'completed_and_passed' | 'completed_or_passed' | 'not_applicable'
+  /** Units only: whether the unit asks for a window of its own. */
+  launch_method?: 'any_window' | 'own_window'
+  entitlement_key?: string
+  activity_type?: string
+  objectives?: string[]
+}
+
+// SCORM 2004 sequencing, as `alexandria_studio::package::sequencing` describes
+// it: snake_case keys, enumerated values spelled as the manifest spells them.
+// An element present in the manifest has every attribute filled in.
+
+export type PackageNavigationControl = 'previous' | 'continue' | 'exit' | 'exitAll' | 'abandon' | 'abandonAll' | 'suspendAll'
+export type PackageConditionCombination = 'all' | 'any'
+export type PackageConditionOperator = 'noOp' | 'not'
+export type PackageRequiredFor = 'always' | 'ifAttempted' | 'ifNotSkipped' | 'ifNotSuspended'
+export type PackageTiming = 'never' | 'once' | 'onEachNewAttempt'
+
+export interface PackageSequencing {
+  /** Provenance only: the collection is already merged in. */
+  collection?: string
+  control_mode?: {
+    choice: boolean
+    choice_exit: boolean
+    flow: boolean
+    forward_only: boolean
+    use_current_attempt_objective_info: boolean
+    use_current_attempt_progress_info: boolean
+  }
+  sequencing_rules?: {
+    pre_condition_rules?: PackageSequencingRule[]
+    exit_condition_rules?: PackageSequencingRule[]
+    post_condition_rules?: PackageSequencingRule[]
+  }
+  limit_conditions?: { attempt_limit?: number, attempt_absolute_duration_limit?: string }
+  rollup_rules?: {
+    rollup_objective_satisfied: boolean
+    rollup_progress_completion: boolean
+    objective_measure_weight: number
+    rules?: PackageRollupRule[]
+  }
+  objectives?: { primary: PackageObjective, others?: PackageObjective[] }
+  adl_objectives?: { id: string, map_info: PackageAdlMapInfo[] }[]
+  randomization_controls?: {
+    randomization_timing: PackageTiming
+    select_count?: number
+    reorder_children: boolean
+    selection_timing: PackageTiming
+  }
+  delivery_controls?: { tracked: boolean, completion_set_by_content: boolean, objective_set_by_content: boolean }
+  constrained_choice_considerations?: { prevent_activation: boolean, constrain_choice: boolean }
+  rollup_considerations?: {
+    required_for_satisfied: PackageRequiredFor
+    required_for_not_satisfied: PackageRequiredFor
+    required_for_completed: PackageRequiredFor
+    required_for_incomplete: PackageRequiredFor
+    measure_satisfaction_if_active: boolean
+  }
+}
+
+export interface PackageSequencingRule {
+  condition_combination: PackageConditionCombination
+  conditions: {
+    condition: string
+    operator: PackageConditionOperator
+    referenced_objective?: string
+    measure_threshold?: number
+  }[]
+  action: string
+}
+
+export interface PackageRollupRule {
+  child_activity_set: 'all' | 'any' | 'none' | 'atLeastCount' | 'atLeastPercent'
+  minimum_count: number
+  minimum_percent: number
+  condition_combination: PackageConditionCombination
+  conditions: { condition: string, operator: PackageConditionOperator }[]
+  action: 'satisfied' | 'notSatisfied' | 'completed' | 'incomplete'
+}
+
+export interface PackageObjective {
+  id?: string
+  satisfied_by_measure: boolean
+  min_normalized_measure: number
+  map_info?: PackageMapInfo[]
+}
+
+export interface PackageMapInfo {
+  target_objective_id: string
+  read_satisfied_status: boolean
+  read_normalized_measure: boolean
+  write_satisfied_status: boolean
+  write_normalized_measure: boolean
+}
+
+export interface PackageAdlMapInfo {
+  target_objective_id: string
+  read_raw_score: boolean
+  read_min_score: boolean
+  read_max_score: boolean
+  read_completion_status: boolean
+  read_progress_measure: boolean
+  write_raw_score: boolean
+  write_min_score: boolean
+  write_max_score: boolean
+  write_completion_status: boolean
+  write_progress_measure: boolean
+}
+
+export interface PackageCompletionThreshold {
+  completed_by_measure: boolean
+  min_progress_measure: number
+  progress_weight: number
+}
+
+export interface PackageSharedDataMap {
+  target_id: string
+  read_shared_data: boolean
+  write_shared_data: boolean
+}
+
+export interface PackageDescription {
+  standard: PackageStandard
+  edition?: PackageEdition
+  identifier: string
+  title: string
+  /** Root is the default organization and is never launchable. */
+  tree: PackageActivity
+  files: number
+  uncompressed_bytes: number
+}
+
+/** `draft`: kept on this device only, never served. `store`: in the served content store. */
+export type PackageArchiveLocation = 'draft' | 'store'
+
+export interface Package {
+  hash: string
+  standard: PackageStandard
+  edition?: PackageEdition
+  title: string
+  description: PackageDescription
+  archive_bytes: number
+  location: PackageArchiveLocation
+  imported_at: string
+  last_opened_at: string | null
+}
+
+export interface OpenedPackageFile {
+  package: Package
+  course_id: string
+  chapter_id: string
+  element_id: string
+}
+
+/** A package file opened to learn from, with the learner's local enrolment in its draft course. */
+export interface OpenedPackageCourse extends OpenedPackageFile {
+  enrollment_id: string
+}
+
+export interface PackageExtractProgress {
+  hash: string
+  files_done: number
+  files_total: number
+  bytes_done: number
+  bytes_total: number
+  /** Why the extraction stopped, on its last report when it failed. */
+  failed: string | null
+}
+
+/**
+ * An open launch (src-tauri/src/domain/package_launch.rs): the package's
+ * files are served under `base_url` until `package_launch_close(prefix)`.
+ * `base_url` is `package://localhost/<prefix>/` on macOS, iOS and Linux and
+ * `http://package.localhost/<prefix>/` on Windows and Android.
+ */
+export interface OpenedPackageLaunch {
+  prefix: string
+  package_hash: string
+  base_url: string
+}
+
+export type PackageAttemptStatus = 'in_progress' | 'completed' | 'closed'
+
+export interface PackageAttempt {
+  id: string
+  enrollment_id: string
+  element_id: string
+  package_hash: string
+  attempt_number: number
+  status: PackageAttemptStatus
+  started_at: string
+  ended_at: string | null
+  updated_at: string
+}
+
+/** What the player's wrapper loads before one lesson of a package starts. */
+export interface PackageLaunchInit {
+  attempt_id: string
+  activity_id: string
+  standard: PackageStandard
+  /** Pseudonymous: per learner and package, never the learner's DID. */
+  learner_id: string
+  learner_name: string
+  /** `ab-initio`, `resume` or empty. */
+  entry: string
+  launch_data: string | null
+  mastery_score: number | null
+  max_time_allowed: string | null
+  time_limit_action: string | null
+  /** Hand to the run-time library's `loadFromJSON` before the lesson loads. */
+  runtime: { cmi: Record<string, unknown> }
+  /** Set when the launch itself completed the activity (shown-only content). */
+  progress: PackageAttemptProgress | null
+}
+
+/** One coalesced commit: the whole run-time state of one activity. */
+export interface PackageCommit {
+  attempt_id: string
+  activity_id: string
+  /** True for the commit the content's own finish call produced. */
+  session_ended: boolean
+  runtime: { cmi: Record<string, unknown> }
+}
+
+/**
+ * What the wrapper hands the host after the SCORM 2004 sequencing engine
+ * navigates: its opaque snapshot, kept per attempt, and its rollup of the
+ * root activity (the package is complete when that is `completed`).
+ */
+export interface PackageSequencingState {
+  attempt_id: string
+  snapshot: string
+  root: { completion_status: string }
+}
+
+/** What one lesson of an attempt has reported: a table-of-contents row. */
+export interface PackageActivityResult {
+  activity_id: string
+  /** Launched in this attempt. */
+  started: boolean
+  complete: boolean
+  /** 0..1, self-reported by the content. */
+  score: number | null
+}
+
+export interface PackageAttemptProgress {
+  attempt: PackageAttempt
+  element_progress: ElementProgress
+  package_completed: boolean
+  cache_dropped: boolean
+}
+
+/**
+ * One launch of a cmi5 assignable unit (src-tauri/src/domain/package_attempt.rs),
+ * from `package_cmi5_launch`. `url` already carries the cmi5 launch parameters.
+ */
+export interface Cmi5Launch {
+  session_id: string
+  attempt_id: string
+  activity_id: string
+  url: string
+  /** Desktop: the unit opened in a window of its own. */
+  own_window: boolean
+  /** Mobile: the unit asked for its own window; it plays framed in forced focus mode. */
+  focus_forced: boolean
+}
+
+/**
+ * The activity log's size against its visible limit
+ * (src-tauri/src/domain/learning_record.rs), from `learning_records_usage`.
+ */
+export interface LearningRecordUsage {
+  bytes: number
+  limit_bytes: number
+  records: number
+  interaction_records: number
+}
+
+// Sending learning records (mirrors src-tauri/src/domain/record_sending.rs).
+
+/** What a recipient receives: these courses' records, completion-level always, interaction-level only when chosen. */
+export interface RecordScope {
+  course_ids: string[]
+  include_interactions: boolean
+}
+
+export type RecipientKind = 'destination' | 'share'
+
+/**
+ * The identifier a recipient sees: one made only for it, the learner's own
+ * DID, or (record shares only) the account the organisation proposed.
+ */
+export type IdentifierChoice = 'pairwise' | 'real_did' | 'proposed'
+
+export interface CourseChoice {
+  id: string
+  title: string
+}
+
+/** What the consent screen shows for a store before approval. Producing it sends nothing. */
+export interface DestinationPreview {
+  endpoint: string
+  location: 'device' | 'private_network' | 'remote'
+  needs_confirmation: boolean
+  pairwise_actor: string
+  real_did_actor: string
+  courses: CourseChoice[]
+}
+
+/** What the learner approved on the record consent screen. */
+export interface RecordConsentDecision {
+  course_ids: string[]
+  include_interactions: boolean
+  identifier: IdentifierChoice
+  confirm_private: boolean
+}
+
+export interface NewDestinationRequest {
+  address: string
+  username: string
+  secret: string
+  course_ids: string[]
+  include_interactions: boolean
+  identifier: IdentifierChoice
+  confirm_private: boolean
+}
+
+export interface OutboxStatus {
+  queued: number
+  failed: number
+  sent: number
+  last_error: string | null
+  next_attempt_at: string | null
+  last_sent_at: string | null
+}
+
+/** A record destination; never carries the store's secret. */
+export interface RecordDestination {
+  id: string
+  endpoint: string
+  location: 'device' | 'private_network' | 'remote'
+  username: string
+  identifier: 'pairwise' | 'real_did' | 'proposed'
+  actor_name: string
+  scope: RecordScope
+  xapi_version: string
+  created_at: string
+  status: OutboxStatus
+  /** The guardian who allowed it, on a supervised profile. */
+  allowed_by: string | null
+}
+
+/** A store a supervised learner asked a guardian to allow; never carries its key or secret. */
+export interface DestinationRequest {
+  id: string
+  endpoint: string
+  location: 'device' | 'private_network' | 'remote'
+  course_titles: string[]
+  include_interactions: boolean
+  actor_name: string
+  status: GuardianRequestStatus
+  decided_by_name: string | null
+  requested_at: string
+  decided_at: string | null
+  last_error: string | null
+  voided: number | null
+  void_error: string | null
+  /** Withdrawn before the store was added: nothing reached it. */
+  never_added: boolean
+}
+
+/** What adding a store did: added it, or asked a guardian to allow it. */
+export type DestinationAdded =
+  | { outcome: 'added'; destination: RecordDestination }
+  | { outcome: 'asked'; request: DestinationRequest }
+
+export interface RemovalReport {
+  voided: number
+  void_error: string | null
+}
+
+/** An xAPI account (`homePage`, `name`) records name the learner by. */
+export interface RecordAccount {
+  home_page: string
+  name: string
+}
+
+/** What a record share request offers the learner to decide on. */
+export interface RecordShareOffer {
+  courses: CourseChoice[]
+  interactions_requested: boolean
+  pairwise_actor: string
+  real_did_actor: string
+  proposed_account: RecordAccount | null
+}
+
+/** The learner's answer to the records part of an access request. */
+export interface RecordShareDecision {
+  course_ids: string[]
+  include_interactions: boolean
+  identifier: IdentifierChoice
+}
+
+/** A grant's record share as the learner sees it. */
+export interface GrantRecords {
+  courses: CourseChoice[]
+  include_interactions: boolean
+  identifier: '' | 'pairwise' | 'real_did' | 'proposed'
+  actor_name: string
+  /** Absent once the share has stopped sending. */
+  status: OutboxStatus | null
+}
+
+/** What an access log row records (`AccessAction` in src-tauri/src/domain/record_sending.rs). */
+export type AccessAction = 'send' | 'void'
+
+/** One send in the learner-readable access log. */
+export interface RecordAccessEntry {
+  seq: number
+  at: string
+  recipient_id: string
+  recipient_kind: RecipientKind
+  recipient_name: string
+  action: AccessAction
+  scope: RecordScope
+  record_count: number
+  identifier: string
+  accepted: boolean
+  detail: string | null
+}
+
+/**
+ * A record a recipient refused at its last try
+ * (src-tauri/src/record_sending/outbox.rs), from `record_send_failures`,
+ * shown in the activity log beside the record.
+ */
+export interface SendFailure {
+  recipient_id: string
+  record_id: string
+  attempts: number
+  last_error: string
+  next_attempt_at: string | null
+  /** Not refused but not sent to that record share: a statement a unit wrote about an activity under no course. Not tried again. */
+  skipped: boolean
+}
+
+/**
+ * One row of the activity log view (src-tauri/src/domain/learning_record.rs),
+ * from `learning_records_list`, newest first.
+ */
+export interface LearningRecordEntry {
+  id: string
+  kind: 'completion' | 'interaction'
+  /** xAPI verb short name: registered, launched, progressed, completed, passed, failed, scored, responded, voided, satisfied, abandoned (cmi5). */
+  verb: string
+  course_id: string
+  course_title: string | null
+  element_id: string | null
+  element_title: string | null
+  /** The activity's identifier, a DID URL. */
+  activity_id: string
+  summary: boolean
+  bytes: number
+  recorded_at: string
+  percent: number | null
+  /** Scaled score, -1 to 1. */
+  score: number | null
+}
+
+/**
+ * A signed activity log export, from `learning_records_export`: write both
+ * strings to disk unchanged; the signature covers the statement file's exact bytes.
+ */
+export interface LearningRecordExport {
+  statements: string
+  signature: string
 }
 
 export interface AuthorizedCourseAttestor {
@@ -288,6 +837,14 @@ export interface Enrollment {
   completed_at: string | null
   status: string
   updated_at: string
+  /** The lesson last opened in this enrolment, on any of the learner's devices. */
+  last_element_id: string | null
+}
+
+/** Where the player opens a course (`resume_lesson`). */
+export interface ResumeLesson {
+  chapter_id: string
+  element_id: string
 }
 
 export interface ElementProgress {
@@ -710,6 +1267,14 @@ export interface SkillGraphEdge {
   prerequisite_bloom: string
 }
 
+/** A non-prerequisite relation; undirected, so the stored order carries no meaning. */
+export interface SkillGraphRelation {
+  skill_id: string
+  related_skill_id: string
+  /** `related`, `complementary` or `alternative`; the backend reads any other stored value as `related`. */
+  relation_type: string
+}
+
 export interface ElementSkillTag {
   skill_id: string
   skill_name: string
@@ -774,7 +1339,11 @@ export interface IntegritySession {
   warning_count: number
   started_at: string
   ended_at: string | null
-  /** `local`, or `device_attested` once a platform attestation verified. */
+  /**
+   * `local`; `device_attested` once this device's platform attestation
+   * verified; `companion_attested` once a paired phone's did (a genuine phone
+   * was present, nothing is claimed about this computer).
+   */
   assurance_level: string
   /** Items whose first visit arrived with response-process timing. */
   response_items: number
@@ -849,6 +1418,11 @@ export interface ProfileRequest {
   consent: SentinelCapabilities
   /** Assessments only: the sponsor role whose policy sets the floor. */
   role_assessment_id: string | null
+  /**
+   * Assessments only: the credential request whose issuance policy sets the
+   * floor, read from the request as this device verified it. Never with a role.
+   */
+  exchange_request_id?: string | null
 }
 
 export interface ProfileExclusion {
@@ -1377,6 +1951,8 @@ export interface QuizQuestion {
   correct_indices?: number[]
   correct_answer?: string
   explanation?: string
+  /** Optional three-step hint ladder for practice quizzes, shown one step at a time offline. */
+  hints?: string[]
   points: number
   difficulty: number
 }
@@ -1448,6 +2024,8 @@ export interface TutoringPeer {
   display_name: string | null
   broadcasts: string[]
   connected: boolean
+  mic_on?: boolean | null
+  speaking?: boolean | null
 }
 
 export interface TutoringSessionStatus {
@@ -1458,6 +2036,7 @@ export interface TutoringSessionStatus {
   peers: TutoringPeer[]
   video_enabled: boolean
   audio_enabled: boolean
+  self_speaking?: boolean
   screen_sharing: boolean
   /** The camera peers see, by the system's name for it; null when the camera is off or the screen is shared. */
   camera_name?: string | null
@@ -1518,6 +2097,26 @@ export type InterviewSignal =
   | { live_segment: { segment_id: string } }
 
 /** `tutoring:interview-signal`: a signal from another participant in the call. */
+/** Whose interview choices a room-channel message carries. */
+export type InterviewConsentSubject = 'candidate' | { panelist: { member_id: string } }
+
+/** One participant's interview choices. Camera and voice checks are part of the integrity check. */
+export interface InterviewConsentChoices {
+  transcript: boolean
+  integrity: boolean
+  camera: boolean
+  voice: boolean
+}
+
+/** A participant's choices as their own device announced them; `sender` is the signing node. */
+export interface InterviewConsentMessage {
+  sender: string
+  sender_name: string | null
+  subject: InterviewConsentSubject
+  choices: InterviewConsentChoices
+  timestamp: number
+}
+
 export interface InterviewSignalMessage {
   sender: string
   sender_name: string | null
@@ -1597,9 +2196,19 @@ export interface InterviewParticipant {
   consent_video_recording: boolean
   consent_sentinel: boolean
   consent_camera: boolean
+  /** Voice checks in the participant's integrity check. */
+  consent_voice: boolean
   consented_at: string | null
   revoked_at: string | null
+  /** Where the recorded choices were given; null until they answer. */
+  consent_source: InterviewConsentSource | null
+  /** The organisation's id for a panel member, shared by the panel's devices. */
+  member_id: string | null
+  /** The participant this device answers for itself. */
+  this_device: boolean
 }
+
+export type InterviewConsentSource = 'own_device' | 'hand_over'
 
 export interface InterviewCriterion {
   id: string
@@ -1646,6 +2255,36 @@ export interface InterviewFollowup {
   created_at: string
 }
 
+export interface InterviewScorecardRating {
+  coverage: InterviewCriterionStatus
+  criterion: string
+  rating: number | null
+}
+
+export interface InterviewSentScorecard {
+  ratings: InterviewScorecardRating[]
+  recommendation: 'strong_yes' | 'yes' | 'no' | 'strong_no'
+  notes: string
+  sent_at: string
+}
+
+export interface InterviewPanelSeat {
+  organization: string
+  sent_scorecard: InterviewSentScorecard | null
+}
+
+/** A seat on an organisation's interview panel held on this device (`interview_panel_seats`). */
+export interface HeldPanelSeat {
+  /** The local interview session the seat is attached to; its lobby is `/panel/{session_id}`. */
+  session_id: string
+  organization: string
+  title: string
+  status: InterviewStatus
+  created_at: string
+  ended_at: string | null
+  scorecard_sent_at: string | null
+}
+
 export interface InterviewBundle {
   session: InterviewSession
   participants: InterviewParticipant[]
@@ -1653,6 +2292,7 @@ export interface InterviewBundle {
   transcript: InterviewTranscriptSegment[]
   notes: InterviewNote[]
   followups: InterviewFollowup[]
+  panel_seat?: InterviewPanelSeat | null
 }
 
 export interface CreateInterviewRequest {
@@ -1683,6 +2323,7 @@ export interface InterviewConsentRequest {
   consent_video_recording: boolean
   consent_sentinel: boolean
   consent_camera: boolean
+  consent_voice: boolean
 }
 
 export interface AppendInterviewTranscriptRequest {
@@ -1828,7 +2469,8 @@ export type VerificationPendingReason =
   | 'issuer_key_unavailable'
   | 'status_list_missing'
   | 'status_list_unavailable'
-  | 'suspension_state_unavailable'
+  | 'suspension_list_missing'
+  | 'suspension_list_unavailable'
   | 'supersession_state_unavailable'
   | 'integrity_anchor_unavailable'
 
@@ -1978,9 +2620,32 @@ export interface IntegrityAssertion {
   signalsDegraded?: string[]
   /** Signals the profile does not include. */
   signalsNotRun?: string[]
+  /**
+   * Fraction of committed windows that carried camera checks, in [0,1]. Set
+   * only when the profile includes the camera; absent from credentials issued
+   * before the field existed.
+   */
+  cameraCoverage?: number | null
   /** Outcome of the follow-up probes, when any probe step ran. */
   probe?: IntegrityProbeSummary | null
+  /**
+   * Who held the answers. Absent from credentials issued before the field
+   * existed, which read as 'device'. 'issuer' on a self-issued credential is
+   * invalid.
+   */
+  answerCustody?: AnswerCustody | null
 }
+
+/** Mirrors `alexandria_verify::integrity::AnswerCustody`. */
+export type AnswerCustody = 'device' | 'issuer'
+
+/** Mirrors `alexandria_verify::custody::CustodyDefect`. */
+export type CustodyDefect =
+  | 'issuer_custody_self_issued'
+  | 'issuer_custody_unproven'
+  | 'hosted_attempt_self_issued'
+  | 'hosted_attempt_invalid'
+  | 'hosted_attempt_custody_mismatch'
 
 /** The probe step of an integrity session, as a credential states it. */
 export interface IntegrityProbeSummary {
@@ -1996,15 +2661,44 @@ export interface VerifiableCredential {
   /** W3C VC v2 §4.3 — optional. Locally-issued credentials always have one. */
   id?: string | null
   type: string[]
-  issuer: string
+  /** The issuer's DID, or an issuer object whose `id` is the DID (VC 2.0). */
+  issuer: CredentialIssuer
   validFrom: string
   validUntil?: string | null
   credentialSubject: CredentialSubject
-  credentialStatus?: CredentialStatus | null
+  /** One entry or several (VC 2.0); issued credentials carry a revocation and a suspension entry. */
+  credentialStatus?: CredentialStatus | CredentialStatus[] | null
   termsOfUse?: TermsOfUse | null
   witness?: Witness | null
   integrity?: IntegrityAssertion | null
+  /** VC 2.0 `relatedResource`; names the coverage statement when `integrity` does. */
+  relatedResource?: RelatedResource[]
+  /** VC 2.0 `evidence`: attestation, assessed-credential or hosted-attempt
+   *  entries, read with guards (`utils/hostedEvidence`). */
+  evidence?: unknown[]
   proof: Proof
+}
+
+/**
+ * Mirrors `alexandria_verify::vc::CredentialIssuer`. `name` and `domain` are
+ * the issuer's own statement; `OrganisationBacking` says whether the domain
+ * stands behind the key.
+ */
+export type CredentialIssuer =
+  | string
+  | { id: string; name?: string; domain?: string; [extra: string]: unknown }
+
+/** The issuer's DID, whichever form the credential uses. */
+export function issuerDid(issuer: CredentialIssuer): string {
+  return typeof issuer === 'string' ? issuer : issuer.id
+}
+
+/** Mirrors `alexandria_verify::vc::RelatedResource`. */
+export interface RelatedResource {
+  id: string
+  digestSRI?: string
+  digestMultibase?: string
+  mediaType?: string
 }
 
 // Issuance-time integrity gate (§ Integrity→VC bridge). Evaluated
@@ -2014,7 +2708,7 @@ export interface IssuancePolicy {
   max_critical?: number | null
   max_warning?: number | null
   require_clean?: boolean
-  required_assurance_level?: string | null
+  required_assurance_level?: VerifiedAssuranceLevel | null
   /**
    * Probe policy for attempts made for this role; overrides the assessment's
    * unless 'none'. At issuance anything but 'none' requires the probe step to
@@ -2033,6 +2727,13 @@ export interface IssuancePolicy {
   min_trust_profile?: TrustProfile | null
   /** Minimum verification rung, judged at issuance. */
   min_verification_rung?: VerificationRung | null
+  /** Required answer custody: 'issuer' is met only by 'issuer'; 'device' accepts either. */
+  required_answer_custody?: AnswerCustody | null
+  /**
+   * The lowest score, a fraction from 0 to 1, that earns the credential.
+   * Unset means the default, 0.7.
+   */
+  pass_mark?: number | null
 }
 
 export interface IssueCredentialRequest {
@@ -2067,7 +2768,7 @@ export interface RoleAssessment {
   course_id?: string | null
   skill_ids: string[]
   issuance_policy?: IssuancePolicy | null
-  required_assurance_level?: string | null
+  required_assurance_level?: VerifiedAssuranceLevel | null
   status: string
   created_at: string
   updated_at: string
@@ -2130,7 +2831,7 @@ export interface CreateRoleAssessmentRequest {
   course_id?: string | null
   skill_ids?: string[]
   issuance_policy?: IssuancePolicy | null
-  required_assurance_level?: string | null
+  required_assurance_level?: VerifiedAssuranceLevel | null
 }
 
 export interface VerificationResult {
@@ -2146,10 +2847,63 @@ export interface VerificationResult {
   suspended: boolean
   /** §11.4: a newer credential supersedes this one. */
   superseded: boolean
+  /** A `relatedResource` names a coverage statement other than the assertion's; omitted while false. */
+  coverageStatementMismatch?: boolean
+  /** What is wrong with the credential's answer custody; any one rejects. Omitted while empty. */
+  custodyDefects?: CustodyDefect[]
   verificationTime: string
+  /** Earliest `validFrom` among the signed status lists read; omitted when none was read. */
+  statusValidFrom?: string
   pendingReasons: VerificationPendingReason[]
+  /** What the credential's device attestation evidence proved. */
+  attestation: AttestationOutcome
+  /**
+   * `device_attested` only for verified credential-bound evidence from the
+   * attempt's own device; `companion_attested` when a paired phone produced it.
+   */
+  verifiedAssuranceLevel: VerifiedAssuranceLevel
   acceptanceDecision: AcceptanceDecision
 }
+
+/** Mirrors `alexandria_verify::attestation::Platform`. */
+export type AttestationPlatform = 'ios' | 'android'
+
+/** Mirrors `alexandria_verify::attestation::InvalidReason`. */
+export type AttestationInvalidReason =
+  | 'malformed_evidence'
+  | 'duplicate_evidence'
+  | 'missing_integrity_assertion'
+  | 'untrusted_chain'
+  | 'wrong_nonce'
+  | 'wrong_app_id'
+  | 'key_mismatch'
+  | 'counter'
+  | 'environment_not_accepted'
+  | 'invalid_signature'
+  | 'device_integrity'
+  | 'binding_mismatch'
+  | 'companion_mismatch'
+
+/** Mirrors `alexandria_verify::attestation::AttestationOutcome`. */
+export type AttestationOutcome =
+  | { outcome: 'not_supplied' }
+  | {
+      outcome: 'verified_credential_bound'
+      platform: AttestationPlatform
+      /** A paired phone produced the evidence for a desktop session; omitted while false. */
+      companion?: boolean
+    }
+  | {
+      outcome: 'verified_session_bound'
+      platform: AttestationPlatform
+      /** A paired phone produced the evidence for a desktop session; omitted while false. */
+      companion?: boolean
+    }
+  | { outcome: 'unverifiable'; platform: AttestationPlatform }
+  | { outcome: 'invalid'; reason: AttestationInvalidReason }
+
+/** Mirrors `alexandria_verify::attestation::VerifiedAssuranceLevel`. */
+export type VerifiedAssuranceLevel = 'local' | 'companion_attested' | 'device_attested'
 
 /** Mirrors `alexandria_verify::trust::TrustInvalidReason`. */
 export type TrustInvalidReason =
@@ -2164,6 +2918,12 @@ export type TrustInvalidReason =
   | 'superseded'
   | 'integrity_anchor_missing'
   | 'type_not_allowed'
+  | 'invalid_attestation'
+  | 'issuer_custody_self_issued'
+  | 'issuer_custody_unproven'
+  | 'hosted_attempt_self_issued'
+  | 'hosted_attempt_invalid'
+  | 'hosted_attempt_custody_mismatch'
 
 /** Mirrors `alexandria_verify::trust::EndorsementMismatch`. */
 export type EndorsementMismatch =
@@ -2172,6 +2932,14 @@ export type EndorsementMismatch =
   | 'not_skill_claim'
   | 'course_document_not_claimed'
   | 'completion_root_not_claimed'
+
+/** Mirrors `alexandria_verify::org::OrganisationBacking`. */
+export type OrganisationBacking =
+  | { outcome: 'verified'; name: string; domain: string }
+  | { outcome: 'key_not_listed' }
+  | { outcome: 'wrong_domain' }
+  | { outcome: 'invalid_descriptor' }
+  | { outcome: 'descriptor_not_supplied' }
 
 /** Mirrors `alexandria_verify::trust::EndorsementOutcome`. */
 export type EndorsementOutcome =
@@ -2195,44 +2963,114 @@ export interface StatusPublishReport {
 export type CredentialTrust =
   | { state: 'invalid'; reasons: TrustInvalidReason[] }
   | { state: 'pending'; reasons: VerificationPendingReason[] }
-  | { state: 'verified_self_claim'; endorsement: EndorsementOutcome }
-  | { state: 'verified_issuer_signed'; issuer: string }
+  | { state: 'verified_self_claim'; endorsement: EndorsementOutcome; attestation: AttestationOutcome }
+  | {
+    state: 'verified_issuer_signed'
+    issuer: string
+    attestation: AttestationOutcome
+    /** Present when the issuer names a domain or a descriptor was supplied. */
+    organisation?: OrganisationBacking
+  }
   | {
     state: 'verified_course_endorsement'
     course_id: string
     course_document_cid: string
     course_document_version: number
     attestors: string[]
+    attestation: AttestationOutcome
   }
+
+/**
+ * Mirrors `domain::credential_trust::Provenance`: exactly one of the three
+ * things a reader can rely on for a verified credential, strongest first.
+ */
+export type Provenance =
+  | { kind: 'organisation'; name: string; domain: string }
+  | { kind: 'device_attested'; platform: AttestationPlatform }
+  /**
+   * `attestation` says what the credential's evidence, if any, did prove; a
+   * paired phone's evidence verifies credential-bound with `companion` set.
+   */
+  | { kind: 'self_reported'; attestation: AttestationOutcome }
+
+/** Mirrors `domain::credential_trust::SuspensionState`, read from the suspension list. */
+export type SuspensionState =
+  | { state: 'not_suspended' }
+  | { state: 'suspended' }
+  | { state: 'unknown'; reason: VerificationPendingReason }
+  | { state: 'no_list' }
+
+/**
+ * Mirrors `domain::credential_trust::CredentialTrustView`, what
+ * `get_credential_trust` returns: what a credential view states about trust.
+ */
+export interface CredentialTrustView {
+  /** Classification under the default policy, which rejects a suspended credential. */
+  trust: CredentialTrust
+  /** Judged with suspension set aside; `null` while invalid for another reason or pending. */
+  provenance: Provenance | null
+  /** Who signed the credential, when that is not its subject. */
+  issuer: string | null
+  /** Organisation backing of the issuer key, when it was judged. */
+  organisation: OrganisationBacking | null
+  suspension: SuspensionState
+  /** The coverage statement the integrity assertion names, when this build resolves it. */
+  coverage_statement: CoverageStatement | null
+}
 
 // --- Survivability bundle (§20.4) ----------------------------------------
 
-export interface KeyRegistryRow {
-  did: string
-  key_id: string
-  public_key_hex: string
-  valid_from: string
-  valid_until: string | null
-  rotated_by: string | null
-}
-
-export interface StatusListRow {
-  list_id: string
-  issuer_did: string
-  version: number
-  status_purpose: string
-  bits_b64: string
-  bit_length: number
-}
-
 export interface CredentialBundle {
+  /** `alexandria-credential-bundle/2.0` as written; `/1.0` still opens. */
   format_version: string
   credentials: VerifiableCredential[]
-  key_registry: KeyRegistryRow[]
-  status_lists: StatusListRow[]
-  status_list_credentials?: VerifiableCredential[]
+  /** The issuer's signed list document for each status list the credentials name and the exporter holds. */
+  status_list_credentials: VerifiableCredential[]
+  /** Anchor receipts for the credentials, where the exporter holds one. */
+  anchor_receipts?: AnchorReceipt[]
   /** The coverage statements the credentials' integrity assertions name. */
   coverage_statements?: CoverageStatement[]
+}
+
+// --- Sharing one credential (§14.20.5) ------------------------------------
+
+/** Mirrors `domain::credential_share::LinkWithheld`: why a share offers the file and no link. */
+export type LinkWithheld =
+  | { reason: 'no_verify_page' }
+  | { reason: 'too_long'; length: number; limit: number }
+
+/** Mirrors `domain::credential_share::SharePreview`: the share file verified as a checker would. */
+export interface SharePreview {
+  /** The verdict, pending reasons and status date (`statusValidFrom`). */
+  result: VerificationResult
+  /** Who stands behind the credential, read from the same share file. */
+  trust: CredentialTrustView
+  /** Pending because the device does not yet hold the issuer's signed status. */
+  issuer_status_missing: boolean
+}
+
+/** Mirrors `domain::credential_share::CredentialShare`, what `share_credential` returns. */
+export interface CredentialShare {
+  /** A credential bundle holding the one credential, JCS-canonical. */
+  share_file: string
+  /** The verify page's address, `#`, then the encoded share file; `null` when withheld. */
+  link: string | null
+  link_withheld: LinkWithheld | null
+  preview: SharePreview
+}
+
+/** Proof that a credential is a leaf of an anchored batch (verification library `AnchorReceipt`). */
+export interface AnchorReceipt {
+  v: number
+  /** The leaf's position in the batch, from 0. */
+  leaf_index: number
+  leaf_count: number
+  /** RFC 9162 audit path, leaf to root, hex. */
+  path: string[]
+  /** The batch root, hex. */
+  root: string
+  tx_hash: string
+  issuer_did: string
 }
 
 // --- Selective-disclosure presentations (§18) ----------------------------
@@ -2342,12 +3180,15 @@ export interface PluginManifest {
   description: string | null
   author_did: string
   kinds: PluginKind[]
+  authoring?: boolean
   capabilities: PluginCapability[]
   grader: PluginGraderRef | null
   content_schema_cid: string | null
   submission_schema_cid: string | null
   subject_tags: string[]
   platforms: string[]
+  /** Where store review finds the runs backing the platform claims. */
+  test_record?: string | null
   icon_path: string | null
   entry: string
   /** Optional external URL where users can donate to the plugin author.
@@ -2357,6 +3198,61 @@ export interface PluginManifest {
    *  this plugin auto-installs them; uninstalling a still-depended-on plugin
    *  is refused. */
   dependencies: string[]
+  /** Author-declared settings rendered on the plugin's settings page
+   *  (`/settings/plugins/:cid`). Empty when the plugin declares none. */
+  settings: PluginSettingSpec[]
+}
+
+/** Setting types this host renders. `speech_packs` is a host widget that
+ *  stores no value. Any other `type` string is from a newer host: it parses
+ *  but is skipped. */
+export type PluginSettingType = 'toggle' | 'select' | 'number' | 'text' | 'speech_packs'
+
+/** One choice of a `select` setting. */
+export interface PluginSettingOption {
+  value: string
+  label: string
+}
+
+/** One entry of a manifest's `settings` array. Labels and descriptions come
+ *  from the plugin author and render as plain text. Mirrors the Rust
+ *  `PluginSettingSpec`. */
+export interface PluginSettingSpec {
+  key: string
+  type: string
+  label: string
+  description: string | null
+  default: unknown
+  options: PluginSettingOption[]
+  min: number | null
+  max: number | null
+  step: number | null
+  max_length: number | null
+  keywords: string[]
+}
+
+/** Current values of a plugin's value-bearing settings, defaults filled in.
+ *  The same map reaches the plugin as `init.settings`. */
+export type PluginSettingValues = Record<string, unknown>
+
+/** One setting in the global Settings search index. */
+export interface PluginSettingsIndexSetting {
+  key: string
+  label: string
+  description: string | null
+  keywords: string[]
+}
+
+/** One installed plugin in the global Settings search index
+ *  (`plugin_settings_index`). */
+export interface PluginSettingsIndexEntry {
+  plugin_cid: string
+  name: string
+  description: string | null
+  icon_path: string | null
+  subject_tags: string[]
+  enabled: boolean
+  settings: PluginSettingsIndexSetting[]
 }
 
 /** Phase-2 grader reference. Ignored in Phase 1 even if present. */
@@ -2366,9 +3262,22 @@ export interface PluginGraderRef {
   entrypoint: string
 }
 
+/** A built-in plugin this device can use but has not stored yet. */
+export interface AvailablePlugin {
+  /** Manifest id; a lesson stores it with `version` as its minimum. */
+  plugin_id: string
+  name: string
+  version: string
+  /** Bytes the plugin takes up once installed. */
+  size_bytes: number
+}
+
 /** A plugin installed on this node. */
 export interface InstalledPlugin {
+  /** BLAKE3 of this exact version's manifest: its directory and asset URL. */
   plugin_cid: string
+  /** Manifest id shared by every version of the plugin. */
+  plugin_id: string
   name: string
   version: string
   author_did: string
@@ -2577,7 +3486,8 @@ export interface InboxItem {
 /** One row in the IRL Review submission inbox. */
 export interface IrlSubmission {
   id: string
-  plugin_cid: string
+  /** The reviewing plugin's manifest id. */
+  plugin_id: string
   element_id: string | null
   enrollment_id: string | null
   learner_did: string
@@ -2597,7 +3507,8 @@ export interface IrlSubmission {
 
 /** A persisted capability grant record. */
 export interface PluginPermissionRecord {
-  plugin_cid: string
+  /** Grants follow the plugin's manifest id across versions. */
+  plugin_id: string
   capability: PluginCapability
   scope: PluginPermissionScope
   granted_at: string
@@ -2624,6 +3535,10 @@ export interface PluginCatalogEntry {
   source: string
   announced_at: string
   last_seen_at: string
+  /** The author is a first-party publisher (network profile trust roots). */
+  first_party: boolean
+  /** Manifest id (`did:key:<author>#<slug>`) for a built-in in this build; null otherwise. */
+  plugin_id: string | null
 }
 
 
@@ -2779,6 +3694,9 @@ export interface AttemptRoleTarget {
    *  learner is asked before the attempt whether their answers may leave the
    *  device for that. */
   generated_probes: boolean
+  /** The role requires `device_attested`: it is taken on a phone that attests
+   *  itself, and a desktop refuses to start it (`verified_device_required`). */
+  verified_device_required: boolean
 }
 
 /** One submitted answer: the served option positions the learner selected. */
@@ -2791,7 +3709,18 @@ export interface GradeResult {
   score: number
   passed: boolean
   credential_id: string | null
+  /** What attestation evidence the credential issued by this grading
+   *  carries. Absent when nothing was issued. */
+  attestation_evidence?: AttestationEvidenceBinding
 }
+
+/** Device attestation evidence in an issued credential: none, bound to this
+ *  credential, or only the session's evidence (and why it could not be
+ *  bound). */
+export type AttestationEvidenceBinding =
+  | { binding: 'none' }
+  | { binding: 'credential' }
+  | { binding: 'session'; reason: string }
 
 /** Where an attempt's follow-up probes come from (assessment or role policy). */
 export type ProbePolicy = 'none' | 'reseed' | 'authored' | 'plugin' | 'llm'
@@ -2943,14 +3872,30 @@ export interface CourseCompletionBinding {
 export interface StudioSource { id: string; title: string; text: string; selected: boolean }
 export interface TutorPolicy { enabled: boolean; guidance: 'socratic' | 'balanced' | 'direct'; initial_prompt: string }
 export interface CourseStudio { audience: string; prerequisites: string; outcome: string; initial_prompt: string; sources: StudioSource[]; tutor: TutorPolicy }
-export interface StudioConnection { id: string; name: string; endpoint: string; model: string; location: ConnectionLocation; capability: 'text'; enabled: boolean; has_key: boolean; context_tokens?: number | null; protocol?: Protocol; auth?: 'api_key' | 'chatgpt_plan' }
+export interface StudioConnection { id: string; name: string; endpoint: string; model: string; location: ConnectionLocation; capability: 'text'; supports_images?: boolean; enabled: boolean; has_key: boolean; context_tokens?: number | null; protocol?: Protocol; auth?: 'api_key' | 'chatgpt_plan' }
 export interface StudioRole { role: string; connection_id: string | null; initial_prompt: string }
 export interface StudioSettings { roles: StudioRole[] }
 export interface StudioStep { id: string; role: string; connection_id: string | null; initial_prompt: string }
 export interface StudioWorkflow { id: string; name: string; initial_prompt: string; steps: StudioStep[] }
 export interface StudioDocument<T> { id: string; revision: number; value: T }
 export interface StudioRunStep { role: string; connection: StudioConnection; effective_prompt: string; output: string | null }
-export interface StudioRun { id: string; course_id: string; element_id: string; workflow_name: string; workflow_revision: number; target_fingerprint: string; original_content: string | null; context: string; status: string; steps: StudioRunStep[]; error: string | null; created_at: string; applied_fingerprint: string | null }
+export interface StudioRun { id: string; course_id: string; element_id: string; workflow_name: string; workflow_revision: number; target_fingerprint: string; original_content: string | null; context: string; status: string; steps: StudioRunStep[]; error: string | null; created_at: string; applied_fingerprint: string | null; draft?: DraftMeta | null }
+/** Mirrors `DraftKind` in `crates/alexandria-studio/src/model.rs`. */
+export type DraftKind = 'summary' | 'quiz' | 'hint_ladder' | 'flashcards' | 'image_description'
+/** Mirrors `DraftMeta`: a run that is an author's draft; unreviewed text is machine-made. */
+export interface DraftMeta { kind: DraftKind; reviewed: boolean; edited: boolean; image_index?: number; reviewed_output?: DraftContent | null; item?: string | null; kept_element_id?: string | null }
+/** Mirrors `Summary` in `crates/alexandria-studio/src/drafts/kinds.rs`. */
+export interface DraftSummary { summary: string; key_terms: { term: string; definition: string }[] }
+/** Mirrors `Quiz` in `crates/alexandria-studio/src/drafts/kinds.rs`. */
+export interface DraftQuiz { questions: { question: string; options: string[]; correct_index: number }[] }
+/** Mirrors `HintLadder` in `crates/alexandria-studio/src/drafts/kinds.rs`. */
+export interface DraftHintLadder { hints: string[] }
+/** Mirrors `Flashcards` in `crates/alexandria-studio/src/drafts/kinds.rs`. */
+export interface DraftFlashcards { cards: { front: string; back: string }[] }
+/** Any validated draft body, discriminated by `DraftMeta.kind`. */
+export type DraftContent = DraftSummary | DraftQuiz | DraftHintLadder | DraftFlashcards | { description: string }
+/** Mirrors `DraftLabels`: the headings and titles a kept draft is written under. */
+export interface DraftLabels { summary_heading: string; key_terms_heading: string; flashcards_heading?: string; quiz_title?: string }
 export interface TutorMessage { role: 'learner' | 'tutor'; text: string; created_at: string }
 export interface TutorThread { id: string; course_id: string; element_id: string; connection_id: string; messages: TutorMessage[] }
 export interface TutorReply { thread: TutorThread; provider_location: 'local' | 'cloud' }
@@ -2958,18 +3903,62 @@ export interface TutorReply { thread: TutorThread; provider_location: 'local' | 
 export type ChatMessageStatus = 'complete' | 'streaming' | 'interrupted' | 'failed' | 'cancelled'
 /** A thread found by local search. `snippet` marks matches with U+0002 and U+0003. */
 export interface ChatSearchHit { thread: ChatThread; message_id: string | null; snippet: string | null }
-export interface ChatThread { id: string; title: string; mode: 'ask' | 'learn' | 'practice'; connection_id: string | null; model_id: string | null; revision: number; reviewed_scope: string | null; created_at: string; updated_at: string }
+/** `title_origin`: `placeholder` (cut from the first message), `automatic` (named after the first exchange) or `typed`; a typed title is never replaced. */
+export interface ChatThread { id: string; title: string; title_origin: 'placeholder' | 'automatic' | 'typed'; mode: 'ask' | 'learn' | 'practice'; connection_id: string | null; model_id: string | null; revision: number; reviewed_scope: string | null; created_at: string; updated_at: string }
 export interface ChatSourceRef { id: string; kind: 'lesson' | 'goal'; label: string; course_id: string; element_id: string }
-export interface ChatMessage { id: string; thread_id: string; position: number; role: 'user' | 'assistant'; reply_to: string | null; version: number; content: string; status: ChatMessageStatus; error: string | null; connection_id: string | null; connection_name: string | null; model_id: string | null; location: ChatLocation | null; input_tokens: number | null; output_tokens: number | null; sources: ChatSourceRef[]; created_at: string; completed_at: string | null }
+export interface ChatMessage { id: string; thread_id: string; position: number; role: 'user' | 'assistant'; reply_to: string | null; version: number; content: string; status: ChatMessageStatus; error: string | null; connection_id: string | null; connection_name: string | null; model_id: string | null; location: ChatLocation | null; input_tokens: number | null; output_tokens: number | null; cached_input_tokens: number | null; sources: ChatSourceRef[]; created_at: string; completed_at: string | null }
 export interface ChatBinding { id: string; thread_id: string; kind: 'lesson' | 'goal'; course_id: string; element_id: string; label: string; created_at: string }
 export interface ChatPracticeAttempt { answer: string; correct: boolean; assisted: boolean; created_at: string }
 export interface ChatPracticeView { id: string; message_id: string; skill: string; kind: 'numeric' | 'multiple_choice' | 'short_text'; prompt: string; options: string[]; hints: string[]; hints_total: number; revealed: boolean; solved: boolean; solved_independently: boolean; answer: string | null; explanation: string | null; attempts: ChatPracticeAttempt[] }
-/** Mirrors `GuardianApproval` in `src-tauri/src/domain/guardian_ai.rs`. */
-export interface ChatGuardianApproval { id: string; connection_id: string; connection_name: string; endpoint: string; model: string; status: GuardianAiRequestStatus; requested_at: string; decided_at: string | null }
-/** Mirrors `GuardianAiRequestStatus` in `src-tauri/src/domain/guardian_ai.rs`. */
-export type GuardianAiRequestStatus = 'pending' | 'approved' | 'declined'
-/** Mirrors `GuardianAiRequest` in `src-tauri/src/domain/guardian_ai.rs`. */
-export interface GuardianAiRequest { id: string; link_id: string; ward_name: string | null; connection_name: string; endpoint: string; model: string; status: GuardianAiRequestStatus; received_at: string; decided_at: string | null; delivered: boolean }
+/** Mirrors `GuardianApproval` in `src-tauri/src/domain/guardian_approval.rs`: a model connection's request as chat reads it. */
+export interface ChatGuardianApproval { id: string; connection_id: string; connection_name: string; endpoint: string; model: string; status: GuardianRequestStatus; requested_at: string; decided_at: string | null }
+/** Mirrors `GuardianRequestKind` in `src-tauri/src/domain/guardian_approval.rs`. */
+export type GuardianRequestKind = 'ai_connection' | 'record_destination' | 'org_grant'
+/** Mirrors `GuardianRequestStatus` in `src-tauri/src/domain/guardian_approval.rs`. */
+export type GuardianRequestStatus = 'pending' | 'approved' | 'declined' | 'cancelled' | 'withdrawn' | 'expired'
+/** Mirrors `GuardianAnswer` in `src-tauri/src/domain/guardian_approval.rs`. */
+export type GuardianAnswer = 'allow' | 'decline' | 'withdraw'
+/** Mirrors `DestinationAsk`: a record destination as its guardian sees it (never the store's key or secret). */
+export interface GuardianDestinationAsk { endpoint: string; location: 'device' | 'private_network' | 'remote'; course_titles: string[]; include_interactions: boolean; identifier: 'pairwise' | 'real_did'; actor_name: string }
+/** Mirrors `GrantAsk` and its parts: an organisation grant as the guardian sees it. */
+export interface GuardianGrantAsk {
+  organisation: string
+  domain: string
+  purpose: string
+  skills: { name: string; bloom_level: string }[]
+  keep_in_sync: boolean
+  records: { course_titles: string[]; include_interactions: boolean; identifier: 'pairwise' | 'real_did' | 'proposed'; proposed_home_page: string | null } | null
+}
+/** Mirrors `ApprovalPayload`, tagged by kind. */
+export type GuardianApprovalPayload =
+  | { kind: 'ai_connection'; connection_name: string; endpoint: string; model: string }
+  | ({ kind: 'record_destination' } & GuardianDestinationAsk)
+  | ({ kind: 'org_grant' } & GuardianGrantAsk)
+/** Mirrors `WardApproval`: a request as the ward sees it. */
+export interface WardApproval { id: string; kind: GuardianRequestKind; subject: string; payload: GuardianApprovalPayload; status: GuardianRequestStatus; requested_at: string; expires_at: string | null; decided_at: string | null; decided_by_name: string | null; note: string | null; dismissed: boolean }
+/**
+ * Mirrors `GrantRequestView`: a supervised learner's grant request. `state`
+ * follows it past the guardian's answer: `closed` (declined, cancelled or
+ * expired; the choices are gone), `allowed` (being sent), `done`, `lapsed`
+ * (allowed after the access request expired), `withdrawing`, `withdrawn`.
+ */
+export interface GuardianGrantRequest {
+  id: string
+  change: 'grant' | 'keep_in_sync'
+  access_request_id: string | null
+  grant_id: string | null
+  payload: GuardianGrantAsk
+  status: GuardianRequestStatus
+  decided_by_name: string | null
+  note: string | null
+  requested_at: string
+  expires_at: string | null
+  decided_at: string | null
+  state: 'waiting' | 'closed' | 'allowed' | 'done' | 'lapsed' | 'withdrawing' | 'withdrawn'
+  last_error: string | null
+}
+/** Mirrors `GuardianWardRequest`: a ward's request as a guardian sees it. */
+export interface GuardianWardRequest { id: string; link_id: string; ward_name: string | null; kind: GuardianRequestKind; payload: GuardianApprovalPayload; status: GuardianRequestStatus; by_other: boolean; by_name: string | null; requested_at: string; expires_at: string | null; received_at: string; decided_at: string | null; delivered: boolean }
 export interface ChatMemoryItem { id: string; kind: 'preference' | 'observation'; content: string; status: 'proposed' | 'approved'; active: boolean; thread_id: string | null; source_message_id: string | null; revision: number; created_at: string; updated_at: string }
 export interface ChatThreadDetail { thread: ChatThread; messages: ChatMessage[]; bindings: ChatBinding[]; practice: ChatPracticeView[]; memory_proposals: ChatMemoryItem[]; artifacts: ChatArtifact[]; active_run_id: string | null }
 /** The shape of each proposal body by kind. The kinds come from the backend; a kind without a shape here is a type error. */
@@ -2994,14 +3983,16 @@ export interface ChatStartedRun { run_id: string; thread_id: string; user_messag
 export type ChatEvent = { run_id: string; thread_id: string; seq: number } & (
   | { kind: 'run_started' }
   | { kind: 'text_delta'; text: string }
-  | { kind: 'usage_updated'; input_tokens: number | null; output_tokens: number | null }
+  | { kind: 'usage_updated'; input_tokens: number | null; output_tokens: number | null; cached_input_tokens: number | null }
   | { kind: 'run_completed'; finish: string }
   | { kind: 'run_failed'; error: string; partial: boolean }
   | { kind: 'run_cancelled'; error: string | null }
+  | { kind: 'thread_titled'; title: string }
 )
 /** Something the current page offers to attach. Offering attaches nothing. */
 /** Something a page offers to chat. A goal offer leaves `course_id` empty and carries the goal id in `element_id`, as its attachment does. */
 export interface ChatOffer { kind: 'lesson' | 'goal'; course_id: string; element_id: string; label: string }
+export interface ChatModelChoices { models: string[]; suggested: string | null }
 
 export interface LessonFeedback { id: string; course_id: string; element_id: string; element_title: string; rating: number; comment: string; created_at: string }
 
@@ -3078,6 +4069,145 @@ export interface CredentialRequest {
   require_new_assessment: boolean
   created_at: number
   expires_at: number
+  /**
+   * The policy the organisation will judge the answer against before issuing
+   * its own credential. Covered by the organisation's proof; never carries
+   * `probe_connection_id`. Absent when the request names no policy.
+   */
+  issuance_policy?: IssuancePolicy
+}
+
+/**
+ * What an attempt answering a credential request runs under, from the
+ * request as this device verified it (`exchange_prepare_assessment`).
+ */
+export interface RequestAttemptTarget {
+  request_id: string
+  organization: string
+  role_label: string
+  issuance_policy: IssuancePolicy | null
+  /** The policy's minimum trust profile runs the camera. */
+  camera_required: boolean
+  /** The policy's minimum trust profile needs device attestation. */
+  attestation_required: boolean
+}
+
+// ── Hosted attempts (`hosted_attempt_*`) ──────────────────────────
+// An assessment request whose organisation holds the answers runs on its
+// hosted service. Mirrors `assessment::hosted::wire` and
+// `commands::hosted_attempt`.
+
+/** What the candidate sees and accepts before the first item. */
+export interface HostedTerms {
+  format: string
+  organisation: string
+  role: string
+  items: number
+  max_probes: number
+  /** `any` or `device_attested`. */
+  device_requirement: string
+  retakes: { limit: number; wait_days: number; abandoned_counts: boolean }
+  disconnect_grace_secs: number
+  retention_days: number
+  /** The consent text, in order. */
+  statements: string[]
+}
+
+export interface HostedTermsReply {
+  terms: HostedTerms
+  terms_digest: string
+  /** An attempt to resume. */
+  open_attempt: string | null
+  attempts_used: number
+  attempts_allowed: number
+  /** Set while a retake wait runs. */
+  next_attempt_at: string | null
+  can_open: boolean
+}
+
+/** One item, held in memory while shown and never stored. */
+/** The bundled plugin a hosted plugin item is shown in (`wire::PluginRef`). */
+export interface HostedPluginRef {
+  /** Exact bundled manifest CID, from services that name the plugin that way. */
+  cid?: string
+  /** Manifest id; the device fills it in before the item is shown. */
+  id?: string | null
+  /** Oldest version that shows the item; filled in with `id`. */
+  min_version?: string | null
+  /** The code the editor opens with. */
+  starter: string
+}
+
+export interface HostedItem {
+  seq: number
+  probe: boolean
+  /** `plugin`: shown in the bundled plugin `plugin` names, answered with its submission. */
+  kind: 'choice' | 'plugin'
+  /** A plugin item's prompt. */
+  question: string
+  /** Empty for a plugin item. */
+  options: string[]
+  select: 'one' | 'many' | 'submission'
+  time_limit_ms: number
+  sent_at: string
+  /** On the service's clock, which keeps running while disconnected. */
+  remaining_ms: number
+  plugin?: HostedPluginRef | null
+}
+
+export interface HostedAttemptState {
+  attempt: {
+    id: string
+    status: string
+    opened_at: string
+    items: number
+    answered: number
+    max_probes: number
+    requires_attested: boolean
+    ready_to_close: boolean
+  }
+  /** Null once every item is answered, and while a probe waits for Start. */
+  item: HostedItem | null
+  /** A probe is next: its limit, shown before Start; its text and clock
+   *  arrive with `hosted_attempt_start_probe`. */
+  pending_probe?: { time_limit_ms: number } | null
+}
+
+/** A refusal code in plain words (`assessment::hosted::refusal`). */
+export interface HostedRefusal {
+  code: string
+  message: string
+  retake_may_help: boolean
+}
+
+export type HostedIssuance =
+  | { state: 'issued'; credential_id: string; collected: string | null }
+  | { state: 'refused'; refusal: HostedRefusal }
+  | { state: 'held'; waiting_for: string }
+  | { state: 'none' }
+
+export interface HostedOutcome {
+  attempt_id: string
+  result: {
+    score: { correct: number; total: number; fraction: number }
+    probes: { max: number; asked: number; passed: number; failed: number; late: number; unavailable: number; probed: boolean }
+    flagged: boolean
+  }
+  issuance: HostedIssuance
+}
+
+/** What this device can contribute to a trust profile floor (`integrity_device_support`). */
+export interface DeviceSupport {
+  platform_attestation: boolean
+  /** A phone can be paired (desktop builds). It is present and attested
+   *  during the session; it does not verify this computer. */
+  companion_phone: boolean
+  /** Android phones can reach `device_attested` on this build; until then
+   *  only an iPhone can. */
+  android_attestation: boolean
+  /** This device can reach `device_attested`, so it can start an attempt
+   *  whose policy requires a verified device. */
+  verified_device: boolean
 }
 
 export interface InterviewInvite {
@@ -3193,6 +4323,15 @@ export interface AccessRequest {
   network_id: string
   created_at: number
   expires_at: number
+  /** Learning records asked for, beside or instead of skills. */
+  records?: AccessRecordScope
+}
+
+/** The records part of an access request or grant (alexandria_verify::access::RecordScope). */
+export interface AccessRecordScope {
+  course_ids: string[]
+  kinds: ('completion' | 'interaction')[]
+  account?: RecordAccount
 }
 
 /** One requested skill, as the learner can answer it. */
@@ -3213,6 +4352,8 @@ export interface AccessRequestItem {
   orgProof: OrgProof | null
   org: OrgCheck
   skills: SkillChoice[]
+  /** The records part of the request, as the consent screen shows it. */
+  records: RecordShareOffer | null
 }
 
 /** Access the learner has given an organisation. Times are unix seconds unless noted. */
@@ -3230,7 +4371,19 @@ export interface GrantView {
   /** RFC 3339, as Alexandria Cloud reports it. */
   lastViewedAt: string | null
   viewCount: number | null
+  /** The learning records this grant shares, if any. */
+  records: GrantRecords | null
+  /** On a supervised profile: the guardian who allowed it. */
+  allowedBy: string | null
+  /** The guardian who withdrew it, if one did, and when (RFC 3339). */
+  withdrawnBy: string | null
+  withdrawnAt: string | null
 }
+
+/** Mirrors `GrantOutcome`: approving an access request granted it, or asked a guardian. */
+export type GrantOutcome =
+  | { outcome: 'granted'; grant: GrantView }
+  | { outcome: 'asked'; request: GuardianGrantRequest }
 
 export interface GrantsView {
   grants: GrantView[]
@@ -3253,6 +4406,12 @@ export interface ShareableCredential {
   id: string
   issuer: string
   issued_at: string
+  /** The request's issuance policy, judged by the shared rule, accepts it (true without a policy). */
+  meets_policy: boolean
+  /** The first unmet requirement's stable code, when refused. */
+  refusal_code: string | null
+  /** The refusal in words, when refused. */
+  refusal: string | null
 }
 
 export interface OpinionExample {
@@ -3468,3 +4627,52 @@ export interface NotebookWork {
 }
 
 export type * from './familyPlanner'
+export interface SearchPackStatus {
+  state: 'absent' | 'downloading' | 'ready' | 'damaged' | 'wrong_revision'
+  size_bytes: number
+}
+
+// ─── Pronunciation checks (src-tauri/src/speech) ───────────────────────────
+
+/** A downloadable pronunciation-check language pack (device-wide). */
+export interface SpeechPack {
+  /** Pack id: a language code, or `en-enhanced` for the optional English upgrade. */
+  lang: string
+  name: string
+  native_name: string
+  model_id: string
+  model_label: string
+  /** Bytes still to download; 0 when the model is already on disk. */
+  download_bytes: number
+  size_bytes: number
+  installed: boolean
+  /** Other packs that share this pack's model download. */
+  shared_with: string[]
+  /** For an upgrade pack, the language whose checks it improves. */
+  upgrades: string | null
+  /** Checks in this language are often wrong with the current model. */
+  limited_accuracy: boolean
+}
+
+/** Payload of the `speech-pack-progress` event. */
+export interface SpeechPackProgress {
+  model_id: string
+  lang: string
+  downloaded: number
+  total: number
+}
+
+export type SpeechWordStatus = 'clear' | 'unclear' | 'missed'
+
+export interface SpeechWordScore {
+  word: string
+  score: number
+  status: SpeechWordStatus
+}
+
+/** Result of `speech_check`. */
+export interface SpeechCheckResult {
+  heard: string
+  overall: number
+  words: SpeechWordScore[]
+}

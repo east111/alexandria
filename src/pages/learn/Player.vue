@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed, watch, nextTick } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { useAndroidBack } from '@/composables/useAndroidBack'
 import { useLocalApi } from '@/composables/useLocalApi'
 import { useSentinel } from '@/composables/useSentinel'
 import { animateMotion } from '@/composables/useMotion'
@@ -9,9 +10,15 @@ import { AppButton, AppModal, AppTextarea, ProvenanceBadge } from '@/components/
 import InfoTip from '@/components/ui/InfoTip.vue'
 import LearnerTutor from '@/components/course/LearnerTutor.vue'
 import CourseNotesSection from '@/components/course/CourseNotesSection.vue'
+import { usePhoneLayout } from '@/composables/usePhoneLayout'
+import { useReadingPosition } from '@/composables/useReadingPosition'
+import { useReadingMode } from '@/composables/useReadingMode'
+import { useChat } from '@/composables/useChat'
+import { useChatAvailability } from '@/composables/useChatAvailability'
 import { useChatOffer, useChatRestriction } from '@/composables/useChatOffers'
 import { resolveElementBinding, type ElementHostContext } from '@/components/course/elementRegistry'
 import { useCourseCompletion } from '@/composables/useCourseCompletion'
+import { useHaptics } from '@/composables/useHaptics'
 import { announceCredentialsChanged } from '@/composables/credentialEvents'
 import { getProfileSessionToken } from '@/composables/profileSession'
 import type {
@@ -23,6 +30,7 @@ import type {
   ElementSkillTag,
   Enrollment,
   QuizResult,
+  ResumeLesson,
   UpdateProgressRequest,
 } from '@/types'
 
@@ -31,7 +39,11 @@ const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const courseCompletion = useCourseCompletion()
+const haptics = useHaptics()
 
+const phone = usePhoneLayout()
+const { panelOpen: chatOpen, setOpen: setChatOpen } = useChat()
+const { restricted: chatRestricted } = useChatAvailability()
 const sentinel = useSentinel()
 
 const courseId = route.params.id as string
@@ -130,6 +142,13 @@ async function claimCredential() {
 // trigger in markComplete fires at most once per visit.
 const autoMintFired = ref(false)
 
+// Every element is a standards package: finishing the course earns no
+// credential, because a package result is a self-report from its own script.
+const isPackageOnlyCourse = computed(() =>
+  flatElements.value.length > 0 && flatElements.value.every(item => item.element.element_type === 'package'),
+)
+const packageCourseComplete = ref(false)
+
 // Claim the completion credentials and raise the celebration modal. Skills are
 // minted by default at the end of a course/tutorial, so this runs automatically
 // when the final element completes (see markComplete) — the "Get completion
@@ -139,8 +158,14 @@ const autoMintFired = ref(false)
 // NOT navigate away — the modal's "View credential" / "Continue" own that.
 async function mintAndCelebrate() {
   if (claiming.value) return
-  const session = getProfileSessionToken()
   autoMintFired.value = true
+  // A course made only of package elements issues no credential: package
+  // results are self-reported. Say so instead of asking for one.
+  if (isPackageOnlyCourse.value) {
+    packageCourseComplete.value = true
+    return
+  }
+  const session = getProfileSessionToken()
   await refreshCompletionStatus()
   if (!session || session !== getProfileSessionToken()) return
   claimTxHash.value = null
@@ -161,6 +186,7 @@ async function mintAndCelebrate() {
     endorsementMissingEvidence: receipt?.endorsement_missing_evidence ?? [],
     isTutorial: isTutorial.value,
     unmetElements: completionStatus.value?.unmet_elements ?? [],
+    enrollmentId: enrollment.value?.id,
   })
 }
 
@@ -236,6 +262,21 @@ const flatElements = computed<FlatCourseElement[]>(() => {
   return out
 })
 
+watch(activeElement, element => {
+  if (element && route.params.id === courseId && element !== route.query?.element) {
+    void router.replace({ path: route.path, query: { ...route.query, element }, hash: route.hash })
+  }
+})
+
+// Every lesson opened becomes the enrolment's last lesson, so the course
+// reopens there on any of the learner's devices.
+watch(activeElement, elementId => {
+  const enrollmentId = enrollment.value?.id
+  if (!elementId || !enrollmentId) return
+  invoke('record_last_lesson', { enrollmentId, elementId })
+    .catch(e => console.warn('Failed to record the last lesson:', e))
+})
+
 // Moving between lessons keeps the learner's place in the course: the next
 // lesson arrives from the end of the reading direction, the previous one from
 // its start. Decorative only: the lesson is rendered and usable at once, and
@@ -253,6 +294,37 @@ watch(activeElement, async (next, previous) => {
   const offset = (to > from ? 16 : -16) * inline
   animateMotion(body, [{ opacity: 0, transform: `translateX(${offset}px)` }, { opacity: 1, transform: 'none' }], 'base')
 })
+
+// Reading mode: in a text lesson on a phone the header and footer overlay the
+// lesson and leave while the learner reads down; a 4 px rail stays.
+const playerHeader = ref<HTMLElement | null>(null)
+const playerFooter = ref<HTMLElement | null>(null)
+const lessonContent = ref<HTMLElement | null>(null)
+const lessonScroller = computed(() => phone.value ? lessonBody.value : lessonContent.value)
+const loadedText = ref<string | null>(null)
+watch(activeElement, () => { loadedText.value = null })
+const readyReading = computed(() => {
+  const id = loadedText.value
+  return id && id === activeElement.value && elementStatus(id) !== 'completed' ? id : null
+})
+const recordReadingScroll = useReadingPosition(courseId, readyReading, lessonScroller, () => reading.reveal())
+// Capture the final offset before navigation changes the scroller’s layout.
+onBeforeRouteLeave(() => { recordReadingScroll() })
+watch(activeElement, recordReadingScroll, { flush: 'pre' })
+const reading = useReadingMode({
+  scroller: lessonScroller,
+  onPositionChange: recordReadingScroll,
+  header: playerHeader,
+  footer: playerFooter,
+  lessonType: computed(() => currentElement.value?.element_type),
+  phone,
+  lessonKey: computed(() => currentElement.value?.id),
+})
+const readingActive = reading.active
+const chromeHidden = computed(() => reading.active.value && !reading.shown.value)
+const readingInsets = computed(() => readingActive.value
+  ? { '--reading-top': `${reading.insets.value.top}px`, '--reading-bottom': `${reading.insets.value.bottom}px` }
+  : undefined)
 
 const activeFlatIndex = computed(() => {
   if (!activeElement.value) return -1
@@ -292,8 +364,7 @@ const isContentElement = computed(() => {
 // learner can review their past answers but not re-submit them.
 const courseCompleted = computed(() => enrollment.value?.status === 'completed')
 
-// Standalone tutorial: hide chapter sidebar entirely — tutorials have a
-// single video element, the chapter nav is pure noise.
+// Tutorials omit the desktop chapter sidebar. The phone header still owns navigation.
 const isTutorial = computed(() => course.value?.kind === 'tutorial')
 
 // Widen the content column for video so large displays don't leave
@@ -307,7 +378,10 @@ const isPluginElement = computed(() => currentElement.value?.element_type === 'p
 
 // Element types that should get an edge-to-edge content area (no host padding),
 // letting the renderer own all available space on desktop and mobile.
-const isFullBleedElement = computed(() => isVideoElement.value || isPluginElement.value)
+// Package elements run in their own player with a frame that fills the area.
+const isPackageElement = computed(() => currentElement.value?.element_type === 'package')
+
+const isFullBleedElement = computed(() => isVideoElement.value || isPluginElement.value || isPackageElement.value)
 
 // Check if an element type is MCQ
 function isMcqType(type: string): boolean {
@@ -444,21 +518,17 @@ onMounted(async () => {
       await refreshCompletionStatus()
     }
 
-    // Select resume point: first incomplete element, fallback to first element
-    const flattened: FlatCourseElement[] = []
-    for (const ch of chs) {
-      for (const el of elements.value[ch.id] ?? []) {
-        flattened.push({ chapterId: ch.id, chapterTitle: ch.title, element: el })
-      }
-    }
-
-    const firstIncomplete = flattened.find(item => (progress.value[item.element.id]?.status ?? 'not_started') !== 'completed')
-    // A chat citation links to a specific lesson.
-    const requested = flattened.find(item => item.element.id === route.query?.element)
-    const firstItem = requested ?? firstIncomplete ?? flattened[0]
-    if (firstItem) {
-      activeChapter.value = firstItem.chapterId
-      activeElement.value = firstItem.element.id
+    // The backend owns the resume order: the lesson the URL names (a chat
+    // citation, a shared link), the last lesson opened, the first incomplete
+    // lesson, the first lesson.
+    const requested = route.query?.element
+    const resume = await invoke<ResumeLesson | null>('resume_lesson', {
+      courseId,
+      elementId: typeof requested === 'string' ? requested : null,
+    })
+    if (resume) {
+      activeChapter.value = resume.chapter_id
+      activeElement.value = resume.element_id
     }
   } catch (e) {
     console.error('Failed to load course:', e)
@@ -616,6 +686,9 @@ function openNoteLesson(elementId: string) {
 
 // --- Mobile chapter navigator (bottom sheet) ---
 const mobileNavOpen = ref(false)
+useAndroidBack(mobileNavOpen, () => { mobileNavOpen.value = false })
+useAndroidBack(() => phone.value && !chatRestricted.value && chatOpen.value, () => setChatOpen(false))
+
 const expandedChapters = ref<Set<string>>(new Set())
 
 function openMobileNav() {
@@ -677,6 +750,7 @@ async function markComplete(score?: number) {
   const elementId = activeElement.value
   const enrollmentId = enrollment.value.id
   const elementType = currentElement.value?.element_type
+  const wasCompleted = progress.value[elementId]?.status === 'completed'
   try {
     const req: UpdateProgressRequest = {
       element_id: elementId,
@@ -688,6 +762,7 @@ async function markComplete(score?: number) {
       req,
     })
     if (enrollment.value?.id !== enrollmentId) return
+    if (!wasCompleted) void haptics.lessonCompleted()
     // Update local progress
     progress.value[elementId] = {
       ...progress.value[elementId],
@@ -804,10 +879,12 @@ async function onDownloadClick() {
 /** Element types that should NOT auto-advance on `markComplete`. Plugin
  *  elements are interactive (replay, retry, review results), so jumping
  *  forward on completion is almost always wrong. The learner clicks Next
- *  themselves. Future: plugin manifest can opt back into auto-advance. */
+ *  themselves. Future: plugin manifest can opt back into auto-advance.
+ *  Package elements never auto-advance either: the package has its own
+ *  navigation, and its completion arrives through `onPackageProgress`. */
 function shouldAutoAdvance(elementType: string | undefined): boolean {
   if (!elementType) return true
-  const NO_AUTO_ADVANCE: ReadonlyArray<string> = ['plugin']
+  const NO_AUTO_ADVANCE: ReadonlyArray<string> = ['plugin', 'package']
   return !NO_AUTO_ADVANCE.includes(elementType)
 }
 
@@ -906,7 +983,35 @@ function elementTypeLabel(elementType: string): string {
     case 'subjective_mcq': return t('learn.player.elementType.subjective')
     case 'essay': return t('learn.player.elementType.essay')
     case 'interactive': return t('learn.player.elementType.interactive')
+    case 'package': return t('learn.player.elementType.package')
     default: return t('learn.player.elementType.content')
+  }
+}
+
+// The package label names the course's publisher; a package file the learner
+// opened on this device has none.
+const coursePublisher = computed(() => {
+  const value = course.value
+  if (!value || value.provenance === 'package_file') return null
+  return value.author_name || value.author_address || null
+})
+
+// A package element's progress comes from the host, which rolled up the
+// package's own report. Never auto-advances; completing the last element
+// finishes the course the same way any other element does.
+function onPackageProgress(next: ElementProgress) {
+  if (!enrollment.value || next.enrollment_id !== enrollment.value.id) return
+  const wasComplete = progress.value[next.element_id]?.status === 'completed'
+  progress.value[next.element_id] = next
+  if (wasComplete || next.status !== 'completed') return
+  void refreshCompletionStatus()
+  if (
+    totalElements.value > 0 &&
+    completedElements.value === totalElements.value &&
+    !autoMintFired.value &&
+    !courseCompleted.value
+  ) {
+    void mintAndCelebrate()
   }
 }
 
@@ -926,10 +1031,14 @@ const elementHostContext = computed<ElementHostContext | null>(() => {
     enrollmentId: enrollment.value?.id ?? null,
     integritySessionId: sentinelStarted.value ? sentinel.getSessionId() : null,
     readOnly: courseCompleted.value,
+    onTextReady: () => { if (el.id === activeElement.value) loadedText.value = el.id },
     onDownload: onDownloadClick,
     onComplete: () => { void markComplete() },
     onScoredComplete: (score: number) => { void markComplete(score) },
     onQuizComplete: (result: QuizResult) => { void markComplete(result.score) },
+    onPackageProgress,
+    progress: progress.value[el.id] ?? null,
+    publisher: coursePublisher.value,
     elementTypeLabel,
   }
 })
@@ -940,8 +1049,8 @@ const elementHostContext = computed<ElementHostContext | null>(() => {
   <div class="flex-1 min-h-0 flex flex-col">
     <!-- Loading skeleton -->
     <div v-if="loading" class="flex-1 min-h-0 flex gap-0">
-      <!-- Sidebar skeleton — hidden on mobile -->
-      <div class="hidden md:block w-72 shrink-0 border-e border-border p-4 space-y-4">
+      <!-- Sidebar skeleton — hidden below lg (phones and narrow windows) -->
+      <div class="hidden lg:block w-72 shrink-0 border-e border-border p-4 space-y-4">
         <div class="h-4 w-24 animate-pulse rounded bg-muted/40" />
         <div class="space-y-1">
           <div class="h-5 w-48 animate-pulse rounded bg-muted/40" />
@@ -987,33 +1096,56 @@ const elementHostContext = computed<ElementHostContext | null>(() => {
     </div>
 
     <!-- Main Player Layout -->
-    <div v-else class="flex flex-col md:flex-row gap-0 flex-1 min-h-0">
+    <div v-else class="flex flex-col lg:flex-row gap-0 flex-1 min-h-0" :class="{ 'reading-frame': readingActive }" :style="readingInsets">
+      <!-- Reading mode's progress rail: course progress, and the way to bring the bars back. -->
+      <button
+        v-if="readingActive"
+        type="button"
+        data-reading-rail
+        class="reading-rail"
+        :tabindex="chromeHidden ? 0 : -1"
+        :aria-label="t('learn.player.showControls')"
+        @click="reading.reveal()"
+      >
+        <span
+          class="progress-fill block h-full"
+          :class="progressPercent === 100 ? 'bg-emerald-500' : 'bg-primary'"
+          :style="{ width: `${progressPercent}%` }"
+          aria-hidden="true"
+        />
+      </button>
       <!-- ======================================= -->
-      <!-- MOBILE: Compact chapter/element header  -->
+      <!-- NARROW: Compact chapter/element header (below lg, so a narrow desktop window does not squeeze the lesson between two sidebars) -->
       <!-- ======================================= -->
-      <div v-if="!isTutorial" class="md:hidden shrink-0 border-b border-border bg-card/70 backdrop-blur">
-        <div class="flex items-center gap-2 px-3 py-2">
+      <div
+        v-if="phone || !isTutorial"
+        ref="playerHeader"
+        data-player-header
+        class="lg:hidden shrink-0 border-b border-border bg-card/70 backdrop-blur"
+        :class="readingActive && ['reading-bar', 'reading-bar-top', { 'reading-bar-hidden': chromeHidden }]"
+      >
+        <div class="flex min-h-[55px] items-center gap-2 px-3 md:min-h-0 md:py-2">
           <button
-            class="p-1 rounded-md text-muted-foreground active:bg-muted"
+            class="grid size-11 shrink-0 place-items-center rounded-md text-muted-foreground active:bg-muted md:size-auto md:p-1"
             :aria-label="$t('learn.player.backToCourse')"
-            @click="router.push(`/courses/${courseId}`)"
+            @click="router.push({ path: `/courses/${courseId}`, query: isTutorial ? { overview: '1' } : undefined })"
           >
-            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <svg class="h-4 w-4 max-md:rtl:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
               <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
             </svg>
           </button>
 
           <!-- Opens the chapter navigator sheet -->
           <button
-            class="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1 text-start active:bg-muted"
-            :aria-label="$t('learn.player.openChapterNav')"
+            class="flex min-h-11 min-w-0 flex-1 items-center gap-2 md:min-h-0 rounded-lg px-2 py-1 text-start active:bg-muted"
+            :aria-label="phone && currentElement ? `${$t('learn.player.openChapterNav')}, ${currentElement.title}` : $t('learn.player.openChapterNav')"
             @click="openMobileNav"
           >
             <svg class="h-4 w-4 shrink-0 text-muted-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
               <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
             </svg>
             <span class="min-w-0 flex-1">
-              <span class="block truncate text-[10px] uppercase tracking-wide text-muted-foreground">{{ currentChapter?.title }}</span>
+              <span class="hidden truncate text-[10px] md:block uppercase tracking-wide text-muted-foreground">{{ currentChapter?.title }}</span>
               <span class="block truncate text-xs font-medium text-foreground">{{ currentElement?.title }}</span>
             </span>
             <svg class="h-4 w-4 shrink-0 text-muted-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -1021,11 +1153,11 @@ const elementHostContext = computed<ElementHostContext | null>(() => {
             </svg>
           </button>
 
-          <span class="shrink-0 text-[10px] text-muted-foreground">
+          <span class="shrink-0 text-xs md:text-[10px] text-muted-foreground" role="progressbar" :aria-label="$t('learn.player.courseProgress')" :aria-valuenow="progressPercent">
             {{ completedElements }}/{{ totalElements }}
           </span>
         </div>
-        <div class="h-0.5 bg-muted/40">
+        <div class="hidden h-0.5 bg-muted/40 md:block">
           <div
             class="progress-fill h-full"
             :class="progressPercent === 100 ? 'bg-emerald-500' : 'bg-primary'"
@@ -1037,7 +1169,7 @@ const elementHostContext = computed<ElementHostContext | null>(() => {
       <!-- ============================== -->
       <!-- SIDEBAR: Chapter/Element Nav   -->
       <!-- ============================== -->
-      <div v-if="!isTutorial" class="hidden md:block w-80 shrink-0 overflow-y-auto border-e border-border bg-card/30">
+      <div v-if="!isTutorial" class="hidden lg:block w-80 shrink-0 overflow-y-auto border-e border-border bg-card/30">
         <div class="p-4 space-y-4">
           <!-- Back link -->
           <button
@@ -1101,6 +1233,12 @@ const elementHostContext = computed<ElementHostContext | null>(() => {
                  offer the completion credential once everything is consumed.
                  Re-claiming is idempotent, so this also re-mints for a course
                  finished before credentials existed. -->
+            <p
+              v-else-if="isPackageOnlyCourse && (progressPercent === 100 || courseCompleted)"
+              class="rounded-lg border border-border bg-muted/30 p-3 text-xs text-muted-foreground"
+            >
+              {{ $t('learn.package.courseComplete') }}
+            </p>
             <div
               v-else-if="progressPercent === 100 || courseCompleted"
               class="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3"
@@ -1287,22 +1425,23 @@ const elementHostContext = computed<ElementHostContext | null>(() => {
       <!-- ============================== -->
       <!-- MAIN CONTENT AREA              -->
       <!-- ============================== -->
-      <div class="flex-1 flex flex-col overflow-hidden">
+      <div class="flex-1 flex flex-col overflow-hidden" :class="{ 'reading-clip': readingActive }">
         <div v-if="monitoringError" role="alert" class="m-3 shrink-0 space-y-2 rounded-lg border border-error/40 bg-error/5 p-3 text-sm text-error">
           <p>{{ monitoringError }}</p>
           <AppButton variant="outline" :loading="monitoringPending" @click="monitoringRetry++">{{ $t('common.actions.retry') }}</AppButton>
         </div>
-        <div v-if="currentElement" :key="currentElement.id" ref="lessonBody" data-lesson-body class="lesson-body flex-1 min-h-0 flex flex-col overflow-hidden bg-gradient-to-b from-muted/20 via-transparent to-transparent">
+        <div v-if="currentElement" :key="currentElement.id" ref="lessonBody" data-lesson-body class="lesson-body flex-1 min-h-0 flex flex-col bg-gradient-to-b from-muted/20 via-transparent to-transparent" :class="isFullBleedElement ? 'overflow-hidden' : 'overflow-y-auto md:overflow-hidden'">
             <!-- Element header. For full-bleed elements (plugins/video) it is
                  hidden on mobile — the compact top header already carries the
                  chapter/element/progress context, so the renderer gets the
-                 whole viewport. -->
+                 whole viewport. For other elements on mobile it scrolls away
+                 with the lesson (the lesson body is the scroller there). -->
             <div
               class="shrink-0 z-10 border-b border-border/70 bg-background/90 px-4 md:px-6 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/70"
-              :class="{ 'hidden md:block': isFullBleedElement }"
+              :class="{ 'hidden lg:block': isFullBleedElement }"
             >
               <!-- Breadcrumb -->
-              <div class="flex items-center gap-1.5 text-xs text-muted-foreground mb-3">
+              <div class="hidden md:flex items-center gap-1.5 text-xs text-muted-foreground mb-3">
                 <span>{{ currentChapter?.title }}</span>
                 <svg class="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
@@ -1313,8 +1452,8 @@ const elementHostContext = computed<ElementHostContext | null>(() => {
               <!-- Title row -->
               <div class="flex items-start justify-between gap-4">
                 <div class="min-w-0">
-                  <h1 class="text-xl md:text-2xl font-bold text-foreground leading-tight">{{ currentElement.title }}</h1>
-                  <div class="mt-2 flex flex-wrap items-center gap-2">
+                  <h1 class="hidden md:block text-xl md:text-2xl font-bold text-foreground leading-tight">{{ currentElement.title }}</h1>
+                  <div class="md:mt-2 flex flex-wrap items-center gap-2">
                     <!-- Element type badge -->
                     <span class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium"
                       :class="{
@@ -1355,6 +1494,9 @@ const elementHostContext = computed<ElementHostContext | null>(() => {
                     <span v-if="progress[currentElement.id]?.score != null" class="ms-0.5">
                       {{ Math.round((progress[currentElement.id]!.score!) * 100) }}%
                     </span>
+                    <span v-if="currentElement.element_type === 'package'" class="ms-0.5 font-normal">
+                      · {{ $t('learn.package.selfReportedShort') }}
+                    </span>
                   </span>
                 </div>
                 <div v-else-if="elementStatus(currentElement.id) === 'in_progress'" class="flex-shrink-0">
@@ -1364,7 +1506,7 @@ const elementHostContext = computed<ElementHostContext | null>(() => {
                 </div>
               </div>
 
-              <div class="mt-3">
+              <div class="hidden md:block mt-3">
                 <div class="flex items-center justify-between text-[11px] text-muted-foreground mb-1">
                   <span>{{ $t('learn.player.courseProgress') }}</span>
                   <span>{{ completedElements }} / {{ totalElements }}</span>
@@ -1396,10 +1538,11 @@ const elementHostContext = computed<ElementHostContext | null>(() => {
             <!-- Dispatched via elementRegistry. Phase 0 of plugin system. -->
             <!-- ============================== -->
             <div
-              class="lesson-content flex-1 min-h-0 flex overflow-y-auto"
+              ref="lessonContent"
+              class="lesson-content flex"
               :class="isFullBleedElement
-                ? ''
-                : 'px-4 md:px-6 py-4 md:py-6 pb-[calc(1rem+var(--sab,env(safe-area-inset-bottom)))]'"
+                ? 'flex-1 min-h-0 overflow-y-auto'
+                : 'flex-none md:flex-1 md:min-h-0 md:overflow-y-auto px-4 md:px-6 py-4 md:py-6 pb-20 md:pb-6'"
             >
               <component
                 :is="elementBinding!.component"
@@ -1428,21 +1571,38 @@ const elementHostContext = computed<ElementHostContext | null>(() => {
         <!-- ============================== -->
         <!-- NAVIGATION FOOTER              -->
         <!-- ============================== -->
-        <div v-if="currentElement" class="flex-shrink-0 border-t border-border bg-card/60 px-3 pt-2 pb-[calc(0.5rem+3.25rem+env(safe-area-inset-bottom))] md:px-6 md:py-3 md:pb-3">
+        <div
+          v-if="currentElement"
+          ref="playerFooter"
+          data-player-footer
+          class="flex-shrink-0 border-t border-border bg-card/60 px-1 pt-0.5 pb-[calc(0.125rem+var(--sab,env(safe-area-inset-bottom)))] md:px-6 md:py-3 md:pb-[calc(0.75rem+var(--sab,0px))]"
+          :class="readingActive && ['reading-bar', 'reading-bar-bottom', { 'reading-bar-hidden': chromeHidden }]"
+        >
           <p v-if="claimError" class="mx-auto mb-2 max-w-4xl text-xs text-destructive">
             {{ $t('learn.player.finishError', { error: claimError }) }}
           </p>
-          <div :class="['mx-auto flex items-center justify-between gap-2', isVideoElement ? 'max-w-7xl' : 'max-w-4xl']">
+          <p
+            v-if="packageCourseComplete"
+            data-package-course-complete
+            role="status"
+            class="mx-auto mb-2 max-w-4xl text-xs text-muted-foreground"
+          >
+            {{ $t('learn.package.courseComplete') }}
+          </p>
+          <div :class="['player-actions mx-auto flex items-center justify-between gap-0.5 md:gap-2', isVideoElement ? 'max-w-7xl' : 'max-w-4xl']">
             <!-- Previous -->
-            <AppButton variant="secondary" size="sm" :disabled="!hasPrevElement" @click="goToPrev">
-              <svg class="me-1.5 h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <AppButton variant="secondary" size="sm" class="shrink-0" :disabled="!hasPrevElement" :aria-label="$t('learn.player.previous')" @click="goToPrev">
+              <svg class="h-4 w-4 md:me-1.5 max-md:rtl:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
               </svg>
-              {{ $t('learn.player.previous') }}
+              <span class="hidden md:inline">{{ $t('learn.player.previous') }}</span>
             </AppButton>
 
-            <AppButton v-if="enrollment && !isAssessment" type="button" variant="ghost" size="sm" @click="openFeedback">
-              {{ t('learn.player.feedback') }}
+            <AppButton v-if="enrollment && !isAssessment" type="button" variant="ghost" size="sm" class="shrink-0" :aria-label="t('learn.player.feedback')" @click="openFeedback">
+              <svg class="h-4 w-4 md:hidden" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M7.5 8.25h9m-9 3H12m-9.75 1.51c0 1.6 1.123 2.994 2.707 3.227 1.087.16 2.185.283 3.293.369V21l4.076-4.076a1.526 1.526 0 0 1 1.037-.443 48.282 48.282 0 0 0 5.68-.494c1.584-.233 2.707-1.626 2.707-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0 0 12 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018Z" />
+              </svg>
+              <span class="hidden md:inline">{{ t('learn.player.feedback') }}</span>
             </AppButton>
 
             <!-- Center action -->
@@ -1451,22 +1611,34 @@ const elementHostContext = computed<ElementHostContext | null>(() => {
               size="sm"
               @click="enrollFromPlayer"
             >
-              {{ $t('learn.player.enrollToTrack') }}
+              <span class="truncate">{{ $t('learn.player.enrollToTrack') }}</span>
             </AppButton>
             <AppButton
               v-else-if="isContentElement && elementStatus(currentElement.id) !== 'completed'"
-              class="bg-success text-success-foreground hover:opacity-90"
+              class="min-w-0 whitespace-nowrap bg-success text-success-foreground hover:opacity-90"
               size="sm"
               @click="markComplete()"
             >
-              <svg class="me-1.5 h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <svg class="hidden md:block me-1.5 h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
               </svg>
-              {{ $t('learn.player.markComplete') }}
+              <span class="truncate">{{ $t('learn.player.markComplete') }}</span>
             </AppButton>
-            <span v-else class="text-xs text-muted-foreground">
+            <span v-else class="hidden md:inline text-xs text-muted-foreground">
               {{ activeFlatIndex + 1 }} / {{ flatElements.length }}
             </span>
+
+            <AppButton
+              v-if="phone && !chatRestricted"
+              variant="secondary"
+              size="sm"
+              :aria-label="t('chat.panel.open')"
+              :title="t('chat.panel.open')"
+              @click="setChatOpen(true)"
+            >
+              <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H8l-4 4z" /></svg>
+            </AppButton>
+            <span id="lesson-tutor-action" class="contents" />
 
             <!-- Next / Finish Course -->
             <AppButton
@@ -1477,14 +1649,14 @@ const elementHostContext = computed<ElementHostContext | null>(() => {
               :title="canFinish ? undefined : $t('learn.player.finishDisabledHint')"
               @click="finishCourse"
             >
-              {{ $t('learn.player.finishCourse') }}
-              <svg class="ms-1.5 h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <span class="max-md:sr-only">{{ $t('learn.player.finishCourse') }}</span>
+              <svg class="md:ms-1.5 h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
               </svg>
             </AppButton>
-            <AppButton v-else size="sm" :disabled="!hasNextElement" @click="goToNext">
-              {{ $t('common.actions.next') }}
-              <svg class="ms-1.5 h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <AppButton v-else size="sm" class="shrink-0" :disabled="!hasNextElement" @click="goToNext">
+              <span class="max-md:sr-only">{{ $t('common.actions.next') }}</span>
+              <svg class="md:ms-1.5 h-4 w-4 max-md:rtl:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
               </svg>
             </AppButton>
@@ -1493,12 +1665,13 @@ const elementHostContext = computed<ElementHostContext | null>(() => {
       </div>
     </div>
 
-    <LearnerTutor
+    <Teleport
       v-if="course && enrollment && currentElement?.element_type === 'text'"
-      :key="currentElement.id"
-      :course-id="courseId"
-      :element-id="currentElement.id"
-    />
+      to="#lesson-tutor-action"
+      :disabled="!phone"
+    >
+      <LearnerTutor :key="currentElement.id" :course-id="courseId" :element-id="currentElement.id" :in-footer="phone" />
+    </Teleport>
 
     <AppModal :open="feedbackOpen" :title="t('learn.player.feedbackTitle')" @close="feedbackOpen = false">
       <div v-if="feedbackSaved" class="py-6 text-center">
@@ -1535,7 +1708,8 @@ const elementHostContext = computed<ElementHostContext | null>(() => {
     </AppModal>
 
     <!-- ============================== -->
-    <!-- MOBILE: Chapter navigator sheet -->
+    <!-- NARROW: Chapter navigator sheet (below lg). Phones get a full-width
+         bottom sheet; wider windows a centred, card-width one. -->
     <!-- ============================== -->
     <Teleport to="body">
       <Transition
@@ -1545,8 +1719,8 @@ const elementHostContext = computed<ElementHostContext | null>(() => {
         leave-to-class="opacity-0"
       >
         <div
-          v-if="mobileNavOpen && !isTutorial"
-          class="fixed inset-0 z-[120] bg-black/50 md:hidden"
+          v-if="mobileNavOpen && (phone || !isTutorial)"
+          class="fixed inset-0 z-[120] bg-black/50 lg:hidden"
           @click.self="mobileNavOpen = false"
         >
           <Transition
@@ -1558,7 +1732,7 @@ const elementHostContext = computed<ElementHostContext | null>(() => {
           >
             <div
               v-if="mobileNavOpen"
-              class="absolute inset-x-0 bottom-0 max-h-[80vh] overflow-y-auto rounded-t-2xl border-t border-border bg-card pb-[calc(1rem+var(--sab,env(safe-area-inset-bottom)))]"
+              class="absolute inset-x-0 bottom-0 max-h-[80vh] overflow-y-auto rounded-t-2xl border-t border-border bg-card pb-[calc(1rem+var(--sab,env(safe-area-inset-bottom)))] md:inset-x-auto md:bottom-4 md:left-1/2 md:w-[min(28rem,calc(100%-2rem))] md:-translate-x-1/2 md:max-h-[70vh] md:rounded-2xl md:border md:pb-4 md:shadow-xl"
             >
               <!-- Grab handle + header -->
               <div class="sticky top-0 z-10 bg-card px-4 pt-2.5 pb-3">
@@ -1669,8 +1843,66 @@ const elementHostContext = computed<ElementHostContext | null>(() => {
 </template>
 
 <style scoped>
+@media (width < 768px) {
+  .player-actions :deep(.btn) {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 6px;
+  }
+  .player-actions :deep(.btn-label) { min-width: 0; }
+}
+
 .progress-fill {
   transition: width var(--duration-emphasis) var(--ease-settle);
+}
+
+/* Reading mode (phone text lessons): the bars overlay the lesson, which pads
+   its ends by their heights, and leave by a transform so they stay in the
+   accessibility tree and the tab order. Clipping, not hiding: an overflow
+   clip is no scroll container, so focusing a hidden bar cannot scroll it in. */
+.reading-frame,
+.reading-clip {
+  position: relative;
+  /* A clip is no scroll container, so it no longer zeroes the flex minimum. */
+  min-height: 0;
+  overflow: hidden;
+  overflow: clip;
+}
+.reading-frame .lesson-body {
+  padding-top: var(--reading-top);
+  padding-bottom: var(--reading-bottom);
+  scroll-padding-top: var(--reading-top);
+  scroll-padding-bottom: var(--reading-bottom);
+}
+.reading-bar {
+  position: absolute;
+  inset-inline: 0;
+  z-index: 20;
+  /* Solid over the lesson text it now covers. */
+  background-color: var(--color-card);
+  transition: transform var(--transition-base);
+}
+.reading-bar-top { top: 0; }
+.reading-bar-bottom { bottom: 0; }
+.reading-bar-top.reading-bar-hidden { transform: translateY(-100%); }
+.reading-bar-bottom.reading-bar-hidden { transform: translateY(100%); }
+.reading-rail {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  z-index: 10;
+  height: 4px;
+  background: var(--color-muted);
+}
+.reading-rail:focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 0;
+}
+/* A larger touch target than the 4 px it draws. */
+.reading-rail::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 -16px;
 }
 
 </style>

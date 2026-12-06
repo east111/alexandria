@@ -42,6 +42,7 @@
     "browseCourses": "कोर्स ब्राउज़ करें",
     "backToCourse": "कोर्स पर वापस",
     "openChapterNav": "अध्याय खोलें",
+    "showControls": "पाठ के नियंत्रण दिखाएँ",
     "closeChapterNav": "अध्याय बंद करें",
     "completeOfTotal": "{total} में से {done} पूर्ण",
     "claimReadyTitle": "कोर्स पूर्ण — अपना प्रमाण-पत्र प्राप्त करें।",
@@ -140,6 +141,9 @@
     "deleteTitle": "यह नोट हटाएँ?",
     "deleteBody": "यह आपके सभी डिवाइस पर इस कोर्स से हटा दिया जाता है।",
     "deleteFailed": "यह नोट हटाया नहीं जा सका। फिर से कोशिश करें।"
+  },
+  "package": {
+    "unpackFailed": "इस पैकेज का बाकी हिस्सा खोला नहीं जा सका, इसलिए पाठ रुक गया: {error}"
   },
   "notebook": {
     "shareBreakdown": "विषय और पूरे अंक पाने वाले प्रश्नों की संख्या साझा करें।",

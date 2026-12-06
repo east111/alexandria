@@ -1,10 +1,12 @@
 use std::collections::HashSet;
+use std::net::IpAddr;
 use std::sync::RwLock;
+use std::time::Duration;
 
 use libp2p::{Multiaddr, PeerId};
 use serde::{Deserialize, Serialize};
 
-use crate::network_profile::{embedded_preprod, RelayProfile};
+use crate::network_profile::{embedded_preprod, RelayProfile, RelayTransport};
 
 /// User-configured additional relays (federation step 1): anyone can
 /// run `alexandria-relay` and point their node at it via the
@@ -17,22 +19,157 @@ pub struct ExtraRelay {
     pub port: u16,
 }
 
-static EXTRA_RELAYS: RwLock<Vec<ExtraRelay>> = RwLock::new(Vec::new());
+/// An extra relay with the IP addresses its host resolved to.
+///
+/// The swarm has no DNS transport (libp2p's resolver reads the system
+/// resolver configuration file, which mobile platforms do not have), so
+/// every extra-relay address is built from these IPs, the way built-in
+/// relays are reached through the profile's `fallback_ips`.
+#[derive(Debug, Clone, PartialEq)]
+struct ResolvedRelay {
+    relay: ExtraRelay,
+    ips: Vec<IpAddr>,
+}
 
-/// Replace the extra-relay set (called from `p2p_start` with the
-/// parsed `p2p.extra_relays` setting). Invalid entries are dropped.
-pub fn set_extra_relays(relays: Vec<ExtraRelay>) {
-    let valid: Vec<ExtraRelay> = relays
-        .into_iter()
-        .filter(|r| r.peer_id.parse::<PeerId>().is_ok() && !r.host.is_empty() && r.port > 0)
-        .collect();
+/// Addresses kept per extra relay: enough for an IPv4 and an IPv6 path,
+/// few enough that a hostile DNS answer cannot flood the dialer.
+const MAX_IPS_PER_RELAY: usize = 4;
+
+/// How long one extra relay's host lookup may take.
+const RESOLVE_TIMEOUT: Duration = Duration::from_secs(10);
+
+static EXTRA_RELAYS: RwLock<Vec<ResolvedRelay>> = RwLock::new(Vec::new());
+
+/// Replace the extra-relay set (called from `p2p_start` with the parsed
+/// `p2p.extra_relays` setting, and when the setting is saved). Invalid
+/// entries are dropped. Each host is resolved here, once: an IP literal is
+/// used as is, a DNS name goes through the system resolver. A host that
+/// does not resolve keeps its relay in the set with no addresses until the
+/// next apply.
+pub async fn apply_extra_relays(relays: Vec<ExtraRelay>) {
+    let mut resolved = Vec::new();
+    for relay in relays.into_iter().filter(is_valid_extra_relay) {
+        let ips = resolve_host(&relay.host, relay.port).await;
+        if ips.is_empty() {
+            log::warn!(
+                "extra relay {}: host '{}' did not resolve; it gets no addresses until the setting is applied again",
+                relay.peer_id,
+                relay.host
+            );
+        }
+        resolved.push(ResolvedRelay { relay, ips });
+    }
     if let Ok(mut guard) = EXTRA_RELAYS.write() {
-        *guard = valid;
+        *guard = resolved;
     }
 }
 
-fn extra_relays() -> Vec<ExtraRelay> {
+fn is_valid_extra_relay(r: &ExtraRelay) -> bool {
+    r.peer_id.parse::<PeerId>().is_ok() && !r.host.trim().is_empty() && r.port > 0
+}
+
+/// Resolve an extra relay's host to at most [`MAX_IPS_PER_RELAY`]
+/// distinct IPs, in the resolver's order. An IP literal (IPv6 with or
+/// without brackets) needs no lookup.
+async fn resolve_host(host: &str, port: u16) -> Vec<IpAddr> {
+    let host = host.trim();
+    if let Some(ip) = ip_literal(host) {
+        return vec![ip];
+    }
+    match tokio::time::timeout(RESOLVE_TIMEOUT, tokio::net::lookup_host((host, port))).await {
+        Ok(Ok(addrs)) => {
+            let mut ips: Vec<IpAddr> = Vec::new();
+            for addr in addrs {
+                if !ips.contains(&addr.ip()) {
+                    ips.push(addr.ip());
+                }
+                if ips.len() == MAX_IPS_PER_RELAY {
+                    break;
+                }
+            }
+            ips
+        }
+        Ok(Err(error)) => {
+            log::warn!("extra relay host '{host}' lookup failed: {error}");
+            Vec::new()
+        }
+        Err(_) => {
+            log::warn!("extra relay host '{host}' lookup timed out");
+            Vec::new()
+        }
+    }
+}
+
+fn ip_literal(host: &str) -> Option<IpAddr> {
+    let bare = host
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(host);
+    bare.parse().ok()
+}
+
+fn extra_relays() -> Vec<ResolvedRelay> {
     EXTRA_RELAYS.read().map(|g| g.clone()).unwrap_or_default()
+}
+
+/// `/ip4/{ip}` or `/ip6/{ip}`.
+fn ip_prefix(ip: &IpAddr) -> String {
+    match ip {
+        IpAddr::V4(v4) => format!("/ip4/{v4}"),
+        IpAddr::V6(v6) => format!("/ip6/{v6}"),
+    }
+}
+
+/// The TCP address circuits through an extra relay are built on: its first
+/// resolved IP, one address per relay (see [`relay_circuit_dial_addrs`]).
+fn extra_relay_circuit_base(r: &ResolvedRelay) -> Option<String> {
+    let ip = r.ips.first()?;
+    Some(format!(
+        "{}/tcp/{}/p2p/{}",
+        ip_prefix(ip),
+        r.relay.port,
+        r.relay.peer_id
+    ))
+}
+
+/// Bootstrap addresses for extra relays: TCP and QUIC on every resolved IP.
+fn extra_bootstrap_addrs(relays: &[ResolvedRelay]) -> Vec<Multiaddr> {
+    let mut addrs = Vec::new();
+    for r in relays {
+        for ip in &r.ips {
+            let prefix = ip_prefix(ip);
+            for transport in [
+                format!("{prefix}/tcp/{}/p2p/{}", r.relay.port, r.relay.peer_id),
+                format!(
+                    "{prefix}/udp/{}/quic-v1/p2p/{}",
+                    r.relay.port, r.relay.peer_id
+                ),
+            ] {
+                if let Ok(addr) = transport.parse::<Multiaddr>() {
+                    addrs.push(addr);
+                }
+            }
+        }
+    }
+    addrs
+}
+
+/// Circuit listen addresses for extra relays, one per relay with an IP.
+fn extra_circuit_addrs(relays: &[ResolvedRelay]) -> Vec<Multiaddr> {
+    relays
+        .iter()
+        .filter_map(extra_relay_circuit_base)
+        .filter_map(|base| format!("{base}/p2p-circuit").parse().ok())
+        .collect()
+}
+
+/// Circuit dial addresses through extra relays to `peer_id`, one per relay.
+fn extra_circuit_dial_addrs(relays: &[ResolvedRelay], peer_id: &PeerId) -> Vec<Multiaddr> {
+    relays
+        .iter()
+        .filter_map(extra_relay_circuit_base)
+        .filter_map(|base| format!("{base}/p2p-circuit/p2p/{peer_id}").parse().ok())
+        .collect()
 }
 
 fn built_in_relays() -> &'static [RelayProfile] {
@@ -59,14 +196,21 @@ pub fn relay_peer_ids() -> HashSet<PeerId> {
     built_in_relays()
         .iter()
         .filter_map(|r| r.peer_id.parse().ok())
-        .chain(extra_relays().iter().filter_map(|r| r.peer_id.parse().ok()))
+        .chain(
+            extra_relays()
+                .iter()
+                .filter_map(|r| r.relay.peer_id.parse().ok()),
+        )
         .collect()
 }
 
 /// Build circuit relay listen addresses for all configured relays.
 ///
-/// Returns multiaddrs like:
-/// `/dns4/{host}/tcp/{port}/p2p/{relay_peer_id}/p2p-circuit`
+/// Returns multiaddrs like
+/// `/dns4/{host}/tcp/{port}/p2p/{relay_peer_id}/p2p-circuit` for built-in
+/// relays (the bootstrap connection over a fallback IP carries the
+/// reservation) and `/ip4/{ip}/tcp/{port}/p2p/{relay_peer_id}/p2p-circuit`
+/// (or `/ip6`) for extra relays.
 ///
 /// When passed to `Swarm::listen_on`, each tells the relay client to
 /// connect to that relay and request a circuit reservation so other
@@ -82,14 +226,7 @@ pub fn relay_circuit_addrs() -> Vec<Multiaddr> {
             .parse()
             .ok()
         })
-        .chain(extra_relays().iter().filter_map(|r| {
-            format!(
-                "/dns4/{}/tcp/{}/p2p/{}/p2p-circuit",
-                r.host, r.port, r.peer_id
-            )
-            .parse()
-            .ok()
-        }))
+        .chain(extra_circuit_addrs(&extra_relays()))
         .collect()
 }
 
@@ -106,15 +243,9 @@ pub fn relay_circuit_addr_for(peer_id: &PeerId) -> Option<Multiaddr> {
     }
     extra_relays()
         .iter()
-        .find(|r| r.peer_id == pid_str)
-        .and_then(|r| {
-            format!(
-                "/dns4/{}/tcp/{}/p2p/{}/p2p-circuit",
-                r.host, r.port, r.peer_id
-            )
-            .parse()
-            .ok()
-        })
+        .find(|r| r.relay.peer_id == pid_str)
+        .and_then(extra_relay_circuit_base)
+        .and_then(|base| format!("{base}/p2p-circuit").parse().ok())
 }
 
 /// Build relay-circuit dial addresses for a discovered destination peer.
@@ -123,7 +254,8 @@ pub fn relay_circuit_addr_for(peer_id: &PeerId) -> Option<Multiaddr> {
 /// active relay reservation but has not yet advertised a directly dialable
 /// public address.
 ///
-/// Emits one address per relay (DNS variant only), not one-per-transport-
+/// Emits one address per relay (DNS variant for built-in relays, the first
+/// resolved IP for extra relays), not one-per-transport-
 /// variant. Each address triggers a separate circuit reservation attempt
 /// against the relay, which counts toward the relay's per-source-peer
 /// circuit limit. Earlier versions also fanned out an `/ip4/.../p2p-circuit`
@@ -143,78 +275,44 @@ pub fn relay_circuit_dial_addrs(peer_id: &PeerId) -> Vec<Multiaddr> {
             .parse::<Multiaddr>()
             .ok()
         })
-        .chain(extra_relays().into_iter().filter_map(|relay| {
-            format!(
-                "/dns4/{}/tcp/{}/p2p/{}/p2p-circuit/p2p/{}",
-                relay.host, relay.port, relay.peer_id, peer_id
-            )
-            .parse::<Multiaddr>()
-            .ok()
-        }))
+        .chain(extra_circuit_dial_addrs(&extra_relays(), peer_id))
         .collect()
 }
 
+/// Bootstrap addresses for every relay in the network profile and every
+/// extra relay.
 pub fn bootstrap_peers() -> Vec<Multiaddr> {
-    let mut addrs = Vec::new();
-
-    for relay in built_in_relays() {
-        // TCP via DNS
-        if let Ok(addr) = format!(
-            "/dns4/{}/tcp/{}/p2p/{}",
-            relay.dns_name, relay.port, relay.peer_id
-        )
-        .parse::<Multiaddr>()
-        {
-            addrs.push(addr);
-        }
-
-        // QUIC via DNS
-        if let Ok(addr) = format!(
-            "/dns4/{}/udp/{}/quic-v1/p2p/{}",
-            relay.dns_name, relay.port, relay.peer_id
-        )
-        .parse::<Multiaddr>()
-        {
-            addrs.push(addr);
-        }
-
-        for ip in &relay.fallback_ips {
-            let family = if ip.is_ipv4() { "ip4" } else { "ip6" };
-            for transport in [
-                format!("/{family}/{ip}/tcp/{}/p2p/{}", relay.port, relay.peer_id),
-                format!(
-                    "/{family}/{ip}/udp/{}/quic-v1/p2p/{}",
-                    relay.port, relay.peer_id
-                ),
-            ] {
-                if let Ok(addr) = transport.parse::<Multiaddr>() {
-                    addrs.push(addr);
-                }
-            }
-        }
-    }
-
-    for relay in extra_relays() {
-        for proto in [
-            format!(
-                "/dns4/{}/tcp/{}/p2p/{}",
-                relay.host, relay.port, relay.peer_id
-            ),
-            format!(
-                "/dns4/{}/udp/{}/quic-v1/p2p/{}",
-                relay.host, relay.port, relay.peer_id
-            ),
-        ] {
-            if let Ok(addr) = proto.parse::<Multiaddr>() {
-                addrs.push(addr);
-            }
-        }
-    }
+    let mut addrs = built_in_bootstrap_addrs(built_in_relays());
+    addrs.extend(extra_bootstrap_addrs(&extra_relays()));
 
     if addrs.is_empty() {
         log::warn!("No relay peers configured — no bootstrap peers available");
     }
 
+    addrs
+}
+
+/// Bootstrap addresses for profile relays: TCP on each relay's DNS name and
+/// every fallback IP, and QUIC on the same hosts only when the relay's entry
+/// lists `quic`. A relay that does not serve QUIC advertises no QUIC address,
+/// so addresses learned later need no such filter.
+fn built_in_bootstrap_addrs(relays: &[RelayProfile]) -> Vec<Multiaddr> {
+    let mut addrs = Vec::new();
+    for relay in relays {
+        let serves_quic = relay.serves(RelayTransport::Quic);
+        let hosts = std::iter::once(format!("/dns4/{}", relay.dns_name))
+            .chain(relay.fallback_ips.iter().map(ip_prefix));
+        for host in hosts {
+            let tcp = format!("{host}/tcp/{}/p2p/{}", relay.port, relay.peer_id);
+            let quic = serves_quic
+                .then(|| format!("{host}/udp/{}/quic-v1/p2p/{}", relay.port, relay.peer_id));
+            for addr in std::iter::once(tcp).chain(quic) {
+                if let Ok(addr) = addr.parse::<Multiaddr>() {
+                    addrs.push(addr);
+                }
+            }
+        }
+    }
     addrs
 }
 
@@ -249,15 +347,98 @@ pub fn relay_namespace_key() -> libp2p::kad::RecordKey {
 mod tests {
     use super::*;
 
+    /// The bootstrap addresses `relay` should get: TCP on its DNS name and
+    /// every fallback IP, and QUIC on the same hosts when it lists `quic`,
+    /// built from the profile entry alone.
+    fn expected_bootstrap(relay: &RelayProfile) -> (Vec<String>, Vec<String>) {
+        let hosts: Vec<String> = std::iter::once(format!("/dns4/{}", relay.dns_name))
+            .chain(relay.fallback_ips.iter().map(ip_prefix))
+            .collect();
+        let tcp = hosts
+            .iter()
+            .map(|h| format!("{h}/tcp/{}/p2p/{}", relay.port, relay.peer_id))
+            .collect();
+        let quic = hosts
+            .iter()
+            .map(|h| format!("{h}/udp/{}/quic-v1/p2p/{}", relay.port, relay.peer_id))
+            .collect();
+        (tcp, quic)
+    }
+
+    fn is_quic(addr: &str) -> bool {
+        addr.contains("/quic-v1/")
+    }
+
+    /// Each relay's bootstrap addresses, by PeerId.
+    fn addrs_of<'a>(addrs: &'a [String], relay: &RelayProfile) -> Vec<&'a String> {
+        let suffix = format!("/p2p/{}", relay.peer_id);
+        addrs.iter().filter(|a| a.ends_with(&suffix)).collect()
+    }
+
     #[test]
-    fn bootstrap_peers_returns_all_relay_addrs() {
-        let peers = bootstrap_peers();
-        // 4 addrs per relay (DNS TCP/QUIC + IPv4 TCP/QUIC), 2 relays
-        assert_eq!(peers.len(), 8, "should return 4 addrs per relay * 2 relays");
-        // First relay addresses
-        assert!(peers[0].to_string().contains("alexandria-relay.fly.dev"));
-        // Second relay addresses
-        assert!(peers[4].to_string().contains("alexandria-relay-eu.fly.dev"));
+    fn bootstrap_peers_follow_each_built_in_relays_transports() {
+        let addrs: Vec<String> = bootstrap_peers().iter().map(ToString::to_string).collect();
+        let relays = built_in_relays();
+        assert!(!relays.is_empty());
+        for relay in relays {
+            let (tcp, quic) = expected_bootstrap(relay);
+            let ours = addrs_of(&addrs, relay);
+            for addr in &tcp {
+                assert!(ours.contains(&addr), "missing {addr}");
+            }
+            if relay.serves(RelayTransport::Quic) {
+                for addr in &quic {
+                    assert!(ours.contains(&addr), "missing {addr}");
+                }
+            } else {
+                assert!(
+                    ours.iter().all(|a| !is_quic(a)),
+                    "QUIC address for {}, which lists only tcp: {ours:?}",
+                    relay.dns_name
+                );
+            }
+            assert_eq!(
+                ours.len(),
+                tcp.len() + usize::from(relay.serves(RelayTransport::Quic)) * quic.len()
+            );
+        }
+    }
+
+    #[test]
+    fn bootstrap_dials_quic_only_to_relays_that_list_it() {
+        // A test profile: the embedded relays, the first serving QUIC and
+        // the rest TCP alone.
+        let mut relays = built_in_relays().to_vec();
+        for (i, relay) in relays.iter_mut().enumerate() {
+            relay.transports = if i == 0 {
+                vec![RelayTransport::Tcp, RelayTransport::Quic]
+            } else {
+                vec![RelayTransport::Tcp]
+            };
+        }
+        let addrs: Vec<String> = built_in_bootstrap_addrs(&relays)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+
+        let (tcp, quic) = expected_bootstrap(&relays[0]);
+        assert_eq!(
+            addrs_of(&addrs, &relays[0]),
+            tcp.iter()
+                .zip(&quic)
+                .flat_map(|(t, q)| [t, q])
+                .collect::<Vec<_>>(),
+            "TCP and QUIC on the DNS name and every fallback IP"
+        );
+        for relay in &relays[1..] {
+            let (tcp, _) = expected_bootstrap(relay);
+            assert_eq!(
+                addrs_of(&addrs, relay),
+                tcp.iter().collect::<Vec<_>>(),
+                "TCP alone for {}",
+                relay.dns_name
+            );
+        }
     }
 
     #[test]
@@ -338,5 +519,103 @@ mod tests {
         assert!(addrs
             .iter()
             .any(|addr| addr.to_string().contains("alexandria-relay-eu.fly.dev")));
+    }
+
+    const EXTRA_PEER: &str = "12D3KooWDpJ7As7BWAwRMfu1VU2WCqNjvq387JEYKDBj4kx6nXTN";
+
+    fn resolved(host: &str, ips: &[&str]) -> ResolvedRelay {
+        ResolvedRelay {
+            relay: ExtraRelay {
+                peer_id: EXTRA_PEER.to_string(),
+                host: host.to_string(),
+                port: 4001,
+            },
+            ips: ips.iter().map(|ip| ip.parse().unwrap()).collect(),
+        }
+    }
+
+    #[tokio::test]
+    async fn ip_literal_hosts_need_no_lookup() {
+        assert_eq!(
+            resolve_host("203.0.113.7", 4001).await,
+            vec!["203.0.113.7".parse::<IpAddr>().unwrap()]
+        );
+        assert_eq!(
+            resolve_host(" 2001:db8::1 ", 4001).await,
+            vec!["2001:db8::1".parse::<IpAddr>().unwrap()]
+        );
+        assert_eq!(
+            resolve_host("[2001:db8::1]", 4001).await,
+            vec!["2001:db8::1".parse::<IpAddr>().unwrap()]
+        );
+    }
+
+    #[tokio::test]
+    async fn dns_hosts_resolve_through_the_system_resolver() {
+        let ips = resolve_host("localhost", 4001).await;
+        assert!(!ips.is_empty(), "localhost should resolve");
+        assert!(ips.iter().all(|ip| ip.is_loopback()));
+        assert!(ips.len() <= MAX_IPS_PER_RELAY);
+    }
+
+    #[tokio::test]
+    async fn unresolvable_hosts_get_no_addresses() {
+        // `.invalid` never resolves (RFC 6761).
+        assert!(resolve_host("relay.invalid", 4001).await.is_empty());
+    }
+
+    #[test]
+    fn extra_relay_addresses_use_resolved_ips_not_dns() {
+        let relays = [
+            resolved("relay.example", &["203.0.113.7", "2001:db8::1"]),
+            resolved("203.0.113.9", &["203.0.113.9"]),
+        ];
+
+        let bootstrap: Vec<String> = extra_bootstrap_addrs(&relays)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(
+            bootstrap,
+            vec![
+                format!("/ip4/203.0.113.7/tcp/4001/p2p/{EXTRA_PEER}"),
+                format!("/ip4/203.0.113.7/udp/4001/quic-v1/p2p/{EXTRA_PEER}"),
+                format!("/ip6/2001:db8::1/tcp/4001/p2p/{EXTRA_PEER}"),
+                format!("/ip6/2001:db8::1/udp/4001/quic-v1/p2p/{EXTRA_PEER}"),
+                format!("/ip4/203.0.113.9/tcp/4001/p2p/{EXTRA_PEER}"),
+                format!("/ip4/203.0.113.9/udp/4001/quic-v1/p2p/{EXTRA_PEER}"),
+            ]
+        );
+
+        let circuits: Vec<String> = extra_circuit_addrs(&relays)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(
+            circuits,
+            vec![
+                format!("/ip4/203.0.113.7/tcp/4001/p2p/{EXTRA_PEER}/p2p-circuit"),
+                format!("/ip4/203.0.113.9/tcp/4001/p2p/{EXTRA_PEER}/p2p-circuit"),
+            ],
+            "one circuit address per relay, on its first IP"
+        );
+
+        let dest: PeerId = "12D3KooWENHQjSydcHUXVTuq4wVNvCP4VGXzxueBtdKi1D3mS6wR"
+            .parse()
+            .unwrap();
+        let dials = extra_circuit_dial_addrs(&relays, &dest);
+        assert_eq!(dials.len(), 2, "one dial address per relay");
+        assert!(dials.iter().all(|addr| addr
+            .to_string()
+            .ends_with(&format!("/p2p-circuit/p2p/{dest}"))));
+    }
+
+    #[test]
+    fn extra_relays_without_ips_get_no_addresses() {
+        let relays = [resolved("relay.invalid", &[])];
+        let dest: PeerId = EXTRA_PEER.parse().unwrap();
+        assert!(extra_bootstrap_addrs(&relays).is_empty());
+        assert!(extra_circuit_addrs(&relays).is_empty());
+        assert!(extra_circuit_dial_addrs(&relays, &dest).is_empty());
     }
 }

@@ -131,6 +131,7 @@
       "archive": "Archiver",
       "minProfile": "profil au moins {value}",
       "minRung": "vérification au moins {value}",
+      "passMark": "réussite à {value} %",
       "probes": "questions de suivi : {value}"
     },
     "issue": {
@@ -166,6 +167,10 @@
       "jobPlaceholder": "Exploiter la production à grande échelle…",
       "skillsLabel": "Identifiants de compétences (séparés par des virgules)",
       "policy": "Politique de délivrance",
+      "passMark": "Note de réussite",
+      "passMarkPlaceholder": "70",
+      "passMarkHint": "Le score le plus bas qui permet d'obtenir la certification de ce poste. Laissez vide pour 70 %.",
+      "passMarkRange": "Saisissez une note de réussite entre 0 et 100 %.",
       "minIntegrity": "Intégrité min.",
       "maxCritical": "Critiques max.",
       "maxWarning": "Avertissements max.",
@@ -174,6 +179,7 @@
       "assuranceNone": "(aucun)",
       "minProfile": "Profil de confiance minimum",
       "minRung": "Échelon de vérification minimum",
+      "liveNotOffered": "L'entretien en direct n'est pas proposé ici : un segment en direct ne compte que pour une tentative que le service hébergé de l'organisation fait passer, et un poste créé sur cet appareil laisse les réponses sur les appareils des candidats.",
       "probePolicy": "Questions de suivi",
       "noMinimum": "Pas de minimum",
       "coverageTitle": "Ce que couvre une certification émise selon cette politique",
@@ -248,6 +254,11 @@
       "heading": "Historique de synchronisation",
       "emptyTitle": "Aucun historique de synchronisation",
       "emptyBody": "Votre historique de synchronisation apparaîtra ici après votre première synchronisation."
+    }
+  },
+  "activityLog": {
+    "sendFailures": {
+      "notSent": "Non envoyé à un partage de dossiers : il porte sur une activité extérieure au cours."
     }
   }
 }

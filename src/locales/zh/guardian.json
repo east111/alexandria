@@ -1,10 +1,4 @@
 {
-  "consent": {
-    "identity": "两台设备完成关联后，这位成年人会收到你的姓名、出生日期，以及你已保存的当前笔记本封面。",
-    "offer": "允许{name}接收今后的学习动态吗？",
-    "terms": "学习者查看成人的姓名，再决定是否分享今后的学习动态。",
-    "waiting": "等待学习者确认"
-  },
   "children": {
     "title": "我的孩子",
     "subtitle": "你的孩子在 Alexandria 上的一切活动，从他们的设备同步而来。",
@@ -59,19 +53,82 @@
     "noClassroomsDescription": "你的孩子加入的教室会显示在这里。",
     "roleJoined": "{role} · 加入于 {date}"
   },
-  "aiRequests": {
-    "title": "AI 模型申请",
-    "intro": "将聊天消息发送给互联网上 AI 提供方的申请。批准后，这位学习者可以使用该地址上的这个提供方；你可以随时撤回。学习者自己设备或网络上的模型永远不需要批准。",
-    "none": "没有申请。",
-    "approve": "批准",
-    "decline": "拒绝",
-    "withdraw": "撤回批准",
-    "notDelivered": "将在下次同步时送达学习者",
+  "requests": {
+    "title": "请求",
+    "intro": "当{ward}请求使用远程 AI 模型、把记录发送到记录库或与某个机构共享时，请求会在这里等你处理。在你允许之前什么都不会发生，你也可以撤回任何已允许的事项。{ward}自己设备或网络上的模型从不需要请求。",
+    "waiting": "等你处理（{count}）",
+    "answered": "已答复",
+    "none": "没有请求。",
+    "asking": "{ward}请求",
+    "yourGuardian": "你的监护人",
+    "ask": {
+      "ai_connection": "使用远程 AI 模型",
+      "record_destination": "把学习记录发送到记录库",
+      "org_grant": "与{org}共享"
+    },
+    "item": {
+      "ai_connection": "使用远程 AI 模型：{name}",
+      "record_destination": "把学习记录发送到 {store}",
+      "org_grant": "与{org}共享"
+    },
+    "ai": {
+      "where": "聊天消息会发送到这个地址的这个提供方。"
+    },
+    "dest": {
+      "internet": "在互联网上",
+      "private": "在{ward}的设备或私有网络上",
+      "cannotRecall": "已经发送的记录无法收回，即使你之后撤回也是如此。"
+    },
+    "courses": "来自{courses}的记录",
+    "responses": "包含每一条作答",
+    "resultsOnly": "仅结果，不含单独作答",
+    "identifier": {
+      "pairwise": "使用只为这个记录库生成的标识符",
+      "pairwiseOrg": "使用只为{org}生成的标识符",
+      "realDid": "使用{ward}自己的标识符，这会把这些记录与其凭证关联起来",
+      "proposed": "使用{org}提议的标识符（与其在 {homePage} 保存的账户一致）"
+    },
+    "grant": {
+      "skills": "技能",
+      "sync": "这些技能变化时随时更新",
+      "once": "一份副本，不再更新",
+      "records": "学习记录",
+      "knows": "{org}知道这些记录属于{ward}。",
+      "revoke": "如果你之后撤回，{org}的 Alexandria Cloud 会删除通过这次共享收到的内容。它已转入自己系统的记录会留在那里；会要求它将其作废。",
+      "expires": "请求于 {when} 过期 · {date} 提出"
+    },
+    "asked": "{date} 提出",
+    "promise": "未经你允许，不会共享任何内容。",
+    "promiseAi": "未经你允许，不会向这个提供方发送任何内容。",
     "status": {
-      "pending": "等待你处理",
-      "approved": "已批准",
-      "declined": "未批准"
-    }
+      "allowed": "已允许 · {title}",
+      "declined": "未允许 · {title}",
+      "cancelled": "{ward}已取消 · {title}",
+      "withdrawnByYou": "你已撤回 · {title}",
+      "withdrawnBy": "{guardian}已撤回 · {title}",
+      "allowedBy": "{guardian}已允许 · {title}",
+      "declinedBy": "{guardian}未允许 · {title}",
+      "expired": "无人答复已过期 · {title}"
+    },
+    "notDelivered": "下次同步时送达{ward}",
+    "withdraw": "撤回",
+    "withdrawTitle": {
+      "org_grant": "撤回与{org}的共享？",
+      "record_destination": "撤回向 {store} 发送记录？",
+      "ai_connection": "撤回 {connection}？"
+    },
+    "withdrawMessage": {
+      "org_grant": "{ward}的设备会停止向{org}发送并撤销共享。{org}的 Alexandria Cloud 会删除通过它收到的内容。它已转入自己系统的记录会留在那里；会要求它将其作废。下次同步时送达{ward}。",
+      "record_destination": "{ward}的设备会停止发送，并要求记录库作废已收到的内容。已发送的记录会留在记录库运营方那里。下次同步时送达{ward}。",
+      "ai_connection": "{ward}将无法再向这个提供方发送聊天消息。下次同步时送达{ward}。"
+    },
+    "withdrawConfirm": "撤回"
+  },
+  "consent": {
+    "identity": "两台设备完成关联后，这位成年人会收到你的姓名、出生日期，以及你已保存的当前笔记本封面。",
+    "offer": "允许{name}接收今后的学习动态吗？",
+    "terms": "学习者查看成人的姓名，再决定是否分享今后的学习动态。",
+    "waiting": "等待学习者确认"
   },
   "notebook": {
     "notebooks": "笔记本",

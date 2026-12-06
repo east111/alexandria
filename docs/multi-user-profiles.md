@@ -41,7 +41,9 @@ Multi-user accounts let one device host several learners, each with their own cr
       alexandria.db    # SQLCipher, profile-specific key
       iroh/            # iroh blob store, per-profile peer id
       plugins/         # installed plugin bundles
-      videocache/      # materialized video files for asset:// protocol
+      videocache/      # materialized video files for asset:// protocol; wiped on lock
+      packages/        # draft standards package archives, never served
+      packagecache/    # extracted package files, rebuilt from the archive; kept across locks
     <profile-uuid-2>/
       ...
   profiles_index.json  # PUBLIC sidecar; rendered without unlocking anything
@@ -97,7 +99,7 @@ both layers:
 The username is the primary human label for an identity everywhere in the
 app. DIDs (`did:key:…`) are never shown as the primary identifier — the
 `resolve_display_names` IPC + `useDisplayNames` composable map a DID to a
-username (own DID → your display name; built-in plugin authors →
+username (own DID → your display name; first-party plugin publishers →
 "Alexandria"; unknown DIDs → a short-DID fallback). Used across plugins,
 credentials, IRL Review, and other DID-bearing surfaces.
 
@@ -111,6 +113,8 @@ pub struct ActiveProfile {
     pub db_path:      PathBuf,        // root/alexandria.db
     pub plugins_dir:  PathBuf,        // root/plugins
     pub video_cache:  PathBuf,        // root/videocache
+    pub packages_dir: PathBuf,        // root/packages
+    pub package_cache: PathBuf,       // root/packagecache
     pub iroh_dir:     PathBuf,        // root/iroh
     pub keystore:     Keystore,
     pub db:           Database,

@@ -8,6 +8,7 @@ import { useClassroom } from '@/composables/useClassroom'
 import { useSetting } from '@/composables/useSettings'
 import { useMode } from '@/composables/useMode'
 import { useAccountStatus } from '@/composables/useAccountStatus'
+import { useGuardianApprovals } from '@/composables/useGuardianApprovals'
 import { useLocalApi } from '@/composables/useLocalApi'
 
 defineProps<{ collapsed: boolean }>()
@@ -68,6 +69,12 @@ const primaryNav = computed<NavItem[]>(() => {
 // Pending-review count for the instructor Inbox badge. Refreshed on
 // route change so acting on an item clears the badge promptly.
 const inboxCount = ref(0)
+// Requests a child is waiting on this guardian to answer, for the red count
+// on "My Children".
+const { waitingCount: childRequests, refreshFromChildren } = useGuardianApprovals()
+watch([() => route.path, isParent], () => {
+  if (isParent.value) void refreshFromChildren()
+})
 async function refreshInboxCount() {
   if (!isInstructorMode.value) {
     inboxCount.value = 0
@@ -181,6 +188,13 @@ const classroomPreviews = computed(() =>
             class="ml-auto rounded-full bg-error px-1.5 text-[10px] font-bold leading-4 text-white"
           >
             {{ inboxCount }}
+          </span>
+          <span
+            v-if="item.path === '/guardian' && childRequests > 0 && !collapsed"
+            class="ml-auto rounded-full bg-error px-1.5 text-[10px] font-bold leading-4 text-white"
+            data-testid="sidebar-child-requests"
+          >
+            {{ childRequests }}
           </span>
         </button>
       </div>
@@ -666,10 +680,13 @@ const classroomPreviews = computed(() =>
    ═══════════════════════════════════════════ */
 
 .sb-skill-graph {
-  overflow: hidden;
+  flex: none;
+  overflow-x: hidden;
+  overflow-y: auto;
   border-top: 1px solid var(--app-border);
   padding: 0.5rem;
-  max-height: 16rem;
+  /* Room for the graph, its caption and a few fields; the nav above keeps the rest. */
+  max-height: min(27rem, 60%);
   opacity: 1;
 }
 

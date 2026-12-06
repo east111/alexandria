@@ -185,7 +185,26 @@ pub fn interview_room_route(id: &str) -> String {
     format!("/interview-room/{id}")
 }
 
-/// English generic copy and destination for a Cloud-originated kind.
+/// The candidate's Interviews page, opened at one invitation (`invite`) or
+/// offer (`offer`). Matches `CANDIDATE_INTERVIEWS_PATH` in the frontend.
+pub fn candidate_interviews_route(param: &str, id: &str) -> String {
+    let id: String = url::form_urlencoded::byte_serialize(id.as_bytes()).collect();
+    format!("/my-interviews?{param}={id}")
+}
+
+/// Where a Cloud-originated notification leads in the app. Cloud names the
+/// organisations settings for invitations and offers, and pushes are held to
+/// the route Cloud names ([`cloud_copy`]); the app answers both on the
+/// candidate's Interviews page, so the recorded row and a tap lead there.
+pub fn cloud_destination(kind: NotificationKind, wire_route: String, id: &str) -> String {
+    match kind {
+        NotificationKind::InterviewInvited => candidate_interviews_route("invite", id),
+        NotificationKind::OfferSent => candidate_interviews_route("offer", id),
+        _ => wire_route,
+    }
+}
+
+/// English generic copy and the route Cloud names for a Cloud-originated kind.
 /// `None` for a kind Cloud does not send. Recording selects the profile locale
 /// from the shared webview catalogs; contract fixtures check Cloud agreement.
 pub fn cloud_copy(
@@ -204,6 +223,10 @@ pub fn cloud_copy(
         | K::GuardianLearningUpdate
         | K::GuardianSafetyAlert
         | K::GuardianRequest
+        | K::GuardianApprovalRequested
+        | K::GuardianApprovalAllowed
+        | K::GuardianApprovalDeclined
+        | K::GuardianApprovalWithdrawn
         | K::Generic => return None,
     };
     let (title, body) = copy::localized("en", kind);
@@ -229,6 +252,7 @@ impl CloudEvent<'_> {
     /// kind Cloud does not send.
     pub fn notification(&self) -> Option<NewNotification> {
         let (title, body, route) = cloud_copy(self.kind, self.id)?;
+        let route = cloud_destination(self.kind, route, self.id);
         let mut payload = serde_json::Map::new();
         payload.insert("id".into(), self.id.into());
         payload.insert("event_id".into(), self.event_id.into());
@@ -347,6 +371,55 @@ pub(crate) fn guardian_learning_update(
             .route(format!("/guardian/child/{link}")),
     )
     .map_err(|e| e.to_string())
+}
+
+/// A ward asked this (guardian) profile to allow something. Names nobody:
+/// the text is fixed per kind, and the page it opens says who and what.
+pub fn for_guardian_request(request_id: &str, link_id: &str) -> NewNotification {
+    NewNotification::new(
+        NotificationKind::GuardianApprovalRequested,
+        "Request to allow",
+        "A child you look after asked you to allow something. Open their page to answer.",
+    )
+    .route(format!("/guardian/child/{link_id}"))
+    .dedupe(format!("guardian_approval:{request_id}:requested"))
+    .payload(serde_json::json!({ "request_id": request_id, "link_id": link_id }))
+}
+
+/// A guardian's answer or withdrawal reached this (ward) profile.
+pub fn for_guardian_answer(
+    request_id: &str,
+    kind: crate::domain::guardian_approval::GuardianRequestKind,
+    status: crate::domain::guardian_approval::GuardianRequestStatus,
+) -> NewNotification {
+    use crate::domain::guardian_approval::{GuardianRequestKind, GuardianRequestStatus};
+    let (notification_kind, title, body) = match status {
+        GuardianRequestStatus::Approved => (
+            NotificationKind::GuardianApprovalAllowed,
+            "Request allowed",
+            "Your guardian allowed something you asked for.",
+        ),
+        GuardianRequestStatus::Withdrawn => (
+            NotificationKind::GuardianApprovalWithdrawn,
+            "Permission withdrawn",
+            "Your guardian withdrew something they had allowed. It has stopped.",
+        ),
+        _ => (
+            NotificationKind::GuardianApprovalDeclined,
+            "Request not allowed",
+            "Your guardian didn't allow something you asked for. Nothing was sent.",
+        ),
+    };
+    let route = match kind {
+        GuardianRequestKind::AiConnection => "/settings/assistants",
+        GuardianRequestKind::RecordDestination | GuardianRequestKind::OrgGrant => {
+            "/settings/organisations"
+        }
+    };
+    NewNotification::new(notification_kind, title, body)
+        .route(route)
+        .dedupe(format!("guardian_approval:{request_id}:{status}"))
+        .payload(serde_json::json!({ "request_id": request_id }))
 }
 
 /// A recorded notification and the unread count after it.
@@ -1065,6 +1138,31 @@ mod tests {
             "/settings/organisations"
         );
         assert!(cloud_copy(NotificationKind::ClassroomCallStarted, "x").is_none());
+    }
+
+    #[test]
+    fn invitations_and_offers_open_on_the_candidate_interviews_page() {
+        use NotificationKind as K;
+        let event = |kind, id| CloudEvent {
+            kind,
+            id,
+            event_id: "e",
+            cloud_origin: None,
+            role_label: None,
+        };
+        let route = |kind, id| event(kind, id).notification().unwrap().route.unwrap();
+        assert_eq!(
+            route(K::InterviewInvited, "abc"),
+            "/my-interviews?invite=abc"
+        );
+        assert_eq!(route(K::OfferSent, "x"), "/my-interviews?offer=x");
+        assert_eq!(route(K::InterviewRoomOpened, "abc"), "/interview-room/abc");
+        assert_eq!(route(K::AccessRequested, "x"), "/settings/organisations");
+        // Cloud still names its own route on the wire, and pushes are held to it.
+        assert_eq!(
+            cloud_copy(K::InterviewInvited, "abc").unwrap().2,
+            "/settings/organisations"
+        );
     }
 
     #[test]

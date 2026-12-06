@@ -208,7 +208,7 @@ fn link_adult_to_child(
 
     let resp = handle_guardian_request(child.db.conn(), adult_peer, &link_req);
     assert!(
-        matches!(resp, GuardianResponse::Acknowledged),
+        matches!(resp, GuardianResponse::Acknowledged { .. }),
         "adult offer must wait for the learner"
     );
     let pull = GuardianRequest::ActivityPull {
@@ -272,7 +272,7 @@ fn pending_and_confirmed_decisions_survive_reopen_and_a_lost_completion_reply() 
     let exchange = |db: &Database| handle_guardian_request(db.conn(), ADULT_A_PEER, &offer);
     assert!(matches!(
         exchange(&child.db),
-        GuardianResponse::Acknowledged
+        GuardianResponse::Acknowledged { .. }
     ));
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("learner.db");
@@ -320,11 +320,11 @@ fn denied_and_expired_named_offers_cannot_activate_the_learner() {
         let (code, invite) = child_makes_invite(&child);
         let request = parent_builds_link(&adult, "Adult", &invite, &code, link_id);
         let exchange = || handle_guardian_request(child.db.conn(), "adult-peer", &request);
-        assert!(matches!(exchange(), GuardianResponse::Acknowledged));
+        assert!(matches!(exchange(), GuardianResponse::Acknowledged { .. }));
         let offer = app_lib::p2p::guardian::pending_offers(child.db.conn())
             .unwrap()
             .remove(0);
-        assert!(matches!(exchange(), GuardianResponse::Acknowledged));
+        assert!(matches!(exchange(), GuardianResponse::Acknowledged { .. }));
         if expire {
             child
                 .db
@@ -1034,7 +1034,7 @@ fn two_adult_privacy_lifecycle_push_pull_queue_retry_pause_resume_and_selective_
         .unwrap()
         .unwrap();
     let notice_resp = handle_guardian_request(adult_a.db.conn(), CHILD_PEER, &notice_req);
-    assert!(matches!(notice_resp, GuardianResponse::Acknowledged));
+    assert!(matches!(notice_resp, GuardianResponse::Acknowledged { .. }));
     record_outbox_delivery_result(child.db.conn(), &notice_id, &notice_resp).unwrap();
 
     let items_a_after_pause = list_activity_items(adult_a.db.conn(), "link-adult-a").unwrap();
@@ -1125,7 +1125,7 @@ fn two_adult_privacy_lifecycle_push_pull_queue_retry_pause_resume_and_selective_
         let response = handle_guardian_request(adult_a.db.conn(), CHILD_PEER, &req);
         assert!(matches!(
             response,
-            GuardianResponse::Acknowledged | GuardianResponse::Merged { .. }
+            GuardianResponse::Acknowledged { .. } | GuardianResponse::Merged { .. }
         ));
         record_outbox_delivery_result(child.db.conn(), &id, &response).unwrap();
     }
@@ -1698,7 +1698,7 @@ async fn two_network_offers_and_a_learner_planner_choice_stay_with_their_named_p
             .unwrap();
         assert!(matches!(
             adult.guardian_request(peer, offer.clone()).await.unwrap(),
-            GuardianResponse::Acknowledged
+            GuardianResponse::Acknowledged { .. }
         ));
     }
     let offers = with(&ward_store, |c| pending_offers(c).unwrap());
@@ -1739,6 +1739,70 @@ async fn two_network_offers_and_a_learner_planner_choice_stay_with_their_named_p
         jo.guardian_request(peer, jo_request).await.unwrap(),
         GuardianResponse::Unauthorized
     ));
+    // Only the adult whose offer the learner accepted may handle an approval.
+    // The acknowledged request and answer survive the following planner exchange.
+    use app_lib::guardian_approval::{
+        self as approvals, ApprovalPayload, GuardianAnswer, GuardianRequestStatus, Outgoing,
+    };
+    let approval = with(&ward_store, |c| {
+        approvals::ask(
+            c,
+            "study-model",
+            ApprovalPayload::AiConnection {
+                connection_name: "Study model".into(),
+                endpoint: "https://models.example/v1".into(),
+                model: "study".into(),
+            },
+            None,
+            chrono::Utc::now(),
+        )
+        .unwrap()
+    });
+    let Outgoing::Request(outgoing) =
+        with(&ward_store, |c| approvals::outgoing(c, "sam").unwrap()).remove(0)
+    else {
+        panic!("expected a pending approval")
+    };
+    let response = ward
+        .guardian_request(
+            *sam.peer_id(),
+            GuardianRequest::ApprovalRequest {
+                link_id: "sam".into(),
+                sealed: seal(&sam_invite.shared_key, &outgoing).unwrap(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(response, GuardianResponse::Acknowledged { .. }));
+    with(&ward_store, |c| {
+        approvals::mark_sent(c, "sam", &approval.id, GuardianRequestStatus::Pending).unwrap()
+    });
+    let answer = with(&sam_store, |c| {
+        assert!(approvals::answer(
+            c,
+            "sam",
+            &approval.id,
+            GuardianAnswer::Allow,
+            chrono::Utc::now()
+        )
+        .unwrap());
+        approvals::undelivered(c, "sam").unwrap().remove(0)
+    });
+    let response = sam
+        .guardian_request(
+            peer,
+            GuardianRequest::ApprovalAnswer {
+                link_id: "sam".into(),
+                sealed: seal(&sam_invite.shared_key, &answer).unwrap(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(response, GuardianResponse::Acknowledged { .. }));
+    with(&sam_store, |c| {
+        approvals::mark_delivered(c, "sam", &answer).unwrap()
+    });
+    assert!(with(&jo_store, |c| approvals::ward_requests(c).unwrap()).is_empty());
     let request = |edit: Option<LearnerRequest>| {
         let nonce = uuid::Uuid::new_v4();
         (
@@ -1795,6 +1859,12 @@ async fn two_network_offers_and_a_learner_planner_choice_stay_with_their_named_p
         .goals
         .is_empty()
     );
+    let settled = with(&ward_store, |c| {
+        approvals::request_by_id(c, &approval.id).unwrap().unwrap()
+    });
+    assert_eq!(settled.status, GuardianRequestStatus::Approved);
+    assert_eq!(settled.decided_by_name.as_deref(), Some("Sam"));
+    assert!(with(&sam_store, |c| approvals::undelivered(c, "sam").unwrap()).is_empty());
     assert_eq!(sam_ep.peer, sam.peer_id().to_string());
     ward.shutdown().await;
     sam.shutdown().await;

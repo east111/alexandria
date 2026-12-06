@@ -19,9 +19,12 @@ it.each([true, false])('leaves on the first action and blocks the original invit
     if (command === 'tutoring_list_sessions') return [{ id: 'room', title: 'Fixture', kind: 'tutoring' }]
     return null
   })
-  const page = shallowMount(Session, { global: { plugins: [createI18n({ legacy: false, locale: 'en', messages: { en } })] } })
+  const page = shallowMount(Session, { global: { stubs: {
+    CallShell: { template: '<div><slot name="controls" :phone="false" :open-panel="() => {}" /></div>' },
+    LiveSessionControls: false,
+  }, plugins: [createI18n({ legacy: false, locale: 'en', messages: { en } })] } })
   await flushPromises()
-  const control = block ? page.findAll('button').find(b => b.text() === 'Leave and block host') : page.find('button[aria-label="Leave"]')
+  const control = page.findAll('button').find(b => b.text() === (block ? 'Leave and block host' : 'Leave'))
   expect(control?.exists()).toBe(true)
   await control!.trigger('click')
   await flushPromises()

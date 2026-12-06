@@ -288,7 +288,7 @@ async fn sync_one_peer(
     let response = {
         let node = node_handle.lock().await;
         let node = node.as_ref().ok_or("P2P node not running")?;
-        let _ = node.connect_peer(peer, multiaddrs).await;
+        let _ = node.connect_paired_device(peer, multiaddrs).await;
         node.sync_with_peer(peer, request)
             .await
             .map_err(|e| e.to_string())?

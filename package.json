@@ -1,7 +1,7 @@
 {
   "name": "alexandria",
   "private": true,
-  "version": "0.10.0-alpha",
+  "version": "0.11.2-alpha",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -35,11 +35,12 @@
     "@tauri-apps/plugin-deep-link": "^2.4.9",
     "@tauri-apps/plugin-dialog": "^2.7.1",
     "@tauri-apps/plugin-fs": "^2.5.1",
+    "@tauri-apps/plugin-haptics": "~2.3.3",
     "@tauri-apps/plugin-log": "^2.9.0",
     "@tauri-apps/plugin-os": "^2.3.2",
     "@tauri-apps/plugin-process": "^2.3.1",
     "@tauri-apps/plugin-updater": "^2.10.1",
-    "dompurify": "^3.4.17",
+    "dompurify": "^3.5.0",
     "force-graph": "^1.51.1",
     "jsqr": "^1.4.0",
     "qrcode": "^1.5.4",

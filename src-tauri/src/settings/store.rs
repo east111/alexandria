@@ -20,6 +20,10 @@ pub enum SettingsError {
         kind: &'static str,
         value: String,
     },
+    #[error("Turn off search history after the assessment or interview check ends.")]
+    SearchHistoryPaused,
+    #[error("could not check whether search history is paused: {0}")]
+    SearchHistoryGate(alexandria_studio::Error),
     #[error("database error: {0}")]
     Db(#[from] rusqlite::Error),
 }
@@ -30,27 +34,33 @@ impl SettingsStore {
     /// Read a typed setting, falling back to the registry default.
     /// Never errors — corrupt rows yield the default + a log line.
     pub fn get<T: SettingValue + 'static>(conn: &Connection, key: SettingKey<T>) -> T {
-        match conn
+        Self::try_get(conn, &key).unwrap_or_else(|err| {
+            log::warn!("settings: failed to read {}: {err}", key.key);
+            (key.default)()
+        })
+    }
+
+    /// Use the registry default only for an absent override. Callers making
+    /// disclosure decisions must be able to refuse an unreadable setting.
+    pub fn try_get<T: SettingValue + 'static>(
+        conn: &Connection,
+        key: &SettingKey<T>,
+    ) -> Result<T, SettingsError> {
+        let stored: Option<String> = conn
             .query_row(
                 "SELECT value FROM app_settings WHERE key = ?1",
                 params![key.key],
-                |row| row.get::<_, String>(0),
+                |row| row.get(0),
             )
-            .optional()
-        {
-            Ok(Some(s)) => T::from_setting_string(&s).unwrap_or_else(|| {
-                log::warn!(
-                    "settings: {} stored as invalid `{}` for type {} — falling back to default",
-                    key.key,
-                    s,
-                    T::kind()
-                );
-                (key.default)()
-            }),
-            Ok(None) => (key.default)(),
-            Err(e) => {
-                log::warn!("settings: failed to read {}: {e}", key.key);
-                (key.default)()
+            .optional()?;
+        match stored {
+            None => Ok((key.default)()),
+            Some(value) => {
+                T::from_setting_string(&value).ok_or_else(|| SettingsError::InvalidValue {
+                    key: key.key.to_string(),
+                    kind: T::kind(),
+                    value,
+                })
             }
         }
     }
@@ -62,16 +72,8 @@ impl SettingsStore {
         key: SettingKey<T>,
         value: T,
     ) -> Result<(), SettingsError> {
-        conn.execute(
-            "INSERT INTO app_settings (key, value, scope, updated_at)
-             VALUES (?1, ?2, ?3, datetime('now'))
-             ON CONFLICT(key) DO UPDATE SET
-                 value      = excluded.value,
-                 scope      = excluded.scope,
-                 updated_at = excluded.updated_at",
-            params![key.key, value.to_setting_string(), key.scope.as_str()],
-        )?;
-        Ok(())
+        let encoded = value.to_setting_string();
+        write_setting(conn, key.key, &encoded, key.scope)
     }
 
     /// Persist a setting by string key (used by IPC). Validates the
@@ -91,18 +93,7 @@ impl SettingsStore {
                 value: value.to_string(),
             });
         }
-        let scope = meta.scope;
-
-        conn.execute(
-            "INSERT INTO app_settings (key, value, scope, updated_at)
-             VALUES (?1, ?2, ?3, datetime('now'))
-             ON CONFLICT(key) DO UPDATE SET
-                 value      = excluded.value,
-                 scope      = excluded.scope,
-                 updated_at = excluded.updated_at",
-            params![key, value, scope.as_str()],
-        )?;
-        Ok(())
+        write_setting(conn, key, value, meta.scope)
     }
 
     /// Delete the override for a key, restoring the registry default.
@@ -142,7 +133,10 @@ impl SettingsStore {
                 ))
             })?
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(rows)
+        Ok(rows
+            .into_iter()
+            .filter(|(key, _, _)| matches!(registry::lookup_meta(key), Some((Scope::Sync, _))))
+            .collect())
     }
 
     /// Apply an incoming syncable row using last-write-wins on
@@ -191,6 +185,63 @@ impl SettingsStore {
             params![key, value, remote_updated_at],
         )?;
         Ok(true)
+    }
+}
+
+fn upsert_setting(
+    conn: &Connection,
+    key: &str,
+    value: &str,
+    scope: Scope,
+) -> Result<(), SettingsError> {
+    conn.execute(
+        "INSERT INTO app_settings (key, value, scope, updated_at)
+         VALUES (?1, ?2, ?3, datetime('now'))
+         ON CONFLICT(key) DO UPDATE SET
+             value      = excluded.value,
+             scope      = excluded.scope,
+             updated_at = excluded.updated_at",
+        params![key, value, scope.as_str()],
+    )?;
+    Ok(())
+}
+
+/// Write a setting row, and when turning `search.remember_recent` off, clear
+/// `search_history` in the same savepoint so "off" always means nothing is kept.
+fn write_setting(
+    conn: &Connection,
+    key: &str,
+    value: &str,
+    scope: Scope,
+) -> Result<(), SettingsError> {
+    let wipe_search = key == registry::keys::SEARCH_REMEMBER_RECENT.key
+        && bool::from_setting_string(value) == Some(false);
+    if wipe_search {
+        conn.execute_batch("SAVEPOINT settings_write")?;
+        let res = (|| -> Result<(), SettingsError> {
+            if alexandria_studio::gate::assessment_in_progress(conn)
+                .map_err(SettingsError::SearchHistoryGate)?
+            {
+                return Err(SettingsError::SearchHistoryPaused);
+            }
+            upsert_setting(conn, key, value, scope)?;
+            crate::search_history::wipe(conn)?;
+            Ok(())
+        })();
+        match res {
+            Ok(()) => {
+                conn.execute_batch("RELEASE SAVEPOINT settings_write")?;
+                Ok(())
+            }
+            Err(e) => {
+                let _ = conn.execute_batch(
+                    "ROLLBACK TO SAVEPOINT settings_write; RELEASE SAVEPOINT settings_write",
+                );
+                Err(e)
+            }
+        }
+    } else {
+        upsert_setting(conn, key, value, scope)
     }
 }
 
@@ -273,16 +324,62 @@ mod tests {
     #[test]
     fn set_raw_holds_skill_graph_view_to_simple_or_detailed() {
         let db = db();
-        let err = SettingsStore::set_raw(db.conn(), "ui.skill_graph_view", "fancy").unwrap_err();
-        assert!(matches!(err, SettingsError::InvalidValue { .. }));
+        // "web" was a third view once; Simple is that view now.
+        for value in ["fancy", "web"] {
+            let err = SettingsStore::set_raw(db.conn(), "ui.skill_graph_view", value).unwrap_err();
+            assert!(matches!(err, SettingsError::InvalidValue { .. }));
+        }
         assert_eq!(
             SettingsStore::get(db.conn(), keys::UI_SKILL_GRAPH_VIEW),
             "simple"
         );
 
+        for value in ["detailed", "simple"] {
+            SettingsStore::set_raw(db.conn(), "ui.skill_graph_view", value).unwrap();
+            assert_eq!(
+                SettingsStore::get(db.conn(), keys::UI_SKILL_GRAPH_VIEW),
+                value
+            );
+        }
+    }
+
+    #[test]
+    fn set_raw_holds_skill_graph_expanded_view_to_simple_or_detailed() {
+        let db = db();
+        for value in ["fancy", "web"] {
+            let err = SettingsStore::set_raw(db.conn(), "ui.skill_graph_expanded_view", value)
+                .unwrap_err();
+            assert!(matches!(err, SettingsError::InvalidValue { .. }));
+        }
+        assert_eq!(
+            SettingsStore::get(db.conn(), keys::UI_SKILL_GRAPH_EXPANDED_VIEW),
+            "simple"
+        );
+
+        for value in ["detailed", "simple"] {
+            SettingsStore::set_raw(db.conn(), "ui.skill_graph_expanded_view", value).unwrap();
+            assert_eq!(
+                SettingsStore::get(db.conn(), keys::UI_SKILL_GRAPH_EXPANDED_VIEW),
+                value
+            );
+        }
+    }
+
+    /// The page and expanded-graph views are separate preferences:
+    /// writing one leaves the other on its own default.
+    #[test]
+    fn skill_graph_page_and_expanded_views_are_stored_apart() {
+        let db = db();
         SettingsStore::set_raw(db.conn(), "ui.skill_graph_view", "detailed").unwrap();
         assert_eq!(
-            SettingsStore::get(db.conn(), keys::UI_SKILL_GRAPH_VIEW),
+            SettingsStore::get(db.conn(), keys::UI_SKILL_GRAPH_EXPANDED_VIEW),
+            "simple"
+        );
+
+        SettingsStore::set_raw(db.conn(), "ui.skill_graph_expanded_view", "detailed").unwrap();
+        SettingsStore::set_raw(db.conn(), "ui.skill_graph_view", "simple").unwrap();
+        assert_eq!(
+            SettingsStore::get(db.conn(), keys::UI_SKILL_GRAPH_EXPANDED_VIEW),
             "detailed"
         );
     }
@@ -388,6 +485,37 @@ mod tests {
         assert_eq!(
             SettingsStore::get(db.conn(), keys::UI_SKILL_GRAPH_VIEW),
             "simple"
+        );
+    }
+
+    #[test]
+    fn apply_sync_row_holds_skill_graph_expanded_view_to_its_closed_set() {
+        let db = db();
+        SettingsStore::set_raw(db.conn(), "ui.skill_graph_expanded_view", "simple").unwrap();
+        let applied = SettingsStore::apply_sync_row(
+            db.conn(),
+            "ui.skill_graph_expanded_view",
+            "fancy",
+            "2999-01-01T00:00:00",
+        )
+        .unwrap();
+        assert!(!applied);
+        assert_eq!(
+            SettingsStore::get(db.conn(), keys::UI_SKILL_GRAPH_EXPANDED_VIEW),
+            "simple"
+        );
+
+        let applied = SettingsStore::apply_sync_row(
+            db.conn(),
+            "ui.skill_graph_expanded_view",
+            "detailed",
+            "2999-01-01T00:00:00",
+        )
+        .unwrap();
+        assert!(applied);
+        assert_eq!(
+            SettingsStore::get(db.conn(), keys::UI_SKILL_GRAPH_EXPANDED_VIEW),
+            "detailed"
         );
     }
 

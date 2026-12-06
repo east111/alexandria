@@ -26,6 +26,14 @@ vocabulary! {
         GuardianLearningUpdate => "guardian_learning_update",
         GuardianSafetyAlert => "guardian_safety_alert",
         GuardianRequest => "guardian_request",
+        /// A ward asked this guardian to allow something (guardian's device).
+        GuardianApprovalRequested => "guardian_approval_requested",
+        /// A guardian allowed a request (ward's device).
+        GuardianApprovalAllowed => "guardian_approval_allowed",
+        /// A guardian did not allow a request (ward's device).
+        GuardianApprovalDeclined => "guardian_approval_declined",
+        /// A guardian withdrew what they had allowed (ward's device).
+        GuardianApprovalWithdrawn => "guardian_approval_withdrawn",
         /// The fallback for a stored kind this build does not know.
         Generic => "generic",
     }

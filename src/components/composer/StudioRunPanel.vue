@@ -13,7 +13,13 @@ const run = ref<StudioDocument<StudioRun> | null>(null)
 const output = ref('')
 const outputStep = ref(0)
 const checks = ref<Record<string, DecisionJudgment>>({})
-const checkBusy = ref(false)
+const draftPrompts = {
+  source_support: 'draftSource',
+  outcome_alignment: 'draftOutcome',
+  prerequisites: 'draftPrerequisites',
+  worked_example: 'draftExample',
+} as const
+let reviewEpoch = 0
 const error = ref('')
 const busy = ref(false)
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -36,7 +42,7 @@ async function poll(epoch: number) {
   } catch (e) { if (epoch === generation) error.value = String(e) }
 }
 watch(() => props.runId, () => { clearTimeout(timer); run.value = null; output.value = ''; error.value = ''; void poll(++generation) }, { immediate: true })
-onBeforeUnmount(() => { generation++; clearTimeout(timer) })
+onBeforeUnmount(() => { generation++; reviewEpoch++; clearTimeout(timer) })
 type RunAction = 'studio_start_run' | 'studio_stop_run' | 'studio_apply_run' | 'studio_undo_run'
 async function action(command: RunAction) {
   if (!run.value || (props.draftDirty && ['studio_apply_run', 'studio_undo_run'].includes(command))) return
@@ -57,19 +63,25 @@ async function action(command: RunAction) {
     if (['applied', 'undone'].includes(next.value.status)) emit('applied')
   } catch (e) { if (epoch === generation) error.value = String(e) } finally { if (epoch === generation) busy.value = false }
 }
-watch(output, () => { checks.value = {} })
+watch([output, () => props.draftDirty, () => run.value?.value.status], () => {
+  reviewEpoch++
+  checks.value = {}
+}, { flush: 'sync' })
+watch([() => run.value?.id, () => run.value?.value.status, outputStep, () => props.draftDirty], () => void checkDraft())
 async function checkDraft() {
-  if (!run.value) return
-  const id = run.value.id
+  const currentRun = run.value
   const text = output.value
-  const epoch = generation
-  checkBusy.value = true; error.value = ''
+  if (currentRun?.value.status !== 'review' || props.draftDirty || !text.trim()) return
+  const epoch = ++reviewEpoch
+  const courseId = currentRun.value.course_id
   try {
-    const course = await invoke<StudioDocument<CourseStudio>>('studio_get_course', { courseId: run.value.value.course_id })
-    const result = await invoke<Record<string, DecisionJudgment>>('decision_content_review', { courseId: run.value.value.course_id, revision: course.revision, draft: text })
-    if (epoch === generation && run.value?.id === id && output.value === text) checks.value = result
-  } catch (e) { if (epoch === generation) error.value = String(e) }
-  finally { if (epoch === generation) checkBusy.value = false }
+    const course = await invoke<StudioDocument<CourseStudio>>('studio_get_course', { courseId })
+    if (epoch !== reviewEpoch || run.value !== currentRun) return
+    const result = await invoke<Record<string, DecisionJudgment>>('decision_content_review', { courseId, revision: course.revision, draft: text })
+    if (epoch === reviewEpoch && run.value === currentRun) checks.value = result
+  } catch {
+    // A review is advisory. The instructor can still edit and apply the draft.
+  }
 }
 </script>
 
@@ -86,11 +98,11 @@ async function checkDraft() {
       <div v-if="run.value.status === 'review'" class="space-y-4 border-t border-border pt-4">
         <label class="block text-sm"><span class="mb-2 block">{{ t('instructor.studio.chooseOutput') }}</span><select v-model="outputStep" class="w-full rounded-lg border border-border bg-background p-2" @change="output = run.value.steps[outputStep]?.output ?? ''"><option v-for="(step, i) in run.value.steps" :key="i" :value="i">{{ t(`instructor.studio.roleNames.${step.role}`) }}</option></select></label>
         <details class="text-sm"><summary class="cursor-pointer">{{ t('instructor.studio.originalLesson') }}</summary><pre class="mt-2 whitespace-pre-wrap break-words rounded-lg bg-background p-3 font-sans">{{ run.value.original_content || t('instructor.studio.emptyLesson') }}</pre></details>
-        <p v-if="draftDirty" role="status" class="text-sm text-warning">{{ t('instructor.studio.saveLessonFirst') }}</p>
-        <AppTextarea v-model="output" :label="t('instructor.studio.reviewDraft')" :rows="12" :maxlength="128000" />
-        <p class="text-xs text-muted-foreground">{{ t('instructor.studio.decisionDisclosure') }}</p>
-        <AppButton variant="secondary" :loading="checkBusy" :disabled="!output.trim() || draftDirty" @click="checkDraft">{{ t('instructor.studio.decisionRun') }}</AppButton>
-        <p v-for="(check, name) in checks" :key="name" class="text-sm" role="status">{{ name }} · {{ check.value }} · {{ Math.round(check.confidence * 100) }}%</p>
+        <p v-if="draftDirty" role="status" class="text-sm text-warning-text">{{ t('instructor.studio.saveLessonFirst') }}</p>
+        <AppTextarea v-model="output" :label="t('instructor.studio.reviewDraft')" :rows="12" :maxlength="128000" @change="checkDraft" />
+        <template v-for="(label, criterion) in draftPrompts" :key="criterion">
+          <p v-if="checks[criterion]?.value === 'needs_review'" class="text-sm" role="status">{{ t(`instructor.studio.${label}`) }}</p>
+        </template>
         <p class="text-xs text-muted-foreground">{{ t('instructor.studio.applyHelp') }}</p>
         <AppButton type="button" :loading="busy" :disabled="!output.trim() || draftDirty" @click="action('studio_apply_run')">{{ t('instructor.studio.approveApply') }}</AppButton>
       </div>

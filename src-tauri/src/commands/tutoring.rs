@@ -37,7 +37,8 @@ pub struct TutoringSessionInfo {
 pub(crate) fn records(state: &State<'_, AppState>) -> ProfileRecords {
     ProfileRecords {
         executor: state.db_executor.clone(),
-        lease: state.profile_lease(),
+        profiles: state.profile_operations.clone(),
+        session: state.profile_lease().session_id().clone(),
     }
 }
 
@@ -57,6 +58,12 @@ pub(crate) async fn network(state: &State<'_, AppState>) -> Result<Network, Stri
     })
 }
 
+#[derive(serde::Deserialize, Default)]
+pub struct InitialMedia {
+    camera: bool,
+    microphone: bool,
+}
+
 /// Create a new tutoring room (host).
 ///
 /// Starts with both capture devices off, creates a gossip topic, and returns
@@ -69,11 +76,15 @@ pub async fn tutoring_create_room(
     camera_id: Option<String>,
     mic_id: Option<String>,
     speaker_id: Option<String>,
+    media: Option<InitialMedia>,
     kind: Option<String>,
     context_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<TutoringSessionInfo, String> {
     let kind = CallKind::parse(kind.as_deref())?;
+    // Same gate as join: the host opens the same devices.
+    let media = media.unwrap_or_default();
+    crate::av_permissions::ensure(media.camera, media.microphone).await?;
     log::info!("[cmd] tutoring_create_room: start");
     let network = network(&state).await?;
     let session_id = uuid::Uuid::new_v4().to_string();
@@ -84,6 +95,8 @@ pub async fn tutoring_create_room(
         kind,
         context_id: context_id.clone(),
         devices: DeviceSelection {
+            start_camera_off: !media.camera,
+            start_microphone_off: !media.microphone,
             camera_index: camera_id,
             mic_device_id: mic_id,
             speaker_device_id: speaker_id,
@@ -117,6 +130,7 @@ pub async fn tutoring_join_room(
     camera_id: Option<String>,
     mic_id: Option<String>,
     speaker_id: Option<String>,
+    media: Option<InitialMedia>,
     kind: Option<String>,
     context_id: Option<String>,
     state: State<'_, AppState>,
@@ -129,6 +143,10 @@ pub async fn tutoring_join_room(
         .await?;
     crate::tutoring::presence::check_join(&state, &ticket).await?;
     log::info!("[cmd] tutoring_join_room: start");
+    // First consumption of the camera and microphone on this path: ask now,
+    // not at app launch, and refuse cleanly rather than abort inside cpal.
+    let media = media.unwrap_or_default();
+    crate::av_permissions::ensure(media.camera, media.microphone).await?;
     let network = network(&state).await?;
     let session_id = uuid::Uuid::new_v4().to_string();
     let title = title.unwrap_or_else(|| "Joined session".into());
@@ -139,6 +157,8 @@ pub async fn tutoring_join_room(
         kind,
         context_id: context_id.clone(),
         devices: DeviceSelection {
+            start_camera_off: !media.camera,
+            start_microphone_off: !media.microphone,
             camera_index: camera_id,
             mic_device_id: mic_id,
             speaker_device_id: speaker_id,
@@ -175,7 +195,7 @@ pub async fn tutoring_toggle_video(
     state: State<'_, AppState>,
 ) -> Result<bool, String> {
     if enable {
-        crate::av_permissions::ensure_camera_and_microphone().await?;
+        crate::av_permissions::ensure(true, false).await?;
     }
     state.tutoring.toggle_video(enable).await
 }
@@ -187,7 +207,7 @@ pub async fn tutoring_toggle_audio(
     state: State<'_, AppState>,
 ) -> Result<bool, String> {
     if enable {
-        crate::av_permissions::ensure_camera_and_microphone().await?;
+        crate::av_permissions::ensure(false, true).await?;
     }
     state.tutoring.toggle_audio(enable).await
 }
@@ -246,6 +266,34 @@ pub async fn tutoring_send_interview_signal(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     state.tutoring.send_interview_signal(signal).await
+}
+
+/// Announce this device's own interview choices to the call, now and again
+/// while it runs. Each host records them against the participant they name,
+/// and only from this device.
+#[tauri::command]
+pub async fn tutoring_send_interview_consent(
+    subject: crate::tutoring::interview_consent::ConsentSubject,
+    choices: crate::tutoring::interview_consent::ConsentChoices,
+    opening_id: Option<uuid::Uuid>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let holder = if matches!(
+        subject,
+        crate::tutoring::interview_consent::ConsentSubject::Candidate
+    ) {
+        Some(
+            crate::credentials::Issuer::from_keystore(&state.keystore)
+                .await
+                .map_err(|e| e.to_string())?,
+        )
+    } else {
+        None
+    };
+    state
+        .tutoring
+        .send_interview_consent(subject, choices, opening_id, holder.as_ref())
+        .await
 }
 
 /// Turn on voice checks for the candidate's interview integrity check: the
@@ -345,6 +393,23 @@ pub async fn tutoring_check_devices(
     state: tauri::State<'_, AppState>,
 ) -> Result<DeviceCheckResult, String> {
     Ok(state.tutoring.check_devices().await)
+}
+
+/// Test the selected speaker from the lobby without entering a call.
+#[tauri::command]
+pub async fn tutoring_test_speaker(
+    speaker_id: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state.tutoring.test_speaker(speaker_id).await
+}
+
+#[tauri::command]
+pub async fn tutoring_open_media_settings(
+    camera: bool,
+    _state: State<'_, AppState>,
+) -> Result<(), String> {
+    crate::av_permissions::open_settings(camera)
 }
 
 /// List all available audio and camera devices.

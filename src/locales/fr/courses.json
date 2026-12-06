@@ -142,7 +142,10 @@
     "shortAnswerPlaceholder": "Saisissez votre réponse…",
     "previous": "Précédent",
     "next": "Suivant",
-    "submitQuiz": "Soumettre le quiz"
+    "submitQuiz": "Soumettre le quiz",
+    "showHint": "Afficher un indice",
+    "nextHint": "Indice suivant ({shown} sur {total})",
+    "hintStep": "Indice {step} sur {total} :"
   },
   "mcq": {
     "parseError": "Impossible de lire cette question. ({error})",
@@ -222,16 +225,32 @@
     "noContent": "Aucun contenu ajouté pour l'instant."
   },
   "enrollPlugins": {
-    "title": "Modules de ce cours",
-    "bodyInstall": "Ce cours utilise {count} module(s) qui ne sont pas encore sur votre machine. Ils seront installés avant votre inscription.",
+    "title": "Avant de vous inscrire",
+    "bodyDownload": "Ce cours utilise {count} activité à télécharger. | Ce cours utilise {count} activités à télécharger.",
     "bodyReady": "Les modules de ce cours sont déjà installés sur votre machine.",
     "continue": "Continuer",
-    "continueInstall": "Installer et s'inscrire",
+    "enrollAndDownload": "M'inscrire et télécharger",
+    "total": "Téléchargement",
+    "meteredNote": "Vous utilisez les données mobiles. Le téléchargement attendra le Wi-Fi.",
+    "downloadNow": "Télécharger maintenant",
+    "enrollOnWifi": "M'inscrire, télécharger en Wi-Fi",
     "status": {
-      "ready": "Installé",
+      "onDevice": "Sur cet appareil",
       "installing": "Installation…",
-      "failed": "Échec",
-      "willInstall": "À installer"
+      "failed": "Échec"
     }
+  },
+  "leave": {
+    "title": "Quitter {course} ?",
+    "body": "Vous avez terminé ce cours. En le quittant, ses plugins sont supprimés de cet appareil. Vos attestations et votre progression sont conservées, et vous pouvez recommencer le cours à tout moment.",
+    "pluginsHeading": "Plugins utilisés par ce cours",
+    "sharedNote": "Un plugin dont un autre cours a encore besoin reste installé.",
+    "leave": "Quitter et supprimer les plugins",
+    "keep": "Garder le cours",
+    "leaveCourse": "Quitter le cours",
+    "restart": "Recommencer le cours",
+    "statusCompleted": "Terminé",
+    "statusLeft": "Quitté",
+    "failed": "Impossible de quitter le cours : {error}"
   }
 }

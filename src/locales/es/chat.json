@@ -22,7 +22,9 @@
     "more": "Más",
     "practiceTitle": "Practica lo que estás aprendiendo",
     "review": "Revisar antes de enviar",
-    "reviewHint": "Muestra qué envía el chat y a qué proveedor, antes del primer mensaje de cada chat y cuando eso cambia."
+    "reviewHint": "Muestra qué envía el chat y a qué proveedor, antes del primer mensaje de cada chat y cuando eso cambia.",
+    "autoTitles": "Nombrar los chats automáticamente",
+    "autoTitlesHint": "Tras la primera respuesta, pide al mismo modelo un nombre corto para el chat. Una pequeña solicitud más; no se envía nada más."
   },
   "modes": {
     "ask": "Preguntar",
@@ -104,6 +106,7 @@
     "unverifiedHint": "Esta referencia no es una de las fuentes enviadas con la pregunta.",
     "sourceHint": "Abrir la lección citada",
     "usage": "{input} de entrada · {output} de salida",
+    "cachedInput": "{cached} en caché",
     "interruptedTitle": "Respuesta interrumpida",
     "interruptedBody": "La respuesta se detuvo antes de terminar. Es posible que el proveedor ya haya contado la solicitud.",
     "failedTitle": "Sin respuesta",
@@ -189,7 +192,12 @@
       "compatible": "Compatible con OpenAI",
       "anthropic": "Anthropic Messages"
     },
-    "modelPlaceholderAnthropic": "claude-opus-5-5"
+    "modelPlaceholderAnthropic": "claude-opus-5-5",
+    "listModels": "Mostrar modelos disponibles",
+    "suggestedLabel": "Sugerido",
+    "suggestedReason": "Bueno para tutoría diaria y chat; cuesta menos",
+    "useSuggested": "Usar",
+    "availableModels": "Modelos disponibles"
   },
   "paused": "El chat se pausa durante las evaluaciones. Tu borrador está guardado y vuelve cuando termines.",
   "practice": {
@@ -244,12 +252,13 @@
     "reviewTitle": "Memoria de aprendizaje"
   },
   "guardian": {
-    "ask": "Pedir a un tutor",
+    "ask": "Pide permiso a tu tutor",
     "status": {
-      "none": "Necesita la aprobación de un tutor",
+      "none": "Necesita que tu tutor lo permita",
       "pending": "Esperando a tu tutor",
-      "approved": "Aprobado por tu tutor",
-      "declined": "No aprobado por tu tutor"
+      "approved": "Permitido por tu tutor",
+      "declined": "No permitido por tu tutor",
+      "withdrawn": "Retirado por tu tutor"
     }
   },
   "artifacts": {

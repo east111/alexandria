@@ -6,7 +6,7 @@
 // dispatch path is identical for built-ins and community plugins.
 
 import type { Component } from 'vue'
-import type { Element, QuizResult } from '@/types'
+import type { Element, ElementProgress, QuizResult } from '@/types'
 import VideoPlayer from '@/components/course/VideoPlayer.vue'
 import TextContent from '@/components/course/TextContent.vue'
 import PdfViewer from '@/components/course/PdfViewer.vue'
@@ -17,6 +17,7 @@ import DownloadableElement from '@/components/course/DownloadableElement.vue'
 import InteractivePlaceholder from '@/components/course/InteractivePlaceholder.vue'
 import UnknownElement from '@/components/course/UnknownElement.vue'
 import PluginHost from '@/components/plugin/PluginHost.vue'
+import PackagePlayer from '@/components/course/package/PackagePlayer.vue'
 
 // Context the Player provides to every dispatched element binding. Bindings
 // pull whatever they need out of this; the host owns all stateful concerns
@@ -38,10 +39,19 @@ export interface ElementHostContext {
   /** True once the course/enrollment is completed. Assessment elements
    *  become read-only: prior responses are shown but can't be re-submitted. */
   readOnly: boolean
+  onTextReady: () => void
   onDownload: () => void
   onComplete: () => void
   onScoredComplete: (score: number) => void
   onQuizComplete: (result: QuizResult) => void
+  /** A package element's progress, written by the host from the package's
+   *  own (self-reported) result. */
+  onPackageProgress: (progress: ElementProgress) => void
+  /** The element's stored progress, if any. */
+  progress: ElementProgress | null
+  /** Who published the course, shown on the package label; `null` for a
+   *  package file the learner opened on this device. */
+  publisher: string | null
   elementTypeLabel: (type: string) => string
 }
 
@@ -57,6 +67,7 @@ const builtinRegistry = new Map<string, ElementBinding>([
     props: ({ element }) => ({
       contentCid: element.content_cid,
       title: element.title,
+      titleInPhoneHeader: true,
     }),
     events: ({ onComplete }) => ({ complete: onComplete }),
   }],
@@ -66,7 +77,7 @@ const builtinRegistry = new Map<string, ElementBinding>([
       contentCid: element.content_cid,
       contentInline: element.content_inline,
     }),
-    events: ({ onComplete }) => ({ complete: onComplete }),
+    events: ({ onComplete, onTextReady }) => ({ complete: onComplete, ready: onTextReady }),
   }],
   ['pdf', {
     component: PdfViewer,
@@ -169,7 +180,7 @@ const builtinRegistry = new Map<string, ElementBinding>([
     events: () => ({}),
   }],
   // Phase 1 of the community plugin system: an element with
-  // element_type === 'plugin' and a non-NULL plugin_cid dispatches to a
+  // element_type === 'plugin' and a non-NULL plugin_id dispatches to a
   // sandboxed iframe via PluginHost. Built-ins remain in this registry
   // unchanged; plugins are an additional dispatch path, not a replacement.
   // Phase 2 wires `enrollmentId` through so graded plugins can persist
@@ -186,6 +197,19 @@ const builtinRegistry = new Map<string, ElementBinding>([
       complete: onComplete,
       'scored-complete': onScoredComplete as (...args: never[]) => void,
     }),
+  }],
+  // A standards package (SCORM) in the package player. Its result is the
+  // package's own report: the host writes element progress and the player
+  // passes it up; it never grades and never completes through onComplete.
+  ['package', {
+    component: PackagePlayer,
+    props: ({ element, enrollmentId, publisher, progress }) => ({
+      element,
+      enrollmentId,
+      publisher,
+      progress,
+    }),
+    events: ({ onPackageProgress }) => ({ progress: onPackageProgress as (...args: never[]) => void }),
   }],
 ])
 

@@ -5,6 +5,9 @@ import { useModalFocus } from '@/composables/useModalFocus'
 interface Props {
   open: boolean
   title?: string
+  mobileFullscreen?: boolean
+  /** On a phone, sit at the bottom of the screen as an inset sheet. */
+  phoneSheet?: boolean
   maxWidth?: string
 }
 
@@ -17,7 +20,7 @@ const emit = defineEmits<{ close: [] }>()
 
 const dialog = ref<HTMLElement | null>(null)
 const titleId = useId()
-useModalFocus(() => props.open, dialog, () => emit('close'))
+const layer = useModalFocus(() => props.open, dialog, () => emit('close'))
 
 function onBackdropClick(e: MouseEvent) {
   if (e.target === e.currentTarget) {
@@ -35,27 +38,31 @@ function onBackdropClick(e: MouseEvent) {
       <div
         v-if="open"
         data-backdrop
-        class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        data-modal-layer
+        :style="{ '--modal-depth': layer }"
+        :class="{ 'modal-fullscreen': mobileFullscreen, 'modal-sheet': phoneSheet }"
+        class="modal-backdrop fixed inset-0 flex items-center justify-center p-4 md:p-8"
         @click="onBackdropClick"
       >
           <div
             v-if="open"
             ref="dialog"
-            class="modal-surface-card card p-6 w-full flex flex-col max-h-[calc(100dvh-2rem)]"
+            class="modal-surface-card card p-6 w-full flex flex-col max-h-[calc(100dvh-2rem)] md:max-h-[calc(100dvh-4rem)]"
             :style="{ maxWidth }"
             role="dialog"
             aria-modal="true"
             :aria-labelledby="title || $slots.header ? titleId : undefined"
             tabindex="-1"
           >
-            <div v-if="title || $slots.header" class="flex shrink-0 items-center justify-between gap-3 mb-4">
+            <div v-if="title || $slots.header" class="modal-header flex shrink-0 items-center justify-between gap-3 mb-4">
               <div :id="titleId" class="min-w-0 break-words">
                 <slot name="header">
                   <h2 class="text-base font-semibold">{{ title }}</h2>
                 </slot>
               </div>
               <button
-                class="pressable shrink-0 p-2 rounded-md text-muted-foreground hover:bg-muted/50 *:pointer-events-none"
+                :data-modal-initial-focus="mobileFullscreen || undefined"
+                class="modal-close pressable shrink-0 p-2 rounded-md text-muted-foreground hover:bg-muted/50 *:pointer-events-none"
                 @click="emit('close')"
                 :aria-label="$t('common.actions.close')"
               >
@@ -79,6 +86,45 @@ function onBackdropClick(e: MouseEvent) {
 </template>
 
 <style scoped>
+/*
+ * A dialog must read as a separate surface, in light and in dark: the page
+ * behind is dimmed and blurred, so it is plainly out of reach, and the card is
+ * lifted off it with a firm edge and an overlay shadow. The colours are the
+ * --modal-* and --shadow-overlay tokens in main.css, tuned per theme.
+ */
+.modal-backdrop { background: var(--modal-scrim); -webkit-backdrop-filter: blur(6px) saturate(0.8); backdrop-filter: blur(6px) saturate(0.8); }
+.modal-surface-card { border-color: var(--modal-border); box-shadow: var(--shadow-overlay); }
+/* The title bar is set off from the content, as the footer is. */
+.modal-header { padding-block-end: 0.75rem; border-block-end: 1px solid var(--app-border); }
+.modal-close { min-width: 44px; min-height: 44px; display: grid; place-items: center; }
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) and (max-width: 950px) {
+  .modal-fullscreen { padding: 0; }
+  .modal-fullscreen .modal-surface-card {
+    height: min(100dvh, var(--app-height, 100dvh));
+    max-height: 100%;
+    padding: max(6px, var(--sat, env(safe-area-inset-top))) max(12px, var(--sar, env(safe-area-inset-right))) max(8px, var(--sab, env(safe-area-inset-bottom))) max(12px, var(--sal, env(safe-area-inset-left)));
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+}
+/*
+ * A phone sheet still stands off the screen: inset from every edge, rounded,
+ * and clear of the home indicator.
+ */
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) and (max-width: 950px) {
+  .modal-sheet {
+    align-items: flex-end;
+    padding: max(12px, var(--sat, env(safe-area-inset-top))) max(12px, var(--sar, env(safe-area-inset-right))) max(12px, calc(var(--sab, env(safe-area-inset-bottom)) + 8px)) max(12px, var(--sal, env(safe-area-inset-left)));
+  }
+  .modal-sheet .modal-surface-card {
+    max-height: 100%;
+    padding: 1.25rem;
+    border-radius: 1rem;
+  }
+  .modal-sheet.modal-surface-enter-from .modal-surface-card { transform: translateY(24px); }
+  .modal-sheet.modal-surface-leave-to .modal-surface-card { transform: translateY(12px); }
+}
 .modal-surface-enter-active { transition: opacity var(--transition-base); }
 .modal-surface-leave-active { transition: opacity var(--transition-fast); pointer-events: none; }
 .modal-surface-enter-active .modal-surface-card,

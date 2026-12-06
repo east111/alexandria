@@ -136,9 +136,10 @@ async fn registration_response_binds_receipt_to_the_registered_profile() {
         .await
         .unwrap()
         .unwrap();
+    // Cloud names the organisations settings; the offer opens on the Interviews page.
     assert_eq!(
         recorded.row.route.as_deref(),
-        Some("/settings/organisations")
+        Some("/my-interviews?offer=22222222-2222-4222-8222-222222222222")
     );
     assert_eq!(recorded.unread, 1);
     assert_eq!(recorded.row.title, "Nouvelle offre");

@@ -10,10 +10,11 @@ use crate::profile::scope::ProfileState as State;
 
 use crate::cardano::anchor_queue;
 use crate::credentials::{
-    self, bundle, lifecycle, status_list, store, IssueCredentialRequest, Issuer,
+    self, bundle, lifecycle, share, status_list, store, IssueCredentialRequest, Issuer,
 };
 use crate::db::executor::DatabaseWorkload;
 use crate::domain::credential_anchor::CredentialAnchorState;
+use crate::domain::credential_share::CredentialShare;
 use crate::domain::vc::{VerifiableCredential, VerificationResult};
 use crate::AppState;
 
@@ -27,10 +28,54 @@ pub(crate) async fn publish_status_lists_quietly(
     issuer: &Issuer,
     after: &str,
 ) {
-    match status_list::publish(&state.db_executor, &state.profile_lease(), issuer).await {
+    match publish_and_gossip(state, issuer).await {
         Ok(report) if report.errors.is_empty() => {}
         Ok(report) => log::warn!("status list publication {after}: {:?}", report.errors),
         Err(e) => log::warn!("status list publication {after}: {e}"),
+    }
+}
+
+/// Sign every changed list, gossip the signed documents and push pending
+/// ones to their host.
+async fn publish_and_gossip(
+    state: &State<'_, AppState>,
+    issuer: &Issuer,
+) -> Result<status_list::StatusPublishReport, String> {
+    let publication = status_list::publish(&state.db_executor, &state.profile_lease(), issuer)
+        .await
+        .map_err(|e| e.to_string())?;
+    if !publication.signed.is_empty() {
+        gossip_status_lists(state, &publication.signed).await;
+    }
+    Ok(publication.report)
+}
+
+/// Gossip signed status list documents, when the vault is unlocked and the
+/// node is running. A list not gossiped now still travels by its host or in
+/// an exported bundle.
+async fn gossip_status_lists(state: &State<'_, AppState>, documents: &[VerifiableCredential]) {
+    let wallet = {
+        let guard = state.keystore.lock().await;
+        let Some(keystore) = guard.as_ref() else {
+            return;
+        };
+        match keystore.retrieve_mnemonic() {
+            Ok(mnemonic) => crate::crypto::wallet::wallet_from_mnemonic(&mnemonic),
+            Err(e) => {
+                log::debug!("status lists not gossiped: {e}");
+                return;
+            }
+        }
+    };
+    let wallet = match wallet {
+        Ok(wallet) => wallet,
+        Err(e) => {
+            log::debug!("status lists not gossiped: {e}");
+            return;
+        }
+    };
+    if let Some(node) = state.p2p_node.lock().await.as_ref() {
+        crate::p2p::vc_status::publish_documents(node, &wallet, documents).await;
     }
 }
 
@@ -139,9 +184,7 @@ pub async fn publish_status_lists(
     let issuer = Issuer::from_keystore(&state.keystore)
         .await
         .map_err(|e| e.to_string())?;
-    status_list::publish(&state.db_executor, &state.profile_lease(), &issuer)
-        .await
-        .map_err(|e| e.to_string())
+    publish_and_gossip(&state, &issuer).await
 }
 
 #[tauri::command]
@@ -151,11 +194,10 @@ pub async fn suspend_credential(
     until: Option<String>,
     reason: Option<String>,
 ) -> Result<(), String> {
-    let issuer_did = Issuer::from_keystore(&state.keystore)
+    let issuer = Issuer::from_keystore(&state.keystore)
         .await
-        .map_err(|e| e.to_string())?
-        .did()
-        .clone();
+        .map_err(|e| e.to_string())?;
+    let issuer_did = issuer.did().clone();
     let now = now_rfc3339();
     state
         .db_executor
@@ -175,7 +217,10 @@ pub async fn suspend_credential(
                 .map_err(|e| e.to_string())
             },
         )
-        .await
+        .await?;
+    // Suspension is a bit in the published suspension list.
+    publish_status_lists_quietly(&state, &issuer, "after suspend").await;
+    Ok(())
 }
 
 #[tauri::command]
@@ -183,11 +228,11 @@ pub async fn reinstate_credential(
     state: State<'_, AppState>,
     credential_id: String,
 ) -> Result<(), String> {
-    let issuer_did = Issuer::from_keystore(&state.keystore)
+    let issuer = Issuer::from_keystore(&state.keystore)
         .await
-        .map_err(|e| e.to_string())?
-        .did()
-        .clone();
+        .map_err(|e| e.to_string())?;
+    let issuer_did = issuer.did().clone();
+    let now = now_rfc3339();
     state
         .db_executor
         .execute(
@@ -195,11 +240,13 @@ pub async fn reinstate_credential(
             state.profile_lease(),
             "credentials.reinstate",
             move |db| {
-                lifecycle::reinstate(db.conn(), &issuer_did, &credential_id)
+                lifecycle::reinstate(db.conn(), &issuer_did, &credential_id, &now)
                     .map_err(|e| e.to_string())
             },
         )
-        .await
+        .await?;
+    publish_status_lists_quietly(&state, &issuer, "after reinstate").await;
+    Ok(())
 }
 
 /// Add a (credential_id, requestor_did) entry to the per-credential
@@ -328,18 +375,66 @@ pub async fn retry_credential_anchor(
         .await
 }
 
+/// "Export all": a bundle of every credential this device holds.
 #[tauri::command]
 pub async fn export_credentials_bundle(state: State<'_, AppState>) -> Result<String, String> {
     let issuer = Issuer::from_keystore(&state.keystore)
         .await
         .map_err(|e| e.to_string())?;
+    let now = now_rfc3339();
     state
         .db_executor
         .execute(
             DatabaseWorkload::Learner,
             state.profile_lease(),
             "credentials.export-bundle",
-            move |db| bundle::export_signed(db.conn(), Some(&issuer)).map_err(|e| e.to_string()),
+            move |db| bundle::export_all(db.conn(), &issuer, &now).map_err(|e| e.to_string()),
+        )
+        .await
+}
+
+/// Share one credential: its share file, the share link when the network
+/// profile names a verify page and the link fits, and the share file
+/// verified as a checker would ([`share::share`]). When the issuer names a
+/// domain, its descriptor is refreshed first so the preview states
+/// organisation backing as a checker that looks the domain up would.
+#[tauri::command]
+pub async fn share_credential(
+    state: State<'_, AppState>,
+    credential_id: String,
+) -> Result<CredentialShare, String> {
+    let issuer = Issuer::from_keystore(&state.keystore)
+        .await
+        .map_err(|e| e.to_string())?;
+    let verify_page = crate::network_profile::embedded_preprod()
+        .map_err(|e| e.to_string())?
+        .verify_page_https_url
+        .clone();
+    let domain = crate::org_trust::refresh_issuer_descriptor(&state, &credential_id).await?;
+    let now = now_rfc3339();
+    let unix_now = chrono::Utc::now().timestamp();
+    state
+        .db_executor
+        .execute(
+            DatabaseWorkload::Learner,
+            state.profile_lease(),
+            "credentials.share",
+            move |db| {
+                let conn = db.conn();
+                let descriptor = match &domain {
+                    Some(domain) => crate::org_trust::fresh_descriptor(conn, domain, unix_now)?,
+                    None => None,
+                };
+                share::share(
+                    conn,
+                    &credential_id,
+                    &issuer,
+                    &now,
+                    verify_page.as_deref(),
+                    descriptor.as_ref(),
+                )
+                .map_err(|e| e.to_string())
+            },
         )
         .await
 }

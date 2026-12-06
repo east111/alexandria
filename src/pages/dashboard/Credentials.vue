@@ -6,6 +6,9 @@ import { useCredentials } from '@/composables/useCredentials'
 import { useLocalApi } from '@/composables/useLocalApi'
 import SourceCredentialsModal from '@/components/credential/SourceCredentialsModal.vue'
 import ImportCredentialsModal from '@/components/credential/ImportCredentialsModal.vue'
+import ShareCredentialModal from '@/components/credential/ShareCredentialModal.vue'
+import SelectiveShareModal from '@/components/credential/SelectiveShareModal.vue'
+import { downloadTextFile } from '@/utils/downloadFile'
 import {
   classNameOf,
   CREDENTIAL_KINDS,
@@ -17,7 +20,6 @@ import {
   type DerivedSkillState,
   type IssueClaimRequest,
   type IssueCredentialRequest,
-  type PresentationEnvelope,
   type SkillInfo,
   type VerifiableCredential,
 } from '@/types'
@@ -240,50 +242,20 @@ async function submitIssue() {
   }
 }
 
-// Present modal -----------------------------------------------------------
-const presentOpen = ref(false)
-const presentForm = ref({
-  credential_id: '',
-  reveal: 'credentialSubject.level',
-  audience: '',
-  nonce: '',
-})
-const presentBusy = ref(false)
-const presentResult = ref<PresentationEnvelope | null>(null)
-const presentError = ref<string | null>(null)
+// Share -----------------------------------------------------------------
+const shareOpen = ref(false)
+const selectiveOpen = ref(false)
+const selectiveCredentialId = ref<string | null>(null)
 
-function openPresent() {
-  presentForm.value = {
-    credential_id: '',
-    reveal: 'credentialSubject.level',
-    audience: '',
-    nonce: crypto.randomUUID(),
-  }
-  presentResult.value = null
-  presentError.value = null
-  presentOpen.value = true
-}
+/** What the learner can share: the credentials about them that have an id. */
+const shareable = computed(() =>
+  api.credentials.value.filter((c) => !!c.id && (!localDid.value || c.credentialSubject?.id === localDid.value)),
+)
 
-async function submitPresent() {
-  presentBusy.value = true
-  presentError.value = null
-  const env = await api.createPresentation({
-    credential_ids: [presentForm.value.credential_id],
-    reveal: presentForm.value.reveal
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean),
-    audience: presentForm.value.audience,
-    nonce: presentForm.value.nonce,
-  })
-  presentBusy.value = false
-  if (env) presentResult.value = env
-  else presentError.value = api.error.value
-}
-
-async function copyEnvelope() {
-  if (!presentResult.value) return
-  await navigator.clipboard.writeText(JSON.stringify(presentResult.value, null, 2))
+function openAdvanced(credentialId: string | null) {
+  shareOpen.value = false
+  selectiveCredentialId.value = credentialId
+  selectiveOpen.value = true
 }
 
 // Export ------------------------------------------------------------------
@@ -293,17 +265,7 @@ const importOpen = ref(false)
 async function exportBundle() {
   exporting.value = true
   const json = await api.exportBundle()
-  if (json) {
-    const blob = new Blob([json], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `alexandria-credentials-${new Date().toISOString().slice(0, 10)}.json`
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    URL.revokeObjectURL(url)
-  }
+  if (json) downloadTextFile(`alexandria-credentials-${new Date().toISOString().slice(0, 10)}.json`, json)
   exporting.value = false
 }
 </script>
@@ -328,7 +290,7 @@ async function exportBundle() {
         <AppButton variant="outline" @click="importOpen = true">
           {{ $t('credentials.page.import') }}
         </AppButton>
-        <AppButton variant="ghost" @click="openPresent">{{ $t('credentials.page.share') }}</AppButton>
+        <AppButton variant="outline" @click="shareOpen = true">{{ $t('credentials.page.share') }}</AppButton>
         <AppButton @click="openIssue">{{ $t('credentials.page.add') }}</AppButton>
       </div>
     </div>
@@ -521,36 +483,20 @@ async function exportBundle() {
       </template>
     </AppModal>
 
-    <!-- Presentation modal -->
-    <AppModal
-      :open="presentOpen"
-      :title="$t('credentials.present.title')"
-      max-width="36rem"
-      @close="presentOpen = false"
-    >
-      <div v-if="!presentResult" class="space-y-4">
-        <AppInput v-model="presentForm.credential_id" :label="$t('credentials.present.credentialId')" placeholder="urn:uuid:…" />
-        <AppInput
-          v-model="presentForm.reveal"
-          :label="$t('credentials.present.reveal')"
-          placeholder="credentialSubject.level"
-        />
-        <AppInput v-model="presentForm.audience" :label="$t('credentials.present.audience')" placeholder="did:web:hirer.example" />
-        <AppInput v-model="presentForm.nonce" :label="$t('credentials.present.nonce')" />
-        <p v-if="presentError" class="text-xs text-error">{{ presentError }}</p>
-      </div>
-      <div v-else class="space-y-3">
-        <p class="text-sm text-foreground">{{ $t('credentials.present.ready') }}</p>
-        <pre class="max-h-64 overflow-auto rounded-md bg-muted/30 p-3 text-xs font-mono">{{ JSON.stringify(presentResult, null, 2) }}</pre>
-      </div>
-      <template #footer>
-        <div class="flex justify-end gap-2">
-          <AppButton variant="ghost" @click="presentOpen = false">{{ $t('common.actions.close') }}</AppButton>
-          <AppButton v-if="!presentResult" :loading="presentBusy" @click="submitPresent">{{ $t('credentials.present.create') }}</AppButton>
-          <AppButton v-else variant="outline" @click="copyEnvelope">{{ $t('credentials.present.copy') }}</AppButton>
-        </div>
-      </template>
-    </AppModal>
+    <ShareCredentialModal
+      :open="shareOpen"
+      :credentials="shareable"
+      :skill-name="skillLabel"
+      :anchors="anchorById"
+      @close="shareOpen = false"
+      @advanced="openAdvanced"
+    />
+
+    <SelectiveShareModal
+      :open="selectiveOpen"
+      :credential-id="selectiveCredentialId"
+      @close="selectiveOpen = false"
+    />
 
     <ImportCredentialsModal
       :open="importOpen"

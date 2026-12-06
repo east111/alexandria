@@ -1,7 +1,7 @@
 # Alexandria — Architecture
 
 Status: live
-Updated: 2026-10-27
+Updated: 2026-12-05
 
 > Offline-first, trustless, multi-platform.
 
@@ -24,6 +24,7 @@ Credentials are W3C Verifiable Credentials ([ADR 0001](adr/0001-vc-first-credent
 11. [IPC Boundary](#11-ipc-boundary)
 12. [Security Model](#12-security-model)
 13. [Verifiable Credentials Layer](#13-verifiable-credentials-layer)
+14. [Standards Packages and Learning Records](#14-standards-packages-and-learning-records)
 
 ---
 
@@ -201,6 +202,12 @@ and/or **parent** on top, in any combination. The set lives in
 validated — it re-inserts `learner` whatever a caller sends. Roles shape
 the navigation and tools and drive a visual accent on the shell (amber for
 instructor mode, teal when the parent role is present).
+
+A supervised profile needs guardian approval for a remote model connection, a
+record destination and each organisation grant, including a skills-only grant.
+A guardian can withdraw approval. Narrowing a share, stopping sync and
+revoking access take effect immediately. Approval queues stay on the devices
+that exchanged the request.
 
 - **Role vs. mode.** An account with the instructor role gets a
   Learner↔Instructor **mode** switch (`active_mode` per-profile setting;
@@ -413,15 +420,21 @@ See [Interview Assistant](interview-assistant.md).
 When resolving content by CID or hash:
 
 1. **Local iroh store** — instant, offline
-2. **iroh peer fetch** — pull from PinBoard pinners over the P2P network
+2. **iroh peer fetch** — pull from PinBoard pinners over the P2P network.
+   Every peer fetch carries a byte limit: the size the course states for the
+   content, or the 1 GiB imported-package ceiling (`UNSTATED_SIZE_MAX_BYTES`)
+   when it states none. The blob's verified size is read before the rest is
+   requested; a blob over the limit is stopped, nothing of it is kept, and the
+   next provider is tried
 3. **Public URL fallback** — fetch from the mapped public URL origin over HTTP, then cache into the iroh store
 
 ### Content Types
 
 - **Course documents**: Signed JSON with chapters, elements, content hashes
 - **User profiles**: Signed JSON with display name, bio, avatar CID, skills
+- **Standards package archives**: one SCORM or cmi5 archive per package element, addressed by the BLAKE3 hash of its bytes. A published course's archives are fetched by hash like its other content.
 
-Both use Ed25519 signatures for authenticity verification.
+Documents use Ed25519 signatures for authenticity verification; an archive is checked by its hash.
 
 ### Per-profile lifecycle
 
@@ -462,8 +475,8 @@ path within the same process hangs indefinitely.
 | Profiles | `/alexandria/profiles/1.0` | User profile announcements |
 | Opinions | `/alexandria/opinions/1.0` | Subjective ratings on courses, peers |
 | Peer Exchange | `/alexandria/peer-exchange/1.0` | Known peer address propagation |
-| VC DID | `/alexandria/vc-did/1.0` | DID document + key-rotation announcements |
-| VC Status | `/alexandria/vc-status/1.0` | Bitstring Status List snapshots and deltas |
+| VC DID | `/alexandria/vc-did/1.0` | DID announcements; a `did:key` announcement registers nothing |
+| VC Status | `/alexandria/vc-status/1.0` | The issuer's signed status list documents |
 | VC Presentation | `/alexandria/vc-presentation/1.0` | Opt-in selective-disclosure presentation envelopes |
 | PinBoard | `/alexandria/pinboard/1.0` | PinBoard pinning commitment observations |
 | Plugins | `/alexandria/plugins/1.0` | Community plugin announcements |
@@ -533,6 +546,18 @@ Private encrypted sync between devices sharing the same mnemonic:
 - LWW (Last-Writer-Wins) merge for enrollments, progress, notes
 - Append-only merge for evidence records
 - SQL injection prevention via table name allowlist
+
+Paired devices merge course completion and the last lesson opened independently.
+Completion belongs to the `enrollments` row. Opening a lesson updates the
+enrolment’s `enrollment_bookmarks` row, which has its own `updated_at`.
+If a learner opens a lesson offline on one device and completes the course on
+another, sync preserves both changes. When two devices open different lessons,
+the newer bookmark wins. Restarting the course clears the shared bookmark.
+
+Each device keeps text-lesson scroll offsets in the active profile’s
+`reading_positions` table, keyed by course and lesson. The player restores the
+offset after the lesson layout is ready. Completing the lesson clears its local
+offset, including when completion arrives from a paired device.
 
 See [Protocol Specification](protocol-specification.md) for full wire formats.
 
@@ -727,7 +752,7 @@ list.
 | classroom | 24 | `classroom_create`, `classroom_approve_member`, `classroom_send_message`, `classroom_start_call` |
 | tutoring | 16 | `tutoring_create_room`, `tutoring_join_room`, `tutoring_send_transcript`, `tutoring_toggle_video` |
 | interview | 14 | `interview_create`, `interview_record_consent`, `interview_append_transcript`, `interview_generate_summary`, `interview_purge_expired` |
-| taxonomy | 9 | `list_skills`, `list_subjects`, `list_skill_graph_edges`, `tag_element_skill` |
+| taxonomy | 9 | `list_skills`, `list_subjects`, `list_skill_graph_edges`, `list_skill_graph_relations`, `tag_element_skill` |
 | profile | 9 | `list_profiles`, `get_active_profile_id`, `create_profile`, `restore_profile_with_mnemonic`, `unlock_profile`, `lock_profile`, `rename_profile`, `set_profile_avatar`, `delete_profile` |
 | identity | 8 | `export_mnemonic`, `is_biometric_available`, `get_wallet_info`, `get_local_did`, `get_profile`, `update_profile`, `publish_profile`, `resolve_profile` (lifecycle commands moved to `profile` module) |
 | settings | 3 | `list_settings`, `set_setting`, `reset_setting` — drives the unified per-profile settings store. See [`settings.md`](settings.md). |
@@ -771,6 +796,7 @@ Note: `tutoring` has platform-specific variants. Desktop and Android share the f
 | Evidence inflation | Exact author-signed completion policy, allowlisted distinct-attestor thresholds, issuer/provenance weighting, anti-gaming aggregation, and behavioral integrity |
 | Replay attacks | ±5 minute freshness window, Blake2b-256 dedup cache |
 | Content tampering | BLAKE3 content addressing (iroh), Ed25519 signed documents |
+| Hostile package script | Own `package` scheme, launch-scoped unguessable prefix, a content policy confining requests to the package origin, a bootstrap at the start of every page that removes the command bridge and network-capable interfaces, storage cleared before and after every launch, no device capabilities, an app-drawn label (§14) |
 
 ### Privacy Guarantees
 
@@ -786,6 +812,12 @@ Note: `tutoring` has platform-specific variants. Desktop and Android share the f
   sync and global gossip. Only participant-enabled final caption text and the
   room display name travel to current live-room peers; see
   [`interview-assistant.md`](interview-assistant.md#pii-and-privacy-boundaries).
+- Package content receives a pseudonymous learner identifier derived from the
+  learner's key and the package hash: stable across attempts at one package,
+  unlinkable across packages. Learning records sent to a record destination or
+  record share carry an identifier derived for that recipient alone, so two
+  recipients cannot match records by identifier (§14). An organisation that
+  receives a record share still knows the records are the learner's.
 
 ---
 
@@ -799,15 +831,17 @@ Alexandria infrastructure (§20.4 survivability).
 ### Six layers
 
 1. **Identity** — `did:key` self-resolving DIDs over Ed25519 keys
-   (`crypto::did`, PR 3). Historical key rotation tracked in
-   `key_registry` so credentials signed under a pre-rotation key
-   still verify.
+   (`crypto::did`, PR 3). A `did:key` always resolves to its own key;
+   `key_registry` serves only DID methods that are not self-resolving
+   ([ADR 0007](adr/0007-did-key-never-rotates.md)).
 2. **Credential** — W3C-style Verifiable Credentials with
    W3C Data Integrity `eddsa-jcs-2022` proofs over JCS-canonical
    bytes (`domain::vc`, PR 4). Stored in `credentials` (PR 5).
-3. **Status** — Bitstring Status List bitmap per issuer in
-   `credential_status_lists`. Versioned to prevent rollback on
-   gossip propagation. PR 5 + PR 9.
+3. **Status** — Bitstring Status List bitmaps per issuer in
+   `credential_status_lists`: list 1 for revocation, list 2 for suspension.
+   Each list is kept beside the issuer's signed list document; copies are
+   ordered by its signed `validFrom`, so an older copy never replaces a newer
+   one. PR 5 + PR 9.
 4. **Anchoring** — Batched integrity anchors
    (`cardano::anchor_queue`). The issuer's node anchors one Merkle
    root over its queued credentials' BLAKE3(JCS) hashes per batch
@@ -842,13 +876,20 @@ count as accepted inputs.
 
 ### Survivability (§20.4)
 
-The `commands::credentials::export_credentials_bundle` IPC produces
-a JCS-canonical JSON bundle with credentials + key registry +
-status lists. `verify_bundle_offline_impl` re-loads the bundle
-through an in-memory `VerificationStore` adapter and runs the shared §13.2
-verification pipeline without opening a database. A bare status-bearing
-credential can prove its signature but remains pending without the referenced
-list; the bundle supplies that missing evidence. PR 12.
+The `commands::credentials::export_credentials_bundle` IPC ("Export all")
+produces a JCS-canonical format 2.0 bundle (protocol §14.20.5): the
+credentials, the issuer's signed `BitstringStatusListCredential` for every
+status list they name and the device holds, anchor receipts and coverage
+statements. It unlocks the issuer key so this profile's own lists are signed
+again as of the export; other issuers' lists go as the documents kept when
+they arrived, and a list held without one is left out. The CLI's
+`credentials export` and the TUI export the same way.
+`credentials::bundle::verify_offline` opens a bundle through
+`alexandria_verify::bundle`, which counts a list for a credential only when
+that credential's issuer signed it, and runs the shared verification without
+opening a database. A bare status-bearing credential can prove its signature
+but remains pending without the referenced list; the bundle supplies that
+evidence, and a list the presenter could have written does not count.
 
 Imported and verified payloads are parsed before typed decoding. The parser
 enforces explicit structural limits and refuses duplicate keys, unsafe
@@ -870,8 +911,8 @@ resolution, so an author cannot publish a document other nodes would refuse.
 ### P2P propagation
 
 Four new gossip topics carry VC-layer messages:
-- `/alexandria/vc-did/1.0` → DID doc + rotation announcements
-- `/alexandria/vc-status/1.0` → status list snapshots / deltas
+- `/alexandria/vc-did/1.0` → DID announcements
+- `/alexandria/vc-status/1.0` → the issuer's signed status list documents
 - `/alexandria/vc-presentation/1.0` → opt-in selective presentations
 - `/alexandria/pinboard/1.0` → PinBoard pinning commitments
 
@@ -893,7 +934,7 @@ this on every test run.
 
 | Spec section | PR | Status |
 |--------------|----|----|
-| §4–§5 (DID identity, key rotation) | PR 3 | Implemented |
+| §4–§5 (DID identity; personal key rotation deleted) | PR 3 | Implemented |
 | §6–§7 (credential taxonomy + canonical structure) | PR 4 | Implemented |
 | §8–§10 (required fields, issuance, non-transferability) | PR 4–5 | Implemented |
 | §11 (expiration, revocation, suspension, supersession) | PR 5 | Implemented |
@@ -909,3 +950,18 @@ this on every test run.
 | §21–§22 (interfaces + pseudocode) | PR 4–11 | Implemented |
 | §23 (security requirements) | PR 4–11 | Canonicalization, replay resistance, audit logging |
 | §24 (minimal implementation profile) | PR 12 | Complete |
+
+---
+
+## 14. Standards Packages and Learning Records
+
+SCORM 1.2, SCORM 2004 and cmi5 packages, xAPI learning records and sending them. Spec: [`learning-standards-spec.md`](learning-standards-spec.md); claims and evidence: [`learning-standards-conformance.md`](learning-standards-conformance.md).
+
+- **Parsing in the shared crate.** Import, extraction limits, attempt rules and the xAPI statement builder are in `alexandria_studio::package` and `alexandria_studio::xapi`, free of Tauri ([ADR 0004](adr/0004-tauri-free-runtime-crate-boundary.md)). The app adds storage, serving and commands.
+- **Storage.** A package element's content hash is the archive's BLAKE3 hash. A draft's archive is a file in the profile's `packages/` directory, never in the served store; publishing moves it into the content store with a pin eviction never removes. A learner's device fetches a published archive by hash and pins it evictably. Extracted files live in the profile's `packagecache/`, one directory per hash, dropped on completion or after 14 days without a launch and rebuilt from the archive. The package cache survives a lock; the video cache does not.
+- **Serving.** Content is served under the `package` scheme (`package://localhost/<prefix>/<path>`, or `http://package.localhost/…` on Windows and Android) only under an open launch's unguessable prefix. A reserved segment under every prefix (`_alexandria/`) answers from files built into the app: the bootstrap, the storage-clearing page and the run-time library.
+- **Runtime.** The SCORM run-time API and sequencing engine are `scorm-again`, vendored unmodified in `src-tauri/resources/scorm-again/`; its README holds the update rule (fixes as listed patch files, never edits in place; run the desktop UI suite). A wrapper page holds the API objects and coalesces commits.
+- **Attempts.** Package attempts are device-local; only element progress syncs. An author's preview holds its state in memory and writes nothing. A package result never reaches grading: database triggers refuse it.
+- **cmi5.** Each cmi5 session gets an HTTP listener on `127.0.0.1`, alive only while the session is open and admitted only in that launch's content policy.
+- **Learning records.** Records are stored as events naming the learner by DID and built into statements for whoever reads them. The account home page that names the identifier scheme is a fixed `urn:uuid` constant in the shared crate (`ACCOUNT_HOME_PAGE`), so identifiers depend on no web domain.
+- **Sending.** `record_sending/` holds recipients, scopes, a per-recipient outbox (batched, oldest first, retried with backoff, refusals kept visible) and the learner's access log. Record destinations are sent to by a background job; record shares go to the hosted service through the same outbox with another transport.

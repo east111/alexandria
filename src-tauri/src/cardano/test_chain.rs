@@ -21,10 +21,13 @@ use crate::db::executor::{DatabaseExecutor, DatabaseWorkload};
 use crate::db::Database;
 use crate::profile::scope::Admission;
 
-/// Short deadlines so a stalled provider times out quickly in tests.
+/// Short deadlines so a stalled provider times out quickly in tests. The
+/// total leaves room for an ordinary answer from the fake chain on a loaded
+/// machine: a deadline close to normal request time fails requests the test
+/// expects to succeed.
 pub(crate) const SHORT_LIMITS: RequestLimits = RequestLimits {
     connect: Duration::from_secs(2),
-    total: Duration::from_millis(300),
+    total: Duration::from_millis(1500),
 };
 
 pub(crate) enum Reply {

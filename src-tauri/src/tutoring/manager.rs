@@ -44,8 +44,10 @@ use live::Live;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, mpsc, Mutex};
 
+use super::audio_state::{self, AudioState};
 use super::call_kind::{self, CallKind};
 use super::events::{emit, CallEvents};
+use super::interview_consent::{self, ConsentChoices, ConsentMessage, ConsentSubject};
 use super::interview_signal::{self, InterviewSignal};
 pub use super::media::DeviceCheckResult;
 #[cfg(not(tutoring_video))]
@@ -67,6 +69,8 @@ const CHAT_MAX_LENGTH: usize = 2000;
 /// Minimum interval between chat messages from the local user (ms).
 const CHAT_RATE_LIMIT_MS: u64 = 200;
 const TRANSCRIPT_PREFIX: &[u8] = b"ALXTR1";
+/// How often a device announces its own interview choices again.
+const CONSENT_REANNOUNCE: Duration = Duration::from_secs(3);
 /// Interval for re-broadcasting our display name (seconds).
 const NAME_BROADCAST_INTERVAL_SECS: u64 = 15;
 /// Name used for our broadcast in every room.
@@ -175,12 +179,50 @@ struct AudioLevelEvent {
 // ── Public types ───────────────────────────────────────────────────
 
 /// Peer info as seen from room gossip events.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct TutoringPeer {
     pub node_id: String,
     pub display_name: Option<String>,
     pub broadcasts: Vec<String>,
     pub connected: bool,
+    pub mic_on: Option<bool>,
+    pub speaking: Option<bool>,
+    #[serde(skip)]
+    pub(super) last_audio: Option<(u64, Instant)>,
+}
+
+impl TutoringPeer {
+    fn snapshot(&self) -> Self {
+        let mut peer = self.clone();
+        // Three missed heartbeats: a disconnected device cannot stay the speaker.
+        if self
+            .last_audio
+            .is_some_and(|(_, at)| at.elapsed() >= Duration::from_secs(6))
+        {
+            peer.mic_on = None;
+            peer.speaking = None;
+        }
+        peer
+    }
+}
+
+#[derive(Serialize)]
+struct ParticipantAudio<'a> {
+    session_id: &'a str,
+    node_id: &'a str,
+    mic_on: bool,
+    speaking: bool,
+}
+
+impl<'a> ParticipantAudio<'a> {
+    fn new(session_id: &'a str, node_id: &'a str, state: AudioState) -> Self {
+        Self {
+            session_id,
+            node_id,
+            mic_on: state != AudioState::Muted,
+            speaking: state == AudioState::Speaking,
+        }
+    }
 }
 
 /// Status of the active session.
@@ -193,6 +235,8 @@ pub struct SessionStatus {
     pub peers: Vec<TutoringPeer>,
     pub video_enabled: bool,
     pub audio_enabled: bool,
+    #[serde(default)]
+    pub self_speaking: bool,
     pub screen_sharing: bool,
     /// The camera peers are seeing, by the system's name for it. `None` when
     /// the camera is off, the screen is shared instead, or the platform does
@@ -280,6 +324,8 @@ pub(super) struct ActiveSession<M: MediaDevices> {
     /// [`Core::generation`].
     generation: u64,
     invitation: Option<String>,
+    kind: CallKind,
+    seat_authority: Option<interview_consent::SeatAuthority>,
     session_title: String,
     handle: RoomHandle,
     broadcast: PublishBroadcast,
@@ -344,6 +390,12 @@ pub(super) struct ActiveSession<M: MediaDevices> {
     /// segment id: the signing panelist's node id and display name. The
     /// candidate's check records only these.
     live_segments: HashMap<String, (String, Option<String>)>,
+    /// This device's own interview choices, signed and ready to announce
+    /// again for anyone who joins later. See [`interview_consent`].
+    own_consent: Option<Vec<u8>>,
+    last_choice_ms: u64,
+    /// The latest verified interview choices from each other node.
+    consents: HashMap<String, ConsentMessage>,
 }
 
 impl<M: MediaDevices> ActiveSession<M> {
@@ -360,11 +412,23 @@ impl<M: MediaDevices> ActiveSession<M> {
             .entry(node_id.to_string())
             .or_insert_with(|| TutoringPeer {
                 node_id: node_id.to_string(),
-                display_name: None,
-                broadcasts: vec![],
-                connected: false,
+                ..Default::default()
             });
         update(peer);
+    }
+
+    fn audio_state(&self) -> AudioState {
+        if !self.audio_enabled {
+            AudioState::Muted
+        } else if self
+            .mic_input
+            .as_ref()
+            .is_some_and(|mic| mic.level() >= 0.1)
+        {
+            AudioState::Speaking
+        } else {
+            AudioState::Quiet
+        }
     }
 
     /// Every output we may be playing through, for a resume after a route
@@ -432,6 +496,36 @@ impl<M: MediaDevices> CallManager<M> {
                 generation: Arc::new(AtomicU64::new(0)),
             },
         }
+    }
+
+    /// Play a short tone on the chosen output without opening an input or room.
+    pub async fn test_speaker(&self, speaker_device_id: Option<String>) -> Result<(), String> {
+        use live::media::av::AudioSink;
+        let media = self.core.media.clone();
+        let audio = tokio::task::spawn_blocking(move || {
+            media.open_audio(&DeviceSelection {
+                speaker_device_id,
+                start_microphone_off: true,
+                ..Default::default()
+            })
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        let mut output = audio.output().await?;
+        let format = output.format().map_err(|e| e.to_string())?;
+        let frames = format.sample_rate as usize / 100;
+        for block in 0..30 {
+            let mut samples = Vec::with_capacity(frames * format.channel_count as usize);
+            for frame in 0..frames {
+                let t = (block * frames + frame) as f32 / format.sample_rate as f32;
+                let amplitude = (t * 50.0).min(1.0) * ((0.3 - t) * 50.0).clamp(0.0, 1.0);
+                let sample = 0.12 * amplitude * (std::f32::consts::TAU * 440.0 * t).sin();
+                samples.extend(std::iter::repeat_n(sample, format.channel_count as usize));
+            }
+            output.push_samples(&samples).map_err(|e| e.to_string())?;
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        Ok(())
     }
 
     /// The platform's media, for callers that need the device list.
@@ -588,18 +682,40 @@ impl<M: MediaDevices> CallManager<M> {
             crate::diag::log(&format!("{verb}: room open"));
 
             let audio = core.open_audio(&devices).await;
-            let broadcast = PublishBroadcast::new();
+            if audio.is_none() {
+                log::warn!("tutoring: proceeding without audio (audio engine failed to start)");
+            }
+
+            let (mut broadcast, mic_input, camera_name, has_video) =
+                core.create_broadcast(audio.as_ref(), &devices).await?;
+            let has_audio = mic_input.is_some();
+            core.voice.set_muted(!has_audio);
             room.publish(BROADCAST_NAME, broadcast.producer())
                 .await
                 .map_err(|e| format!("failed to publish broadcast: {e}"))?;
             let (events, handle) = room.split();
+            let self_preview_task = core.start_self_preview(&mut broadcast);
 
             // Every participant derives the chat and names topics from the
             // room's gossip topic. The ticket string is not shared: each
             // device's copy names itself as the bootstrap peer.
             let topic_seed = handle.ticket().topic_id.as_bytes().to_vec();
+            let announce_audio = !matches!(kind, CallKind::Classroom | CallKind::Plugin);
+            let interview = matches!(
+                kind,
+                CallKind::InterviewPanel
+                    | CallKind::InterviewCandidate
+                    | CallKind::InterviewAssistant
+            );
             let chat_sender = core
-                .setup_chat(&network.gossip, &topic_seed, &our_node_id, panel)
+                .setup_chat(
+                    &network.gossip,
+                    &topic_seed,
+                    &our_node_id,
+                    panel,
+                    announce_audio,
+                    (interview, generation, records.clone()),
+                )
                 .await;
             let (names_sender, names_task) = match core
                 .setup_names(&network.gossip, &topic_seed, &our_node_id, &display_name)
@@ -618,14 +734,31 @@ impl<M: MediaDevices> CallManager<M> {
             };
             let mut session_tasks = vec![event_task];
             session_tasks.extend(names_task);
+            if interview {
+                if let Some(sender) = chat_sender.clone() {
+                    session_tasks.push(core.start_consent_announcements(sender));
+                }
+            }
+            if announce_audio {
+                if let Some(sender) = chat_sender.clone() {
+                    session_tasks.push(core.start_audio_announcements(
+                        sender,
+                        endpoint.secret_key().clone(),
+                        topic_seed,
+                    ));
+                }
+            }
             let session_output = core.create_session_output(&audio).await;
 
             let init_logs = vec![
-                format!("{verb}: microphone and camera off"),
+                format!("{verb}: audio={has_audio}, video={has_video}"),
                 format!("home_relay={}", home_relay.as_deref().unwrap_or("none")),
             ];
 
             *inner = Some(ActiveSession {
+                kind,
+                seat_authority: None,
+                last_choice_ms: 0,
                 panel_presence: None,
                 session_id: session_id.clone(),
                 generation,
@@ -634,15 +767,15 @@ impl<M: MediaDevices> CallManager<M> {
                 handle,
                 broadcast,
                 audio,
-                mic_input: None,
+                mic_input,
                 output_stream: session_output,
                 remote_output_streams: HashMap::new(),
                 _moq_sessions: Vec::new(),
                 peers: HashMap::new(),
-                video_enabled: false,
-                audio_enabled: false,
+                video_enabled: has_video,
+                audio_enabled: has_audio,
                 screen_sharing: false,
-                camera_name: None,
+                camera_name,
                 chat_sender,
                 names_sender,
                 our_node_id,
@@ -650,7 +783,7 @@ impl<M: MediaDevices> CallManager<M> {
                 our_display_name: display_name,
                 started_at: Self::now_millis(),
                 last_chat_sent: Instant::now() - Duration::from_secs(10),
-                self_preview_task: None,
+                self_preview_task,
                 devices,
                 #[cfg(tutoring_video)]
                 camera_released_for_background: false,
@@ -664,6 +797,8 @@ impl<M: MediaDevices> CallManager<M> {
                 _subscribed_audio_keys: HashSet::new(),
                 _subscribed_video_keys: HashSet::new(),
                 live_segments: HashMap::new(),
+                own_consent: None,
+                consents: HashMap::new(),
             });
 
             // Tasks that read the stored session start after it is stored.
@@ -856,10 +991,12 @@ impl<M: MediaDevices> CallManager<M> {
         }
         // Stop admitting work and abort what can be aborted now, so nothing
         // new starts even if the cleanup below has to finish later.
-        core.tasks.close();
+        let closed = core.tasks.close();
         let tasks = core.tasks.clone();
+        // The cleanup drains only this session's tasks: started late (a busy
+        // runtime), it must not close or wait on a call opened meanwhile.
         let mut cleanup = tokio::spawn(async move {
-            tasks.shutdown().await;
+            tasks.drain(closed).await;
             drop(session);
         });
         if tokio::time::timeout(LEAVE_CLEANUP_GRACE, &mut cleanup)
@@ -951,21 +1088,35 @@ impl<M: MediaDevices> CallManager<M> {
         }
 
         if enable {
-            if let Some(audio) = session.audio.clone() {
+            if session.mic_input.is_some() {
+                session.broadcast.set_audio_muted(false);
+                session.audio_enabled = true;
+            } else if let Some(playback) = session.audio.clone() {
+                // Keep existing playback and peer streams when first enabling
+                // a mic after an output-only join. The input owns its driver.
+                let audio = if session.devices.start_microphone_off {
+                    let mut devices = session.devices.clone();
+                    devices.start_microphone_off = false;
+                    self.core
+                        .open_audio(&devices)
+                        .await
+                        .ok_or("microphone unavailable")?
+                } else {
+                    playback
+                };
                 let mic = audio
                     .input()
                     .await
                     .map_err(|e| format!("microphone unavailable: {e}"))?;
-                let input = mic.clone();
                 let renditions = AudioRenditions::new::<PureOpusEncoder>(
-                    VoiceTap::new(mic, self.core.voice.clone()),
+                    VoiceTap::new(mic.clone(), self.core.voice.clone()),
                     [AudioPreset::Hq],
                 );
                 session
                     .broadcast
                     .set_audio(Some(renditions))
                     .map_err(|e| format!("failed to enable audio: {e}"))?;
-                session.mic_input = Some(input);
+                session.mic_input = Some(mic);
                 session.broadcast.set_audio_muted(false);
                 session.audio_enabled = true;
             } else {
@@ -1209,6 +1360,79 @@ impl<M: MediaDevices> CallManager<M> {
             .map_err(|e| format!("failed to send interview signal: {e}"))
     }
 
+    /// Announce this device's own interview choices to everyone in the
+    /// call, now and again while the call runs, so a device that joins later
+    /// learns them too. A later call replaces the earlier answer.
+    pub async fn send_interview_consent(
+        &self,
+        subject: ConsentSubject,
+        choices: ConsentChoices,
+        opening_id: Option<uuid::Uuid>,
+        holder: Option<&crate::credentials::Issuer>,
+    ) -> Result<(), String> {
+        use ed25519_dalek::Signer;
+        let mut inner = self.core.inner.lock().await;
+        let session = inner.as_mut().ok_or("not in an interview")?;
+        let sender = session.chat_sender.clone().ok_or("chat not available")?;
+        let (opening, proof) = match (&subject, session.kind) {
+            (ConsentSubject::Candidate, CallKind::InterviewCandidate) => {
+                let opening = opening_id.ok_or("missing interview opening")?;
+                let holder = holder.ok_or("missing candidate identity")?;
+                let statement = interview_consent::candidate_statement(
+                    opening,
+                    session.signal_key.public().as_bytes(),
+                );
+                (opening, holder.key().sign(&statement).to_bytes().to_vec())
+            }
+            (ConsentSubject::Panelist { member_id }, CallKind::InterviewPanel) => {
+                let authority = session
+                    .seat_authority
+                    .as_ref()
+                    .ok_or("seat admission required")?;
+                if authority.member.to_string() != *member_id {
+                    return Err("wrong panel seat".into());
+                }
+                (authority.opening, authority.panel_receipt.clone())
+            }
+            _ => return Err("this call has no matching interview seat".into()),
+        };
+        let timestamp = Self::now_millis().max(session.last_choice_ms.saturating_add(1));
+        let encoded = interview_consent::encode_bound(
+            ConsentMessage {
+                sender: session.our_node_id.clone(),
+                sender_name: Some(session.our_display_name.clone()),
+                subject,
+                choices,
+                timestamp,
+            },
+            &session.signal_key,
+            session.handle.ticket().topic_id.as_bytes(),
+            opening,
+            proof,
+        )?;
+        session.last_choice_ms = timestamp;
+        session.own_consent = Some(encoded.clone());
+        drop(inner);
+        sender
+            .broadcast(Bytes::from(encoded))
+            .await
+            .map_err(|e| format!("failed to send interview choices: {e}"))
+    }
+
+    pub(crate) async fn set_seat_authority(
+        &self,
+        room: &str,
+        authority: interview_consent::SeatAuthority,
+    ) -> Result<(), String> {
+        let mut inner = self.core.inner.lock().await;
+        let session = inner
+            .as_mut()
+            .filter(|s| s.session_id == room && s.kind == CallKind::InterviewPanel)
+            .ok_or("the authenticated room has changed")?;
+        session.seat_authority = Some(authority);
+        Ok(())
+    }
+
     /// Who marked live segment `segment_id` done in the current call: the
     /// panelist's node id (whose key signed the mark) and display name.
     /// `None` unless a panel member of this interview sent it.
@@ -1238,9 +1462,10 @@ impl<M: MediaDevices> CallManager<M> {
             session_id: session.session_id.clone(),
             session_title: session.session_title.clone(),
             ticket: session.handle.ticket().to_string(),
-            peers: session.peers.values().cloned().collect(),
+            peers: session.peers.values().map(TutoringPeer::snapshot).collect(),
             video_enabled: session.video_enabled,
             audio_enabled: session.audio_enabled,
+            self_speaking: session.audio_state() == AudioState::Speaking,
             screen_sharing: session.screen_sharing,
             camera_name: session.camera_name.clone(),
             started_at: session.started_at,
@@ -1251,7 +1476,7 @@ impl<M: MediaDevices> CallManager<M> {
     pub async fn peers(&self) -> Vec<TutoringPeer> {
         let inner = self.core.inner.lock().await;
         match inner.as_ref() {
-            Some(session) => session.peers.values().cloned().collect(),
+            Some(session) => session.peers.values().map(TutoringPeer::snapshot).collect(),
             None => vec![],
         }
     }
@@ -1456,6 +1681,39 @@ impl<M: MediaDevices> Core<M> {
         }
     }
 
+    /// Open the camera at session start, on a blocking thread the session
+    /// owns so cleanup joins it. `Ok(None)` is a call without video.
+    #[cfg(tutoring_video)]
+    async fn open_camera_at_start(
+        &self,
+        camera: Option<String>,
+    ) -> Result<Option<OpenedVideo<M::VideoSource>>, String> {
+        let media = self.media.clone();
+        let result = within(
+            self.profile.start_device_timeout,
+            self.tasks.run_blocking(move || {
+                catch_unwind(AssertUnwindSafe(|| media.open_camera(camera.as_deref())))
+            }),
+        )
+        .await;
+        match result {
+            Ok(Ok(Ok(Ok(opened)))) => Ok(Some(opened)),
+            Ok(Ok(Ok(Err(error)))) => {
+                log::warn!("tutoring: camera unavailable, continuing without video: {error}");
+                Ok(None)
+            }
+            Ok(Ok(Err(panic))) => {
+                log::error!("tutoring: camera init panicked: {panic:?}");
+                Ok(None)
+            }
+            Ok(Err(error)) => Err(format!("camera initialization failed: {error}")),
+            Err(limit) => {
+                log::error!("tutoring: camera init timed out after {}s", limit.as_secs());
+                Ok(None)
+            }
+        }
+    }
+
     /// Build the broadcast's renditions from an opened source.
     #[cfg(tutoring_video)]
     fn renditions(opened: OpenedVideo<M::VideoSource>) -> (Option<String>, VideoRenditions) {
@@ -1463,6 +1721,63 @@ impl<M: MediaDevices> Core<M> {
             opened.camera_name,
             VideoRenditions::new::<M::VideoEncoder>(opened.source, opened.presets),
         )
+    }
+
+    /// Create the local broadcast with mic and camera.
+    ///
+    /// Returns `(broadcast, mic_input, camera_name, has_video)`; the mic
+    /// stream is a clone kept for peak metering.
+    async fn create_broadcast(
+        &self,
+        audio: Option<&M::Audio>,
+        devices: &DeviceSelection,
+    ) -> Result<(PublishBroadcast, Option<Input<M>>, Option<String>, bool), String> {
+        if !self.tasks.is_open() {
+            return Err("media session is closing".into());
+        }
+        let mut broadcast = PublishBroadcast::new();
+        let mut mic_input = None;
+
+        if let Some(audio) = audio.filter(|_| !devices.start_microphone_off) {
+            match audio.input().await {
+                Ok(mic) => {
+                    mic_input = Some(mic.clone());
+                    let renditions = AudioRenditions::new::<PureOpusEncoder>(
+                        VoiceTap::new(mic, self.voice.clone()),
+                        [AudioPreset::Hq],
+                    );
+                    broadcast
+                        .set_audio(Some(renditions))
+                        .map_err(|e| format!("failed to set audio: {e}"))?;
+                    log::info!("tutoring: microphone initialized");
+                }
+                Err(e) => {
+                    log::warn!("tutoring: microphone unavailable, continuing without audio: {e}");
+                }
+            }
+        }
+
+        #[cfg(tutoring_video)]
+        if self.profile.video && !devices.start_camera_off {
+            log::info!("tutoring: initializing camera...");
+            if let Some(opened) = self
+                .open_camera_at_start(devices.camera_index.clone())
+                .await?
+            {
+                let (camera_name, renditions) = Self::renditions(opened);
+                broadcast
+                    .set_video(Some(renditions))
+                    .map_err(|e| format!("failed to set video: {e}"))?;
+                log::info!("tutoring: camera initialized");
+                return Ok((broadcast, mic_input, camera_name, true));
+            }
+        }
+        #[cfg(not(tutoring_video))]
+        if devices.camera_index.is_some() {
+            log::info!("tutoring: ignoring requested camera — {VIDEO_DISABLED_ERROR}");
+        }
+
+        Ok((broadcast, mic_input, None, false))
     }
 
     /// Swap an opened source into the broadcast and restart the self view.
@@ -1521,6 +1836,11 @@ impl<M: MediaDevices> Core<M> {
         log::info!("tutoring: starting self-preview");
         crate::diag::log("self_preview: STARTED");
         Some(self.spawn_frame_bridge(watch, "self".into(), self.profile.self_view, None))
+    }
+
+    #[cfg(not(tutoring_video))]
+    fn start_self_preview(&self, _broadcast: &mut PublishBroadcast) -> Option<TaskHandle> {
+        None
     }
 
     // ── Audio outputs ──────────────────────────────────────────────
@@ -1729,6 +2049,72 @@ impl<M: MediaDevices> Core<M> {
     async fn restore_camera_after_foreground(&self) {}
 
     // ── Audio levels ───────────────────────────────────────────────
+
+    /// Announce this device's stored interview choices again every few
+    /// seconds, for devices that join after they were first sent.
+    fn start_consent_announcements(&self, sender: iroh_gossip::api::GossipSender) -> TaskHandle {
+        let core = self.clone();
+        self.tasks.spawn(async move {
+            let mut ticks = tokio::time::interval(CONSENT_REANNOUNCE);
+            ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                ticks.tick().await;
+                let bytes = {
+                    let guard = core.inner.lock().await;
+                    let Some(session) = guard.as_ref() else { break };
+                    session.own_consent.clone()
+                };
+                if let Some(bytes) = bytes {
+                    if sender.broadcast(bytes.into()).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        })
+    }
+
+    fn start_audio_announcements(
+        &self,
+        sender: iroh_gossip::api::GossipSender,
+        key: iroh::SecretKey,
+        topic: Vec<u8>,
+    ) -> TaskHandle {
+        let core = self.clone();
+        self.tasks.spawn(async move {
+            // At most four changes per second. A heartbeat repairs loss and supplies late joiners.
+            let mut ticks = tokio::time::interval(Duration::from_millis(250));
+            ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut previous = None;
+            let mut last_sent = Instant::now();
+            let mut timestamp = 0;
+            loop {
+                ticks.tick().await;
+                let state = {
+                    let guard = core.inner.lock().await;
+                    let Some(session) = guard.as_ref() else { break };
+                    let state = session.audio_state();
+                    if previous == Some(state) {
+                        if last_sent.elapsed() < Duration::from_secs(2) {
+                            continue;
+                        }
+                    } else {
+                        core.emit(
+                            "tutoring:participant-audio",
+                            ParticipantAudio::new(&session.session_id, "self", state),
+                        );
+                    }
+                    state
+                };
+                previous = Some(state);
+                last_sent = Instant::now();
+                timestamp = (timestamp + 1).max(CallManager::<M>::now_millis());
+                let bytes = audio_state::encode(&key, &topic, timestamp, state);
+                if sender.broadcast(bytes.into()).await.is_err() {
+                    break;
+                }
+            }
+        })
+    }
 
     /// Periodically read mic and output peak levels and emit
     /// `tutoring:audio-level` events for the webview's VU meters.
@@ -1943,6 +2329,61 @@ impl<M: MediaDevices> Core<M> {
         }
     }
 
+    async fn receive_interview_consent(
+        &self,
+        bytes: &[u8],
+        topic: &[u8],
+        generation: u64,
+        records: &impl SessionRecords,
+    ) {
+        let (room, opening, message) = {
+            let guard = self.inner.lock().await;
+            let Some(session) = guard.as_ref().filter(|s| s.generation == generation) else {
+                return;
+            };
+            let Some(authority) = &session.seat_authority else {
+                return;
+            };
+            let Ok(message) = authority.verify(bytes, topic) else {
+                return;
+            };
+            if message.sender == session.our_node_id
+                || session
+                    .consents
+                    .get(&message.sender)
+                    .is_some_and(|prev| prev.timestamp >= message.timestamp)
+            {
+                return;
+            }
+            (session.session_id.clone(), authority.opening, message)
+        };
+        let choice = message.clone();
+        let accepted = records
+            .run("interview.remote-choice", move |db| {
+                crate::interview_choices::persist_room_choice(db.conn(), &room, opening, &choice)
+            })
+            .await;
+        if matches!(accepted, Ok(true)) {
+            let mut guard = self.inner.lock().await;
+            if let Some(session) = guard.as_mut().filter(|s| s.generation == generation) {
+                if apply_interview_consent(&mut session.consents, &message) {
+                    self.emit("tutoring:interview-consent", message);
+                }
+            }
+        }
+    }
+
+    async fn receive_audio_announcement(&self, bytes: &[u8], topic: &[u8]) {
+        let mut guard = self.inner.lock().await;
+        let Some(session) = guard.as_mut() else {
+            return;
+        };
+        if let Some((id, state)) = apply_audio_announcement(&mut session.peers, bytes, topic) {
+            let event = ParticipantAudio::new(&session.session_id, &id, state);
+            self.emit("tutoring:participant-audio", event);
+        }
+    }
+
     /// Set up a chat channel on a gossip topic derived from the room.
     async fn setup_chat(
         &self,
@@ -1950,7 +2391,10 @@ impl<M: MediaDevices> Core<M> {
         topic_seed: &[u8],
         our_node_id: &str,
         panel: interview_signal::Panel,
+        announce_audio: bool,
+        consent: (bool, u64, impl SessionRecords),
     ) -> Option<iroh_gossip::api::GossipSender> {
+        let (interview, generation, records) = consent;
         let topic_id = derived_topic(topic_seed, b"/chat");
         let room_topic = topic_seed.to_vec();
         let topic = match gossip.subscribe(topic_id, vec![]).await {
@@ -1969,6 +2413,28 @@ impl<M: MediaDevices> Core<M> {
                 let iroh_gossip::api::Event::Received(msg) = event else {
                     continue;
                 };
+                if msg.content.starts_with(audio_state::PREFIX) {
+                    if announce_audio {
+                        core.receive_audio_announcement(&msg.content, &room_topic)
+                            .await;
+                    }
+                    continue;
+                }
+                if msg.content.starts_with(interview_consent::BOUND_PREFIX) {
+                    if interview {
+                        core.receive_interview_consent(
+                            &msg.content,
+                            &room_topic,
+                            generation,
+                            &records,
+                        )
+                        .await;
+                    }
+                    continue;
+                }
+                if msg.content.starts_with(interview_consent::PREFIX) {
+                    continue;
+                }
                 if let Some(decoded) = interview_signal::receive(&msg.content, &room_topic, &panel)
                 {
                     match decoded {
@@ -2394,6 +2860,47 @@ async fn within<F: std::future::Future>(
         Some(limit) => tokio::time::timeout(limit, work).await.map_err(|_| limit),
         None => Ok(work.await),
     }
+}
+
+/// Apply one room-channel audio announcement to the peer records.
+///
+/// Only the verified signer's record changes, and only when that node is
+/// already a known peer and the announcement is newer than its last one.
+/// Returns the updated node ID and state, or `None` when nothing changed.
+pub(super) fn apply_audio_announcement(
+    peers: &mut HashMap<String, TutoringPeer>,
+    bytes: &[u8],
+    topic: &[u8],
+) -> Option<(String, AudioState)> {
+    let (signer, time, state) = audio_state::decode(bytes, topic)?;
+    let id = signer.to_string();
+    let peer = peers.get_mut(&id)?;
+    if peer
+        .last_audio
+        .is_some_and(|(previous, _)| time <= previous)
+    {
+        return None;
+    }
+    peer.last_audio = Some((time, Instant::now()));
+    peer.mic_on = Some(state != AudioState::Muted);
+    peer.speaking = Some(state == AudioState::Speaking);
+    Some((id, state))
+}
+
+/// Keep one node's verified interview choices when they are newer than the
+/// last ones accepted from it. Returns whether they changed anything.
+pub(super) fn apply_interview_consent(
+    consents: &mut HashMap<String, ConsentMessage>,
+    message: &ConsentMessage,
+) -> bool {
+    if consents
+        .get(&message.sender)
+        .is_some_and(|previous| message.timestamp <= previous.timestamp)
+    {
+        return false;
+    }
+    consents.insert(message.sender.clone(), message.clone());
+    true
 }
 
 /// A gossip topic derived from the room's by a suffix.

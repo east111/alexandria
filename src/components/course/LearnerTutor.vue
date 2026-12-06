@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useAndroidBack } from '@/composables/useAndroidBack'
 import { useLocalApi } from '@/composables/useLocalApi'
 import { AppButton, AppInput, AppModal, AppTextarea } from '@/components/ui'
 import { restrictsAppsForMinors } from '@/utils/providerTerms'
@@ -14,7 +15,7 @@ import type {
   TutorThread,
 } from '@/types'
 
-const props = defineProps<{ courseId: string; elementId: string }>()
+const props = defineProps<{ courseId: string; elementId: string; inFooter?: boolean }>()
 const { invoke } = useLocalApi()
 const { t } = useI18n()
 
@@ -27,13 +28,23 @@ const loading = ref(true)
 const sending = ref(false)
 const error = ref('')
 const checks = ref<Record<string, DecisionJudgment>>({})
-const checking = ref(false)
+const routingHints: Record<string, string> = {
+  prerequisite: 'instructor.studio.tutorPrerequisite',
+  outside: 'instructor.studio.tutorOutside',
+  assessment: 'instructor.studio.tutorAssessment',
+}
+const routingHint = computed(() => routingHints[checks.value.routing?.value ?? ''])
 let decisionEpoch = 0
 const question = ref('')
 const addingConnection = ref(false)
 const savingConnection = ref(false)
 const apiKey = ref('')
 const connection = ref<StudioDocument<StudioConnection> | null>(null)
+
+useAndroidBack(open, () => {
+  if (addingConnection.value) addingConnection.value = false
+  else open.value = false
+})
 
 const availableConnections = computed(() => connections.value.filter(item =>
   item.value.enabled && item.value.capability === 'text' && CHAT_LOCATION_OF_CONNECTION[item.value.location] != null,
@@ -81,6 +92,7 @@ async function loadThread() {
 
 async function ask() {
   if (!question.value.trim() || !selectedConnection.value) return
+  const epoch = decisionEpoch
   sending.value = true
   error.value = ''
   try {
@@ -90,8 +102,10 @@ async function ask() {
       connectionId: selectedConnection.value,
       question: question.value.trim(),
     })
+    if (epoch !== decisionEpoch) return
     thread.value = reply.thread
     question.value = ''
+    void checkReply()
   } catch (value) {
     error.value = String(value)
   } finally {
@@ -156,16 +170,16 @@ async function saveConnection() {
   }
 }
 
-watch(() => [props.courseId, props.elementId, selectedConnection.value, thread.value], () => { decisionEpoch++; checks.value = {}; checking.value = false })
+watch(() => [props.courseId, props.elementId, selectedConnection.value, thread.value], () => { decisionEpoch++; checks.value = {} }, { flush: 'sync' })
 onBeforeUnmount(() => { decisionEpoch++ })
 async function checkReply() {
   const epoch = ++decisionEpoch
-  checking.value = true; error.value = ''
   try {
     const result = await invoke<Record<string, DecisionJudgment>>('decision_tutor_review', { courseId: props.courseId, elementId: props.elementId, connectionId: selectedConnection.value })
     if (epoch === decisionEpoch) checks.value = result
-  } catch (e) { if (epoch === decisionEpoch) error.value = String(e) }
-  finally { if (epoch === decisionEpoch) checking.value = false }
+  } catch {
+    // The original tutor reply is available even when review is unavailable.
+  }
 }
 onMounted(load)
 </script>
@@ -174,14 +188,16 @@ onMounted(load)
   <template v-if="policy?.enabled">
     <AppButton
       type="button"
-      class="fixed bottom-20 end-4 z-40 shadow-lg md:bottom-20 md:end-6"
+      :class="inFooter ? 'footer-tutor' : 'floating-tutor bottom-20 end-4 z-40 shadow-lg md:end-6'"
+      :variant="inFooter ? 'secondary' : 'primary'"
+      :title="inFooter ? t('learn.player.tutorOpen') : undefined"
       :aria-label="t('learn.player.tutorOpen')"
       @click="open = true"
     >
-      <svg class="me-2 h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+      <svg class="h-4 w-4" :class="{ 'me-2': !inFooter }" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
         <path stroke-linecap="round" stroke-linejoin="round" d="M8 10h.01M12 10h.01M16 10h.01M21 12c0 4.418-4.03 8-9 8a10.4 10.4 0 0 1-4-.78L3 20l1.2-3.2A7.4 7.4 0 0 1 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8Z" />
       </svg>
-      {{ t('learn.player.tutor') }}
+      <span v-if="!inFooter">{{ t('learn.player.tutor') }}</span>
     </AppButton>
 
     <AppModal :open="open" :title="t('learn.player.tutorTitle')" max-width="44rem" @close="open = false">
@@ -228,11 +244,10 @@ onMounted(load)
           </div>
 
           <p v-if="error" role="alert" class="text-sm text-error">{{ error }}</p>
-          <div v-if="thread?.messages.length" class="space-y-2">
-            <p class="text-xs text-muted-foreground">{{ t('instructor.studio.decisionDisclosure') }}</p>
-            <AppButton variant="secondary" size="sm" :loading="checking" :disabled="sending" @click="checkReply">{{ t('instructor.studio.decisionRun') }}</AppButton>
-            <p v-for="(check, name) in checks" :key="name" class="text-sm" role="status">{{ name }} · {{ check.value }} · {{ Math.round(check.confidence * 100) }}%</p>
-          </div>
+          <p v-if="checks.lesson_support?.value === 'unsupported'" class="text-sm text-muted-foreground" role="status">
+            {{ t('instructor.studio.tutorSource') }}
+          </p>
+          <p v-if="routingHint" class="text-sm text-muted-foreground" role="status">{{ t(routingHint) }}</p>
           <form class="space-y-3" @submit.prevent="ask">
             <AppTextarea
               v-model="question"
@@ -266,7 +281,7 @@ onMounted(load)
           </select>
         </label>
         <AppInput v-model="connection.value.endpoint" :label="t('learn.player.tutorEndpoint')" required />
-        <p v-if="restrictsAppsForMinors(connection.value.endpoint)" class="text-xs text-warning">{{ t('common.aiTerms.geminiNotice') }}</p>
+        <p v-if="restrictsAppsForMinors(connection.value.endpoint)" class="text-xs text-warning-text">{{ t('common.aiTerms.geminiNotice') }}</p>
         <AppInput v-model="connection.value.model" :label="t('learn.player.tutorModelId')" required :maxlength="200" />
         <AppInput v-if="connection.value.location === 'cloud'" v-model="apiKey" type="password" autocomplete="new-password" :label="t('learn.player.tutorApiKey')" required />
         <p class="text-xs text-muted-foreground">{{ t('learn.player.tutorKeyPrivacy') }}</p>
@@ -278,3 +293,8 @@ onMounted(load)
     </AppModal>
   </template>
 </template>
+
+<style scoped>
+.floating-tutor { position: fixed; }
+.footer-tutor { width: 44px; height: 44px; padding: 0; }
+</style>

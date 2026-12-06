@@ -78,7 +78,7 @@ pub const CREDENTIAL_PAYLOAD_JSON_LIMITS: alexandria_verify::json::JsonLimits =
         max_depth: 32,
         max_array_len: 4096,
         max_object_entries: 256,
-        max_string_bytes: 4 * crate::p2p::vc_status::MAX_BITS_BYTES.div_ceil(3),
+        max_string_bytes: 4 * super::received_list::MAX_BITS_BYTES.div_ceil(3),
     };
 
 /// Parse an untrusted credential payload under

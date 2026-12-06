@@ -264,8 +264,15 @@ impl Field {
 pub struct VerifyOutcome {
     pub title: String,
     pub lines: Vec<(String, String)>,
-    pub ok: bool,
+    /// The headline beside the title.
+    pub headline: String,
+    pub tone: VerifyTone,
 }
+
+/// The colour of a verification headline: the worst verdict present. A
+/// can't-confirm-yet result has its own, neither the acceptance colour nor
+/// the rejection colour.
+pub use crate::commands::credentials::Verdict as VerifyTone;
 
 pub(crate) use crate::commands::doctor::Section as DoctorSection;
 
@@ -1352,7 +1359,8 @@ impl App {
                 .signer
                 .as_ref()
                 .ok_or_else(|| anyhow::anyhow!("vault locked"))?;
-            app_lib::credentials::lifecycle::reinstate(&signer.conn, signer.issuer.did(), id)
+            let now = vault::now_rfc3339();
+            app_lib::credentials::lifecycle::reinstate(&signer.conn, signer.issuer.did(), id, &now)
                 .map_err(|e| anyhow::anyhow!(e))?;
             Ok(format!("Reinstated {id}"))
         })();
@@ -1366,8 +1374,11 @@ impl App {
     }
 
     fn export_bundle(&mut self, path: &str) -> Result<String> {
-        let conn = self.conn().ok_or_else(|| anyhow::anyhow!("vault locked"))?;
-        let bundle = app_lib::credentials::bundle::export(conn).map_err(|e| anyhow::anyhow!(e))?;
+        let signer = self
+            .signer
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("vault locked"))?;
+        let bundle = crate::commands::credentials::export_all(signer, &vault::now_rfc3339())?;
         std::fs::write(path, &bundle)?;
         Ok(format!("Wrote {} bytes to {path}", bundle.len()))
     }
@@ -1527,25 +1538,32 @@ impl App {
             OfflineSource::Credentials => "list of credentials",
         };
 
-        let mut lines = vec![
-            ("Input".into(), kind.to_string()),
-            ("At".into(), now),
-            ("Total".into(), report.total.to_string()),
-            ("Accepted".into(), report.accepted.to_string()),
-        ];
+        let mut lines = vec![("Input".into(), kind.to_string()), ("At".into(), now)];
 
-        // Name the failing check rather than only the count.
-        for result in &report.results {
-            if result.acceptance_decision == app_lib::domain::vc::AcceptanceDecision::Accept {
-                continue;
-            }
+        // The three verdicts, can't-confirm listed apart from not valid.
+        let summary = crate::commands::credentials::verdict_summary(&report);
+        lines.push(("Total".into(), summary.total.to_string()));
+        for (verdict, count) in summary.counts() {
+            lines.push((verdict.into(), count.to_string()));
+        }
+        for line in &summary.not_valid {
+            lines.push((line.id.clone(), format!("Not valid. {}", line.sentence)));
+        }
+        for line in &summary.cant_confirm {
+            lines.push((
+                line.id.clone(),
+                format!("Can't confirm yet. {}", line.sentence),
+            ));
+        }
+
+        // Each credential's provenance and suspension, in plain words.
+        for (result, view) in report.results.iter().zip(&report.trust) {
             let id = if result.credential_id.is_empty() {
                 "(no id)".to_string()
             } else {
                 result.credential_id.clone()
             };
-            let reasons = app_lib::credentials::bundle::rejection_reasons(result);
-            lines.push((id, reasons.join(", ")));
+            lines.push((id, crate::commands::credentials::trust_summary(view)));
         }
 
         if report.revocation_unknown {
@@ -1555,17 +1573,14 @@ impl App {
             ));
         }
 
-        let ok = report.accepted == report.total;
         self.verify_result = Some(VerifyOutcome {
             title: kind.to_string(),
             lines,
-            ok,
+            headline: summary.closing(),
+            tone: summary.overall(),
         });
 
-        Ok(format!(
-            "{}/{} credential(s) verified",
-            report.accepted, report.total
-        ))
+        Ok(summary.closing())
     }
 
     fn verify_presentation(&mut self, path: &str, audience: &str) -> Result<String> {
@@ -1600,7 +1615,12 @@ impl App {
                 ),
                 ("Reason".into(), explanation.to_string()),
             ],
-            ok,
+            headline: if ok { "accepted" } else { "rejected" }.to_string(),
+            tone: if ok {
+                VerifyTone::Valid
+            } else {
+                VerifyTone::NotValid
+            },
         });
 
         Ok(if ok {

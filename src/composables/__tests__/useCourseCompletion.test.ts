@@ -177,3 +177,23 @@ describe('durable completion witness display', () => {
     expect(service.endorsementMessage.value).toBe('imported')
   })
 })
+
+describe('leaving a finished course', () => {
+  it('offers to leave once the celebration closes, never for a tutorial, and forgets on lock', async () => {
+    const service = await fresh()
+    await service.open({ ...payload, enrollmentId: 'enr-1' })
+    expect(service.leaveOffer.value).toBeNull()
+    service.close()
+    expect(service.leaveOffer.value).toEqual({ enrollmentId: 'enr-1', courseId: 'course', courseTitle: 'Private course' })
+    service.clearLeaveOffer()
+
+    await service.open({ ...payload, enrollmentId: 'enr-2', isTutorial: true })
+    service.close()
+    expect(service.leaveOffer.value).toBeNull()
+
+    await service.open({ ...payload, enrollmentId: 'enr-3' })
+    service.close()
+    mocks.locked?.()
+    expect(service.leaveOffer.value).toBeNull()
+  })
+})

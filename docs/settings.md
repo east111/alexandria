@@ -30,6 +30,21 @@ selector, and individual resource checkboxes. Selections persist across filters;
 the scrolling content, above the app's bottom navigation. Results are expandable,
 and resetting still requires reviewing affected data and checking confirmation.
 
+## Search history
+
+Under **Security & Privacy → Privacy**, **Remember recent searches** is on by
+default for each profile on this device. Switching it off asks for confirmation
+if the profile has saved history. Confirming erases the saved searches and opened
+items. Turning it on again starts with an empty history.
+
+During an assessment or interview check, Alexandria hides saved history and
+pauses recording. Wait until the check ends to clear history or turn remembering
+off. The saved entries and your preference are preserved during the check.
+
+To empty the history and keep remembering future searches, choose **Clear search
+history** and confirm. This is permanent. For individual removal or a six-second
+Undo after clearing both groups, use the [search palette](user-guide.md#search-history).
+
 ## How it works
 
 ```
@@ -100,6 +115,30 @@ That's it:
 - The frontend gains a reactive accessor: `useSetting<boolean>('notifications.sound')`.
 - The setting propagates to the user's other devices (if scope is `sync`).
 
+## Local decisions in development builds
+
+Open **Settings → Developer → Use local decisions only** to exercise Alexandria’s
+built-in behavior for skill suggestions, search ranking, Studio review and tutor
+checks. The switch is off by default. Turning it on takes effect for the active
+profile on this device and keeps its saved key and processing preferences.
+Turn it off to resume the configured behavior. Chat, tutor replies and Studio
+draft generation continue using their selected connections.
+
+Deployments have [separate Cloud and monitoring controls](jev-integration.md#development-override).
+
+## On-device search pack
+
+Open **Settings → System → On-device search pack** to manage the 135.1 MB
+download shared by profiles on this device. Choose **Download** to install it.
+On a metered connection, choose **Use metered data** to continue or **Cancel**
+to wait. If Alexandria cannot determine the network’s data cost, it shows the
+size again and waits for you to choose **Download** or **Cancel**. You can also
+cancel a download in progress.
+
+If the pack shows **Damaged download** or **Outdated version**, choose
+**Download** again to replace it. **Remove** frees its space. Keyword search
+works without the pack.
+
 ## Skill-graph & learning-target keys
 
 These keys back the skill-graph surfaces and the reputation home surface (see
@@ -107,7 +146,8 @@ These keys back the skill-graph surfaces and the reputation home surface (see
 
 | Key | Scope | Kind | Use |
 |---|---|---|---|
-| `ui.skill_graph_view` | sync | string | `simple` (default) or `detailed`: the remembered skill graph view, shared by every surface that shows the graph. Local writes and inbound sync rows with any other value are refused; the frontend reads it through `useSkillGraphView()`, which treats anything unknown as `simple`. |
+| `ui.skill_graph_view` | sync | string | `simple` (default) or `detailed`: the remembered skill graph view on the skills page. Local writes and inbound sync rows with any other value (including the retired `web`) are refused; the frontend reads it through `useSkillGraphView('page')`, which treats anything unknown as `simple`. |
+| `ui.skill_graph_expanded_view` | sync | string | `simple` (default) or `detailed`: the remembered view of the graph expanded from the sidebar. Same validation as `ui.skill_graph_view` (`web` is refused); read through `useSkillGraphView('modal')`, which treats anything unknown as `simple`. |
 | `instructor.graph_prefs` | sync | json | `{ skill_id: { public, teaching } }` — per-skill visibility + teaching highlight. Read by `p2p::graph_fetch` when serving the owner's public graph. |
 | `learner.targets` | sync | json | `Goal[]` the user is working toward. Each goal carries `kind`, optional `source_key` / `source_url`, `resolution_provenance`, and `taxonomy_version` — resolved from the bundled `goal_templates` (exam/curriculum/job-role) or on-device job-description parsing. |
 | `identity.local_did` | device | string | Cached `did:key` of the active profile, written by `get_local_did`. Lets the swarm event loop (no keystore access) answer `graph-fetch` requests for its own owner. Internal — not user-facing. |
@@ -172,5 +212,5 @@ All of these now live in one table, with one API, with sync.
 - Frontend composable — `src/composables/useSettings.ts`
 - Frontend hydration hooks (called after profile unlock) —
   `useTheme.initThemeFromSettings`, `useKeyboardShortcuts.initShortcutsFromSettings`,
-  `useOmniSearch.initOmniRecentsFromSettings`, `useSentinel.initSentinelFlagsFromSettings`
+  `useSentinel.initSentinelFlagsFromSettings`
 - "All settings" panel — `src/components/settings/AdvancedSettingsPanel.vue`

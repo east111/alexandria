@@ -15,26 +15,43 @@ pub mod credentials;
 pub mod crypto;
 pub mod db;
 pub mod diag;
+pub mod document_text;
 pub mod domain;
 pub mod enrollment;
 pub mod evidence;
+pub mod example_courses;
+pub(crate) mod exchange_requests;
 pub mod goals;
+pub mod guardian_approval;
 pub mod guardian_notebooks;
+mod interview_choices;
 pub mod interview_panel;
 #[cfg(test)]
 mod json_limit_boundaries;
 pub mod launch_window;
 pub mod learner_notebook;
+pub use alexandria_studio::keyword_search;
+pub mod learning_records;
+pub mod model_packs;
+#[cfg(test)]
+mod model_payload_tests;
+pub mod net;
 pub mod network_profile;
 pub mod notifications;
 pub mod org_trust;
 pub mod p2p;
+pub mod package_serving;
+pub mod packages;
 pub mod plugins;
 pub mod profile;
 pub mod ratelimit;
+pub mod record_sending;
+pub mod search_history;
 pub mod sentinel;
 pub mod settings;
+pub mod speech;
 pub mod studio;
+pub mod studio_drafts;
 pub mod tutoring;
 pub(crate) mod vocabulary;
 
@@ -117,6 +134,15 @@ pub struct AppState {
     /// memory only and cleared on lock — nothing here has been persisted, and
     /// nothing will be unless the learner says yes. See `sentinel::evidence`.
     pub evidence_staging: Arc<crate::sentinel::evidence::EvidenceStaging>,
+    /// Open standards package launches, read by the `package` scheme
+    /// handler. Emptied when the profile stops.
+    pub package_launches: Arc<package_serving::Launches>,
+    /// Open cmi5 sessions and their loopback endpoints. Every endpoint stops
+    /// when the profile stops.
+    pub cmi5_sessions: Arc<packages::attempts::cmi5::Cmi5Sessions>,
+    /// Open package previews (an author running their own package element
+    /// without an enrolment). In memory only; emptied when the profile stops.
+    pub package_previews: Arc<packages::preview::Previews>,
 
     // ─── per-profile resources (populated while active) ─────────────
     pub db: Arc<std::sync::Mutex<Option<Database>>>,
@@ -305,6 +331,19 @@ impl AppState {
             Err(e) => log::error!("failed to create HTTP content client: {e}"),
         }
 
+        // Offer this device's stored plugin files to peers (plugins::sharing).
+        match plugins::files::DeviceStore::open(&self.app_data_dir) {
+            Ok(store) => {
+                plugins::sharing::set_device_store(store.clone());
+                let node = self.content_node.clone();
+                let discovery = self.discovery.clone();
+                tauri::async_runtime::spawn(async move {
+                    plugins::sharing::offer_all_stored(&node, &discovery, &store).await;
+                });
+            }
+            Err(e) => log::warn!("plugin file store unavailable for sharing: {e}"),
+        }
+
         // 5. Best-effort startup eviction.
         let result = content_store::storage::maybe_evict(&self.content_node, &self.db).await;
         if result.blobs_evicted > 0 {
@@ -338,7 +377,56 @@ impl AppState {
             }
         }
 
+        // 6c. Package cache: clear what an interrupted import or extraction
+        // left behind, then drop extracted files not launched within the idle
+        // period. Archives are kept. Runs before commands are admitted, so no
+        // extraction is under way. Best-effort.
+        let package_dirs = packages::PackageDirs::for_profile(&paths);
+        match package_dirs
+            .ensure()
+            .map_err(packages::PackageError::from)
+            .and_then(|()| packages::clear_scratch(&package_dirs))
+        {
+            Ok(()) => match packages::drop_idle(&*self.db, &package_dirs, chrono::Utc::now()).await
+            {
+                Ok(dropped) if !dropped.is_empty() => {
+                    log::info!("dropped extracted files of {} idle packages", dropped.len())
+                }
+                Ok(_) => {}
+                Err(e) => log::warn!("package idle check failed: {e}"),
+            },
+            Err(e) => log::warn!("package cache cleanup failed: {e}"),
+        }
+        // Draft archives a cancelled or replaced pick in the editor left.
+        match packages::sweep_unused_drafts(&*self.db, &package_dirs).await {
+            Ok(swept) if !swept.is_empty() => {
+                log::info!("removed {} unused draft packages", swept.len())
+            }
+            Ok(_) => {}
+            Err(e) => log::warn!("unused draft sweep failed: {e}"),
+        }
+
+        // 6d. Cache the profile's DID, which learning records name the
+        // learner by and readers without the keystore look up. Best-effort.
+        match credentials::issuer::Issuer::from_keystore(&self.keystore).await {
+            Ok(issuer) => {
+                if let Ok(guard) = self.db.lock() {
+                    if let Some(db) = guard.as_ref() {
+                        if let Err(e) = settings::SettingsStore::set(
+                            db.conn(),
+                            settings::registry::keys::IDENTITY_LOCAL_DID,
+                            issuer.did().as_str().to_string(),
+                        ) {
+                            log::warn!("caching the profile DID failed: {e}");
+                        }
+                    }
+                }
+            }
+            Err(e) => log::warn!("profile DID unavailable at start: {e}"),
+        }
+
         self.start_registry_refresh().await;
+        self.start_record_sender().await;
         commands::discussions::start_relay(self).await?;
         tutoring::presence::start(self).await?;
 
@@ -362,6 +450,19 @@ impl AppState {
             offline_family_session,
         });
         Ok(())
+    }
+
+    /// Sends learning records to the learner's record destinations while the
+    /// profile is open. Fenced like the registry refresh: the job starts
+    /// before admission opens and is joined by profile cleanup.
+    async fn start_record_sender(&self) {
+        let db = p2p::inbound::InboundDatabase::pin_on_first_use(
+            self.db_executor.clone(),
+            self.profile_operations.clone(),
+        );
+        self.profile_operations
+            .spawn_job(record_sending::destinations::run(db, self.keystore.clone()))
+            .await;
     }
 
     async fn start_registry_refresh(&self) {
@@ -415,6 +516,16 @@ impl AppState {
         // not been written anywhere, and it must not survive into the next
         // profile's session — see `sentinel::evidence`.
         self.evidence_staging.clear_all();
+        // Package launches belong to this profile's session; their prefixes
+        // must not serve anything once it ends.
+        self.package_launches.close_all();
+        // Extractions under way stop and remove what they wrote; the next
+        // launch extracts again.
+        packages::stop_extractions().await;
+        // cmi5 endpoints go with them; a session left open is abandoned at
+        // the attempt's next launch.
+        self.cmi5_sessions.close_all();
+        self.package_previews.clear();
 
         // Seeding can write through the shared DB/content handles. Join it
         // before either resource can be closed or repointed at another user.
@@ -548,6 +659,14 @@ impl AppState {
             }
         }
 
+        // A tombstone of a deleted record is needed only while something can
+        // still report an event under its registration.
+        match crate::learning_records::sweep_tombstones(database.conn()) {
+            Ok(n) if n > 0 => log::info!("learning records: swept {n} tombstone(s)"),
+            Ok(_) => {}
+            Err(e) => log::warn!("learning records: tombstone sweep failed: {e}"),
+        }
+
         // A profile must not activate under a bootstrap trust document that
         // fails the network profile's pinned verifier configuration.
         let seeded = crate::p2p::registry::load_embedded_bootstrap(database.conn())
@@ -575,12 +694,18 @@ impl AppState {
         {
             let guard = self.db.lock().map_err(|e| e.to_string())?;
             if let Some(db) = guard.as_ref() {
-                let stats = plugins::builtins::install_all(db, &paths.plugins_dir);
-                log::info!(
-                    "builtin plugins: installed={} failed={}",
-                    stats.installed,
-                    stats.failed
-                );
+                match plugins::files::DeviceStore::open(&self.app_data_dir) {
+                    Ok(store) => {
+                        let stats = plugins::builtins::install_all(db, &paths.plugins_dir, &store);
+                        log::info!(
+                            "builtin plugins: installed={} failed={}",
+                            stats.installed,
+                            stats.failed
+                        );
+                        commands::plugins::release_unused_plugins(db, &store);
+                    }
+                    Err(e) => log::error!("builtin plugins: plugin file store unavailable: {e}"),
+                }
 
                 // Tutoring presence reconciles after reconnecting; a profile
                 // restart alone must not end a room that peers still occupy.
@@ -756,6 +881,14 @@ pub fn run() {
                     serde_json::json!({ "reason": "scale_changed" }),
                 );
             }
+            // A suspended app's listening sockets may be reclaimed (iOS):
+            // bring every open cmi5 session's endpoint back on its port.
+            // `Suspended` also fires for a call banner or control centre, so
+            // nothing is closed there.
+            #[cfg(mobile)]
+            tauri::WindowEvent::Resumed => {
+                commands::package_cmi5::revive_endpoints(window.app_handle().clone());
+            }
             _ => {}
         }
     });
@@ -775,6 +908,13 @@ pub fn run() {
                 let _ = w.set_focus();
             }
         }));
+
+    // Haptics run on iOS only (a success tap on lesson completion and a
+    // selection tick on tab change; `src/composables/useHaptics.ts`). The
+    // plugin's Android success pattern ignores the system Touch feedback
+    // setting, so Android does not load it.
+    #[cfg(target_os = "ios")]
+    let builder = builder.plugin(tauri_plugin_haptics::init());
 
     // macOS uses the system menu bar. Windows and Linux use the in-app
     // navigation without adding a native menu strip to the window.
@@ -805,6 +945,10 @@ pub fn run() {
 
     builder
         .setup(|app| {
+            // Watch the connection's cost from launch (iOS reports it by
+            // callback), so download and sharing decisions have an answer.
+            net::start();
+
             // Initialize logging (always enabled so we can diagnose mobile crashes)
             //
             // The defaults are unusable for diagnosis: tauri-plugin-log caps a
@@ -1161,27 +1305,43 @@ pub fn run() {
                                     }
                                 }
 
-                                // Status lists a host has not yet seen. Every
+                                // Status lists changed but not yet signed, and
+                                // signed lists a host has not yet seen. Every
                                 // issuance site creates or changes a list; the
                                 // commands that do so publish inline, and this
                                 // pass catches the rest and any push that failed.
+                                // Timed suspensions that have come due are
+                                // lifted first, so the lists signed carry it.
                                 if let Some(issuer) = issuer.as_ref() {
-                                    let pending = {
+                                    let (signed, pending) = {
                                         let guard = db_for_queue.lock();
                                         match guard.as_deref() {
-                                            Ok(Some(db)) => credentials::status_list::pending(
+                                            Ok(Some(db)) => credentials::status_list::prepare(
                                                 db.conn(),
-                                                issuer.did(),
+                                                issuer,
+                                                &crate::clock::now_rfc3339(),
                                             )
-                                            .unwrap_or_default(),
-                                            _ => Vec::new(),
+                                            .unwrap_or_else(|e| {
+                                                log::warn!("status lists not signed: {e}");
+                                                (Vec::new(), Vec::new())
+                                            }),
+                                            _ => (Vec::new(), Vec::new()),
                                         }
                                     };
+                                    if let (false, Some(wallet)) =
+                                        (signed.is_empty(), wallet.as_ref())
+                                    {
+                                        let node_guard = node_for_sync.lock().await;
+                                        if let Some(node) = node_guard.as_ref() {
+                                            p2p::vc_status::publish_documents(
+                                                node, wallet, &signed,
+                                            )
+                                            .await;
+                                        }
+                                    }
                                     if !pending.is_empty() {
-                                        let now = crate::clock::now_rfc3339();
                                         let (accepted, errors) =
-                                            credentials::status_list::push(&pending, issuer, &now)
-                                                .await;
+                                            credentials::status_list::push(&pending, issuer).await;
                                         if !errors.is_empty() {
                                             log::debug!("status list publication: {errors:?}");
                                         }
@@ -1393,6 +1553,9 @@ pub fn run() {
                 last_activity: Arc::new(std::sync::Mutex::new(std::time::Instant::now())),
                 ipc_limiter: Arc::new(std::sync::Mutex::new(ratelimit::IpcRateLimiter::new())),
                 evidence_staging: Arc::new(sentinel::evidence::EvidenceStaging::new()),
+                package_launches: Arc::new(package_serving::Launches::new()),
+                cmi5_sessions: Arc::new(packages::attempts::cmi5::Cmi5Sessions::new()),
+                package_previews: Arc::new(packages::preview::Previews::new()),
                 db,
                 db_executor,
                 keystore,
@@ -1406,7 +1569,14 @@ pub fn run() {
             // and runs from `start_active_profile` once the DB is open.
 
             diag::log("managing app state in Tauri");
+            app.manage(model_packs::SearchPackStore::new(
+                app_dir.join("search-models"),
+                model_packs::registry::SEARCH_PACK,
+            ));
             app.manage(app_state);
+            if cfg!(feature = "meaning-search-preview") {
+                model_packs::meaning::start_worker(app.handle().clone());
+            }
             // Banner click-through, the Android channel and the push plugin's
             // events. After `manage`: a tap handler reaches the profile's
             // database through the managed state.
@@ -1565,6 +1735,27 @@ pub fn run() {
             };
             plugins::asset_protocol::handle(&plugins_dir, request)
         })
+        // Standards package content: asynchronous and range-aware, and
+        // answers only under an open launch prefix (`package_serving`).
+        .register_asynchronous_uri_scheme_protocol(
+            package_serving::SCHEME,
+            |ctx, request, responder| {
+                let launches = ctx
+                    .app_handle()
+                    .state::<AppState>()
+                    .package_launches
+                    .clone();
+                tauri::async_runtime::spawn(async move {
+                    let response = package_serving::serve(
+                        &launches,
+                        package_serving::ServeLimits::DEFAULT,
+                        request,
+                    )
+                    .await;
+                    responder.respond(response);
+                });
+            },
+        )
         .invoke_handler(tauri::generate_handler![
             commands::personhood_lab::personhood_lab_status,
             commands::personhood_lab::personhood_lab_action,
@@ -1581,9 +1772,23 @@ pub fn run() {
             commands::cli_install::cli_install,
             commands::cli_install::cli_uninstall,
             // App settings (per-profile, scope=sync|device)
+            commands::search_history::search_history_list,
+            commands::search_history::search_history_record,
+            commands::search_history::search_history_delete,
+            commands::search_history::search_history_clear,
+            commands::search_history::search_history_restore,
             commands::settings::list_settings,
             commands::settings::set_setting,
             commands::settings::reset_setting,
+            // Pronunciation-check language packs (device-wide)
+            commands::search_pack::search_pack_status,
+            commands::search_pack::search_pack_install,
+            commands::search_pack::search_pack_cancel,
+            commands::search_pack::search_pack_remove,
+            commands::speech::speech_packs_list,
+            commands::speech::speech_pack_install,
+            commands::speech::speech_pack_remove,
+            commands::speech::speech_check,
             // Profile lifecycle (multi-user)
             commands::profile::list_profiles,
             commands::profile::get_active_profile_id,
@@ -1637,10 +1842,58 @@ pub fn run() {
             // Enrollment
             commands::enrollment::list_enrollments,
             commands::enrollment::enroll,
+            commands::enrollment::leave_course,
+            commands::enrollment::restart_course,
             commands::enrollment::update_progress,
             commands::enrollment::get_progress,
+            commands::enrollment::resume_lesson,
+            commands::enrollment::record_last_lesson,
+            commands::enrollment::save_reading_position,
+            commands::enrollment::get_reading_position,
+            commands::enrollment::clear_reading_position,
             commands::enrollment::record_element_submission,
             commands::enrollment::get_element_submission,
+            // Standards package launches (package scheme)
+            commands::package_launches::package_launch_open,
+            commands::package_launches::package_launch_close,
+            // Standards packages
+            commands::packages::package_import,
+            commands::packages::package_open_file,
+            commands::packages::package_get,
+            commands::packages::package_extract,
+            commands::package_attempts::package_attempt_open,
+            commands::package_attempts::package_attempt_fresh,
+            commands::package_attempts::package_attempt_initialise,
+            commands::package_attempts::package_attempt_commit,
+            commands::package_attempts::package_attempt_terminate,
+            commands::package_attempts::package_attempt_activities,
+            commands::package_cmi5::package_cmi5_launch,
+            commands::package_cmi5::package_cmi5_end,
+            commands::package_cmi5::package_cmi5_focus,
+            commands::package_attempts::package_attempt_sequencing,
+            commands::package_attempts::package_attempt_sequencing_save,
+            commands::package_previews::package_preview_open,
+            commands::package_previews::package_preview_fresh,
+            commands::package_previews::package_preview_initialise,
+            commands::package_previews::package_preview_commit,
+            commands::package_previews::package_preview_activities,
+            commands::package_previews::package_preview_terminate,
+            commands::package_previews::package_preview_sequencing,
+            commands::package_previews::package_preview_sequencing_save,
+            commands::learning_records::learning_records_usage,
+            commands::record_destinations::record_destination_preview,
+            commands::record_destinations::record_destination_add,
+            commands::record_destinations::record_destinations,
+            commands::record_destinations::record_destination_requests,
+            commands::record_destinations::record_destination_request_drop,
+            commands::record_destinations::record_destination_remove,
+            commands::record_destinations::record_destinations_send_now,
+            commands::record_destinations::record_access_log,
+            commands::record_destinations::record_send_failures,
+            commands::learning_records::learning_records_list,
+            commands::learning_records::learning_records_export,
+            commands::learning_records::learning_records_delete,
+            commands::learning_records::learning_records_delete_all,
             // Content (iroh blob store)
             commands::content::content_add,
             commands::content::content_get_text,
@@ -1734,6 +1987,7 @@ pub fn run() {
             commands::ai_chat::chat_get_draft,
             commands::ai_chat::chat_save_draft,
             commands::ai_chat::chat_list_models,
+            commands::ai_chat::chat_preview_models,
             commands::ai_chat::chat_prepare_message,
             commands::ai_chat::chat_start_run,
             commands::ai_chat::chat_cancel_run,
@@ -1762,8 +2016,11 @@ pub fn run() {
             commands::ai_chat::chat_list_artifacts,
             commands::ai_chat::chat_request_guardian_approval,
             commands::ai_chat::chat_list_guardian_approvals,
-            commands::guardian::guardian_list_ai_requests,
-            commands::guardian::guardian_decide_ai_request,
+            commands::guardian::guardian_list_requests,
+            commands::guardian::guardian_answer_request,
+            commands::guardian::guardian_my_requests,
+            commands::guardian::guardian_cancel_request,
+            commands::guardian::guardian_dismiss_request,
             commands::studio::studio_get_course,
             commands::studio::studio_save_course,
             commands::studio::studio_get_tutor_policy,
@@ -1785,6 +2042,12 @@ pub fn run() {
             commands::studio::studio_stop_run,
             commands::studio::studio_apply_run,
             commands::studio::studio_undo_run,
+            commands::studio::studio_prepare_draft,
+            commands::studio::studio_send_draft,
+            commands::studio::studio_keep_draft,
+            commands::studio::studio_discard_draft,
+            commands::studio::studio_list_lesson_images,
+            commands::studio::studio_list_drafts,
             commands::instructor::instructor_overview,
             commands::instructor::instructor_course_learners,
             commands::instructor::instructor_inbox,
@@ -1843,6 +2106,14 @@ pub fn run() {
             commands::skill_bootstrap::bootstrap_extract_text,
             // Dynamic assessments
             commands::exchange::exchange_requests,
+            commands::exchange::exchange_prepare_assessment,
+            commands::hosted_attempt::hosted_attempt_terms,
+            commands::hosted_attempt::hosted_attempt_open,
+            commands::hosted_attempt::hosted_attempt_resume,
+            commands::hosted_attempt::hosted_attempt_answer,
+            commands::hosted_attempt::hosted_attempt_start_probe,
+            commands::hosted_attempt::hosted_attempt_close,
+            commands::hosted_attempt::hosted_attempt_result,
             commands::exchange::exchange_start_assessment,
             commands::exchange::exchange_credentials,
             commands::exchange::exchange_preview,
@@ -1898,8 +2169,12 @@ pub fn run() {
             commands::taxonomy::list_subject_fields,
             commands::taxonomy::list_subjects,
             commands::taxonomy::list_skills,
+            commands::keyword_search::keyword_search,
+            commands::meaning_search::meaning_search,
+            commands::meaning_search::claim_search_pack_offer,
             commands::taxonomy::get_skill,
             commands::taxonomy::list_skill_graph_edges,
+            commands::taxonomy::list_skill_graph_relations,
             commands::taxonomy::tag_element_skill,
             commands::taxonomy::untag_element_skill,
             commands::taxonomy::list_element_skill_tags,
@@ -1930,6 +2205,7 @@ pub fn run() {
             commands::integrity::integrity_start_session,
             commands::integrity::integrity_attest_session,
             commands::integrity::integrity_select_profile,
+            commands::integrity::integrity_device_support,
             commands::integrity::integrity_coverage_statement,
             commands::integrity::integrity_coverage_statements,
             commands::integrity_companion::integrity_companion_offer,
@@ -1957,6 +2233,7 @@ pub fn run() {
             commands::interview::interview_list,
             commands::interview::interview_get,
             commands::interview::interview_record_consent,
+            commands::interview::interview_receive_consent,
             commands::interview::interview_append_transcript,
             commands::interview::interview_recommend_followups,
             commands::interview::interview_set_followup_status,
@@ -2023,6 +2300,7 @@ pub fn run() {
             commands::tutoring::tutoring_send_chat,
             commands::tutoring::tutoring_send_transcript,
             commands::tutoring::tutoring_send_interview_signal,
+            commands::tutoring::tutoring_send_interview_consent,
             commands::tutoring::sentinel_voice_listen,
             commands::tutoring::sentinel_voice_stop,
             commands::tutoring::tutoring_status,
@@ -2030,6 +2308,8 @@ pub fn run() {
             commands::tutoring::tutoring_list_sessions,
             commands::tutoring::tutoring_check_devices,
             commands::tutoring::tutoring_list_devices,
+            commands::tutoring::tutoring_test_speaker,
+            commands::tutoring::tutoring_open_media_settings,
             commands::tutoring::tutoring_get_audio_level,
             commands::tutoring::tutoring_diagnostics,
             // Classrooms
@@ -2076,6 +2356,7 @@ pub fn run() {
             commands::credentials::get_credential_anchor,
             commands::credentials::retry_credential_anchor,
             commands::credentials::export_credentials_bundle,
+            commands::credentials::share_credential,
             commands::talent_index::get_talent_index_preview,
             commands::talent_index::set_talent_index_consent,
             commands::talent_index::sign_talent_index_record,
@@ -2087,10 +2368,15 @@ pub fn run() {
             commands::organisations::org_grant,
             commands::organisations::org_grants,
             commands::organisations::org_grant_set_sync,
+            commands::organisations::org_guardian_grants,
+            commands::organisations::org_guardian_grants_finish,
             commands::organisations::org_grant_revoke,
+            commands::organisations::org_grant_narrow_records,
             commands::organisations::org_sync_now,
+            commands::interview_panel::interview_panel_check_link,
             commands::interview_panel::interview_panel_open,
             commands::interview_panel::interview_panel_status,
+            commands::interview_panel::interview_panel_seats,
             commands::interview_panel::interview_panel_set_room,
             commands::interview_panel::interview_panel_scorecard,
             commands::hiring::hiring_interview_room,
@@ -2127,6 +2413,10 @@ pub fn run() {
             commands::plugins::plugin_uninstall,
             commands::plugins::plugin_list,
             commands::plugins::plugin_get_manifest,
+            commands::plugins::plugin_get_settings,
+            commands::plugins::plugin_set_setting,
+            commands::plugins::plugin_reset_settings,
+            commands::plugins::plugin_settings_index,
             commands::plugins::plugin_list_dependencies,
             commands::plugins::plugin_save_element_state,
             commands::plugins::plugin_load_element_state,
@@ -2142,6 +2432,11 @@ pub fn run() {
             // enrollment, with a per-plugin progress event.
             commands::plugins::course_required_plugins,
             commands::plugins::install_course_plugins,
+            commands::plugins::plugin_list_available,
+            commands::plugins::plugin_ensure_installed,
+            commands::plugins::plugin_resolve,
+            commands::plugins::plugin_download_state,
+            commands::network::network_is_metered,
             // IRL Review — local instructor inbox
             commands::plugins::irl_submit_for_review,
             commands::plugins::irl_list_my_submissions,

@@ -1,3 +1,5 @@
+pub mod model_tasks;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 

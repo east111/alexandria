@@ -106,7 +106,33 @@ Inside it, every profile owns its own tree:
 | `profiles/<uuid>/alexandria.db` | The profile's SQLCipher database, keyed from its password |
 | `profiles/<uuid>/iroh/` | Content-addressed blob store (course content, profiles) and node secret |
 | `profiles/<uuid>/plugins/` | Installed plugin bundles |
-| `profiles/<uuid>/videocache/` | Materialised video files for playback |
+| `profiles/<uuid>/videocache/` | Materialised video files for playback, cleared when the profile locks |
+| `profiles/<uuid>/packages/` | SCORM and cmi5 package files you opened from disk, kept on this device and never shared unless you publish the course |
+| `profiles/<uuid>/packagecache/` | Unpacked package files, rebuilt from the package whenever they are needed |
+
+**Packages.** **Open a package file** on the courses page plays a SCORM or cmi5
+package from disk in a draft course that stays on this device. A package in a
+published course is stored with the course's other content in `iroh/`.
+
+**Activity log.** Your learning records (what you started, finished, passed and
+scored) are kept in the profile's database. Open them from the avatar menu →
+**Activity log**: you can export them as a signed file of standard xAPI
+statements, delete some or all of them, and see any record a recipient refused.
+
+### Search history
+
+Open the search palette with the field empty. **Recent searches** repeats a search
+you previously opened a result from. **Jump back in** opens the item itself.
+Select **×** beside an entry to remove it, or highlight it and press
+**Shift+Delete** or **Shift+Backspace**. Removing one entry is immediate.
+
+**Clear all** clears both groups. Choose **Undo** within six seconds, while the
+palette is still open, to restore them. Your encrypted profile database keeps
+up to 20 searches and eight opened items on this device. Entries expire after
+90 days without use. During an assessment or interview check, the palette hides
+saved entries and pauses recording. Your earlier history is available again
+when the check ends. To clear it or turn remembering off, open
+[Settings → Security & Privacy → Privacy](settings.md#search-history).
 
 ## Starting over
 
@@ -128,3 +154,10 @@ or delete the app data directory above by hand.
 - **Unencrypted database.** The app refuses to open an unencrypted legacy
   `alexandria.db` and shows an error rather than touching it. Move that file
   aside (or delete it) and run onboarding again.
+
+## Authoring in Studio
+
+When you keep a three-step hint ladder for a question in a quiz you wrote, the
+published course includes that practice question, its self-check answer and the
+hints you approved. Learners can reveal the hints one at a time offline. The
+other questions in the quiz and your author-only notes stay in the draft.

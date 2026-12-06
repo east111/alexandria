@@ -1,0 +1,169 @@
+{
+  "standard": "scorm2004",
+  "edition": "4th",
+  "identifier": "dev.alexandria.fixture.scorm2004-randomization",
+  "title": "Randomization",
+  "tree": {
+    "id": "randomization",
+    "title": "Randomization",
+    "visible": true,
+    "sequencing": {
+      "control_mode": {
+        "choice": true,
+        "choice_exit": true,
+        "flow": true,
+        "forward_only": false,
+        "use_current_attempt_objective_info": true,
+        "use_current_attempt_progress_info": true
+      }
+    },
+    "children": [
+      {
+        "id": "once",
+        "title": "Shuffled once",
+        "visible": true,
+        "sequencing": {
+          "control_mode": {
+            "choice": true,
+            "choice_exit": true,
+            "flow": true,
+            "forward_only": false,
+            "use_current_attempt_objective_info": true,
+            "use_current_attempt_progress_info": true
+          },
+          "randomization_controls": {
+            "randomization_timing": "once",
+            "reorder_children": true,
+            "selection_timing": "never"
+          }
+        },
+        "children": [
+          {
+            "id": "r1",
+            "title": "Lesson R1",
+            "visible": true,
+            "launch": {
+              "path": "probe.html",
+              "parameters": "?act=r1",
+              "kind": "sco"
+            }
+          },
+          {
+            "id": "r2",
+            "title": "Lesson R2",
+            "visible": true,
+            "launch": {
+              "path": "probe.html",
+              "parameters": "?act=r2",
+              "kind": "sco"
+            }
+          },
+          {
+            "id": "r3",
+            "title": "Lesson R3",
+            "visible": true,
+            "launch": {
+              "path": "probe.html",
+              "parameters": "?act=r3",
+              "kind": "sco"
+            }
+          },
+          {
+            "id": "r4",
+            "title": "Lesson R4",
+            "visible": true,
+            "launch": {
+              "path": "probe.html",
+              "parameters": "?act=r4",
+              "kind": "sco"
+            }
+          }
+        ]
+      },
+      {
+        "id": "hub",
+        "title": "Between the clusters",
+        "visible": true,
+        "launch": {
+          "path": "probe.html",
+          "parameters": "?act=hub",
+          "kind": "sco"
+        }
+      },
+      {
+        "id": "each",
+        "title": "Shuffled each attempt",
+        "visible": true,
+        "sequencing": {
+          "control_mode": {
+            "choice": true,
+            "choice_exit": true,
+            "flow": true,
+            "forward_only": false,
+            "use_current_attempt_objective_info": true,
+            "use_current_attempt_progress_info": true
+          },
+          "randomization_controls": {
+            "randomization_timing": "onEachNewAttempt",
+            "reorder_children": true,
+            "selection_timing": "never"
+          }
+        },
+        "children": [
+          {
+            "id": "n1",
+            "title": "Lesson N1",
+            "visible": true,
+            "launch": {
+              "path": "probe.html",
+              "parameters": "?act=n1",
+              "kind": "sco"
+            }
+          },
+          {
+            "id": "n2",
+            "title": "Lesson N2",
+            "visible": true,
+            "launch": {
+              "path": "probe.html",
+              "parameters": "?act=n2",
+              "kind": "sco"
+            }
+          },
+          {
+            "id": "n3",
+            "title": "Lesson N3",
+            "visible": true,
+            "launch": {
+              "path": "probe.html",
+              "parameters": "?act=n3",
+              "kind": "sco"
+            }
+          },
+          {
+            "id": "n4",
+            "title": "Lesson N4",
+            "visible": true,
+            "launch": {
+              "path": "probe.html",
+              "parameters": "?act=n4",
+              "kind": "sco"
+            }
+          }
+        ]
+      },
+      {
+        "id": "end",
+        "title": "Last lesson",
+        "visible": true,
+        "launch": {
+          "path": "probe.html",
+          "parameters": "?act=end",
+          "kind": "sco"
+        }
+      }
+    ]
+  },
+  "files": 2,
+  "uncompressed_bytes": 6100
+}

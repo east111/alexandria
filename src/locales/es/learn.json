@@ -42,6 +42,7 @@
     "browseCourses": "Explorar cursos",
     "backToCourse": "Volver al curso",
     "openChapterNav": "Abrir capítulos",
+    "showControls": "Mostrar los controles de la lección",
     "closeChapterNav": "Cerrar capítulos",
     "completeOfTotal": "{done} de {total} completados",
     "claimReadyTitle": "Curso completado: reclama tu credencial.",
@@ -140,6 +141,9 @@
     "deleteTitle": "¿Eliminar esta nota?",
     "deleteBody": "Se elimina de este curso en todos tus dispositivos.",
     "deleteFailed": "No se pudo eliminar la nota. Inténtalo de nuevo."
+  },
+  "package": {
+    "unpackFailed": "No se pudo desempaquetar el resto de este paquete, así que la lección se detuvo: {error}"
   },
   "notebook": {
     "shareBreakdown": "Compartir el tema y cuántos ejercicios recibieron la puntuación completa.",

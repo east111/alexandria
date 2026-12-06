@@ -107,8 +107,7 @@ pub fn handle(plugins_dir: &Path, request: Request<Vec<u8>>) -> Response<Vec<u8>
         }
     };
 
-    let bytes = match registry::read_file_with_limit(&resolved, registry::COMMUNITY_MAX_FILE_BYTES)
-    {
+    let bytes = match registry::read_file_with_limit(&resolved, max_asset_bytes(&plugin_cid)) {
         Ok(b) => b,
         Err(e) => {
             log::warn!(
@@ -161,6 +160,17 @@ pub fn handle(plugins_dir: &Path, request: Request<Vec<u8>>) -> Response<Vec<u8>
         .unwrap_or_else(|_| {
             error_response(StatusCode::INTERNAL_SERVER_ERROR, "response build failed")
         })
+}
+
+/// The largest file served for `plugin_cid`: the community per-file cap, or
+/// no cap for a built-in this binary ships, whose files are pinned by hash in
+/// the screen index (the same rule installs follow, `registry::max_file_bytes`).
+fn max_asset_bytes(plugin_cid: &str) -> u64 {
+    if crate::plugins::builtins::find_bundle_by_cid(plugin_cid).is_some() {
+        u64::MAX
+    } else {
+        registry::COMMUNITY_MAX_FILE_BYTES
+    }
 }
 
 fn error_response(status: StatusCode, msg: &'static str) -> Response<Vec<u8>> {
@@ -295,6 +305,38 @@ fn hex_digit(b: u8) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn get(plugins_dir: &Path, cid: &str, path: &str) -> Response<Vec<u8>> {
+        let request = Request::builder()
+            .uri(format!("plugin://{cid}/{path}"))
+            .body(Vec::new())
+            .unwrap();
+        handle(plugins_dir, request)
+    }
+
+    #[test]
+    fn a_builtin_file_over_the_community_cap_is_served_and_a_community_one_is_not() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let big = vec![b' '; (registry::COMMUNITY_MAX_FILE_BYTES + 1) as usize];
+        let builtin = crate::plugins::builtins::BUILTIN_PLUGINS
+            .iter()
+            .map(|b| crate::plugins::verifier::compute_plugin_cid(b.manifest_json))
+            .next()
+            .expect("the binary ships built-ins");
+        let community = "b".repeat(builtin.len());
+        for cid in [&builtin, &community] {
+            std::fs::create_dir_all(dir.path().join(cid).join("ui")).unwrap();
+            std::fs::write(dir.path().join(cid).join("ui/model.js"), &big).unwrap();
+        }
+
+        let served = get(dir.path(), &builtin, "ui/model.js");
+        assert_eq!(served.status(), StatusCode::OK);
+        assert_eq!(served.body().len(), big.len());
+        assert_eq!(
+            get(dir.path(), &community, "ui/model.js").status(),
+            StatusCode::NOT_FOUND
+        );
+    }
 
     #[test]
     fn injects_after_head() {

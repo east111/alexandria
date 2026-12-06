@@ -16,6 +16,7 @@ use crate::content_store::node::ContentNode;
 use crate::domain::course_document::{
     CourseDocumentPayload, PublishCourseResult, SignedCourseDocument, COURSE_DOCUMENT_VERSION,
 };
+use crate::plugins::identity::{parse_version, PluginRef};
 
 #[derive(Error, Debug)]
 pub enum CourseDocError {
@@ -39,6 +40,8 @@ pub enum CourseDocError {
     InvalidCompletionPolicy(String),
     #[error("course document JSON rejected: {0}")]
     UntrustedJson(UntrustedJsonError),
+    #[error("invalid plugin reference: {0}")]
+    InvalidPluginReference(String),
 }
 
 /// Structural limits for an untrusted signed course document, checked before
@@ -154,24 +157,72 @@ fn validate_payload(payload: &CourseDocumentPayload) -> Result<(), CourseDocErro
         }
         version => return Err(CourseDocError::UnsupportedVersion(version)),
     }
+    for element in payload.chapters.iter().flat_map(|c| &c.elements) {
+        if let Some(plugin) = &element.plugin {
+            validate_plugin_ref(plugin).map_err(|error| {
+                CourseDocError::InvalidPluginReference(format!("element {}: {error}", element.id))
+            })?;
+        }
+    }
     Ok(())
 }
 
-pub async fn materialize_text_lessons(
+/// A plugin reference a course document may carry: a manifest id of the
+/// form `did:key:<publisher>#<slug>` and a semantic minimum version.
+fn validate_plugin_ref(plugin: &PluginRef) -> Result<(), String> {
+    let well_formed = plugin
+        .plugin_id
+        .split_once('#')
+        .is_some_and(|(publisher, slug)| publisher.starts_with("did:") && !slug.is_empty());
+    if !well_formed {
+        return Err(format!("'{}' is not a plugin id", plugin.plugin_id));
+    }
+    parse_version(&plugin.min_version).map(|_| ())
+}
+
+/// A course body published by hash. Practice quizzes publish only their reviewed questions.
+pub struct InlineLesson {
+    pub practice: Option<alexandria_studio::drafts::PracticeRelease>,
+    pub id: String,
+    pub body: String,
+    pub plugin: Option<PluginRef>,
+}
+
+impl InlineLesson {
+    pub fn element_type(&self) -> &'static str {
+        if self.practice.is_some() {
+            "quiz"
+        } else if self.plugin.is_some() {
+            "plugin"
+        } else {
+            "text"
+        }
+    }
+}
+
+pub async fn materialize_public_lessons(
     node: &ContentNode,
     payload: &mut CourseDocumentPayload,
-    inline_text: &[(String, String)],
+    lessons: &[InlineLesson],
 ) -> Result<(), CourseDocError> {
-    for (id, text) in inline_text {
+    for lesson in lessons {
         let element = payload
             .chapters
             .iter_mut()
             .flat_map(|chapter| &mut chapter.elements)
-            .find(|element| element.id == *id && element.element_type == "text")
+            .find(|element| {
+                element.id == lesson.id
+                    && element.element_type == lesson.element_type()
+                    && element.plugin == lesson.plugin
+            })
             .ok_or_else(|| {
-                CourseDocError::Store("text lesson no longer exists in release".into())
+                CourseDocError::Store("public lesson no longer exists in release".into())
             })?;
-        let added = content::add_bytes_unencrypted(node, text.as_bytes())
+        let public = lesson
+            .practice
+            .as_ref()
+            .map_or(lesson.body.as_str(), |quiz| quiz.as_str());
+        let added = content::add_bytes_unencrypted(node, public.as_bytes())
             .await
             .map_err(|error| CourseDocError::Store(error.to_string()))?;
         element.content_hash = Some(added.hash);
@@ -287,6 +338,7 @@ mod tests {
                         element_type: "video".to_string(),
                         content_hash: Some("a".repeat(64)),
                         duration_seconds: Some(1200),
+                        plugin: None,
                         video_chapters: vec![],
                     },
                     DocumentElement {
@@ -296,6 +348,7 @@ mod tests {
                         element_type: "quiz".to_string(),
                         content_hash: None,
                         duration_seconds: None,
+                        plugin: None,
                         video_chapters: vec![],
                     },
                 ],
@@ -332,6 +385,93 @@ mod tests {
         assert_eq!(signed.public_key.len(), 64); // 32 bytes hex
 
         verify_course_document(&signed).unwrap();
+    }
+
+    #[test]
+    fn a_package_element_signs_and_verifies_without_a_new_document_version() {
+        let key = make_signing_key();
+        let mut payload = make_payload(&key);
+        payload.chapters[0].elements.push(DocumentElement {
+            id: "el_003".to_string(),
+            position: 2,
+            title: "Warehouse induction".to_string(),
+            element_type: crate::domain::course_document::PACKAGE_ELEMENT_TYPE.to_string(),
+            content_hash: Some("b".repeat(64)),
+            duration_seconds: None,
+            plugin: None,
+            video_chapters: vec![],
+        });
+
+        let signed = sign_course_document(&payload, &key).unwrap();
+        verify_course_document(&signed).unwrap();
+
+        let read_back = signed.payload();
+        assert_eq!(read_back.version, 2);
+        let element = &read_back.chapters[0].elements[2];
+        assert_eq!(element.element_type, "package");
+        assert_eq!(
+            element.content_hash.as_deref(),
+            Some("b".repeat(64).as_str())
+        );
+    }
+
+    fn editor_element(min_version: &str) -> DocumentElement {
+        DocumentElement {
+            id: "el_editor".to_string(),
+            position: 2,
+            title: "Write a function".to_string(),
+            element_type: "plugin".to_string(),
+            content_hash: None,
+            duration_seconds: None,
+            plugin: Some(PluginRef::new(
+                "did:key:z6MkAuthor#editor-javascript",
+                min_version,
+            )),
+            video_chapters: vec![],
+        }
+    }
+
+    /// A plugin lesson names its plugin by manifest id and minimum version,
+    /// whether or not the plugin has a visual editor, and the reference is
+    /// covered by the signature.
+    #[test]
+    fn a_plugin_reference_round_trips_under_the_signature() {
+        let key = make_signing_key();
+        let mut payload = make_payload(&key);
+        payload.chapters[0].elements.push(editor_element("0.1.1"));
+
+        let signed = sign_course_document(&payload, &key).unwrap();
+        let bytes = serde_json::to_vec(&signed).unwrap();
+        let decoded = decode_course_document(&bytes).unwrap();
+        verify_course_document(&decoded).unwrap();
+        assert_eq!(
+            decoded.chapters[0].elements[2].plugin,
+            Some(PluginRef::new(
+                "did:key:z6MkAuthor#editor-javascript",
+                "0.1.1"
+            ))
+        );
+
+        let mut tampered = decoded;
+        tampered.chapters[0].elements[2].plugin = Some(PluginRef::new(
+            "did:key:z6MkAuthor#editor-javascript",
+            "0.1.0",
+        ));
+        assert!(matches!(
+            verify_course_document(&tampered),
+            Err(CourseDocError::InvalidSignature)
+        ));
+    }
+
+    #[test]
+    fn a_plugin_reference_without_a_semantic_minimum_version_is_refused() {
+        let key = make_signing_key();
+        let mut payload = make_payload(&key);
+        payload.chapters[0].elements.push(editor_element("latest"));
+        assert!(matches!(
+            sign_course_document(&payload, &key),
+            Err(CourseDocError::InvalidPluginReference(_))
+        ));
     }
 
     #[test]
@@ -548,10 +688,15 @@ mod tests {
         let key = make_signing_key();
         let mut payload = make_payload(&key);
         payload.chapters[0].elements[0].element_type = "text".into();
-        materialize_text_lessons(
+        materialize_public_lessons(
             &node,
             &mut payload,
-            &[("el_001".into(), "Approved lesson text".into())],
+            &[InlineLesson {
+                practice: None,
+                id: "el_001".into(),
+                body: "Approved lesson text".into(),
+                plugin: None,
+            }],
         )
         .await
         .unwrap();
@@ -573,10 +718,15 @@ mod tests {
             content::get_bytes(&node, &text_hash).await.unwrap(),
             b"Approved lesson text"
         );
-        assert!(materialize_text_lessons(
+        assert!(materialize_public_lessons(
             &node,
             &mut payload,
-            &[("el_002".into(), "Assessment answers".into())]
+            &[InlineLesson {
+                practice: None,
+                id: "el_002".into(),
+                body: "Assessment answers".into(),
+                plugin: None
+            }]
         )
         .await
         .is_err());

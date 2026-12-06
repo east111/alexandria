@@ -13,6 +13,9 @@
     "noCloud": "No Alexandria Cloud is set up for this network yet, so organisations can't reach you here.",
     "noCloudDev": "Developers can point the app at one in the Developer settings.",
     "openDeveloper": "Open Developer settings",
+    "interviewsTitle": "Interviews",
+    "interviewsDesc": "Invitations, upcoming interviews and offers from organisations, and your panel seats, are on the Interviews page.",
+    "interviewsOpen": "Open Interviews",
     "cloudLabel": "Alexandria Cloud address",
     "cloudDesc": "Use a different Alexandria Cloud, such as one running locally. Leave empty for the network's own.",
     "cloudSaved": "Saved.",
@@ -28,13 +31,9 @@
     "checking": "Checking…",
     "empty": "Nothing is waiting for you.",
     "expires": "Expires {when}",
-    "noteLabel": "Note to the organisation (optional)",
-    "answered": "Answer sent: {status}",
     "kind": {
       "access": "Wants to see your skills",
-      "assessment": "Assessment request",
-      "interview": "Interview invitation",
-      "offer": "Offer"
+      "assessment": "Assessment request"
     },
     "access": {
       "purpose": "Why: {purpose}",
@@ -48,50 +47,95 @@
       "syncNote": "Keeping in sync sends them an updated copy whenever these skills change, until you stop sharing.",
       "notNowNote": "Not now hides this until you restart the app. They are not told.",
       "shared": "Shared with {org}.",
-      "sharedSync": "Shared with {org}. It will be kept up to date."
+      "sharedSync": "Shared with {org}. It will be kept up to date.",
+      "ask": "Ask {guardian} to allow",
+      "askSeveral": "Ask your guardians to allow",
+      "askSync": "Ask to share and keep in sync",
+      "askNote": "{guardian} answers on their own device. {org} isn't told you asked.",
+      "askNoteSeveral": "Your guardians answer on their own devices. {org} isn't told you asked.",
+      "asked": "Asked {guardian} to allow sharing with {org}.",
+      "askedSeveral": "Asked your guardians to allow sharing with {org}."
     },
     "assessment": {
       "skill": "Skill: {skill}",
       "assess": "Take requested assessment",
+      "assessHosted": "Take it on their service",
       "choose": "Choose a credential",
       "noCredentials": "No matching credential yet. If they asked for a new assessment, take it from this request.",
       "preview": "Preview what will be sent",
       "disclosure": "This sends the whole credential you chose, including its integrity summary, to this organisation only. It does not publish your listing or send any raw monitoring captures.",
       "exact": "Exactly what will be sent",
       "share": "Share with this organisation",
-      "received": "Received. Their check: {outcome}"
-    },
-    "interview": {
-      "where": "Where",
-      "meetingLink": "Meeting link",
-      "inAlexandria": "In Alexandria",
-      "toBeArranged": "To be arranged by the organisation",
-      "followsRun": "Follows your assessment",
-      "chooseTime": "Choose a time",
-      "accept": "Accept",
-      "decline": "Decline",
-      "mode": {
-        "video": "Video call",
-        "call": "Phone call",
-        "inPerson": "In person",
-        "alexandria": "In Alexandria"
+      "received": "Received. Their check: {outcome}",
+      "policy": {
+        "heading": "To issue its own credential for your answer, {org} requires:",
+        "clean": "A clean session, with nothing sent for review or flagged",
+        "minIntegrity": "An integrity score of at least {percent}%",
+        "maxCritical": "No more than {count} critical flags",
+        "noCritical": "No critical flags",
+        "maxWarning": "No more than {count} warnings",
+        "noWarning": "No warnings",
+        "assuranceLocal": "Any device",
+        "assuranceAttested": "Taken on a phone that proves it runs a genuine, unmodified app, with that proof bound to the credential. A computer with a paired phone does not count.",
+        "assuranceCompanion": "A genuine phone present and attested during the attempt; a paired phone counts",
+        "assuranceOther": "Assurance level: {level}",
+        "floor": "At least the {profile} monitoring profile",
+        "rung": "Verification at least: {rung}",
+        "probes": "Follow-up questions after you submit: {policy}",
+        "noCamera": "This device has no camera, so it cannot run the {profile} profile.",
+        "noAttestation": "This device cannot prove it runs a genuine app, so it cannot run the {profile} profile on its own.",
+        "custodyIssuer": "The organisation holds the answers: take it as an attempt on their service. A credential issued on your own device does not count.",
+        "passMark": "A score of at least {percent}%",
+        "verifiedDevice": {
+          "iphone": "Open this request in Alexandria on your iPhone to take it. It cannot be started on this device, even with a paired phone.",
+          "phone": "Open this request in Alexandria on your iPhone or Android phone to take it. It cannot be started on this device, even with a paired phone."
+        }
       },
-      "integrityAsked": "They ask you to run Alexandria's integrity check during the call. You decide when you join, and you can say no."
+      "meetsPolicy": "This credential meets their requirements.",
+      "refusedOption": "does not meet their requirements: {reason}",
+      "refusedNote": "This credential does not meet their requirements ({reason}). You can still share it, but they will not issue their own credential for it.",
+      "refusal": {
+        "not_clean": "the session was not clean",
+        "integrity_below_minimum": "the integrity score is below their minimum",
+        "no_integrity_score": "the session has no integrity score",
+        "too_many_critical": "too many critical flags",
+        "too_many_warnings": "too many warnings",
+        "assurance_below_required": "the device was not attested as required",
+        "trust_profile_below_floor": "the monitoring profile is below their minimum",
+        "rung_below_minimum": "the verification is below their minimum",
+        "probe_policy_not_run": "their follow-up questions were not run",
+        "probe_failed": "a follow-up question was not satisfied",
+        "no_integrity_assertion": "it carries no integrity result",
+        "unreadable_evidence": "its evidence could not be read",
+        "custody_below_required": "they only issue for an attempt taken on their own service, which holds the answers",
+        "score_below_pass": "the score is below their pass mark",
+        "no_score": "it states no score"
+      }
     },
-    "offer": {
-      "starts": "Starts {date}",
-      "accept": "Accept offer",
-      "decline": "Decline offer"
-    },
-    "history": {
-      "title": "Your answers ({count})",
-      "accepted": "Accepted",
-      "declined": "Declined"
-    },
-    "upcoming": {
-      "title": "Upcoming interviews",
-      "join": "Join interview",
-      "opensSoon": "Opens 15 minutes before"
+    "guardian": {
+      "waiting": "Waiting for {guardian}",
+      "waitingSeveral": "Waiting for your guardians",
+      "waitingNote": "Nothing is sent to {org} until {guardian} allows it. {org} isn't told you asked.",
+      "waitingNoteSeveral": "Nothing is sent to {org} until one of your guardians allows it. {org} isn't told you asked.",
+      "chose": "You chose",
+      "choseRecords": "Learning records: {courses}",
+      "choseResponses": "including individual responses",
+      "choseSync": "Kept up to date whenever these skills change",
+      "identifier": {
+        "pairwise": "Records carry an identifier made only for {org}",
+        "real_did": "Records carry your Alexandria identity",
+        "proposed": "Records carry the identifier {org} proposed"
+      },
+      "cancel": "Cancel request",
+      "declined": "{guardian} didn't allow this. Nothing was sent to {org}. You can choose again and ask again.",
+      "dismiss": "Dismiss",
+      "expiredLabel": "Expired",
+      "expired": "This request expired before {guardian} answered. Nothing was sent to {org}.",
+      "expiredSeveral": "This request expired before your guardians answered. Nothing was sent to {org}.",
+      "expiredAfterAllow": "{guardian} allowed this after the request expired, so nothing was sent. {org} can send you a new request.",
+      "allowedSending": "Allowed by {guardian}. Sharing with {org} now.",
+      "allowedFailed": "Couldn't send it yet: {error}. It's tried again.",
+      "noGuardian": "Link a guardian in Settings first, then ask them to allow this."
     }
   },
   "access": {
@@ -124,12 +168,25 @@
       "withdraw": "Withdraw"
     },
     "views": {
-      "heading": "Recent views",
+      "heading": "Recent access",
       "empty": "Nobody has looked yet.",
       "named": "{who} at {where} opened your record",
       "aggregate": "{where} counted you in a report that named nobody",
-      "module": "on {module}"
-    }
+      "module": "on {module}",
+      "forwarded": "Copied to {organisation}'s own record store",
+      "recordStore": "Read through {organisation}'s record store",
+      "roles": {
+        "instructor": "An instructor",
+        "administrator": "An administrator",
+        "someone": "Someone"
+      }
+    },
+    "allowedBy": "Allowed by {guardian} · {date}",
+    "withdrawnNotice": "{guardian} withdrew sharing with {org}. Nothing more is sent, and {org}'s Alexandria Cloud deletes what it received under this share.",
+    "withdrawnOn": "Withdrawn by {guardian} {date}",
+    "syncWaiting": "Waiting for {guardian} to allow keeping this up to date.",
+    "syncWaitingSeveral": "Waiting for your guardians to allow keeping this up to date.",
+    "dismiss": "Dismiss"
   },
   "problems": {
     "heading": "Couldn't check",
@@ -145,5 +202,109 @@
     "nothingToPublish": "Choose at least one skill and save before publishing.",
     "keepUpToDate": "Keep my listing up to date",
     "keepNote": "Republishes your listing automatically whenever your chosen skills change."
+  },
+  "records": {
+    "title": "Record destinations",
+    "note": "Send your learning records straight to a learning record store you choose, using the key and secret it issued to you. No organisation and no Alexandria Cloud are involved.",
+    "empty": "You are not sending records anywhere.",
+    "add": "Add a store",
+    "sendNow": "Send now",
+    "address": "Store address",
+    "addressPlaceholder": "https://lrs.example.org/xapi/",
+    "username": "Key",
+    "secret": "Secret",
+    "credentialsNote": "Use the key and secret the store issued to you. The secret stays in this profile's encrypted storage and is only ever sent to this store.",
+    "continue": "Continue",
+    "cancel": "Cancel",
+    "remove": "Remove",
+    "removeTitle": "Remove {store}?",
+    "removeMessage": "Nothing more will be sent. The store will be asked to void the records it was sent, but they stay with whoever runs it: Alexandria cannot recall them.",
+    "removed": "Removed. The store was asked to void {count} records.",
+    "removedVoidFailed": "Removed, and nothing more will be sent. The store could not be asked to void what it holds: {error}",
+    "carries": "Records carry the identifier {identifier}",
+    "courses": "{count} course | {count} courses",
+    "withResponses": "including individual responses",
+    "status": {
+      "upToDate": "Up to date",
+      "lastSent": "Last sent {date}",
+      "waiting": "{count} waiting to send | {count} waiting to send",
+      "failed": "{count} refused by the store | {count} refused by the store",
+      "error": "Last problem: {error}",
+      "retry": "Trying again {date}"
+    },
+    "log": {
+      "heading": "Sent from this device",
+      "empty": "Nothing has been sent yet.",
+      "sent": "Sent {count} records to {recipient} as {identifier}",
+      "refused": "{recipient} refused {count} records: {detail}",
+      "voided": "Asked {recipient} to void {count} records",
+      "voidRefused": "{recipient} refused to void {count} records: {detail}"
+    },
+    "consent": {
+      "title": "Send your records to {recipient}?",
+      "nothingYet": "Nothing is sent until you approve.",
+      "scopeHeading": "What it receives",
+      "coursesLabel": "Records from these courses",
+      "noCourses": "You are not enrolled in any course yet.",
+      "completionAlways": "Enrolments, launches, progress, completion, pass, fail and scores.",
+      "interactions": "Also send individual responses",
+      "interactionsNote": "Each answer you gave inside a package, one by one. Leave this off to share results only.",
+      "identifierHeading": "How it will know you",
+      "pairwise": "An identifier made only for this store",
+      "pairwiseNote": "No other recipient sees it, so two recipients cannot compare notes about you.",
+      "realDid": "My own identifier",
+      "realDidNote": "Links these records to your credentials and to anyone else you share this identifier with.",
+      "proposed": "The identifier {recipient} proposed",
+      "proposedNote": "Matches the account {recipient} keeps for you in its own systems ({homePage}).",
+      "undoHeading": "If you remove it later",
+      "undoStops": "Nothing more is sent, and the store is asked to void what it received.",
+      "undoCannot": "Records already sent stay with whoever runs the store. Alexandria cannot recall them.",
+      "privateAddress": "This store is on this device or your private network.",
+      "confirmPrivate": "I want to send records to this address",
+      "approve": "Approve and send",
+      "nothingYetSupervised": "Nothing is sent until {guardian} allows it.",
+      "nothingYetSeveral": "Nothing is sent until one of your guardians allows it.",
+      "ask": "Ask {guardian} to allow",
+      "askSeveral": "Ask your guardians to allow",
+      "askNote": "{guardian} answers on their own device. Your request reaches them the next time your devices sync.",
+      "askNoteSeveral": "Your guardians answer on their own devices. Your request reaches them the next time your devices sync."
+    },
+    "share": {
+      "heading": "Learning records",
+      "pairwiseNote": "Made only for {recipient}. Shares are signed with your own identifier, so {recipient} can tell these records are yours.",
+      "undoStops": "Nothing more is sent, and {org}'s Alexandria Cloud deletes the records it received under this share, along with anything its tools stored under this share's identifier.",
+      "undoCannot": "Records it already passed on to its own systems stay there; it is asked to void them.",
+      "approve": "Approve and share",
+      "shared": "Sharing your learning records with {org}.",
+      "narrow": "Share fewer courses",
+      "narrowApply": "Share only these",
+      "narrowNote": "You can share less at any time. For courses you stop sharing, {org}'s Alexandria Cloud deletes their records and what its tools stored for them. Sharing more needs a new request.",
+      "stopped": "No longer sending records."
+    },
+    "guardian": {
+      "waiting": "Waiting for {guardian}",
+      "waitingSeveral": "Waiting for your guardians",
+      "waitingNote": "Asked {date}. Nothing is sent and the store isn't contacted until {guardian} allows it.",
+      "waitingNoteSeveral": "Asked {date}. Nothing is sent and the store isn't contacted until one of your guardians allows it.",
+      "cancel": "Cancel request",
+      "allowed": "Allowed by {guardian}",
+      "adding": "Added the next time records are sent.",
+      "addFailed": "Couldn't add it yet: {error}. It is tried again.",
+      "declined": "Not allowed",
+      "declinedNote": "{guardian} didn't allow sending records to this store. Nothing was added or sent, and the key and secret you entered were deleted.",
+      "withdrawn": "Withdrawn by {guardian}",
+      "withdrawnNote": "{guardian} withdrew this. Nothing more is sent, and the store was asked to void {count} records.",
+      "withdrawing": "{guardian} withdrew this. Nothing more is sent, and the store is asked to void what it received the next time records are sent.",
+      "withdrawnVoidFailed": "{guardian} withdrew this. Nothing more is sent. The store was asked to void {count} records, then voiding stopped: {error}",
+      "withdrawnBeforeAdded": "{guardian} withdrew this before the store was added. Nothing was sent, and the key and secret you entered were deleted.",
+      "drop": "Don't add it",
+      "dismiss": "Dismiss",
+      "noGuardian": "Link a guardian in Settings first, then ask them to allow this store."
+    }
+  },
+  "panelLink": {
+    "title": "Open this interview?",
+    "body": "This link opens an interview hosted at {host}. Alexandria will contact that server, and it will see your network address.",
+    "open": "Open interview"
   }
 }

@@ -30,6 +30,9 @@ impl Role {
 pub struct Message {
     pub role: Role,
     pub content: String,
+    /// An explicitly selected, metadata-free PNG encoded as base64.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_png: Option<String>,
 }
 
 impl Message {
@@ -37,6 +40,7 @@ impl Message {
         Self {
             role: Role::System,
             content: content.into(),
+            image_png: None,
         }
     }
 
@@ -44,6 +48,7 @@ impl Message {
         Self {
             role: Role::User,
             content: content.into(),
+            image_png: None,
         }
     }
 
@@ -51,6 +56,7 @@ impl Message {
         Self {
             role: Role::Assistant,
             content: content.into(),
+            image_png: None,
         }
     }
 }
@@ -63,14 +69,45 @@ pub struct ChatRequest {
     pub max_output_tokens: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub temperature: Option<f32>,
+    /// A JSON schema the answer must follow. Adapters whose protocol can
+    /// enforce one send it; the plan route cannot and never does. Either
+    /// way the caller validates the answer itself: a server may accept the
+    /// field and ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_schema: Option<OutputSchema>,
+    /// How many leading messages form a stable prefix that later requests
+    /// repeat byte for byte: the instructions and the attached lesson text.
+    /// Adapters whose protocol takes an explicit cache marker put one at
+    /// the end of that prefix; the others send exactly what they would
+    /// without it. Zero asks for nothing.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cache_prefix: usize,
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
+}
+
+/// A named JSON schema for structured output. Written for strict mode:
+/// every object lists all its properties as required and sets
+/// `additionalProperties: false`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OutputSchema {
+    pub name: String,
+    pub schema: serde_json::Value,
 }
 
 /// Token counts as the provider reported them. Missing values stay missing;
 /// nothing here is estimated.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Usage {
+    /// Every input token, cached or not.
     pub input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
+    /// The part of `input_tokens` the provider read from its prompt cache,
+    /// when it says.
+    #[serde(default)]
+    pub cached_input_tokens: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -283,6 +283,10 @@ fn apple_sysctl(name: &str) -> Option<String> {
 /// - **DCUtR**: Upgrade relayed connections to direct connections
 #[derive(NetworkBehaviour)]
 pub struct AlexandriaBehaviour {
+    /// Connection caps for this platform (see [`super::connection_limits`]).
+    /// First, so a refused connection is refused before any other
+    /// behaviour builds a handler for it.
+    pub connection_limits: libp2p::connection_limits::Behaviour,
     pub gossipsub: gossipsub::Behaviour,
     pub kademlia: kad::Behaviour<MemoryStore>,
     pub identify: identify::Behaviour,
@@ -449,6 +453,9 @@ pub enum SwarmCommand {
     ConnectPeer {
         peer: PeerId,
         addrs: Vec<libp2p::Multiaddr>,
+        /// The peer is one of the person's paired devices (or is being
+        /// paired), so it is exempt from the connection caps.
+        paired_device: bool,
         reply: mpsc::Sender<Result<(), NetworkError>>,
     },
     /// Shutdown the node.
@@ -565,6 +572,14 @@ async fn start_configured_node(
     // when behind NAT. It requires noise + yamux for the relay hop.
     diag::log("start_node: building swarm...");
 
+    // Relays stay connected whatever the connection caps (see
+    // `super::connection_limits`). A loopback fixture dials no relays.
+    let exempt_relays: Vec<PeerId> = if loopback_only {
+        Vec::new()
+    } else {
+        super::discovery::relay_peer_ids().into_iter().collect()
+    };
+
     #[cfg(desktop)]
     let mut swarm = SwarmBuilder::with_existing_identity(keypair.clone())
         .with_tokio()
@@ -578,7 +593,7 @@ async fn start_configured_node(
         .with_relay_client(noise::Config::new, yamux::Config::default)
         .map_err(|e| NetworkError::SwarmBuild(format!("relay client: {e}")))?
         .with_behaviour(|key, relay_behaviour| {
-            build_behaviour(key, peer_id, relay_behaviour, dht_server)
+            build_behaviour(key, peer_id, relay_behaviour, dht_server, exempt_relays)
         })
         .map_err(|e| NetworkError::SwarmBuild(e.to_string()))?
         .with_swarm_config(|c| c.with_idle_connection_timeout(Duration::from_secs(300)))
@@ -617,7 +632,7 @@ async fn start_configured_node(
         let builder = builder
             .with_behaviour(|key, relay_behaviour| {
                 diag::log("start_node: inside build_behaviour callback");
-                build_behaviour(key, peer_id, relay_behaviour, dht_server)
+                build_behaviour(key, peer_id, relay_behaviour, dht_server, exempt_relays)
             })
             .map_err(|e| {
                 diag::log(&format!("start_node: with_behaviour FAILED: {e}"));
@@ -660,7 +675,7 @@ async fn start_configured_node(
         let builder = builder
             .with_behaviour(|key, relay_behaviour| {
                 diag::log("start_node: inside build_behaviour callback");
-                build_behaviour(key, peer_id, relay_behaviour, dht_server)
+                build_behaviour(key, peer_id, relay_behaviour, dht_server, exempt_relays)
             })
             .map_err(|e| {
                 diag::log(&format!("start_node: with_behaviour FAILED: {e}"));
@@ -887,6 +902,7 @@ fn build_behaviour(
     peer_id: PeerId,
     relay_behaviour: relay::client::Behaviour,
     contribute: bool,
+    exempt_relays: Vec<PeerId>,
 ) -> Result<AlexandriaBehaviour, Box<dyn std::error::Error + Send + Sync>> {
     diag::log("build_behaviour: creating gossipsub config...");
 
@@ -1080,7 +1096,13 @@ fn build_behaviour(
 
     diag::log("build_behaviour: all sub-behaviours created OK");
 
+    let connection_limits = super::connection_limits::build_connection_limits(
+        super::connection_limits::PlatformProfile::current(),
+        exempt_relays,
+    );
+
     Ok(AlexandriaBehaviour {
+        connection_limits,
         gossipsub,
         kademlia,
         identify,
@@ -1193,6 +1215,25 @@ enum InboundCompletion {
     ),
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     DhtRecords(Result<DhtRecordRows, String>),
+    /// PeerIds of the paired devices, exempt from the connection caps.
+    PairedDevices(Result<Vec<PeerId>, String>),
+}
+
+/// Reload the paired devices exempt from the connection caps. Best-effort:
+/// skipped when the job set is full; the next refresh catches up.
+fn spawn_paired_device_load(jobs: &mut JoinSet<InboundCompletion>, db: &Option<InboundDatabase>) {
+    let Some(inbound_db) = db.clone() else { return };
+    inbound::try_spawn_bounded(jobs, MAX_INBOUND_REQUEST_JOBS, async move {
+        InboundCompletion::PairedDevices(
+            inbound_db
+                .run("p2p.paired-devices", |database| {
+                    // A stored id that does not parse cannot match a connection.
+                    super::sync::paired_peer_ids(database.conn())
+                        .map(|ids| ids.iter().filter_map(|id| id.parse().ok()).collect())
+                })
+                .await,
+        )
+    });
 }
 
 /// Persisted `(key, value)` rows of the desktop DHT record mirror.
@@ -1340,6 +1381,17 @@ async fn swarm_event_loop(
     let mut relay_reservations_requested: std::collections::HashSet<libp2p::PeerId> =
         std::collections::HashSet::new();
 
+    // Peers exempt from the connection caps: the relays the behaviour was
+    // built with, plus paired devices loaded now and refreshed with the
+    // Kademlia bootstrap.
+    let mut exempt_peers =
+        super::connection_limits::ExemptPeers::new(relay_peer_ids.iter().copied());
+    spawn_paired_device_load(&mut inbound_requests, &db);
+
+    // Recent peer-exchange dials: per-peer cooldowns and the dial budget.
+    let mut peer_exchange_dials =
+        super::peer_exchange::DialRecord::new(*swarm.local_peer_id(), loopback_only);
+
     // Auto-discovered relays (connectivity only): nodes that contribute
     // advertise under the relay namespace; we adopt a capped, reputation
     // -scored subset and request reservations from them via the same
@@ -1398,39 +1450,52 @@ async fn swarm_event_loop(
         }
     }
 
-    /// Helper: handle an incoming peer exchange message.
-    fn handle_peer_exchange(swarm: &mut Swarm<AlexandriaBehaviour>, data: &[u8]) {
+    /// Helper: handle an incoming peer exchange message. Returns how
+    /// gossipsub should treat it: an announcement that does not name its
+    /// signer is ignored (not forwarded, not scored against the forwarder).
+    fn handle_peer_exchange(
+        swarm: &mut Swarm<AlexandriaBehaviour>,
+        record: &mut super::peer_exchange::DialRecord,
+        signer: Option<PeerId>,
+        data: &[u8],
+    ) -> gossipsub::MessageAcceptance {
+        use super::peer_exchange::PlannedDials;
+
+        let Some(signer) = signer else {
+            return gossipsub::MessageAcceptance::Ignore;
+        };
         let msg: PeerExchangeMessage = match decode_peer_exchange(data) {
             Ok(m) => m,
             Err(e) => {
                 log::debug!("Peer exchange: invalid message: {e}");
-                return;
+                return gossipsub::MessageAcceptance::Ignore;
             }
         };
-        let peer_id: PeerId = match msg.peer_id.parse() {
-            Ok(p) => p,
-            Err(_) => return,
+        let dials = match record.plan_dials(
+            &signer,
+            &msg,
+            |peer| swarm.is_connected(peer),
+            std::time::Instant::now(),
+        ) {
+            PlannedDials::NotBound => {
+                log::debug!("Peer exchange: announcement does not name its signer; ignored");
+                return gossipsub::MessageAcceptance::Ignore;
+            }
+            PlannedDials::Bound(dials) => dials,
         };
-        if peer_id == *swarm.local_peer_id() {
-            return; // ignore our own messages
+        if !dials.is_empty() {
+            diag::log(&format!(
+                "Peer exchange: discovered {signer}, dialing {} of {} addrs",
+                dials.len(),
+                msg.addresses.len()
+            ));
         }
-        if swarm.is_connected(&peer_id) {
-            return; // already connected
-        }
-        diag::log(&format!(
-            "Peer exchange: discovered {} with {} addrs, dialing...",
-            msg.peer_id,
-            msg.addresses.len()
-        ));
-        // Try to dial each address
-        for addr_str in &msg.addresses {
-            if let Ok(addr) = addr_str.parse::<libp2p::Multiaddr>() {
-                let dial_addr = addr.with(libp2p::multiaddr::Protocol::P2p(peer_id));
-                if let Err(e) = swarm.dial(dial_addr.clone()) {
-                    log::debug!("Peer exchange: dial {dial_addr} failed: {e}");
-                }
+        for addr in dials {
+            if let Err(e) = swarm.dial(addr) {
+                log::debug!("Peer exchange: dial to {signer} failed: {e}");
             }
         }
+        gossipsub::MessageAcceptance::Accept
     }
 
     /// Helper: persist a peer's addresses to the DB so we can reconnect on next startup.
@@ -1483,7 +1548,12 @@ async fn swarm_event_loop(
                         let _ = swarm.behaviour_mut().vc_fetch.send_response(channel, response);
                     }
                     Ok(InboundCompletion::DeviceSync(channel, response)) => {
+                        // An accepted exchange may have completed a pairing.
+                        let accepted = matches!(response, SyncResponse::Ok { .. });
                         let _ = swarm.behaviour_mut().device_sync.send_response(channel, response);
+                        if accepted {
+                            spawn_paired_device_load(&mut inbound_requests, &db);
+                        }
                     }
                     Ok(InboundCompletion::Guardian(channel, response)) => {
                         let _ = swarm.behaviour_mut().guardian.send_response(channel, response);
@@ -1528,6 +1598,13 @@ async fn swarm_event_loop(
                     #[cfg(not(any(target_os = "ios", target_os = "android")))]
                     Ok(InboundCompletion::DhtRecords(Err(error))) => {
                         log::warn!("DHT server: record mirror not loaded: {error}");
+                    }
+                    Ok(InboundCompletion::PairedDevices(Ok(peers))) => {
+                        exempt_peers
+                            .replace_paired(peers, &mut swarm.behaviour_mut().connection_limits);
+                    }
+                    Ok(InboundCompletion::PairedDevices(Err(error))) => {
+                        log::debug!("paired devices not loaded for connection caps: {error}");
                     }
                     Err(error) => {
                         if !error.is_cancelled() {
@@ -1602,6 +1679,7 @@ async fn swarm_event_loop(
             // Periodic Kademlia bootstrap
             _ = kad_bootstrap_interval.tick(), if !loopback_only => {
                 let _ = swarm.behaviour_mut().kademlia.bootstrap();
+                spawn_paired_device_load(&mut inbound_requests, &db);
             }
             // Initial provider publish shortly after startup
             _ = &mut provider_initial, if !loopback_only && !initial_provider_done => {
@@ -1824,7 +1902,11 @@ async fn swarm_event_loop(
                             .get_record(kad::RecordKey::new(&key));
                         pending_get_queries.insert(qid, (reply, Vec::new()));
                     }
-                    Some(SwarmCommand::ConnectPeer { peer, addrs, reply }) => {
+                    Some(SwarmCommand::ConnectPeer { peer, addrs, paired_device, reply }) => {
+                        if paired_device {
+                            exempt_peers
+                                .add_paired(peer, &mut swarm.behaviour_mut().connection_limits);
+                        }
                         let mut dialed = false;
                         for addr in addrs {
                             let dial_addr =
@@ -1887,17 +1969,23 @@ async fn swarm_event_loop(
 
                         // Peer exchange messages are NOT signed envelopes —
                         // handle them separately before the validation
-                        // pipeline. We Accept them so gossipsub propagates
-                        // and the peer-exchange handler does the rest.
+                        // pipeline. An announcement naming its gossip
+                        // signer is Accepted so gossipsub propagates it;
+                        // any other is Ignored.
                         if topic == TOPIC_PEER_EXCHANGE {
-                            handle_peer_exchange(&mut swarm, &message.data);
+                            let acceptance = handle_peer_exchange(
+                                &mut swarm,
+                                &mut peer_exchange_dials,
+                                message.source,
+                                &message.data,
+                            );
                             let _ = swarm
                                 .behaviour_mut()
                                 .gossipsub
                                 .report_message_validation_result(
                                     &message_id,
                                     &propagation_source,
-                                    gossipsub::MessageAcceptance::Accept,
+                                    acceptance,
                                 );
                             continue;
                         }
@@ -2552,8 +2640,9 @@ async fn swarm_event_loop(
                                             }).await;
                                             let response = match result {
                                                 Ok(((response, notification), session)) => {
-                                                    if notification.is_some() {
-                                                        let _ = events.send(P2pEvent::GuardianLinked { session, notification }).await;
+                                                    let approvals_changed = matches!(response, GuardianResponse::Acknowledged { approvals_changed: true, .. });
+                                                    if notification.is_some() || approvals_changed {
+                                                        let _ = events.send(P2pEvent::GuardianNotified { session, notification, approvals_changed }).await;
                                                     }
                                                     response
                                                 }
@@ -2983,6 +3072,26 @@ impl P2pNode {
         peer: PeerId,
         addrs: Vec<libp2p::Multiaddr>,
     ) -> Result<(), NetworkError> {
+        self.send_connect(peer, addrs, false).await
+    }
+
+    /// Dial one of the person's paired devices, or a device being paired.
+    /// Like [`Self::connect_peer`], and the peer is exempt from the
+    /// connection caps from now on.
+    pub async fn connect_paired_device(
+        &self,
+        peer: PeerId,
+        addrs: Vec<libp2p::Multiaddr>,
+    ) -> Result<(), NetworkError> {
+        self.send_connect(peer, addrs, true).await
+    }
+
+    async fn send_connect(
+        &self,
+        peer: PeerId,
+        addrs: Vec<libp2p::Multiaddr>,
+        paired_device: bool,
+    ) -> Result<(), NetworkError> {
         if !self.running {
             return Err(NetworkError::NotRunning);
         }
@@ -2991,6 +3100,7 @@ impl P2pNode {
             .send(SwarmCommand::ConnectPeer {
                 peer,
                 addrs,
+                paired_device,
                 reply: reply_tx,
             })
             .await

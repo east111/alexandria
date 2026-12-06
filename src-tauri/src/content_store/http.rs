@@ -221,14 +221,35 @@ mod tests {
         let address = listener.local_addr().expect("test server address");
         tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.expect("accept test request");
-            let mut request = [0_u8; 1024];
-            let _ = stream.read(&mut request).await.expect("read test request");
+            // Read the whole request head before answering. Closing with
+            // request bytes still unread makes the kernel reset the
+            // connection, and a reset can reach the client before it has
+            // read the response.
+            let mut request = Vec::new();
+            let mut chunk = [0_u8; 1024];
+            while !request.windows(4).any(|end| end == b"\r\n\r\n") {
+                let read = stream.read(&mut chunk).await.expect("read test request");
+                if read == 0 {
+                    return;
+                }
+                request.extend_from_slice(&chunk[..read]);
+            }
             stream
                 .write_all(&response)
                 .await
                 .expect("write test response");
         });
         format!("http://{address}/content")
+    }
+
+    /// An address nothing listens on: a port the system just handed out and
+    /// took back, not a fixed one assumed free.
+    fn refused_address() -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind spare port");
+        format!(
+            "http://{}",
+            listener.local_addr().expect("spare port address")
+        )
     }
 
     #[test]
@@ -312,15 +333,20 @@ mod tests {
     #[tokio::test]
     async fn fetch_from_unreachable_url_fails() {
         let client = HttpClient::new(Duration::from_millis(100)).unwrap();
-        let result = client.fetch_by_url("http://127.0.0.1:1/nope").await;
+        let result = client
+            .fetch_by_url(&format!("{}/nope", refused_address()))
+            .await;
         assert!(result.is_err());
     }
 
     #[tokio::test]
     async fn exact_fetch_reports_redirects_instead_of_following_them() {
         let url = serve_once(
-            b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/elsewhere\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                .to_vec(),
+            format!(
+                "HTTP/1.1 302 Found\r\nLocation: {}/elsewhere\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                refused_address()
+            )
+            .into_bytes(),
         )
         .await;
         let client = HttpClient::new(Duration::from_secs(2)).expect("client");

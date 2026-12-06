@@ -46,9 +46,16 @@ function catalog(loc) {
 // Key prefixes shipped English-only for now. Each needs a reason and an owner
 // in the comment, so "temporary" stays visible.
 const PENDING_TRANSLATION = [
+  // Hosted attempts (assessment hardening ticket 10): English-only until the
+  // next learner translation pass; renders via the i18n fallback.
+  'learn.hosted',
+  'organisations.requests.assessment.assessHosted',
   // Sentinel probes after an attempt (trust profiles ticket 07): English-only
   // until the next learner translation pass; renders via the i18n fallback.
   'learn.assessment.probe',
+  // Session-bound attestation note on the assessment result (credential
+  // trust ticket 06): English-only until the next learner translation pass.
+  'learn.assessment.sessionBoundEvidence',
   // Jev goal entry: English fallback pending the next learner translation pass.
   'goals.picker.learningGoal',
   'goals.picker.goalPlaceholder',
@@ -64,6 +71,9 @@ const PENDING_TRANSLATION = [
   // Explicit diagnostics entry/exit surface. English fallback is temporary
   // pending the next catalog translation and native-speaker review pass.
   'common.diagnostics.',
+  // Resume upload with no readable text: English-only until the next
+  // learner translation pass; renders via the i18n fallback.
+  'skills.bootstrap.noTextFromFile',
   // Talent-index consent surface (EE Phase 2). Shipped English-only pending a
   // `npm run i18n:translate` pass; renders in English via the i18n fallback.
   'profile.talentIndex.',
@@ -85,21 +95,80 @@ const PENDING_TRANSLATION = [
   'credentials.detail.trust',
   // Local status-evidence limitation note. English-only pending a translate pass.
   'credentials.detail.statusEvidence',
+  // The organisation's issuance policy shown with an assessment request and
+  // the picker's refusals (credential trust ticket 18). English-only pending
+  // the next learner translation pass; renders via the i18n fallback.
+  'organisations.requests.assessment.policy.',
+  'organisations.requests.assessment.meetsPolicy',
+  'organisations.requests.assessment.refusedOption',
+  'organisations.requests.assessment.refusedNote',
+  'organisations.requests.assessment.refusal.',
+  'learn.assessment.requestIntro',
+  'learn.assessment.requestCameraNote',
+  'learn.assessment.requestAttestationNote',
+  // Suspension check in the proof panel (credential trust ticket 15).
+  // English-only pending a translate pass.
+  'credentials.detail.suspended',
+  // Camera coverage on the integrity section (credential trust ticket 17).
+  // English-only pending a translate pass.
+  'credentials.detail.cameraCoverage',
   // Exact course-completion policy and manual endorsement exchange. English
   // fallback is temporary pending the next instructor/learner translation pass.
   'instructor.compose.policy',
   'instructor.compose.blockerPolicyUnsaved',
   'instructor.inbox.endorsement',
   'courses.completion.endorsement',
-  // Interview assistant and participant caption consent. English-only until
-  // the next translation pass; consent copy should be prioritised in that pass.
-  'interviews.',
-  'tutoring.captions.',
-  'nav.primary.interviews',
+  // The package player (learning standards ticket 06): label, table of
+  // contents, self-reported result, blocked-capability notices. English-only
+  // until the next learner translation pass; the label's safety wording is
+  // worth prioritising there.
+  'learn.package.',
+  'learn.player.elementType.package',
+  // Adding a standards package in the course editor and opening a package
+  // file (learning standards ticket 07): summary, refusal reasons,
+  // redistribution confirmation, preview. English-only until the next
+  // instructor translation pass; the redistribution confirmation is a
+  // licensing statement and worth prioritising there.
+  'instructor.package.',
+  'instructor.elementTypes.package',
+  'instructor.compose.blockerUnattachedPackages',
+  'learn.packageFile.',
+  // Companion-attested wording (assessment hardening ticket 03): pairing no
+  // longer claims to make an attempt device-attested, and a role or request
+  // that requires a verified device says to take it on a phone. English-only
+  // pending the next learner translation pass; the stale translations of the
+  // reworded pairing strings were removed so they cannot keep the old claim.
+  'sentinel.companion.pairToggle',
+  'sentinel.companion.cardDescription',
+  'sentinel.companion.offerNote',
+  'sentinel.companion.paired',
+  'credentials.detail.integrityCompanionAttested',
+  'learn.assessment.verifiedDevice',
+  // Answer custody (assessment hardening ticket 05): where a credential's
+  // answers were held, the role form's custody line and a request that needs
+  // issuer custody. English-only pending the next translation pass.
+  'credentials.detail.custody',
+  // Who computed the score and the level the issuer verified (assessment
+  // hardening review fixes, story 2). English-only pending the next
+  // translation pass.
+  'credentials.detail.gradedBy',
+  'credentials.detail.issuerLevelLabel',
+  'credentials.detail.assuranceLevel.',
+  'dashboard.sponsor.roleModal.custodyDevice',
+  'organisations.requests.assessment.policy.custodyIssuer',
   // Not-found page for stale deep links, added when retired route redirects
   // were deleted. English-only pending a translate pass; renders in English
   // via the i18n fallback.
   'common.notFound.',
+  // Record destinations and their consent screen (learning standards ticket
+  // 16). English-only pending a translate pass; consent copy should be
+  // prioritised in that pass.
+  'organisations.records.',
+  // Activity log view, signed export and deletion (learning standards ticket
+  // 15). English-only pending the next learner translation pass; the delete
+  // confirmation says what happens to unsent records, so prioritise it.
+  'dashboard.activityLog.',
+  'nav.userMenu.activityLog',
 ]
 
 const isPending = (key) => PENDING_TRANSLATION.some((p) => key.startsWith(p))

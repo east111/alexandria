@@ -144,19 +144,132 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
     // Backend flags raised before a session's chain starts, committed after
     // the trust profile selection. See `crate::sentinel::snapshots`.
     (40, "integrity_pending_flags", include_str!("integrity_pending_flags.sql")),
+    // Personal key rotation is deleted: the key registry keeps only the key
+    // bound to an identifier that is not self-resolving, with no validity
+    // window or rotated-by link, and refuses a row without a key.
+    (41, "key_registry_lookup_only", include_str!("key_registry_lookup_only.sql")),
+    // A status list's copies are ordered by their own signed `validFrom`
+    // (unix seconds), never by `version`, which is this device's change
+    // counter for lists it issues. Set when a list is signed here or
+    // received by gossip or fetch; NULL until then.
+    (42, "status_list_valid_from", "ALTER TABLE credential_status_lists ADD COLUMN valid_from INTEGER;"),
+    // Credential requests as verified when pulled, and the request's issuance
+    // policy on an attempt started from one, so its floor and probe policy
+    // apply the way a sponsor role's do. See `crate::commands::exchange`.
+    (43, "exchange_requests", include_str!("exchange_requests.sql")),
+    // Standards packages: each archive's hash, standard and parsed activity
+    // tree, and whether the archive is a draft kept outside the served store
+    // or has moved into it. See `crate::packages`.
+    (44, "packages", include_str!("packages.sql")),
+    // Package attempts and their run-time state, device-local, plus the
+    // triggers that keep a package element from ever being graded,
+    // skill-tagged or given grading configuration. See
+    // `crate::packages::attempts`.
+    (45, "package_attempts", include_str!("package_attempts.sql")),
+    // Learning records the app writes about the learner's own activity, the
+    // per-recipient outbox the sending code fills, and the creator DID their
+    // activity identifiers are anchored to. See `crate::learning_records`.
+    (46, "learning_records", include_str!("learning_records.sql")),
+    // Record sending: the recipients the learner approved and each one's
+    // scope and identifier, the stores the learner named with the
+    // credentials they issued, and the learner-readable access log of every
+    // send. See `crate::record_sending`.
+    (47, "record_sending", include_str!("record_sending.sql")),
+    // cmi5 sessions: each launch of an assignable unit, the statements its
+    // on-device endpoint accepted or the launching system wrote, and the
+    // xAPI documents cmi5 needs. See `crate::packages::attempts::cmi5`.
+    (48, "cmi5_sessions", include_str!("cmi5_sessions.sql")),
+    // Stored plugin references name the plugin (manifest id + minimum
+    // version) instead of its manifest hash. See `crate::plugins::identity`.
+    (49, "plugin_identity", include_str!("plugin_identity.sql")),
+    // Each graded bank item records the manifest hash of the plugin version
+    // that graded it, so an adaptive credential can name it.
+    (50, "attempt_item_manifest", "ALTER TABLE attempt_items ADD COLUMN plugin_manifest_cid TEXT;"),
+    // The App Attest key id an attested hosted attempt registered at open,
+    // so it survives an app restart. See `crate::assessment::hosted::keys`.
+    (51, "hosted_attempt_keys", include_str!("hosted_attempt_keys.sql")),
+    // Deleting an activity log record leaves a tombstone, so a writer that
+    // reports the same event again does not bring it back.
+    (52, "learning_record_tombstones", include_str!("learning_record_tombstones.sql")),
+    // One guardian approval queue for every kind of request (a model
+    // connection, a record destination, an organisation grant), replacing
+    // the model-connection-only tables. See `crate::guardian_approval`.
+    (53, "guardian_approvals", include_str!("guardian_approvals.sql")),
+    // What a supervised profile's waiting requests need on this device: a
+    // record destination's address and credentials, an organisation grant's
+    // choices.
+    (54, "guardian_approval_subjects", include_str!("guardian_approval_subjects.sql")),
+    // The per-recipient outbox for statements cmi5 units write on their own,
+    // which are not learning records. See `crate::record_sending::outbox`.
+    (55, "unit_statement_outbox", include_str!("unit_statement_outbox.sql")),
+    // A status list keeps the issuer's signed document in place of the old
+    // bare signature, and says whether this device issues it or holds a copy
+    // received by gossip or fetch. See `crate::credentials::status_list`.
+    (56, "status_list_documents", include_str!("status_list_documents.sql")),
+    // The last scorecard a panelist sent to Cloud for this seat, and when it
+    // arrived, so the review keeps showing it across reloads and offline.
+    (
+        57,
+        "interview_panel_sent_scorecard",
+        MIGRATION_057_INTERVIEW_PANEL_SENT_SCORECARD,
+    ),
+    // What the search palette remembers, on this device only. See
+    // `crate::search_history`.
+    (58, "search_history", include_str!("search_history.sql")),
+    // The lesson the learner last opened in each enrolment, so the player
+    // reopens it on any of their devices: the column travels with the
+    // enrolment rows device sync already sends. No new synced table.
+    (59, "enrollment_last_lesson", "ALTER TABLE enrollments ADD COLUMN last_element_id TEXT;"),
+    // Each interview participant answers their own choices on their own
+    // device: voice checks join the recorded choices, with where they were
+    // given (own device or a hand-over on the interviewer's), the panel
+    // member id devices share, and which participant is this device.
+    (
+        60,
+        "interview_consent_provenance",
+        MIGRATION_060_INTERVIEW_CONSENT_PROVENANCE,
+    ),
+    // How much of a chat answer's input the provider read from its prompt
+    // cache, when it said. See `crate::ai_chat::store`.
+    (61, "chat_message_cached_input", "ALTER TABLE chat_messages ADD COLUMN cached_input_tokens INTEGER;"),
+    // Whether a chat thread's title is the placeholder from its first
+    // message, a name asked of the model after the first exchange, or one
+    // the person typed. A typed title is never replaced. See
+    // `crate::ai_chat::title`.
+    (62, "chat_title_origin", include_str!("chat_title_origin.sql")),
+    // How far down a text lesson the learner has read on this device, per
+    // profile. Device-only: outside SYNCABLE_TABLES, settings sync and the
+    // guardian snapshot.
+    (63, "reading_positions", include_str!("reading_positions.sql")),
+    (64, "ranked_keyword_search", alexandria_studio::keyword_search::SCHEMA),
+    (65, "meaning_search_vectors", include_str!("meaning_search.sql")),
+    (66, "enrollment_bookmarks", include_str!("enrollment_bookmarks.sql")),
+    (67, "authenticated_interview_choices", include_str!("authenticated_interview_choices.sql")),
     // Family learning and per-recipient guardian access: paused links and
     // fresh-start watermarks, outbound delivery queue, per-attempt assessment
     // disclosures, one-time selective shares, sanitized activity items, child
     // notebook identities, offline family planner, observations, goals,
     // private saved questions, and child safety tables.
-    (41, "guardian_family_learning", include_str!("guardian_family_learning.sql")),
-    (42, "guardian_notebook_covers", include_str!("guardian_notebook_covers.sql")),
-    (43, "safety_delivery", include_str!("safety_delivery.sql")),
-    (44, "guardian_link_offers", include_str!("guardian_link_offers.sql")),
-    (45, "guardian_assessment_breakdown", include_str!("guardian_assessment_breakdown.sql")),
-    (46, "family_planner_receipts", include_str!("family_planner_receipts.sql")),
-    (47, "guardian_offer_identity", include_str!("guardian_offer_identity.sql")),
+    (68, "guardian_family_learning", include_str!("guardian_family_learning.sql")),
+    (69, "guardian_notebook_covers", include_str!("guardian_notebook_covers.sql")),
+    (70, "safety_delivery", include_str!("safety_delivery.sql")),
+    (71, "guardian_link_offers", include_str!("guardian_link_offers.sql")),
+    (72, "guardian_assessment_breakdown", include_str!("guardian_assessment_breakdown.sql")),
+    (73, "family_planner_receipts", include_str!("family_planner_receipts.sql")),
+    (74, "guardian_offer_identity", include_str!("guardian_offer_identity.sql")),
 ];
+
+const MIGRATION_060_INTERVIEW_CONSENT_PROVENANCE: &str = r#"
+ALTER TABLE interview_participants ADD COLUMN consent_voice INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE interview_participants ADD COLUMN consent_source TEXT CHECK (consent_source IS NULL OR consent_source IN ('own_device', 'hand_over'));
+ALTER TABLE interview_participants ADD COLUMN member_id TEXT;
+ALTER TABLE interview_participants ADD COLUMN this_device INTEGER NOT NULL DEFAULT 0;
+"#;
+
+const MIGRATION_057_INTERVIEW_PANEL_SENT_SCORECARD: &str = r#"
+ALTER TABLE interview_sessions ADD COLUMN sent_scorecard_json TEXT CHECK (sent_scorecard_json IS NULL OR json_valid(sent_scorecard_json));
+ALTER TABLE interview_sessions ADD COLUMN sent_scorecard_at TEXT;
+"#;
 
 pub(crate) const MIGRATION_018_CALL_KINDS: &str = r#"
 ALTER TABLE tutoring_sessions ADD COLUMN kind TEXT NOT NULL DEFAULT 'tutoring'
@@ -889,7 +1002,7 @@ CREATE TABLE integrity_sessions (
     ended_at TEXT,
     critical_count INTEGER NOT NULL DEFAULT 0,
     warning_count INTEGER NOT NULL DEFAULT 0,
-    assurance_level TEXT NOT NULL DEFAULT 'local',                                             -- local|device_attested (verified again at issuance)
+    assurance_level TEXT NOT NULL DEFAULT 'local',                                             -- local|companion_attested|device_attested (verified again at issuance)
     commitment_root TEXT,
     anchor_ref TEXT,
     purpose TEXT NOT NULL DEFAULT 'assessment' CHECK (purpose IN ('assessment', 'interview'))

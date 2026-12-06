@@ -9,6 +9,12 @@
  * With no Cloud set for the network the inbox would be empty for a reason
  * that has nothing to do with whether anyone asked, so that is said plainly
  * instead of showing an empty inbox.
+ *
+ * Interview invitations and offers are answered on the Interviews page; this
+ * section links there and keeps access, sharing and the panel-link field.
+ *
+ * Record destinations sit below, outside the switch: sending records to a
+ * store the learner names needs no organisation and no Cloud.
  */
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
@@ -19,6 +25,8 @@ import { useSettings } from '@/composables/useSettings'
 import { AppButton, AppInput, AppSwitch } from '@/components/ui'
 import OrgRequests from './OrgRequests.vue'
 import OrgAccess from './OrgAccess.vue'
+import RecordDestinations from '@/components/records/RecordDestinations.vue'
+import { CANDIDATE_INTERVIEWS_PATH } from '@/utils/candidateInterviews'
 
 const ENABLED_KEY = 'organisations.enabled'
 
@@ -126,9 +134,24 @@ onMounted(async () => {
     </div>
 
     <template v-else-if="cloud">
+      <!-- Invitations, interviews and offers have their own page. -->
+      <div class="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card p-4" data-testid="interviews-link">
+        <span class="min-w-0 flex-1">
+          <span class="block text-sm font-medium text-foreground">{{ t('organisations.settings.interviewsTitle') }}</span>
+          <span class="block text-xs text-muted-foreground">{{ t('organisations.settings.interviewsDesc') }}</span>
+        </span>
+        <AppButton variant="outline" class="min-h-11 shrink-0" @click="router.push(CANDIDATE_INTERVIEWS_PATH)">
+          {{ t('organisations.settings.interviewsOpen') }}
+        </AppButton>
+      </div>
       <OrgRequests @shared="accessPanel?.refresh()" />
       <OrgAccess ref="accessPanel" :cloud-url="cloud" />
     </template>
+
+    <!-- Core, not an organisation feature: shown whatever the switch says.
+         The access panel lists sends beside the hosted entries; without it
+         on screen, the destinations panel lists them itself. -->
+    <RecordDestinations :show-log="!enabled || !cloud" />
 
     <form class="space-y-2 rounded-xl border border-border p-4" data-testid="panel-link" @submit.prevent="openPanelLink">
       <p class="text-sm font-medium text-foreground">{{ t('organisations.settings.panelTitle') }}</p>

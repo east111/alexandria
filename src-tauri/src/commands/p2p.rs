@@ -168,15 +168,24 @@ pub async fn p2p_start(app: AppHandle, state: State<'_, AppState>) -> Result<Str
                             crate::p2p::types::P2pEvent::StatusChanged(status) => {
                                 log::debug!("P2P: {} peers", status.connected_peers);
                             }
-                            crate::p2p::types::P2pEvent::GuardianLinked {
+                            crate::p2p::types::P2pEvent::GuardianNotified {
                                 session,
-                                notification: Some(recorded),
+                                notification,
+                                approvals_changed,
                             } => {
-                                crate::notifications::announce(
-                                    &app_for_guardian,
-                                    &session,
-                                    &recorded,
-                                );
+                                if let Some(recorded) = notification {
+                                    crate::notifications::announce(
+                                        &app_for_guardian,
+                                        &session,
+                                        &recorded,
+                                    );
+                                }
+                                if approvals_changed {
+                                    crate::guardian_approval::announce_changed(
+                                        &app_for_guardian,
+                                        &session,
+                                    );
+                                }
                             }
                             crate::p2p::types::P2pEvent::SettingsSynced { session, keys } => {
                                 // A paired device changed these settings here.
@@ -245,7 +254,7 @@ pub async fn p2p_start(app: AppHandle, state: State<'_, AppState>) -> Result<Str
                 let extras: Vec<crate::p2p::discovery::ExtraRelay> = extras_raw
                     .and_then(|raw| serde_json::from_value(raw).ok())
                     .unwrap_or_default();
-                crate::p2p::discovery::set_extra_relays(extras);
+                crate::p2p::discovery::apply_extra_relays(extras).await;
                 // Contributing (relay-serving + DHT-serving) is desktop-only.
                 // Mobile stays a pure client regardless of the stored setting:
                 // backgrounded apps churn the routing table and can't be
@@ -463,7 +472,7 @@ pub async fn save_extra_relays(
 
     // Apply to the live discovery surface so availability/bootstrap pick
     // it up without a restart (circuit reservations come on next start).
-    crate::p2p::discovery::set_extra_relays(relays.clone());
+    crate::p2p::discovery::apply_extra_relays(relays.clone()).await;
     Ok(relays)
 }
 

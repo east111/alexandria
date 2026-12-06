@@ -8,8 +8,12 @@
 //! - [`manifest`] — parse + validate the signed `manifest.json`.
 //! - [`verifier`] — verify Ed25519 signatures against the author's DID-Key
 //!   and compute the content-addressed `plugin_cid`.
+//! - [`identity`] — how stored data names a plugin (manifest id + minimum
+//!   version) and which installed version satisfies that name.
 //! - [`registry`] — on-disk bundle store + SQLite-backed install/list/uninstall
 //!   and per-plugin capability grants.
+//! - [`settings`] — validate manifest-declared plugin settings and store their
+//!   values per plugin id in `app_settings`.
 //! - [`asset_protocol`] — `plugin://` URI scheme handler with per-plugin CSP.
 //! - [`wasm_runtime`] — Wasmtime-backed grader runtime configured for
 //!   reproducible execution. Phase 2.
@@ -17,9 +21,16 @@
 pub mod asset_protocol;
 pub mod builtins;
 pub mod catalog;
+pub mod files;
+pub mod identity;
 pub mod irl_review;
+pub mod lifecycle;
 pub mod manifest;
+pub mod publisher;
 pub mod registry;
+pub mod screen_index;
+pub mod settings;
+pub mod sharing;
 pub mod verifier;
 // The grade envelope is platform-independent, so this module is always compiled.
 pub mod grade_contract;

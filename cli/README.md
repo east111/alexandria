@@ -70,7 +70,7 @@ alexandria credentials revoke urn:uuid:… --reason "issued in error"
 alexandria credentials suspend urn:uuid:… --until 2026-12-01T00:00:00Z [--reason …]
 alexandria credentials reinstate urn:uuid:…
 
-alexandria credentials export --out bundle.json       # §20.4 survivability bundle
+alexandria credentials export --out bundle.json       # survivability bundle (unlocks the vault)
 alexandria credentials verify bundle.json             # offline; `-` reads stdin
 alexandria credentials verify bundle.json --at 2026-01-01T00:00:00Z
 ```
@@ -82,9 +82,39 @@ alexandria credentials verify bundle.json --at 2026-01-01T00:00:00Z
   integrity binding and policy) stays expressible. It unlocks the vault for the
   issuer signing key, so a credential minted here is indistinguishable from one
   the app mints.
-- `verify --at` checks the bundle as of that moment: expiry, open suspension
-  windows, and which issuer key was current (so a credential signed before a
-  key rotation still verifies at a time that key was valid).
+- `export` writes a format 2.0 bundle of every credential in the vault, as the
+  app's **Export all** does. It unlocks the vault: the issuer key signs this
+  identity's own status lists again as of now. Other issuers' lists go as the
+  signed documents kept when they arrived; a list held without one is left
+  out, and a verifier reports its credentials pending. The TUI's export is the
+  same.
+- `verify` opens a bundle or share file through the verification library: a
+  status list in it counts for a credential only when that credential's issuer
+  signed it, and anything else leaves the credential pending. It counts the
+  credentials in the verification verdicts' words (Valid, Can't confirm yet,
+  Not valid; protocol specification §14.12c), then lists each Not valid
+  credential with its worst reason and each Can't confirm yet credential with
+  what is missing and one next step. Then one line per credential: where it
+  came from (issued by a named organisation, device-attested, or
+  self-reported) and its suspension state. Suspension is read from the
+  bundle's suspension lists. The JSON is the full report (`accepted`, `total`,
+  per-credential `results` with `acceptanceDecision` and `pendingReasons`,
+  and `trust`), and the exit status is 0 whatever the verdicts.
+
+  ```text
+             Total  3
+             Valid  1
+  Can't confirm yet  1
+         Not valid  1
+
+  Not valid
+  ✗ urn:uuid:…: Revoked by its issuer.
+
+  Can't confirm yet
+  ? urn:uuid:…: Status information is missing. Ask the holder for a new share file.
+  ```
+- `verify --at` checks expiry as of that moment. A `did:key` is always its own
+  key, so the time never changes which key a signature is checked against.
 
 ### Presentations
 

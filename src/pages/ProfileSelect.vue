@@ -235,7 +235,7 @@ function onKeydown(event: KeyboardEvent) {
   >
     <Starfield />
 
-    <div class="w-full max-w-3xl relative z-10">
+    <div class="w-full max-w-3xl relative">
       <header class="text-center mb-12">
         <div class="w-12 h-12 mx-auto mb-5" data-launch-target><BrandMark /></div>
         <h1 class="text-3xl font-semibold text-foreground">{{ $t('onboarding.profileSelect.heading') }}</h1>

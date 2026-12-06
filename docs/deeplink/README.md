@@ -1,7 +1,7 @@
 # Deep Linking
 
 Status: live
-Updated: 2026-10-12
+Updated: 2026-12-03
 
 Alexandria opens shared links straight into the app on all five platforms
 (macOS, Windows, Linux, iOS, Android). Two link forms resolve to the same
@@ -31,6 +31,15 @@ The whole link goes to the backend (`interview_panel_open`), which checks it,
 fetches the interview from that Alexandria Cloud, and opens the panel seat at
 `/panel/:id`.
 
+Opening an interview link contacts the server it names, so a link arriving from
+outside the app asks first. The handler reads the link without contacting
+anyone (`interview_panel_check_link`), then shows the app's confirmation dialog
+naming that server's host and saying the app will contact it, with *Open
+interview* and *Cancel*. Cancel fetches nothing and creates no session. There
+is no question when this device already holds that seat on the same server, or
+when the link is pasted under Settings → Organisations, which opens it
+directly. Desktop and phone behave the same.
+
 Received links are **queued until a profile is unlocked** and replayed the
 moment one is: a parent tapping a guardian link on a fresh install lands on the
 profile picker, and the link fires as soon as they unlock.
@@ -42,6 +51,9 @@ profile picker, and the link fires as soon as they unlock.
 - Runtime: `src/deeplink/useDeepLinks.ts` — subscribes via
   `@tauri-apps/plugin-deep-link` (`getCurrent` for cold start, `onOpenUrl` for
   warm), queues on the locked screens, replays on `onProfileReady`.
+- Interview link question: `src/deeplink/confirmInterviewLink.ts`, shown by
+  `components/organisations/InterviewLinkConfirm.vue` (mounted in `App.vue`
+  while a profile is unlocked; locking answers it with cancel).
 - Backend: `tauri-plugin-deep-link` + desktop `tauri-plugin-single-instance`
   registered in `src-tauri/src/lib.rs`; scheme declared in
   `src-tauri/tauri.conf.json` (`plugins.deep-link`).

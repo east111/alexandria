@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Randomisation: a cluster of four lessons shuffled once, a lesson to choose
+     it again from, a cluster of four shuffled on each new attempt and a
+     last lesson to choose that one again from. -->
+<manifest identifier="dev.alexandria.fixture.scorm2004-randomization" version="1.0"
+    xmlns="http://www.imsglobal.org/xsd/imscp_v1p1"
+    xmlns:adlcp="http://www.adlnet.org/xsd/adlcp_v1p3"
+    xmlns:adlseq="http://www.adlnet.org/xsd/adlseq_v1p3"
+    xmlns:imsss="http://www.imsglobal.org/xsd/imsss">
+  <metadata>
+    <schema>ADL SCORM</schema>
+    <schemaversion>2004 4th Edition</schemaversion>
+  </metadata>
+  <organizations default="randomization">
+    <organization identifier="randomization">
+      <title>Randomization</title>
+      <item identifier="once">
+        <title>Shuffled once</title>
+        <item identifier="r1" identifierref="res-r1">
+          <title>Lesson R1</title>
+        </item>
+        <item identifier="r2" identifierref="res-r2">
+          <title>Lesson R2</title>
+        </item>
+        <item identifier="r3" identifierref="res-r3">
+          <title>Lesson R3</title>
+        </item>
+        <item identifier="r4" identifierref="res-r4">
+          <title>Lesson R4</title>
+        </item>
+        <imsss:sequencing>
+          <imsss:controlMode choice="true" flow="true"/>
+          <imsss:randomizationControls reorderChildren="true" randomizationTiming="once"/>
+        </imsss:sequencing>
+      </item>
+      <item identifier="hub" identifierref="res-hub">
+        <title>Between the clusters</title>
+      </item>
+      <item identifier="each">
+        <title>Shuffled each attempt</title>
+        <item identifier="n1" identifierref="res-n1">
+          <title>Lesson N1</title>
+        </item>
+        <item identifier="n2" identifierref="res-n2">
+          <title>Lesson N2</title>
+        </item>
+        <item identifier="n3" identifierref="res-n3">
+          <title>Lesson N3</title>
+        </item>
+        <item identifier="n4" identifierref="res-n4">
+          <title>Lesson N4</title>
+        </item>
+        <imsss:sequencing>
+          <imsss:controlMode choice="true" flow="true"/>
+          <imsss:randomizationControls reorderChildren="true" randomizationTiming="onEachNewAttempt"/>
+        </imsss:sequencing>
+      </item>
+      <item identifier="end" identifierref="res-end">
+        <title>Last lesson</title>
+      </item>
+      <imsss:sequencing>
+        <imsss:controlMode choice="true" flow="true"/>
+      </imsss:sequencing>
+    </organization>
+  </organizations>
+  <resources>
+    <resource identifier="res-r1" type="webcontent" adlcp:scormType="sco" href="probe.html?act=r1">
+      <file href="probe.html"/>
+    </resource>
+    <resource identifier="res-r2" type="webcontent" adlcp:scormType="sco" href="probe.html?act=r2">
+      <file href="probe.html"/>
+    </resource>
+    <resource identifier="res-r3" type="webcontent" adlcp:scormType="sco" href="probe.html?act=r3">
+      <file href="probe.html"/>
+    </resource>
+    <resource identifier="res-r4" type="webcontent" adlcp:scormType="sco" href="probe.html?act=r4">
+      <file href="probe.html"/>
+    </resource>
+    <resource identifier="res-n1" type="webcontent" adlcp:scormType="sco" href="probe.html?act=n1">
+      <file href="probe.html"/>
+    </resource>
+    <resource identifier="res-n2" type="webcontent" adlcp:scormType="sco" href="probe.html?act=n2">
+      <file href="probe.html"/>
+    </resource>
+    <resource identifier="res-n3" type="webcontent" adlcp:scormType="sco" href="probe.html?act=n3">
+      <file href="probe.html"/>
+    </resource>
+    <resource identifier="res-n4" type="webcontent" adlcp:scormType="sco" href="probe.html?act=n4">
+      <file href="probe.html"/>
+    </resource>
+    <resource identifier="res-hub" type="webcontent" adlcp:scormType="sco" href="probe.html?act=hub">
+      <file href="probe.html"/>
+    </resource>
+    <resource identifier="res-end" type="webcontent" adlcp:scormType="sco" href="probe.html?act=end">
+      <file href="probe.html"/>
+    </resource>
+  </resources>
+</manifest>

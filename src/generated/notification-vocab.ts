@@ -15,6 +15,10 @@ export const NOTIFICATION_KINDS = [
   "guardian_learning_update",
   "guardian_safety_alert",
   "guardian_request",
+  "guardian_approval_requested",
+  "guardian_approval_allowed",
+  "guardian_approval_declined",
+  "guardian_approval_withdrawn",
   "generic",
 ] as const
 

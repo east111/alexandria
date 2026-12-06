@@ -1,10 +1,4 @@
 {
-  "consent": {
-    "identity": "Cuando ambos dispositivos terminen de vincularse, esta persona adulta recibirá tu nombre, fecha de nacimiento y la portada actual de tu cuaderno si la guardaste.",
-    "offer": "¿Permitir que {name} reciba futuras novedades de aprendizaje?",
-    "terms": "El estudiante revisa el nombre del adulto y decide si comparte futuras novedades.",
-    "waiting": "Esperando la confirmación del estudiante"
-  },
   "children": {
     "title": "Mis hijos",
     "subtitle": "Todo lo que tus hijos hacen en Alexandria, sincronizado desde sus dispositivos.",
@@ -59,19 +53,82 @@
     "noClassroomsDescription": "Las aulas a las que se una tu hijo aparecen aquí.",
     "roleJoined": "{role} · se unió {date}"
   },
-  "aiRequests": {
-    "title": "Solicitudes de modelos de IA",
-    "intro": "Solicitudes para enviar mensajes del chat a un proveedor de IA en internet. Si apruebas una, este estudiante puede usar ese proveedor en esa dirección; puedes retirar la aprobación en cualquier momento. Los modelos en el propio dispositivo o red del estudiante nunca necesitan aprobación.",
+  "requests": {
+    "title": "Solicitudes",
+    "intro": "Cuando {ward} pide usar un modelo de IA remoto, enviar registros a un almacén o compartir con una organización, la solicitud te espera aquí. No pasa nada hasta que lo permitas, y puedes retirar todo lo que hayas permitido. Los modelos en el dispositivo o la red de {ward} nunca necesitan permiso.",
+    "waiting": "Esperándote ({count})",
+    "answered": "Respondidas",
     "none": "No hay solicitudes.",
-    "approve": "Aprobar",
-    "decline": "Rechazar",
-    "withdraw": "Retirar aprobación",
-    "notDelivered": "le llega al estudiante en la próxima sincronización",
+    "asking": "{ward} pide",
+    "yourGuardian": "tu tutor",
+    "ask": {
+      "ai_connection": "Usar un modelo de IA remoto",
+      "record_destination": "Enviar registros de aprendizaje a un almacén",
+      "org_grant": "Compartir con {org}"
+    },
+    "item": {
+      "ai_connection": "Usar un modelo de IA remoto: {name}",
+      "record_destination": "Enviar registros de aprendizaje a {store}",
+      "org_grant": "Compartir con {org}"
+    },
+    "ai": {
+      "where": "Los mensajes del chat van a este proveedor en esta dirección."
+    },
+    "dest": {
+      "internet": "En internet",
+      "private": "En el dispositivo o la red privada de {ward}",
+      "cannotRecall": "Los registros ya enviados no se pueden recuperar, aunque retires esto más tarde."
+    },
+    "courses": "Registros de {courses}",
+    "responses": "Incluye respuestas individuales",
+    "resultsOnly": "Solo resultados, sin respuestas individuales",
+    "identifier": {
+      "pairwise": "Identificado con un identificador creado solo para este almacén",
+      "pairwiseOrg": "Identificado con un identificador creado solo para {org}",
+      "realDid": "Identificado con el identificador propio de {ward}, que vincula estos registros con sus credenciales",
+      "proposed": "Identificado con el identificador que propuso {org} (coincide con la cuenta que mantiene en {homePage})"
+    },
+    "grant": {
+      "skills": "Habilidades",
+      "sync": "Se mantiene al día cada vez que cambian estas habilidades",
+      "once": "Una copia, sin actualizar",
+      "records": "Registros de aprendizaje",
+      "knows": "{org} sabe que estos registros son de {ward}.",
+      "revoke": "Si lo retiras más tarde, Alexandria Cloud de {org} elimina lo que recibió con este permiso. Los registros que ya pasó a sus propios sistemas se quedan allí; se le pide que los anule.",
+      "expires": "La solicitud vence {when} · pedida {date}"
+    },
+    "asked": "Pedida {date}",
+    "promise": "No se comparte nada a menos que lo permitas.",
+    "promiseAi": "No se envía nada a este proveedor a menos que lo permitas.",
     "status": {
-      "pending": "Esperando tu respuesta",
-      "approved": "Aprobada",
-      "declined": "No aprobada"
-    }
+      "allowed": "Permitido · {title}",
+      "declined": "No permitido · {title}",
+      "cancelled": "{ward} canceló esto · {title}",
+      "withdrawnByYou": "Retirado por ti · {title}",
+      "withdrawnBy": "Retirado por {guardian} · {title}",
+      "allowedBy": "Permitido por {guardian} · {title}",
+      "declinedBy": "No permitido por {guardian} · {title}",
+      "expired": "Venció sin respuesta · {title}"
+    },
+    "notDelivered": "llega a {ward} en la próxima sincronización",
+    "withdraw": "Retirar",
+    "withdrawTitle": {
+      "org_grant": "¿Retirar lo compartido con {org}?",
+      "record_destination": "¿Retirar el envío de registros a {store}?",
+      "ai_connection": "¿Retirar {connection}?"
+    },
+    "withdrawMessage": {
+      "org_grant": "El dispositivo de {ward} deja de enviar a {org} y revoca el permiso. Alexandria Cloud de {org} elimina lo que recibió con él. Los registros que ya pasó a sus propios sistemas se quedan allí; se le pide que los anule. Esto llega a {ward} en la próxima sincronización.",
+      "record_destination": "El dispositivo de {ward} deja de enviar y pide al almacén que anule lo que recibió. Los registros ya enviados se quedan con quien gestione el almacén. Esto llega a {ward} en la próxima sincronización.",
+      "ai_connection": "{ward} ya no podrá enviar mensajes de chat a este proveedor. Esto llega a {ward} en la próxima sincronización."
+    },
+    "withdrawConfirm": "Retirar"
+  },
+  "consent": {
+    "identity": "Cuando ambos dispositivos terminen de vincularse, esta persona adulta recibirá tu nombre, fecha de nacimiento y la portada actual de tu cuaderno si la guardaste.",
+    "offer": "¿Permitir que {name} reciba futuras novedades de aprendizaje?",
+    "terms": "El estudiante revisa el nombre del adulto y decide si comparte futuras novedades.",
+    "waiting": "Esperando la confirmación del estudiante"
   },
   "notebook": {
     "notebooks": "Cuadernos",

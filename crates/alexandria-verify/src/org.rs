@@ -18,6 +18,11 @@
 //! relayed. Nobody between the two has to be trusted, including the service
 //! that carried the request.
 //!
+//! The same record backs the credentials an organisation issues. Such a
+//! credential's issuer is an object naming the signing key's DID with the
+//! organisation's `name` and `domain`, and [`organisation_backing`] reports
+//! whether that domain's descriptor lists the key.
+//!
 //! The crate performs no I/O: callers resolve the TXT records and hand them
 //! to [`descriptor_from_txt`].
 
@@ -33,8 +38,9 @@ pub const TXT_LABEL: &str = "_alexandria";
 /// The record's `v=` value.
 pub const TXT_VERSION: &str = "alexandria-org1";
 
-/// The most signing keys a descriptor may list: enough to rotate, few enough
-/// that a descriptor is not a key dump.
+/// The most signing keys a descriptor may list: enough for an old key and its
+/// successor to be listed together, few enough that a descriptor is not a key
+/// dump.
 pub const MAX_KEYS: usize = 8;
 
 /// The longest organisation name accepted.
@@ -76,7 +82,11 @@ pub struct OrgProof {
 pub enum OrgError {
     /// Not a lowercase DNS name with at least one dot.
     BadDomain(String),
-    /// The descriptor is malformed or names a different domain.
+    /// The domain publishes no Alexandria record: it answered, and says
+    /// nothing about any key.
+    NoRecord,
+    /// The descriptor is malformed or names a different domain, or the
+    /// domain publishes more than one Alexandria record.
     BadDescriptor(String),
     /// The proof names a domain other than the descriptor's.
     WrongDomain,
@@ -97,6 +107,7 @@ impl std::fmt::Display for OrgError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::BadDomain(d) => write!(f, "not a domain name: {d}"),
+            Self::NoRecord => write!(f, "no Alexandria record on the domain"),
             Self::BadDescriptor(e) => write!(f, "organisation descriptor rejected: {e}"),
             Self::WrongDomain => write!(f, "signed for a different domain"),
             Self::UnlistedKey => write!(f, "signed with a key the domain does not list"),
@@ -159,6 +170,8 @@ pub fn txt_value(descriptor: &OrgDescriptor) -> String {
 /// Each record is the concatenation of its character-strings. Records that are
 /// not ours (no `v=alexandria-org1`) are ignored, since a name may carry other
 /// TXT records; more than one of ours is refused rather than guessed between.
+/// None of ours is [`OrgError::NoRecord`], apart from a record that cannot
+/// be read ([`OrgError::BadDescriptor`]).
 /// The result has passed [`check_descriptor`].
 pub fn descriptor_from_txt(domain: &str, records: &[String]) -> Result<OrgDescriptor, OrgError> {
     let domain = normalise_domain(domain)?;
@@ -177,7 +190,7 @@ pub fn descriptor_from_txt(domain: &str, records: &[String]) -> Result<OrgDescri
         .filter(|fields| fields.iter().any(|(k, v)| k == "v" && v == TXT_VERSION))
         .collect();
     let fields = match ours.as_slice() {
-        [] => return Err(bad("no Alexandria record on the domain")),
+        [] => return Err(OrgError::NoRecord),
         [one] => one,
         _ => return Err(bad("more than one Alexandria record on the domain")),
     };
@@ -348,6 +361,61 @@ pub fn verify(
         .map_err(|_| OrgError::BadSignature)
 }
 
+/// Which organisation, if any, stands behind a credential's issuer key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum OrganisationBacking {
+    /// The domain's descriptor lists the issuer key. `name` and `domain` are
+    /// the ones the descriptor publishes.
+    Verified { name: String, domain: String },
+    /// The descriptor does not list the issuer key, for example because the
+    /// organisation removed it. The signature may still verify.
+    KeyNotListed,
+    /// The descriptor is for a domain other than the one the issuer names.
+    WrongDomain,
+    /// The descriptor fails [`check_descriptor`] and backs nothing.
+    InvalidDescriptor,
+    /// No descriptor was supplied.
+    DescriptorNotSupplied,
+}
+
+/// Report whether `descriptor` backs `credential`'s issuer key.
+///
+/// The caller resolves the descriptor, as for any organisation proof: for an
+/// issuer object that names a `domain`, the TXT records at [`txt_name`] of
+/// that domain read through [`descriptor_from_txt`]. When the issuer names a
+/// domain the descriptor must be that domain's; a string issuer names none,
+/// so any descriptor the caller chose is judged on its key list alone.
+///
+/// Backing is withdrawn as soon as the key leaves the descriptor, from every
+/// credential the key signed. This is a fact about the key only: it says
+/// nothing about the signature or the credential's status, so read it beside
+/// the verification result, never instead of it.
+pub fn organisation_backing(
+    credential: &crate::vc::VerifiableCredential,
+    descriptor: Option<&OrgDescriptor>,
+) -> OrganisationBacking {
+    let Some(descriptor) = descriptor else {
+        return OrganisationBacking::DescriptorNotSupplied;
+    };
+    if check_descriptor(descriptor, &descriptor.domain).is_err() {
+        return OrganisationBacking::InvalidDescriptor;
+    }
+    if let Some(named) = credential.issuer.domain() {
+        if normalise_domain(named).ok().as_deref() != Some(descriptor.domain.as_str()) {
+            return OrganisationBacking::WrongDomain;
+        }
+    }
+    let key = credential.issuer.as_str();
+    if !descriptor.keys.iter().any(|listed| listed == key) {
+        return OrganisationBacking::KeyNotListed;
+    }
+    OrganisationBacking::Verified {
+        name: descriptor.name.clone(),
+        domain: descriptor.domain.clone(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -426,10 +494,20 @@ mod tests {
     #[test]
     fn a_missing_doubled_or_unkeyed_record_is_refused() {
         let d = descriptor(&key(1));
-        assert!(descriptor_from_txt("alexandria.ifftu.dev", &[]).is_err());
-        assert!(
-            descriptor_from_txt("alexandria.ifftu.dev", &[txt_value(&d), txt_value(&d)]).is_err()
+        // No record of ours is its own error: the domain answered and says
+        // nothing, which is not the same as a record that cannot be read.
+        assert_eq!(
+            descriptor_from_txt("alexandria.ifftu.dev", &[]),
+            Err(OrgError::NoRecord)
         );
+        assert_eq!(
+            descriptor_from_txt("alexandria.ifftu.dev", &["v=spf1 -all".to_string()]),
+            Err(OrgError::NoRecord)
+        );
+        assert!(matches!(
+            descriptor_from_txt("alexandria.ifftu.dev", &[txt_value(&d), txt_value(&d)]),
+            Err(OrgError::BadDescriptor(_))
+        ));
         assert!(descriptor_from_txt(
             "alexandria.ifftu.dev",
             &["v=alexandria-org1; name=IFFTU".to_string()]

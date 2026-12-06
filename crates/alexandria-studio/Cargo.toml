@@ -5,7 +5,18 @@ edition = "2021"
 rust-version = "1.91.0"
 license = "AGPL-3.0-or-later"
 
+[features]
+meaning-search = ["dep:tract-onnx", "dep:tokenizers", "dep:anyhow"]
+
 [dependencies]
+alexandria-learning-contracts = { path = "../alexandria-learning-contracts" }
+tract-onnx = { optional = true, version = "=0.22.6", default-features = false }
+tokenizers = { optional = true, version = "=0.22.2", default-features = false, features = ["fancy-regex"] }
+anyhow = { version = "1", optional = true }
+base64 = "0.22"
+dom_query = "0.27"
+pulldown-cmark = { version = "0.12", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = "0.38"
@@ -18,9 +29,30 @@ alexandria-ai = { path = "../alexandria-ai" }
 alexandria-verify = { path = "../alexandria-verify" }
 ed25519-dalek = { version = "2" }
 thiserror = "2"
+# Standards package import (`package`). These two parse what a stranger
+# supplied, so the versions matter: zip 9 and quick-xml 0.41 are the releases
+# that fix the advisories `.cargo/audit.toml` accepts for the older copies
+# elsewhere in the tree. Only Stored and Deflate entries are read, and
+# `ZipArchive::extract` is never called: extraction is this crate's own
+# bounded loop.
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+quick-xml = "0.41"
+percent-encoding = "2"
+# xAPI statement builder (`xapi`): per-recipient identifiers are HKDF-SHA256
+# subkeys of the learner's key and HMAC-SHA256 keyed hashes. Already in the
+# tree through the app's keystore.
+hkdf = "0.12"
+hmac = "0.12"
+sha2 = "0.10"
 
 [target.'cfg(unix)'.dependencies]
 tokio = { version = "1", features = ["net", "io-util", "rt", "sync", "time"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util"] }
+tempfile = "3"
+
+[[example]]
+name = "build_skill_vectors"
+required-features = ["meaning-search"]

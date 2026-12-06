@@ -9,7 +9,6 @@ import { useAccountStatus } from '@/composables/useAccountStatus'
 import { initTheme, initThemeFromSettings } from '@/composables/useTheme'
 import { initLocaleFromSettings } from '@/composables/useLocale'
 import { initShortcutsFromSettings } from '@/composables/useKeyboardShortcuts'
-import { initOmniRecentsFromSettings } from '@/composables/useOmniSearch'
 import { initSentinelFlagsFromSettings, useSentinel } from '@/composables/useSentinel'
 import { initUpdateCheck } from '@/composables/useAppUpdate'
 import { clearSettingsCache, useSetting, useSettings } from '@/composables/useSettings'
@@ -21,6 +20,7 @@ import { getProfileSessionToken } from '@/composables/profileSession'
 import { useNotifications } from '@/composables/useNotifications'
 import AppOpening from '@/components/auth/AppOpening.vue'
 import AppStartupStatus from '@/components/auth/AppStartupStatus.vue'
+import AppLockScreen from '@/components/auth/AppLockScreen.vue'
 import SkillAtlasHost from '@/components/skills/SkillAtlasHost.vue'
 import AppLayout from '@/layouts/AppLayout.vue'
 import BlankLayout from '@/layouts/BlankLayout.vue'
@@ -31,6 +31,7 @@ import SentinelLiveIndicator from '@/components/integrity/SentinelLiveIndicator.
 import InstallCliDialog from '@/components/developer/InstallCliDialog.vue'
 import DiagnosticsControls from '@/components/developer/DiagnosticsControls.vue'
 import UpdateBanner from '@/components/update/UpdateBanner.vue'
+import InterviewLinkConfirm from '@/components/organisations/InterviewLinkConfirm.vue'
 
 const contrast = useSetting<boolean>('guardian.high_contrast')
 watch(contrast.ref, enabled => {
@@ -171,7 +172,6 @@ async function hydrateProfileScopedState() {
       initThemeFromSettings(),
       initLocaleFromSettings(),
       initShortcutsFromSettings(),
-      initOmniRecentsFromSettings(),
       initSentinelFlagsFromSettings(),
       hydrateBehavioralProfile(),
     ])
@@ -275,23 +275,10 @@ onUnmounted(() => {
 <template>
   <SkillAtlasHost />
   <AppOpening :ready="ready || showLockScreen" />
-  <div v-if="showLockScreen" class="flex items-center justify-center h-full bg-background safe-area-top" role="status" aria-live="polite">
-    <div class="text-center max-w-sm p-6">
-      <template v-if="lockState === 'failed'">
-        <p class="text-sm text-muted-foreground">{{ $t('common.app.lockFailed') }}</p>
-        <button type="button" class="mt-4 rounded-lg bg-primary px-4 py-2 text-primary-foreground" @click="retryLock">
-          {{ $t('common.actions.retry') }}
-        </button>
-      </template>
-      <template v-else>
-        <div data-progress aria-hidden="true" class="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin mx-auto mb-3" />
-        <p class="text-sm text-muted-foreground">{{ $t('common.app.locking') }}</p>
-      </template>
-    </div>
-  </div>
+  <AppLockScreen v-if="showLockScreen" :state="lockState === 'failed' ? 'failed' : 'locking'" @retry="retryLock" />
   <AppStartupStatus v-else-if="!ready" />
   <component v-else :is="layout">
-    <router-view :key="$route.name === 'guardian-child-detail' ? $route.path : undefined" />
+    <router-view :key="route.name === 'guardian-child-detail' || route.name === 'interview-room' || route.name === 'interview-session' || route.name === 'panel-session' ? route.path : undefined" />
   </component>
 
   <!-- Signed-update prompt; self-hides until a check finds an update. -->
@@ -329,4 +316,5 @@ onUnmounted(() => {
   <InstallCliDialog v-if="!showLockScreen && diagnostics.enabled.value" />
 
   <DiagnosticsControls v-if="isUnlocked" />
+  <InterviewLinkConfirm v-if="isUnlocked" />
 </template>

@@ -7,13 +7,20 @@ use crate::domain::course::{Course, CreateCourseRequest, UpdateCourseRequest};
 use crate::AppState;
 
 use crate::content_store::course as content_course;
+use crate::content_store::node::ContentNode;
 use crate::crypto::did::did_from_verifying_key;
 use crate::crypto::wallet;
+use crate::domain::catalog::CatalogAnnouncement;
+use crate::domain::course_document::PACKAGE_ELEMENT_TYPE;
 use crate::domain::course_document::{
     CourseCompletionPolicy, CourseDocumentPayload, DocumentChapter, DocumentElement,
     PublishCourseResult,
 };
 use crate::p2p::catalog;
+use crate::p2p::types::SignedGossipMessage;
+use crate::packages::{self, ExecutorDb, PackageDb, PackageDirs};
+use crate::plugins::identity::PluginRef;
+use ed25519_dalek::SigningKey;
 
 /// List all courses in the local database.
 #[tauri::command]
@@ -298,13 +305,18 @@ fn update_course_db(
 /// Delete a course.
 #[tauri::command]
 pub async fn delete_course(state: State<'_, AppState>, course_id: String) -> Result<(), String> {
+    let store = super::plugins::device_store(&state)?;
     state
         .db_executor
         .execute(
             DatabaseWorkload::Instructor,
             state.profile_lease(),
             "courses.delete",
-            move |db| delete_course_db(db, &course_id),
+            move |db| {
+                delete_course_db(db, &course_id)?;
+                super::plugins::release_unused_plugins(db, &store);
+                Ok(())
+            },
         )
         .await
 }
@@ -366,193 +378,323 @@ async fn prepare_course_document(
     let ks = keystore.as_ref().ok_or("vault is locked — unlock first")?;
     let mnemonic = ks.retrieve_mnemonic().map_err(|e| e.to_string())?;
     drop(keystore);
-
     let w = wallet::wallet_from_mnemonic(&mnemonic).map_err(|e| e.to_string())?;
-    let author_did = did_from_verifying_key(&w.signing_key.verifying_key());
-    let signer_address = w.stake_address.clone();
+
+    let dirs = PackageDirs::for_profile(&state.active_paths()?);
+    dirs.ensure().map_err(|e| e.to_string())?;
+    let db = ExecutorDb {
+        executor: &state.db_executor,
+        lease: state.profile_lease(),
+        workload: DatabaseWorkload::Instructor,
+    };
+    let prepared = prepare_course_document_core(
+        &db,
+        &state.content_node,
+        &dirs,
+        CourseSigner {
+            key: &w.signing_key,
+            stake_address: &w.stake_address,
+        },
+        &course_id,
+        publish,
+        &profile_unchanged,
+    )
+    .await?;
+
+    // Local preparation intentionally leaves the draft out of the catalog.
+    if let Some((announcement, signed_ann)) = prepared.announcement {
+        if let Some(endpoint) = state.content_node.endpoint().await {
+            for hash in prepared
+                .public_lesson_hashes
+                .iter()
+                .chain(std::iter::once(&prepared.result.content_hash))
+            {
+                if let Ok(parsed) = crate::content_store::content::parse_hash(hash) {
+                    if let Err(error) = state.discovery.announce_have(parsed, &endpoint).await {
+                        log::warn!("Could not announce course content {hash}: {error}");
+                    }
+                }
+            }
+        }
+        let p2p_node = state.p2p_node.lock().await;
+        if let Some(ref node) = *p2p_node {
+            if let Err(e) = node.publish_signed(&signed_ann).await {
+                log::warn!("Failed to broadcast catalog announcement via P2P: {e}");
+            } else {
+                log::info!(
+                    "Broadcast catalog announcement for '{}' (v{})",
+                    announcement.title,
+                    prepared.version
+                );
+            }
+        }
+    }
+
+    Ok(prepared.result)
+}
+
+/// The author's key and stake address, from the unlocked wallet.
+pub(crate) struct CourseSigner<'a> {
+    pub key: &'a SigningKey,
+    pub stake_address: &'a str,
+}
+
+/// A signed, stored course document, and for a published course the catalog
+/// announcement still to broadcast.
+pub(crate) struct PreparedCourse {
+    pub result: PublishCourseResult,
+    pub announcement: Option<(CatalogAnnouncement, SignedGossipMessage)>,
+    public_lesson_hashes: Vec<String>,
+    pub version: i64,
+}
+
+/// Reads an owned course, signs its document and stores it in the content
+/// store; when `publish`, also moves every package element's archive into
+/// the served store (pinned, never evicted) and records and signs the
+/// catalog entry. Local preparation (`publish == false`) records only the
+/// document binding a local enrolment needs: no catalog entry, and a
+/// package's archive stays a draft file the node cannot serve.
+///
+/// `profile_unchanged` is checked between phases; publication stops if the
+/// active profile changed while it ran.
+pub(crate) async fn prepare_course_document_core(
+    db: &impl PackageDb,
+    node: &ContentNode,
+    dirs: &PackageDirs,
+    signer: CourseSigner<'_>,
+    course_id: &str,
+    publish: bool,
+    profile_unchanged: &(dyn Fn() -> bool + Sync),
+) -> Result<PreparedCourse, String> {
+    let author_did = did_from_verifying_key(&signer.key.verifying_key());
+    let signer_address = signer.stake_address.to_string();
 
     // Read course data off the async runtime before iroh calls.
-    let read_course_id = course_id.clone();
-    let (mut payload, inline_text) = state
-        .db_executor
-        .execute(
-            DatabaseWorkload::Instructor,
-            state.profile_lease(),
-            "courses.publish.read",
-            move |db| {
-                let course = get_course_by_id(db.conn(), &read_course_id)?;
-                if course.author_address != signer_address {
-                    return Err("course not found or not authored by you".into());
-                }
-                if !publish && course.status != "draft" {
-                    return Err("only an owned draft can be prepared locally".into());
-                }
-                let draft_policy_json: Option<String> = db
-                    .conn()
-                    .query_row(
-                        "SELECT draft_completion_policy_json FROM courses WHERE id = ?1",
-                        params![read_course_id],
-                        |row| row.get(0),
-                    )
-                    .map_err(|error| error.to_string())?;
-                let completion_policy = draft_policy_json
-                    .as_deref()
-                    .map(serde_json::from_str::<CourseCompletionPolicy>)
-                    .transpose()
+    let read_course_id = course_id.to_string();
+    let (mut payload, inline_lessons, lesson_plugin_ids) = db
+        .run("courses.publish.read", move |db| {
+            let course = get_course_by_id(db.conn(), &read_course_id)?;
+            if course.author_address != signer_address {
+                return Err("course not found or not authored by you".into());
+            }
+            if !publish && course.status != "draft" {
+                return Err("only an owned draft can be prepared locally".into());
+            }
+            if publish {
+                ensure_drafts_reviewed(db.conn(), &read_course_id)?;
+            }
+            let draft_policy_json: Option<String> = db
+                .conn()
+                .query_row(
+                    "SELECT draft_completion_policy_json FROM courses WHERE id = ?1",
+                    params![read_course_id],
+                    |row| row.get(0),
+                )
+                .map_err(|error| error.to_string())?;
+            let completion_policy = draft_policy_json
+                .as_deref()
+                .map(serde_json::from_str::<CourseCompletionPolicy>)
+                .transpose()
+                .map_err(|error| format!("invalid draft completion policy: {error}"))?;
+            if let Some(policy) = &completion_policy {
+                policy
+                    .validate()
                     .map_err(|error| format!("invalid draft completion policy: {error}"))?;
-                if let Some(policy) = &completion_policy {
-                    policy
-                        .validate()
-                        .map_err(|error| format!("invalid draft completion policy: {error}"))?;
-                }
+            }
 
-                // Read chapters with their elements
-                let chapter_rows: Vec<(String, String, Option<String>, i64)> = {
-                    let mut stmt = db
+            // Read chapters with their elements
+            let chapter_rows: Vec<(String, String, Option<String>, i64)> = {
+                let mut stmt = db
+                    .conn()
+                    .prepare(
+                        "SELECT id, title, description, position \
+                     FROM course_chapters WHERE course_id = ?1 ORDER BY position ASC",
+                    )
+                    .map_err(|e| e.to_string())?;
+
+                let rows = stmt
+                    .query_map(params![read_course_id], |row| {
+                        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                    })
+                    .map_err(|e| e.to_string())?
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|e| e.to_string())?;
+                rows
+            };
+
+            // Materialize reviewed practice questions, lesson text and visual-editor bodies.
+            let mut inline_lessons = Vec::new();
+            let mut lesson_plugin_ids = std::collections::HashMap::new();
+            let approved = alexandria_studio::drafts::reviewed_practice_items(db.conn(), &read_course_id)
+                .map_err(|error| error.to_string())?;
+            let mut chapters = Vec::new();
+            for (ch_id, ch_title, ch_desc, ch_pos) in &chapter_rows {
+                let elements: Vec<DocumentElement> = {
+                    let mut el_stmt = db
                         .conn()
                         .prepare(
-                            "SELECT id, title, description, position \
-                     FROM course_chapters WHERE course_id = ?1 ORDER BY position ASC",
+                            "SELECT e.id, e.title, e.element_type, e.content_cid, e.position, e.duration_seconds, e.content_inline, \
+                                    e.plugin_id, e.plugin_min_version \
+                                 FROM course_elements e WHERE e.chapter_id = ?1 ORDER BY e.position ASC",
                         )
                         .map_err(|e| e.to_string())?;
 
-                    let rows = stmt
-                        .query_map(params![read_course_id], |row| {
-                            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                    let els = el_stmt
+                        .query_map(params![ch_id], |row| {
+                            let el_id: String = row.get(0)?;
+                            let element_type: String = row.get(2)?;
+                            let plugin_id: Option<String> = row.get(7)?;
+                            // Every plugin lesson names its plugin, so a
+                            // learner's device knows what to install.
+                            let plugin = match (&plugin_id, element_type.as_str()) {
+                                (Some(id), "plugin") => {
+                                    let min: Option<String> = row.get(8)?;
+                                    Some(PluginRef::new(id, min.unwrap_or_default()))
+                                }
+                                _ => None,
+                            };
+                            if let Some(body) = row.get::<_, Option<String>>(6)? {
+                                let practice = match (element_type.as_str(), approved.get(&el_id)) {
+                                    ("quiz", Some(items)) => alexandria_studio::drafts::practice_release(&body, items)
+                                        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(6, rusqlite::types::Type::Text, e.into()))?,
+                                    _ => None,
+                                };
+                                let public_body = match &plugin {
+                                    Some(plugin_ref) => has_visual_editor(db, plugin_ref)
+                                        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(7, rusqlite::types::Type::Text, e.into()))?,
+                                    None => element_type == "text" || practice.is_some(),
+                                };
+                                if public_body {
+                                    lesson_plugin_ids.insert(el_id.clone(), plugin_id);
+                                    inline_lessons.push(content_course::InlineLesson { id: el_id.clone(), body, plugin: plugin.clone(), practice });
+                                }
+                            }
+                            Ok(DocumentElement {
+                                id: el_id,
+                                title: row.get(1)?,
+                                element_type,
+                                content_hash: row.get(3)?,
+                                position: row.get(4)?,
+                                duration_seconds: row.get(5)?,
+                                // video_chapters are joined in below after the
+                                // element list is materialised, to keep the row
+                                // closure free of outer borrows.
+                                plugin,
+                                video_chapters: Vec::new(),
+                            })
                         })
                         .map_err(|e| e.to_string())?
                         .collect::<Result<Vec<_>, _>>()
                         .map_err(|e| e.to_string())?;
-                    rows
-                };
 
-                // Text lessons written in the studio are stored inline and
-                // uploaded as blobs before signing, so the signed document
-                // references content rather than carrying it.
-                let mut inline_text: Vec<(String, String)> = Vec::new();
-                let mut chapters = Vec::new();
-                for (ch_id, ch_title, ch_desc, ch_pos) in &chapter_rows {
-                    let elements: Vec<DocumentElement> = {
-                        let mut el_stmt = db
+                    // Load chapter markers for any video elements in this
+                    // chapter. Small N — a chapter rarely has more than a
+                    // handful of videos, so a per-element query is fine.
+                    let mut els = els;
+                    for el in els.iter_mut() {
+                        if el.element_type != "video" {
+                            continue;
+                        }
+                        let mut vc_stmt = db
                             .conn()
                             .prepare(
-                                "SELECT id, title, element_type, content_cid, position, duration_seconds, content_inline \
-                                 FROM course_elements WHERE chapter_id = ?1 ORDER BY position ASC",
+                                "SELECT title, start_seconds, position \
+                             FROM video_chapters WHERE element_id = ?1 \
+                             ORDER BY position ASC",
                             )
                             .map_err(|e| e.to_string())?;
-
-                        let els = el_stmt
-                            .query_map(params![ch_id], |row| {
-                                let el_id: String = row.get(0)?;
-                                let element_type: String = row.get(2)?;
-                                if element_type == "text" {
-                                    if let Some(text) = row.get::<_, Option<String>>(6)? {
-                                        inline_text.push((el_id.clone(), text));
-                                    }
-                                }
-                                Ok(DocumentElement {
-                                    id: el_id,
-                                    title: row.get(1)?,
-                                    element_type,
-                                    content_hash: row.get(3)?,
-                                    position: row.get(4)?,
-                                    duration_seconds: row.get(5)?,
-                                    // video_chapters are joined in below after the
-                                    // element list is materialised, to keep the row
-                                    // closure free of outer borrows.
-                                    video_chapters: Vec::new(),
+                        let vcs: Vec<_> = vc_stmt
+                            .query_map(params![el.id], |row| {
+                                Ok(crate::domain::course_document::VideoChapter {
+                                    title: row.get(0)?,
+                                    start_seconds: row.get(1)?,
+                                    position: row.get(2)?,
                                 })
                             })
                             .map_err(|e| e.to_string())?
-                            .collect::<Result<Vec<_>, _>>()
-                            .map_err(|e| e.to_string())?;
+                            .filter_map(|r| r.ok())
+                            .collect();
+                        el.video_chapters = vcs;
+                    }
+                    els
+                };
 
-                        // Load chapter markers for any video elements in this
-                        // chapter. Small N — a chapter rarely has more than a
-                        // handful of videos, so a per-element query is fine.
-                        let mut els = els;
-                        for el in els.iter_mut() {
-                            if el.element_type != "video" {
-                                continue;
-                            }
-                            let mut vc_stmt = db
-                                .conn()
-                                .prepare(
-                                    "SELECT title, start_seconds, position \
-                             FROM video_chapters WHERE element_id = ?1 \
-                             ORDER BY position ASC",
-                                )
-                                .map_err(|e| e.to_string())?;
-                            let vcs: Vec<_> = vc_stmt
-                                .query_map(params![el.id], |row| {
-                                    Ok(crate::domain::course_document::VideoChapter {
-                                        title: row.get(0)?,
-                                        start_seconds: row.get(1)?,
-                                        position: row.get(2)?,
-                                    })
-                                })
-                                .map_err(|e| e.to_string())?
-                                .filter_map(|r| r.ok())
-                                .collect();
-                            el.video_chapters = vcs;
-                        }
-                        els
-                    };
+                chapters.push(DocumentChapter {
+                    id: ch_id.clone(),
+                    position: *ch_pos,
+                    title: ch_title.clone(),
+                    description: ch_desc.clone(),
+                    elements,
+                });
+            }
 
-                    chapters.push(DocumentChapter {
-                        id: ch_id.clone(),
-                        position: *ch_pos,
-                        title: ch_title.clone(),
-                        description: ch_desc.clone(),
-                        elements,
-                    });
-                }
+            let created_at = parse_datetime_to_unix(&course.created_at);
+            let updated_at = chrono::Utc::now().timestamp();
+            let tutor_policy = alexandria_studio::store::tutor_policy(db.conn(), &course.id)
+                .map_err(|error| error.to_string())?;
 
-                let created_at = parse_datetime_to_unix(&course.created_at);
-                let updated_at = chrono::Utc::now().timestamp();
-                let tutor_policy = alexandria_studio::store::tutor_policy(db.conn(), &course.id)
-                    .map_err(|error| error.to_string())?;
-
-                Ok((
-                    CourseDocumentPayload {
-                        version: crate::domain::course_document::COURSE_DOCUMENT_VERSION,
-                        course_id: course.id.clone(),
-                        author_address: course.author_address.clone(),
-                        author_did: Some(author_did),
-                        title: course.title.clone(),
-                        description: course.description.clone(),
-                        thumbnail_hash: course.thumbnail_cid.clone(),
-                        tags: course.tags.clone().unwrap_or_default(),
-                        skill_ids: course.skill_ids.clone().unwrap_or_default(),
-                        chapters,
-                        created_at,
-                        updated_at,
-                        kind: course.kind.clone(),
-                        completion_policy,
-                        tutor_policy,
-                    },
-                    inline_text,
-                ))
-            },
-        )
+            Ok((
+                CourseDocumentPayload {
+                    version: crate::domain::course_document::COURSE_DOCUMENT_VERSION,
+                    course_id: course.id.clone(),
+                    author_address: course.author_address.clone(),
+                    author_did: Some(author_did),
+                    title: course.title.clone(),
+                    description: course.description.clone(),
+                    thumbnail_hash: course.thumbnail_cid.clone(),
+                    tags: course.tags.clone().unwrap_or_default(),
+                    skill_ids: course.skill_ids.clone().unwrap_or_default(),
+                    chapters,
+                    created_at,
+                    updated_at,
+                    kind: course.kind.clone(),
+                    completion_policy,
+                    tutor_policy,
+                },
+                inline_lessons,
+                lesson_plugin_ids,
+            ))
+        })
         .await?;
+
+    // Every package element of a course being published must name its
+    // archive before anything is stored.
+    let package_hashes = if publish {
+        package_hashes(&payload)?
+    } else {
+        Vec::new()
+    };
 
     if !profile_unchanged() {
         return Err("profile changed during publication".into());
     }
-    content_course::materialize_text_lessons(&state.content_node, &mut payload, &inline_text)
+    content_course::materialize_public_lessons(node, &mut payload, &inline_lessons)
         .await
         .map_err(|error| error.to_string())?;
+    let public_lesson_ids: Vec<String> = inline_lessons
+        .iter()
+        .map(|lesson| lesson.id.clone())
+        .collect();
+    if publish {
+        // A package travels like any other file of a published course: its
+        // archive goes into the served store, pinned, before the course is
+        // announced. Local preparation leaves it a draft nobody is served.
+        for hash in &package_hashes {
+            packages::publish(db, node, dirs, hash)
+                .await
+                .map_err(|error| format!("package {hash}: {error}"))?;
+        }
+    }
     if !profile_unchanged() {
         return Err("profile changed during publication".into());
     }
 
     // Sign the document
-    let signed = content_course::sign_course_document(&payload, &w.signing_key)
-        .map_err(|e| e.to_string())?;
+    let signed =
+        content_course::sign_course_document(&payload, signer.key).map_err(|e| e.to_string())?;
 
     // Publish to iroh
-    let result = content_course::publish_course_document(&state.content_node, &signed)
+    let result = content_course::publish_course_document(node, &signed)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -561,7 +703,7 @@ async fn prepare_course_document(
     }
 
     // Update the course and build the catalog announcement off the runtime.
-    let update_course_id = course_id.clone();
+    let update_course_id = course_id.to_string();
     let content_hash = result.content_hash.clone();
     let content_size = result.size;
     let document_version = i64::from(signed.version);
@@ -571,110 +713,162 @@ async fn prepare_course_document(
         .map(serde_json_canonicalizer::to_string)
         .transpose()
         .map_err(|error| error.to_string())?;
-    let (announcement, signed_ann, version) = state
-        .db_executor
-        .execute(
-            DatabaseWorkload::Instructor,
-            state.profile_lease(),
-            "courses.publish.commit",
-            move |db| {
-                // The signed document carries the lesson text as it was read.
-                // If an author edited a lesson while it uploaded, publishing
-                // would record a document that no longer matches the draft.
-                for (element_id, expected_text) in &inline_text {
-                    let matches: bool = db
-                        .conn()
-                        .query_row(
-                            "SELECT EXISTS(SELECT 1 FROM course_elements e \
+    let signing_key = signer.key.clone();
+    let stake_address = signer.stake_address.to_string();
+    let (announcement, version) = db
+        .run("courses.publish.commit", move |db| {
+            // The signed document carries the lesson text as it was read.
+            // If an author edited a lesson while it uploaded, publishing
+            // would record a document that no longer matches the draft.
+            for lesson in &inline_lessons {
+                let matches: bool = db
+                    .conn()
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM course_elements e \
                              JOIN course_chapters ch ON ch.id = e.chapter_id \
                              WHERE e.id = ?1 AND ch.course_id = ?2 \
-                             AND e.content_inline = ?3 AND e.element_type = 'text')",
-                            params![element_id, update_course_id, expected_text],
-                            |row| row.get(0),
-                        )
-                        .map_err(|error| error.to_string())?;
-                    if !matches {
-                        return Err(
-                            "lesson changed during publication; review and publish again".into(),
-                        );
-                    }
+                             AND e.content_inline = ?3 AND e.element_type = ?4 AND e.plugin_id IS ?5)",
+                        params![lesson.id, update_course_id, lesson.body, lesson.element_type(), lesson_plugin_ids.get(&lesson.id).cloned().flatten()],
+                        |row| row.get(0),
+                    )
+                    .map_err(|error| error.to_string())?;
+                if !matches {
+                    return Err(
+                        "lesson changed during publication; review and publish again".into(),
+                    );
                 }
+            }
 
-                record_course_document_binding(
-                    db.conn(),
-                    &update_course_id,
-                    &content_hash,
-                    document_version,
-                    completion_policy_json.as_deref(),
-                    publish,
-                )?;
+            if publish {
+                ensure_drafts_reviewed(db.conn(), &update_course_id)?;
+            }
+            record_course_document_binding(
+                db.conn(),
+                &update_course_id,
+                &content_hash,
+                document_version,
+                completion_policy_json.as_deref(),
+                publish,
+            )?;
 
-                // Track as a non-evictable pin (authored content)
-                crate::content_store::storage::upsert_pin(
-                    db.conn(),
-                    &content_hash,
-                    "course",
-                    content_size,
-                    false, // auto_unpin = false: authored content is never evicted
-                )?;
+            // Track as a non-evictable pin (authored content)
+            crate::content_store::storage::upsert_pin(
+                db.conn(),
+                &content_hash,
+                "course",
+                content_size,
+                false, // auto_unpin = false: authored content is never evicted
+            )?;
 
-                // Read back the updated course to get the new version number
-                let updated_course = get_course_by_id(db.conn(), &update_course_id)?;
-                let version = updated_course.version;
+            // Read back the updated course to get the new version number
+            let updated_course = get_course_by_id(db.conn(), &update_course_id)?;
+            let version = updated_course.version;
 
-                if !publish {
-                    return Ok((None, None, version));
-                }
+            if !publish {
+                return Ok((None, version));
+            }
 
-                // Build a catalog announcement for P2P discovery
-                let announcement = catalog::build_catalog_announcement(
-                    &payload.course_id,
-                    &payload.author_address,
-                    &payload.title,
-                    payload.description.as_deref(),
-                    &content_hash,
-                    payload.thumbnail_hash.as_deref(),
-                    &payload.tags,
-                    &payload.skill_ids,
-                    version,
-                    &payload.kind,
-                );
+            // Build a catalog announcement for P2P discovery
+            let announcement = catalog::build_catalog_announcement(
+                &payload.course_id,
+                &payload.author_address,
+                &payload.title,
+                payload.description.as_deref(),
+                &content_hash,
+                payload.thumbnail_hash.as_deref(),
+                &payload.tags,
+                &payload.skill_ids,
+                version,
+                &payload.kind,
+            );
 
-                // Sign the announcement payload to get the signature for the catalog entry
-                let ann_json = serde_json::to_vec(&announcement).map_err(|e| e.to_string())?;
-                let signed_ann = crate::p2p::signing::sign_gossip_message(
-                    crate::p2p::types::TOPIC_CATALOG,
-                    ann_json,
-                    &w.signing_key,
-                    &w.stake_address,
-                );
-                let signature_hex = hex::encode(&signed_ann.signature);
+            // Sign the announcement payload to get the signature for the catalog entry
+            let ann_json = serde_json::to_vec(&announcement).map_err(|e| e.to_string())?;
+            let signed_ann = crate::p2p::signing::sign_gossip_message(
+                crate::p2p::types::TOPIC_CATALOG,
+                ann_json,
+                &signing_key,
+                &stake_address,
+            );
+            let signature_hex = hex::encode(&signed_ann.signature);
 
-                // Insert into local catalog table (author's own course, pinned=1)
-                catalog::insert_own_catalog_entry(db, &announcement, &signature_hex)
-                    .map_err(|e| format!("catalog insert: {e}"))?;
+            // Insert into local catalog table (author's own course, pinned=1)
+            catalog::insert_own_catalog_entry(db, &announcement, &signature_hex)
+                .map_err(|e| format!("catalog insert: {e}"))?;
 
-                Ok((Some(announcement), Some(signed_ann), version))
-            },
-        )
+            Ok((Some((announcement, signed_ann)), version))
+        })
         .await?;
 
-    // Local preparation intentionally leaves the draft out of the catalog.
-    if let (Some(announcement), Some(signed_ann)) = (announcement, signed_ann) {
-        let p2p_node = state.p2p_node.lock().await;
-        if let Some(ref node) = *p2p_node {
-            if let Err(e) = node.publish_signed(&signed_ann).await {
-                log::warn!("Failed to broadcast catalog announcement via P2P: {e}");
-            } else {
-                log::info!(
-                    "Broadcast catalog announcement for '{}' (v{version})",
-                    announcement.title
-                );
+    let public_lesson_hashes = signed
+        .chapters
+        .iter()
+        .flat_map(|c| &c.elements)
+        .filter(|e| public_lesson_ids.contains(&e.id))
+        .filter_map(|e| e.content_hash.clone())
+        .collect();
+    Ok(PreparedCourse {
+        public_lesson_hashes,
+        result,
+        announcement,
+        version,
+    })
+}
+
+fn ensure_drafts_reviewed(conn: &rusqlite::Connection, course_id: &str) -> Result<(), String> {
+    let pending = alexandria_studio::drafts::unreviewed(conn, course_id)
+        .map_err(|error| error.to_string())?;
+    if pending.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "unreviewed_drafts: keep, edit or discard the machine-made drafts in {} before publishing",
+        pending.join(", ")
+    ))
+}
+
+/// Whether a plugin lesson's configuration is public: only for a plugin with
+/// a visual editor (`authoring`), judged by the version the lesson resolves
+/// to (installed, else the one this app bundles). A graded plugin's lesson
+/// configuration can hold what a learner must not see, so it stays private.
+fn has_visual_editor(db: &crate::db::Database, plugin_ref: &PluginRef) -> Result<bool, String> {
+    let manifest_json = match crate::plugins::registry::resolve(db, plugin_ref)? {
+        Some(installed) => installed.manifest_json.into_bytes(),
+        None => match crate::plugins::builtins::find_bundle_for(plugin_ref) {
+            Some(bundle) => bundle.manifest_json.to_vec(),
+            None => return Ok(false),
+        },
+    };
+    Ok(crate::plugins::manifest::parse_and_validate(&manifest_json)
+        .map(|m| m.authoring)
+        .unwrap_or(false))
+}
+
+/// The archive hash of every package element in a course document, refused
+/// when a package element has none.
+fn package_hashes(payload: &CourseDocumentPayload) -> Result<Vec<String>, String> {
+    let mut hashes = Vec::new();
+    for element in payload
+        .chapters
+        .iter()
+        .flat_map(|chapter| &chapter.elements)
+        .filter(|element| element.element_type == PACKAGE_ELEMENT_TYPE)
+    {
+        match element.content_hash.as_deref() {
+            Some(hash) if !hash.is_empty() => {
+                if !hashes.iter().any(|known| known == hash) {
+                    hashes.push(hash.to_string());
+                }
+            }
+            _ => {
+                return Err(format!(
+                    "the package element \"{}\" has no package attached",
+                    element.title
+                ))
             }
         }
     }
-
-    Ok(result)
+    Ok(hashes)
 }
 
 fn record_course_document_binding(
@@ -1048,5 +1242,611 @@ mod tests {
         assert!(course.tags.is_none());
         assert!(course.skill_ids.is_none());
         assert!(course.content_cid.is_none());
+    }
+
+    /// Publishing a course that holds a standards package, at the host seam:
+    /// a migrated database, a running content node and the profile's package
+    /// directories, driven through the function the publish command uses.
+    mod packages_in_courses {
+        use std::sync::Mutex;
+
+        use ed25519_dalek::SigningKey;
+        use tempfile::TempDir;
+
+        use super::*;
+        use crate::content_store::content;
+        use crate::content_store::node::ContentNode;
+        use crate::domain::package::{Package, PackageArchiveLocation};
+        use crate::packages::tests::induction_package;
+        use crate::packages::{self, PackageDirs};
+
+        const AUTHOR: &str = "stake_test1uauthor";
+
+        struct Author {
+            db: Mutex<Database>,
+            node: ContentNode,
+            dirs: PackageDirs,
+            key: SigningKey,
+            root: TempDir,
+        }
+
+        impl Author {
+            async fn new() -> Self {
+                let root = TempDir::new().expect("temp dir");
+                let dirs = PackageDirs {
+                    archives: root.path().join("packages"),
+                    cache: root.path().join("packagecache"),
+                };
+                dirs.ensure().expect("package dirs");
+                let node = ContentNode::new(&root.path().join("iroh"));
+                node.start(None).await.expect("start node");
+                let db = test_db();
+                setup_identity(&db);
+                Self {
+                    db: Mutex::new(db),
+                    node,
+                    dirs,
+                    key: SigningKey::from_bytes(&[7u8; 32]),
+                    root,
+                }
+            }
+
+            async fn import(&self) -> Package {
+                let source = self.root.path().join("induction.zip");
+                std::fs::write(&source, induction_package()).expect("write package");
+                packages::import(&self.db, &self.dirs, &source)
+                    .await
+                    .expect("import")
+            }
+
+            /// A draft course whose one chapter holds a package element.
+            fn course_with(&self, package_hash: Option<&str>) {
+                let db = self.db.lock().unwrap();
+                insert_course(&db, "course-induction", "Induction", "draft");
+                db.conn()
+                    .execute(
+                        "INSERT INTO course_chapters (id, course_id, title, position) \
+                         VALUES ('chapter-1', 'course-induction', 'Start', 0)",
+                        [],
+                    )
+                    .unwrap();
+                db.conn()
+                    .execute(
+                        "INSERT INTO course_elements \
+                         (id, chapter_id, title, element_type, content_cid, position) \
+                         VALUES ('element-package', 'chapter-1', 'Warehouse induction', 'package', ?1, 0)",
+                        params![package_hash],
+                    )
+                    .unwrap();
+            }
+
+            async fn prepare(&self, publish: bool) -> Result<PreparedCourse, String> {
+                prepare_course_document_core(
+                    &self.db,
+                    &self.node,
+                    &self.dirs,
+                    CourseSigner {
+                        key: &self.key,
+                        stake_address: AUTHOR,
+                    },
+                    "course-induction",
+                    publish,
+                    &|| true,
+                )
+                .await
+            }
+
+            fn pin(&self, hash: &str) -> Option<(String, i64)> {
+                self.db
+                    .lock()
+                    .unwrap()
+                    .conn()
+                    .query_row(
+                        "SELECT pin_type, auto_unpin FROM pins WHERE cid = ?1",
+                        [hash],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .optional()
+                    .unwrap()
+            }
+        }
+
+        #[tokio::test]
+        async fn workout_reference_is_public_and_bound_to_its_interactive_plugin() {
+            let author = Author::new().await;
+            author.course_with(None);
+            let config = r#"{"preset":"arm-raise"}"#;
+            let bundle = crate::plugins::builtins::BUILTIN_PLUGINS
+                .iter()
+                .find(|b| b.slug == "workout-assist")
+                .unwrap();
+            let workout = crate::plugins::builtins::bundle_ref(bundle).unwrap();
+            {
+                let db = author.db.lock().unwrap();
+                crate::plugins::registry::install_builtin(
+                    &db,
+                    author.root.path(),
+                    crate::plugins::files::test_store(),
+                    bundle,
+                )
+                .unwrap();
+                db.conn()
+                    .execute("DELETE FROM course_elements", [])
+                    .unwrap();
+                let workout = crate::plugins::builtins::bundle_ref(bundle).unwrap();
+                db.conn().execute("INSERT INTO course_elements (id,chapter_id,title,element_type,position,plugin_id,plugin_min_version,content_inline) VALUES ('workout','chapter-1','Arm raise','plugin',0,?1,?2,?3)", params![workout.plugin_id,workout.min_version,config]).unwrap();
+            }
+            author.node.set_content_key([11; 32]).await;
+            let prepared = author.prepare(true).await.unwrap();
+            author.node.clear_content_key().await;
+            let release = content_course::resolve_course_document(
+                &author.node,
+                &prepared.result.content_hash,
+            )
+            .await
+            .unwrap();
+            let lesson = &release.chapters[0].elements[0];
+            assert_eq!(lesson.plugin.as_ref(), Some(&workout));
+            let hash = lesson.content_hash.as_ref().unwrap();
+            assert_eq!(prepared.public_lesson_hashes, std::slice::from_ref(hash));
+            assert_eq!(
+                content::get_bytes(&author.node, hash).await.unwrap(),
+                config.as_bytes()
+            );
+            author.node.shutdown().await.unwrap();
+        }
+
+        /// A graded plugin's lesson travels by name and minimum version: a
+        /// second profile that imports the published course and enrols
+        /// installs the editor. Its lesson configuration stays private.
+        #[tokio::test]
+        async fn enrolling_in_a_published_course_with_an_editor_lesson_installs_the_editor() {
+            let author = Author::new().await;
+            author.course_with(None);
+            let bundle = crate::plugins::builtins::BUILTIN_PLUGINS
+                .iter()
+                .find(|b| b.slug == "editor-javascript")
+                .unwrap();
+            let editor = crate::plugins::builtins::bundle_ref(bundle).unwrap();
+            {
+                let db = author.db.lock().unwrap();
+                db.conn()
+                    .execute("DELETE FROM course_elements", [])
+                    .unwrap();
+                db.conn()
+                    .execute(
+                        "INSERT INTO course_elements \
+                         (id, chapter_id, title, element_type, position, plugin_id, plugin_min_version, content_inline) \
+                         VALUES ('editor', 'chapter-1', 'Double it', 'plugin', 0, ?1, ?2, '{\"tests\":\"hidden\"}')",
+                        params![editor.plugin_id, editor.min_version],
+                    )
+                    .unwrap();
+            }
+            let prepared = author.prepare(true).await.unwrap();
+            let release = content_course::resolve_course_document(
+                &author.node,
+                &prepared.result.content_hash,
+            )
+            .await
+            .unwrap();
+            let lesson = &release.chapters[0].elements[0];
+            assert_eq!(lesson.plugin.as_ref(), Some(&editor));
+            assert!(
+                lesson.content_hash.is_none(),
+                "graded configuration stays private"
+            );
+            assert!(prepared.public_lesson_hashes.is_empty());
+
+            // A second profile imports the course and enrols.
+            let learner = test_db();
+            let plugins_dir = TempDir::new().unwrap();
+            crate::commands::catalog::hydrate_catalog_course_db(
+                learner.conn(),
+                &crate::commands::catalog::CatalogHydrateRow {
+                    course_id: release.course_id.clone(),
+                    author_address: release.author_address.clone(),
+                    content_cid: prepared.result.content_hash.clone(),
+                    version: 1,
+                },
+                &release,
+            )
+            .unwrap();
+            let required =
+                crate::plugins::registry::course_plugin_refs(&learner, &release.course_id).unwrap();
+            assert_eq!(required, vec![editor.clone()]);
+            assert!(crate::plugins::registry::resolve(&learner, &editor)
+                .unwrap()
+                .is_none());
+
+            for bundle in
+                crate::commands::plugins::course_install_plan(&learner, &release.course_id).unwrap()
+            {
+                crate::plugins::registry::install_builtin(
+                    &learner,
+                    plugins_dir.path(),
+                    crate::plugins::files::test_store(),
+                    bundle,
+                )
+                .unwrap();
+            }
+            let installed = crate::plugins::registry::resolve(&learner, &editor)
+                .unwrap()
+                .expect("enrolling installs the editor");
+            assert_eq!(installed.plugin_id, editor.plugin_id);
+            author.node.shutdown().await.unwrap();
+        }
+
+        #[tokio::test]
+        async fn kept_image_alt_travels_in_the_lesson_a_second_profile_imports() {
+            use alexandria_studio::{drafts, model::DraftKind};
+            let author = Author::new().await;
+            author.course_with(None);
+            {
+                let db = author.db.lock().unwrap();
+                let conn = db.conn();
+                let png =
+                    include_str!("../../../crates/alexandria-studio/tests/fixtures/red-pixel.txt")
+                        .trim();
+                let html = format!(r#"<img src="{png}"><p>A red lever</p>"#);
+                conn.execute("UPDATE course_elements SET element_type='text',content_inline=?1 WHERE id='element-package'", [html]).unwrap();
+                crate::ai_access::test_connection(
+                    conn,
+                    "vision",
+                    "local",
+                    "http://127.0.0.1:8000/v1",
+                    None,
+                );
+                let mut model = alexandria_studio::store::connection(conn, "vision").unwrap();
+                model.value.supports_images = true;
+                alexandria_studio::store::save_connection(conn, &model, None).unwrap();
+                let prepared = crate::studio_drafts::prepare(
+                    conn,
+                    "course-induction",
+                    "element-package",
+                    DraftKind::ImageDescription,
+                    "vision",
+                    Some(0),
+                )
+                .unwrap();
+                let request =
+                    crate::studio_drafts::begin_send(conn, &prepared.id, prepared.revision)
+                        .unwrap();
+                assert!(request.request.messages[1].image_png.is_some());
+                let reply = r#"{"description":"A red lever."}"#;
+                let review = crate::studio_drafts::record_reply(
+                    conn,
+                    &prepared.id,
+                    prepared.revision,
+                    reply,
+                )
+                .unwrap();
+                drafts::keep(
+                    conn,
+                    &review.id,
+                    review.revision,
+                    r#"{"description":"A red emergency lever."}"#,
+                    &drafts::DraftLabels::default(),
+                )
+                .unwrap();
+            }
+            let published = author.prepare(true).await.unwrap();
+            let release = content_course::resolve_course_document(
+                &author.node,
+                &published.result.content_hash,
+            )
+            .await
+            .unwrap();
+            let learner = test_db();
+            crate::commands::catalog::hydrate_catalog_course_db(
+                learner.conn(),
+                &crate::commands::catalog::CatalogHydrateRow {
+                    course_id: release.course_id.clone(),
+                    author_address: release.author_address.clone(),
+                    content_cid: published.result.content_hash,
+                    version: 1,
+                },
+                &release,
+            )
+            .unwrap();
+            let hash: String = learner
+                .conn()
+                .query_row(
+                    "SELECT content_cid FROM course_elements WHERE id='element-package'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let html =
+                String::from_utf8(content::get_bytes(&author.node, &hash).await.unwrap()).unwrap();
+            assert!(html.contains(r#"alt="A red emergency lever.""#));
+            author.node.shutdown().await.unwrap();
+        }
+
+        #[tokio::test]
+        async fn a_published_course_carries_its_package_by_content_hash_and_serves_the_archive() {
+            let author = Author::new().await;
+            let package = author.import().await;
+            author.course_with(Some(&package.hash));
+
+            let prepared = author.prepare(true).await.expect("publish");
+
+            let document = content_course::resolve_course_document(
+                &author.node,
+                &prepared.result.content_hash,
+            )
+            .await
+            .expect("the signed document is in the store");
+            let element = &document.chapters[0].elements[0];
+            assert_eq!(element.element_type, "package");
+            assert_eq!(
+                element.content_hash.as_deref(),
+                Some(package.hash.as_str()),
+                "the document names the archive by its content hash"
+            );
+            assert_eq!(
+                content::get_bytes(&author.node, &package.hash)
+                    .await
+                    .expect("the served store holds the archive"),
+                induction_package()
+            );
+            let stored = packages::get(&author.db, &package.hash)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(stored.location, PackageArchiveLocation::Store);
+            assert_eq!(
+                author.pin(&package.hash),
+                Some(("course".to_string(), 0)),
+                "pinned and never evicted"
+            );
+            assert!(
+                prepared.announcement.is_some(),
+                "a published course is announced"
+            );
+        }
+
+        #[tokio::test]
+        async fn publishing_refuses_a_package_element_with_no_package_attached() {
+            let author = Author::new().await;
+            author.course_with(None);
+
+            let error = author.prepare(true).await.err().expect("refused");
+
+            assert!(error.contains("Warehouse induction"), "{error}");
+            let status: String = author
+                .db
+                .lock()
+                .unwrap()
+                .conn()
+                .query_row(
+                    "SELECT status FROM courses WHERE id = 'course-induction'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(status, "draft");
+        }
+
+        #[tokio::test]
+        async fn reviewed_practice_and_flashcards_travel_in_the_signed_course() {
+            use alexandria_studio::{drafts, model::DraftKind};
+            use serde_json::{json, Value};
+
+            let author = Author::new().await;
+            author.course_with(None);
+            {
+                let db = author.db.lock().unwrap();
+                let conn = db.conn();
+                conn.execute("UPDATE course_elements SET element_type='text',content_inline='Fractions name parts of a whole.' WHERE id='element-package'", []).unwrap();
+                crate::ai_access::test_connection(
+                    conn,
+                    "local",
+                    "local",
+                    "http://127.0.0.1:11434/v1",
+                    None,
+                );
+                let keep = |element: &str,
+                            kind: DraftKind,
+                            item: Option<&str>,
+                            reply: Value,
+                            edited: Value| {
+                    let draft = drafts::prepare_for_item(
+                        conn,
+                        "course-induction",
+                        element,
+                        kind,
+                        item,
+                        "local",
+                        None,
+                    )
+                    .unwrap();
+                    let review =
+                        drafts::record_reply(conn, &draft.id, draft.revision, &reply.to_string())
+                            .unwrap();
+                    drafts::keep(
+                        conn,
+                        &review.id,
+                        review.revision,
+                        &edited.to_string(),
+                        &Default::default(),
+                    )
+                    .unwrap()
+                };
+                let kept = keep(
+                    "element-package",
+                    DraftKind::Quiz,
+                    None,
+                    json!({"questions":[{"question":"What is a half?","options":["One of two parts","Two wholes"],"correct_index":0}]}),
+                    json!({"questions":[{"question":"How many halves make a whole?","options":["Two","Three"],"correct_index":0}]}),
+                );
+                let quiz_id = kept.value.draft.unwrap().kept_element_id.unwrap();
+                keep(
+                    &quiz_id,
+                    DraftKind::HintLadder,
+                    Some("q1"),
+                    json!({"hints":["Sketch.","Divide.","Count."]}),
+                    json!({"hints":["Draw a circle.","Divide it equally.","Count the halves."]}),
+                );
+                keep(
+                    "element-package",
+                    DraftKind::Flashcards,
+                    None,
+                    json!({"cards":[{"front":"Whole","back":"One full unit."}]}),
+                    json!({"cards":[{"front":"Half","back":"One of two equal parts."}]}),
+                );
+                let hand_written = json!({"questions":[
+                    {"id":"selected","question":"Which fraction is a half?","options":["1/2","1/3"],"correct_index":0},
+                    {"id":"other","question":"Which fraction is a third?","options":["1/2","1/3"],"correct_index":1}
+                ]});
+                conn.execute("INSERT INTO course_elements (id,chapter_id,title,element_type,position,content_inline) VALUES ('hand','chapter-1','More fractions','quiz',2,?1)", [hand_written.to_string()]).unwrap();
+                keep(
+                    "hand",
+                    DraftKind::HintLadder,
+                    Some("selected"),
+                    json!({"hints":["Sketch.","Divide.","Count."]}),
+                    json!({"hints":["Draw two pieces.","Keep them equal.","Take one piece."]}),
+                );
+                // Authoring metadata and an unrelated, unreviewed question stay local.
+                conn.execute("UPDATE course_elements SET content_inline=json_insert(content_inline, '$.questions[0].private_note','local only', '$.questions[#]', json_object('id','private','question','Unreviewed')) WHERE id=?1", [&quiz_id]).unwrap();
+            }
+            author.node.set_content_key([11; 32]).await;
+            let published = author.prepare(true).await.unwrap();
+            author.node.clear_content_key().await;
+            let course = content_course::resolve_course_document(
+                &author.node,
+                &published.result.content_hash,
+            )
+            .await
+            .unwrap();
+            let elements = &course.chapters[0].elements;
+            let text = content::get_bytes(&author.node, elements[0].content_hash.as_ref().unwrap())
+                .await
+                .unwrap();
+            assert!(String::from_utf8(text)
+                .unwrap()
+                .contains("<summary>Half</summary>"));
+            let hash = elements[1]
+                .content_hash
+                .as_ref()
+                .expect("reviewed practice is in the release");
+            let quiz: Value =
+                serde_json::from_slice(&content::get_bytes(&author.node, hash).await.unwrap())
+                    .unwrap();
+            assert_eq!(quiz["questions"].as_array().unwrap().len(), 1);
+            let question = &quiz["questions"][0];
+            assert_eq!(question["prompt"], "How many halves make a whole?");
+            assert_eq!(question["correct_indices"], json!([0]));
+            assert_eq!(
+                question["hints"],
+                json!(["Draw a circle.", "Divide it equally.", "Count the halves."])
+            );
+            assert!(question.get("private_note").is_none());
+            let hand_hash = elements[2].content_hash.as_ref().unwrap();
+            let hand: Value =
+                serde_json::from_slice(&content::get_bytes(&author.node, hand_hash).await.unwrap())
+                    .unwrap();
+            assert_eq!(hand["questions"].as_array().unwrap().len(), 1);
+            assert_eq!(hand["questions"][0]["id"], "selected");
+            assert_eq!(hand["questions"][0]["hints"][0], "Draw two pieces.");
+            assert!(published.public_lesson_hashes.contains(hash));
+            assert!(published.public_lesson_hashes.contains(hand_hash));
+            author.node.shutdown().await.unwrap();
+        }
+
+        #[tokio::test]
+        async fn publishing_refuses_a_course_with_an_unreviewed_machine_made_draft() {
+            use alexandria_studio::model::{DraftKind, DraftMeta, StudioRun};
+            let author = Author::new().await;
+            let package = author.import().await;
+            author.course_with(Some(&package.hash));
+            let draft = |id: &str, kind: DraftKind, status: &str| StudioRun {
+                id: id.into(),
+                course_id: "course-induction".into(),
+                element_id: "element-package".into(),
+                workflow_name: String::new(),
+                workflow_revision: 0,
+                target_fingerprint: String::new(),
+                original_content: None,
+                context: "{}".into(),
+                status: status.into(),
+                steps: Vec::new(),
+                error: None,
+                created_at: "2026-12-06T00:00:00Z".into(),
+                applied_fingerprint: None,
+                draft: Some(DraftMeta {
+                    kind,
+                    image_index: None,
+                    reviewed: status == "applied",
+                    edited: false,
+                    reviewed_output: None,
+                    item: matches!(kind, DraftKind::HintLadder).then(|| "q1".into()),
+                    kept_element_id: None,
+                }),
+            };
+            for (index, kind) in [
+                DraftKind::Summary,
+                DraftKind::Quiz,
+                DraftKind::HintLadder,
+                DraftKind::Flashcards,
+                DraftKind::ImageDescription,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let id = format!("draft-{index}");
+                {
+                    let db = author.db.lock().unwrap();
+                    alexandria_studio::store::put(
+                        db.conn(),
+                        "run",
+                        &id,
+                        0,
+                        &draft(&id, kind, "review"),
+                    )
+                    .unwrap();
+                }
+
+                let error = author.prepare(true).await.err().expect("refused");
+                assert!(error.starts_with("unreviewed_drafts"), "{kind:?}: {error}");
+                assert!(error.contains("Warehouse induction"), "{kind:?}: {error}");
+                // Preparing it locally for the author's own enrolment is not publishing.
+                author
+                    .prepare(false)
+                    .await
+                    .expect("local preparation during review");
+
+                {
+                    let db = author.db.lock().unwrap();
+                    alexandria_studio::store::put(
+                        db.conn(),
+                        "run",
+                        &id,
+                        1,
+                        &draft(&id, kind, "applied"),
+                    )
+                    .unwrap();
+                }
+            }
+            author.prepare(true).await.expect("publishes once reviewed");
+            author.node.shutdown().await.unwrap();
+        }
+
+        #[tokio::test]
+        async fn preparing_a_draft_locally_leaves_its_package_off_the_served_store() {
+            let author = Author::new().await;
+            let package = author.import().await;
+            author.course_with(Some(&package.hash));
+
+            let prepared = author.prepare(false).await.expect("prepare locally");
+
+            assert!(prepared.announcement.is_none());
+            assert!(!content::has(&author.node, &package.hash).await.unwrap());
+            assert_eq!(author.pin(&package.hash), None);
+            let stored = packages::get(&author.db, &package.hash)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(stored.location, PackageArchiveLocation::Draft);
+        }
     }
 }

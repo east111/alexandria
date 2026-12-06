@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter, useRoute } from 'vue-router'
-import { getCurrentWindow } from '@tauri-apps/api/window'
+import { windowDragRegion } from '@/utils/windowDragRegion'
 
-const { t } = useI18n()
 import { getVersion } from '@tauri-apps/api/app'
 import { AppBadge } from '@/components/ui'
 import ShortcutsHelpModal from '@/components/layout/ShortcutsHelpModal.vue'
@@ -21,18 +20,40 @@ import { useDiagnostics } from '@/composables/useDiagnostics'
 import { useNotifications } from '@/composables/useNotifications'
 import { useChat } from '@/composables/useChat'
 import { useChatAvailability } from '@/composables/useChatAvailability'
+import { CANDIDATE_INTERVIEWS_PATH } from '@/utils/candidateInterviews'
 
+import { usePhoneTopBar } from '@/composables/usePhoneTopBar'
+import { phoneTabs, routeTitles } from '@/layouts/phoneNavigation'
+
+const { t } = useI18n()
 defineProps<{ sidebarCollapsed: boolean }>()
 const emit = defineEmits<{ toggleSidebar: [] }>()
 
 const router = useRouter()
 const route = useRoute()
+const tab = computed(() => phoneTabs.find(item => route.path.replace(/\/$/, '') === item.path))
+const phonePage = usePhoneTopBar()
+const phoneHeading = ref<HTMLElement | null>(null)
+const phoneTitle = computed(() => {
+  const label = tab.value?.labelKey ?? routeTitles[String(route.name)] ?? 'common.app.name'
+  return phonePage.value?.title ?? t(label)
+})
+function phoneBack() {
+  const backTo = phonePage.value?.backTo
+  if (canGoBack.value && (!backTo || window.history.state?.back === backTo)) router.back()
+  else void router.replace(backTo ?? '/home')
+}
+// When a page moves its section heading here, move keyboard focus with it.
+watch(() => route.path, () => {
+  if (phonePage.value) phoneHeading.value?.focus({ preventScroll: true })
+}, { flush: 'post' })
+
 const { theme, setTheme } = useTheme()
 const { status: p2pStatus, startPolling } = useP2P()
 const { displayName, lockProfile, activeProfile } = useProfiles()
 const { isInstructorMode, toggleMode, canSwitchModes } = useMode()
 const { isInstructor, isParent } = useAccountStatus()
-const { isMobilePlatform, isMac } = usePlatform()
+const { isMobilePlatform, isMac, platform } = usePlatform()
 const omniSearch = useOmniSearch()
 const { shortcuts, registerAction } = useKeyboardShortcuts()
 const shortcutsHelpOpen = ref(false)
@@ -78,27 +99,6 @@ function syncNavButtons() {
   canGoForward.value = Boolean(state.forward)
 }
 
-// Global shortcuts dispatched by useKeyboardShortcuts — see registerAction
-// calls above.
-
-/** Programmatic window drag for the topbar. CSS `app-region: drag` is also
- *  set on `.topbar`, but because child divs (search wrapper) fill all
- *  space, the native CSS approach alone doesn't give the user enough
- *  surface to grab. This handler fires for clicks that land on non-button
- *  areas (the search wrapper gap, the left/right padding). */
-async function onTopbarMouseDown(e: MouseEvent) {
-  if (e.button !== 0) return
-  if (isMobilePlatform) return
-  const target = e.target as HTMLElement | null
-  if (!target) return
-  if (target.closest('button, input, select, a, [role="option"]')) return
-  const inTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
-  if (!inTauri) return
-  try {
-    await getCurrentWindow().startDragging()
-  } catch { /* non-critical */ }
-}
-
 onMounted(() => {
   startPolling(15000)
   window.addEventListener('popstate', syncNavButtons)
@@ -110,6 +110,11 @@ onUnmounted(() => {
 })
 
 // --- Theme toggle dropdown ---
+const themeOptions = computed(() => [
+  { value: 'light' as const, label: t('nav.theme.light'), icon: 'M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z' },
+  { value: 'dark' as const, label: t('nav.theme.dark'), icon: 'M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z' },
+  { value: 'system' as const, label: t('nav.theme.system'), icon: 'M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z' },
+])
 const themeMenuOpen = ref(false)
 const themeMenuRef = ref<HTMLElement | null>(null)
 
@@ -138,7 +143,6 @@ function onClickOutsideUser(e: MouseEvent) {
 }
 
 // Close dropdown on route change
-import { watch } from 'vue'
 watch(() => route.path, () => { userMenuOpen.value = false })
 watch(() => route.fullPath, () => { syncNavButtons() })
 
@@ -205,13 +209,17 @@ const avatarEmoji = computed(() => {
 </script>
 
 <template>
-  <header :class="['topbar', isMac ? 'topbar--macos' : '']" @mousedown="onTopbarMouseDown">
+  <header
+    class="topbar"
+    :class="{ 'topbar--macos': isMac, 'topbar--windows': platform === 'windows' }"
+    v-bind="windowDragRegion"
+  >
     <!-- Left: Sidebar toggle -->
     <div class="topbar-left">
       <!-- Sidebar toggle (desktop only) -->
       <button
         v-if="!isMobilePlatform"
-        class="topbar-icon-btn"
+        class="topbar-icon-btn desktop-control"
         :aria-label="sidebarCollapsed ? $t('nav.topbar.expandSidebar') : $t('nav.topbar.collapseSidebar')"
         :title="sidebarCollapsed ? $t('nav.topbar.expandSidebar') : $t('nav.topbar.collapseSidebar')"
         @click="emit('toggleSidebar')"
@@ -223,7 +231,7 @@ const avatarEmoji = computed(() => {
       </button>
 
       <button
-        class="topbar-icon-btn"
+        class="topbar-icon-btn desktop-control"
         :class="{ 'topbar-icon-btn--disabled': !canGoBack }"
         :disabled="!canGoBack"
         :aria-disabled="!canGoBack"
@@ -237,7 +245,7 @@ const avatarEmoji = computed(() => {
       </button>
 
       <button
-        class="topbar-icon-btn"
+        class="topbar-icon-btn desktop-control"
         :class="{ 'topbar-icon-btn--disabled': !canGoForward }"
         :disabled="!canGoForward"
         :aria-disabled="!canGoForward"
@@ -250,7 +258,20 @@ const avatarEmoji = computed(() => {
         </svg>
       </button>
 
-      <AppBadge variant="warning" class="topbar-alpha-badge" :title="alphaTitle">{{ $t('nav.topbar.alpha') }}</AppBadge>
+      <AppBadge variant="warning" class="topbar-alpha-badge desktop-control" :title="alphaTitle">{{ $t('nav.topbar.alpha') }}</AppBadge>
+
+      <button
+        v-if="!tab"
+        class="topbar-icon-btn phone-control"
+        :aria-label="$t('nav.topbar.goBack')"
+        :title="$t('common.actions.back')"
+        @click="phoneBack()"
+      >
+        <svg class="h-[1.05rem] w-[1.05rem] rtl:-scale-x-100" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
+        </svg>
+      </button>
+      <h1 ref="phoneHeading" tabindex="-1" class="phone-title truncate font-semibold" :title="phoneTitle">{{ phoneTitle }}</h1>
 
       <!-- Unmissable surface indicator: which hat is the user wearing? -->
       <AppBadge
@@ -259,7 +280,8 @@ const avatarEmoji = computed(() => {
         class="topbar-mode-badge"
         :title="$t('nav.topbar.instructorModeHint')"
       >
-        {{ $t('nav.topbar.instructorMode') }}
+        <span class="hidden md:inline">{{ $t('nav.topbar.instructorMode') }}</span>
+        <span class="md:hidden">{{ $t('nav.mode.instructor') }}</span>
       </AppBadge>
       <AppBadge
         v-else-if="isParent"
@@ -271,13 +293,11 @@ const avatarEmoji = computed(() => {
     </div>
 
     <!-- Center: Omni-search trigger -->
-    <div class="topbar-search-wrapper" data-no-drag>
+    <div class="topbar-search-wrapper">
       <button
         type="button"
         class="topbar-search topbar-search--button"
-        data-no-drag
         :aria-label="$t('nav.topbar.openSearch')"
-        @mousedown.stop
         @click="openOmniSearch"
       >
         <svg class="topbar-search-icon" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -295,7 +315,7 @@ const avatarEmoji = computed(() => {
            `.mode-switcher[data-v-…] { display: flex }` outranks `hidden`, so on
            the component itself the class did nothing and the bar overflowed a
            phone-width window. -->
-      <div class="hidden sm:flex">
+      <div class="hidden md:flex">
         <ModeSwitcher />
       </div>
 
@@ -344,7 +364,7 @@ const avatarEmoji = computed(() => {
       </div>
 
       <!-- Theme toggle dropdown -->
-      <div ref="themeMenuRef" class="theme-toggle relative">
+      <div ref="themeMenuRef" class="desktop-control relative">
         <button
           class="topbar-icon-btn"
           aria-haspopup="listbox"
@@ -367,14 +387,10 @@ const avatarEmoji = computed(() => {
           leave-from-class="transform scale-100 opacity-100"
           leave-to-class="transform scale-95 opacity-0"
         >
-          <div v-if="themeMenuOpen" class="absolute end-0 mt-2 w-36 origin-top-right rounded-lg border border-border bg-card shadow-lg z-50">
+          <div v-if="themeMenuOpen" data-tauri-drag-region="false" class="absolute end-0 mt-2 w-36 origin-top-right rounded-lg border border-border bg-card shadow-lg z-50">
             <div class="p-1">
               <button
-                v-for="opt in [
-                  { value: 'light' as const, label: $t('nav.theme.light'), icon: 'M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z' },
-                  { value: 'dark' as const, label: $t('nav.theme.dark'), icon: 'M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z' },
-                  { value: 'system' as const, label: $t('nav.theme.system'), icon: 'M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z' },
-                ]"
+                v-for="opt in themeOptions"
                 :key="opt.value"
                 class="flex items-center gap-2 w-full px-3 py-2 text-sm rounded-md transition-colors text-start"
                 :class="theme === opt.value
@@ -417,15 +433,17 @@ const avatarEmoji = computed(() => {
           leave-from-class="transform scale-100 opacity-100"
           leave-to-class="transform scale-95 opacity-0"
         >
-          <div v-if="userMenuOpen" class="absolute end-0 mt-2 w-56 origin-top-right rounded-xl border border-border bg-card shadow-lg z-50">
+          <div v-if="userMenuOpen" data-tauri-drag-region="false" class="account-dropdown absolute end-0 mt-2 w-56 origin-top-right rounded-xl border border-border bg-card shadow-lg z-50">
             <!-- User info header -->
             <div class="border-b border-border px-4 py-3">
-              <div class="flex items-center gap-2">
-                <p class="truncate text-sm font-medium text-foreground">
+              <!-- Wraps the role badge under the name rather than squeezing
+                   both: "Instructor · Learner Mode" left the name as "uipass…". -->
+              <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <p class="min-w-0 max-w-full truncate text-sm font-medium text-foreground">
                   {{ displayName || $t('nav.userMenu.anonymous') }}
                 </p>
-                <span class="inline-block rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium capitalize leading-none text-muted-foreground">
-                  {{ isInstructor ? (isInstructorMode ? $t('nav.userMenu.roleInstructor') : $t('nav.userMenu.roleInstructorLearner')) : isParent ? 'parent' : 'learner' }}
+                <span class="inline-block whitespace-nowrap rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium capitalize leading-none text-muted-foreground">
+                  {{ isInstructor ? (isInstructorMode ? $t('nav.userMenu.roleInstructor') : $t('nav.userMenu.roleInstructorLearner')) : isParent ? $t('onboarding.roles.parentTitle') : $t('nav.mode.learner') }}
                 </span>
               </div>
               <p class="truncate text-xs text-muted-foreground mt-0.5">
@@ -435,12 +453,33 @@ const avatarEmoji = computed(() => {
 
             <!-- Navigation links -->
             <div class="p-1">
+              <div class="md:hidden">
+                <div class="flex items-center justify-between gap-2 px-3">
+                  <AppBadge variant="warning" :title="alphaTitle">{{ $t('nav.topbar.alpha') }}</AppBadge>
+                  <select v-model="theme" :aria-label="$t('nav.theme.ariaLabel', { theme })" class="min-h-11 rounded-md bg-card px-2 text-sm">
+                    <option v-for="opt in themeOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+                  </select>
+                </div>
+                <button
+                  class="w-full rounded-lg px-3 py-2 text-start text-sm hover:bg-muted disabled:opacity-40"
+                  :aria-label="$t('nav.topbar.goForward')"
+                  :disabled="!canGoForward"
+                  @click="router.forward()"
+                >{{ $t('nav.topbar.forward') }}</button>
+              </div>
               <!-- My Profile -->
               <button class="flex items-center gap-2 rounded-lg px-3 py-2 w-full text-sm text-foreground transition-colors hover:bg-muted" @click="navigateFromMenu('/profile')">
                 <svg class="h-4 w-4 text-muted-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" />
                 </svg>
                 {{ $t('nav.userMenu.myProfile') }}
+              </button>
+              <!-- Interviews: the candidate's invitations, interviews, offers and panel seats -->
+              <button class="flex min-h-11 items-center gap-2 rounded-lg px-3 py-2 w-full text-sm text-foreground transition-colors hover:bg-muted sm:min-h-0" @click="navigateFromMenu(CANDIDATE_INTERVIEWS_PATH)">
+                <svg class="h-4 w-4 text-muted-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                </svg>
+                {{ $t('nav.userMenu.interviews') }}
               </button>
               <!-- Sponsor -->
               <button class="flex items-center gap-2 rounded-lg px-3 py-2 w-full text-sm text-foreground transition-colors hover:bg-muted" @click="navigateFromMenu('/sponsor')">
@@ -464,6 +503,14 @@ const avatarEmoji = computed(() => {
                   <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75m-3-7.036A11.959 11.959 0 013.598 6 11.99 11.99 0 003 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285z" />
                 </svg>
                 {{ $t('nav.userMenu.sentinel') }}
+              </button>
+
+              <!-- Activity log -->
+              <button class="flex items-center gap-2 rounded-lg px-3 py-2 w-full text-sm text-foreground transition-colors hover:bg-muted" @click="navigateFromMenu('/activity-log')">
+                <svg class="h-4 w-4 text-muted-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6M9 8h6M5.25 3.75h13.5v16.5H5.25z" />
+                </svg>
+                {{ $t('nav.userMenu.activityLog') }}
               </button>
 
               <!-- Settings -->
@@ -491,7 +538,7 @@ const avatarEmoji = computed(() => {
                   <path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a4 4 0 00-3-3.87M9 20H4v-2a4 4 0 013-3.87m6-5a4 4 0 11-8 0 4 4 0 018 0zm6 0a4 4 0 11-8 0 4 4 0 018 0z" />
                 </svg>
                 {{ $t('nav.userMenu.switchUser') }}
-                <span class="ms-auto text-xs text-muted-foreground">{{ shortcuts['switch-profile'] ? formatCombo(shortcuts['switch-profile'].keys) : '' }}</span>
+                <span v-if="!isMobilePlatform" class="ms-auto text-xs text-muted-foreground">{{ shortcuts['switch-profile'] ? formatCombo(shortcuts['switch-profile'].keys) : '' }}</span>
               </button>
               <button
                 class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-error transition-colors hover:bg-error/10"
@@ -527,10 +574,6 @@ const avatarEmoji = computed(() => {
   background: var(--app-background);
   gap: 0.5rem;
   flex-shrink: 0;
-  /* Native window drag — Tauri recognises this CSS property and treats
-     the region as a title bar. Interactive children opt out below. */
-  -webkit-app-region: drag;
-  app-region: drag;
 }
 
 .topbar--macos {
@@ -614,15 +657,6 @@ const avatarEmoji = computed(() => {
   transition: color var(--duration-fast), background var(--duration-fast);
 }
 
-.topbar button,
-.topbar input,
-.topbar [role='option'],
-.topbar .user-menu,
-.topbar .theme-toggle {
-  -webkit-app-region: no-drag;
-  app-region: no-drag;
-}
-
 .topbar-icon-btn:hover {
   color: var(--app-foreground);
   background: color-mix(in srgb, var(--app-muted) 50%, transparent);
@@ -632,7 +666,6 @@ const avatarEmoji = computed(() => {
 .topbar-icon-btn:disabled {
   opacity: 0.42;
   cursor: default;
-  pointer-events: none;
 }
 
 /* =========================================
@@ -775,16 +808,40 @@ const avatarEmoji = computed(() => {
   }
 }
 
-/* On a phone there is no keyboard to press, and the hint takes the room the
-   placeholder needs — without this the placeholder truncates to one letter. */
-@media (max-width: 639px) {
-  .topbar-search-kbd {
-    display: none;
-  }
+.phone-control, .phone-title { display: none; }
 
-  .topbar-search-placeholder {
-    padding-inline-end: 0.75rem;
+@media (width < 48rem) {
+  .topbar { min-height: max(48px, 3rem); height: auto; padding-inline: 4px; gap: 0; }
+  .topbar--macos { padding-left: 80px; }
+  .topbar-left { flex: 1; min-width: 0; }
+  .phone-title { display: block; flex: 1; padding-inline: 4px; line-height: 1.5; }
+  .topbar-mode-badge {
+    flex: 0 1 auto;
+    min-width: 0;
+    margin-inline-start: 4px;
+    padding-inline: 4px;
+    text-transform: none;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
+  .topbar-right { gap: 0; }
+  .topbar .desktop-control, .topbar-search-placeholder, .topbar-search-kbd { display: none; }
+  .phone-control { display: flex; }
+  .account-dropdown {
+    max-width: calc(100vw - 16px);
+    max-height: calc(100dvh - 100% - var(--sat, env(safe-area-inset-top)) - var(--sab, env(safe-area-inset-bottom)) - 1rem);
+    overflow-y: auto;
+  }
+  .account-dropdown button { min-height: 44px; }
+  .topbar-search-wrapper { flex: none; padding: 0; }
+  .topbar-icon-btn, .topbar-search, .user-menu > button {
+    width: 44px;
+    min-height: 44px;
+    height: auto;
+    flex-shrink: 0;
+  }
+  .topbar-search { justify-content: center; background: transparent; }
+  .topbar-search-icon { position: static; width: 1.125rem; height: 1.125rem; color: var(--app-muted-foreground); }
 }
 
 /* Dark mode search overrides */

@@ -7,6 +7,8 @@ import { i18n } from './i18n'
 import { initMotion } from './composables/useMotion'
 import { initLocale } from './composables/useLocale'
 import { showOnFirstPaint } from './composables/launchWindow'
+import { isMobilePlatform } from './composables/usePlatform'
+import { installKeyboardViewport } from './utils/keyboardViewport'
 import './assets/fonts.css'
 // Non-Latin script fonts (self-hosted via @fontsource; each @font-face is
 // unicode-range-scoped so Latin users don't download them). Covers the six
@@ -32,6 +34,9 @@ const app = createApp(App)
 app.use(router)
 app.use(i18n)
 app.mount('#app')
+
+// Keep the app above the keyboard when it shrinks the visual viewport.
+if (isMobilePlatform) installKeyboardViewport()
 
 // The window was created hidden; show it with the themed first frame.
 if (isTauri()) showOnFirstPaint(() => { void getCurrentWebviewWindow().show().catch(() => {}) })

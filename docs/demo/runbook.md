@@ -1,7 +1,7 @@
 # Demo runbook — learner to offer, and the validity pilot
 
 Status: live
-Updated: 2026-10-27
+Updated: 2026-12-01
 
 The operator's sheet: what is where, in which order to click, what to say, and
 what to do when something does not arrive. Machine preparation, seeded content
@@ -279,11 +279,15 @@ Alexandria → **Skills & Credentials → Export all**. Then, from this reposito
 node scripts/demo/verify-credential.mjs ~/Downloads/alexandria-credentials-<date>.json
 ```
 
-The script is ~300 lines, imports only `node:fs`, `node:crypto` and
+The script is ~450 lines, imports only `node:fs`, `node:crypto` and
 `node:zlib`, and implements the published algorithm: JCS-canonicalise the
 credential and its proof options, verify the `eddsa-jcs-2022` Data Integrity
 proof against the key decoded from the issuer's `did:key`, check the validity
-window, and read the revocation bit. When the credential names its list by
+window, and read the revocation bit. The bundle comes from the person
+presenting it, so a status list in it counts for a credential only when that
+credential's issuer signed it, for the list and purpose the credential names.
+Any other list in the bundle, forged, altered or signed by someone else, leaves
+the credential PENDING, never ACCEPT. When the credential names its list by
 URL, which every credential issued while the app points at the local Cloud
 does, the bit
 comes from a plain `GET` of that URL, after checking the document that came
@@ -319,8 +323,9 @@ Bitstring Status List entry. Any conforming Data Integrity verifier — for
 example `@digitalbazaar/data-integrity` with
 `@digitalbazaar/eddsa-jcs-2022-cryptosuite` — accepts it with no Alexandria
 code; the script exists so the audience can read the whole check in one file.
-The twelve signed test vectors in
-`crates/alexandria-verify/tests/vectors/README.md` are the contract.
+The signed test vectors in
+`crates/alexandria-verify/tests/vectors/README.md` are the contract, including
+the bundle vectors, which hand a verifier forged and stripped bundles.
 
 To prove the script agrees with the reference verifier on every vector:
 `node --test scripts/demo/verify-credential.test.mjs`.
@@ -423,7 +428,9 @@ scoring, agreement and completion measured, published without identifiers."
   credential naming a `urn:` list, export the bundle instead. For a URL list,
   Cloud is not running, or the list was never pushed: Alexandria →
   **Skills & Credentials → the skill card → the credential → Revoke** reports the push result, and the
-  background pass retries every minute.
+  background pass retries every minute. A bundle exported from a device that
+  received a credential before it held the issuer's signed list carries no
+  list for it; once the list arrives by gossip or fetch, export again.
 - **Credential names a `urn:` list, not the Cloud URL:** it was issued before
   the **Alexandria Cloud address** was set (or before a **Status list host**
   was set). Issue a fresh one; ids already in credentials
@@ -445,7 +452,7 @@ scoring, agreement and completion measured, published without identifiers."
 | Cloud console | `web/src/**/*.test.ts` (`npm test` in `web/`) |
 | Pilot arithmetic | Cloud `src/pilot.rs` tests (balanced arms, κ, agreement, overlooked) |
 | Pilot protocol end to end | Cloud `tests/pilot.rs` |
-| Independent verifier | `node --test scripts/demo/verify-credential.test.mjs` against all twelve vectors, plus a served status list |
+| Independent verifier | `node --test scripts/demo/verify-credential.test.mjs` against every credential and bundle vector, plus a served status list |
 | Hosted status lists | app `credentials.rs` tests (host, URL ids, pending, push); Cloud `tests/status_lists.rs` (publish, serve, forgery, rollback, share refusal) |
 | The whole path, live | `src-tauri/src/commands/live_demo.rs`, two tests: inner functions, and the real Tauri commands via a mock app — `scripts/demo/rehearse.sh`, see §0 step 5 |
 | The desktop screens | Driven once by hand through macOS accessibility on 2026-10-09 (onboarding, directory, Big-O assess, revoke, requested JavaScript assess, share, interview, offer, consent, publish, search); not automated in CI |

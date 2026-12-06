@@ -15,8 +15,11 @@ path. Credential status is issuer-bound (§5.3). Cardano carries optional VC
 integrity anchors (§11.3), the completion witness (§5.1), stake-key
 registrations (§3.1) and batched username anchors (§6.5); the DAO validators
 are deployed, but no application path submits governance transactions (§10.5).
-Decision records: [`adr/0001-vc-first-credentials.md`](./adr/0001-vc-first-credentials.md)
-and [`adr/0003-credential-authority.md`](./adr/0003-credential-authority.md).
+Decision records: [`adr/0001-vc-first-credentials.md`](./adr/0001-vc-first-credentials.md),
+[`adr/0003-credential-authority.md`](./adr/0003-credential-authority.md),
+[`adr/0006-checkable-integrity-evidence.md`](./adr/0006-checkable-integrity-evidence.md),
+[`adr/0007-did-key-never-rotates.md`](./adr/0007-did-key-never-rotates.md) and
+[`adr/0008-hosted-organisation-issued-credentials.md`](./adr/0008-hosted-organisation-issued-credentials.md).
 
 ---
 
@@ -141,7 +144,7 @@ Presentation envelopes and PinBoard commitments still allocate `urn:uuid:` ids; 
 
 ### 3.4 DID Identity for the VC Layer
 
-For the DID identity model, key-rotation requirements, and historical-key resolution used by the verifiable credentials layer (§14), see §14.5. The wallet-level key derivation defined in §3.1 supplies the underlying Ed25519 signing material; the VC layer binds a `did:key` identifier to that same key by multicodec-wrapping the Ed25519 public key (varint `0xed01`) and encoding it as multibase base58btc.
+For the DID identity model used by the verifiable credentials layer (§14), see §14.5. A `did:key` always resolves to the key in its identifier; there is no personal key rotation (§14.5.3). The wallet-level key derivation defined in §3.1 supplies the underlying Ed25519 signing material; the VC layer binds a `did:key` identifier to that same key by multicodec-wrapping the Ed25519 public key (varint `0xed01`) and encoding it as multibase base58btc.
 
 ---
 
@@ -202,14 +205,14 @@ Assertions are stored in `reputation_assertions`. Each row records its `computat
 
 ### 4.5 Computation
 
-The reference engine (`evidence::reputation`, computation spec `v4-verified-vc`) runs after each credential is accepted into the local store and derives two row kinds from `credentials`:
+The reference engine (`evidence::reputation`, computation spec `v5-session-status`) runs after each credential is accepted into the local store and derives two row kinds from `credentials`:
 
 | Role | Scope | Inputs | Score |
 |------|-------|--------|-------|
 | `learner` | (subject, skill, level) | Every skill-kind VC that verifies now and whose signed subject, skill and id match its row | Highest `SkillClaim.score` observed |
 | `instructor` | (issuer, skill, level) | Only credentials classified as verified issuer-signed: a distinct issuer's valid signature over someone else's claim | Mean of the scores that issuer awarded |
 
-Self-asserted, self-witnessed, and course-endorsed self-claims contribute only to the learner row. Issuer inequality alone does not credit an instructor; the signature classification does.
+Self-asserted, self-witnessed, and course-endorsed self-claims contribute only to the learner row. Issuer inequality alone does not credit an instructor; the signature classification does. A credential whose integrity session ended `suspended` or `flagged` enters no row when that status is reliable: the credential is issuer-signed, or its attestation evidence verified credential-bound (§14.9.5). For any other credential the status is the holder's word and is ignored.
 
 ### 4.6 Reputation Distribution Model
 
@@ -390,8 +393,8 @@ Seven base libp2p protocols plus six request-response protocols (§6.5) compose 
 | `/alexandria/profiles/1.0` | User profile updates |
 | `/alexandria/opinions/1.0` | Qualified field commentary and signed discussion threads/interactions |
 | `/alexandria/peer-exchange/1.0` | Known peer address propagation |
-| `/alexandria/vc-did/1.0` | DID document + key-rotation announcements (§14.5) |
-| `/alexandria/vc-status/1.0` | Bitstring Status List snapshots and deltas (§14.11.2) |
+| `/alexandria/vc-did/1.0` | DID announcements (§14.5); a `did:key` announcement registers nothing and only retries credentials from that issuer still pending verification |
+| `/alexandria/vc-status/1.0` | The issuer's signed status list documents (§14.11.2) |
 | `/alexandria/vc-presentation/1.0` | Opt-in selective-disclosure presentation envelopes (§14.18) |
 | `/alexandria/pinboard/1.0` | PinBoard pinning-commitment observations (§14.12, §14.20.4) |
 | `/alexandria/plugins/1.0` | Community plugin announcements (manifest CID + metadata) |
@@ -473,6 +476,18 @@ If a completion reply is lost, the same active peer, DID, invite hash and link
 can retrieve the initial metadata again without moving the boundary. A denied
 or expired invite is refused. Upgrading discards outstanding codes issued
 before this confirmation protocol and preserves established links.
+
+Each approval is sealed for its guardian link. A model connection (`ai_connection`) binds to
+its endpoint. A `record_destination` or `org_grant` binds to a digest of
+the exact request. A grant carries its expiry. Scopes allow up to 64 courses,
+grants up to 64 skills, and titles up to 200 characters.
+
+The ward sends the request to every active guardian link. The first answer
+matching a pending, unexpired request and its binding settles it. The ward
+notifies the other guardians and can cancel a pending request. Any linked
+guardian can withdraw an approval.
+The handler is the pure fn `handle_guardian_request(conn, peer_id, req)`
+(unit-tested in `tests/guardian_e2e.rs` with real wallets and VC signing).
 
 **Notebook cover.** Each active linked adult can receive the learner's current
 `notebook_cover` in a sealed recipient payload. The adult checks that
@@ -568,8 +583,8 @@ other active guardian link.
 course and classroom fields from old `guardian_activity_rows`. It omits legacy
 progress and submission rows, which lack the element type or disclosure
 audience needed to release an outcome. New activity uses
-`guardian_activity_items`. The same stream also carries sealed AI
-`ApprovalRequest` and `ApprovalDecision` messages.
+`guardian_activity_items`. The same stream carries sealed `ApprovalRequest`, `ApprovalUpdate` and
+`ApprovalAnswer` messages.
 
 #### Help requests on the guardian protocol
 
@@ -693,7 +708,7 @@ Every incoming gossip message MUST pass through a 6-step validation pipeline. A 
 | 5. Schema | Payload is strict JSON within the payload limits (64 KiB, depth 32, 4096 elements, 256 entries, 64 KiB strings) with no duplicate keys, integers outside ±(2^53−1), non-finite numbers or trailing bytes; topic handlers then decode the expected type | `InvalidSchema` |
 | 6. Authority | Topic-specific permission checks; release builds reject taxonomy, governance, goal-template and question-bank messages outright (§6.5) | `Unauthorized` |
 
-Before step 1, the envelope MUST decode as strict JSON within 64 KiB, depth 2, 65,536 array elements (the byte arrays), 16 entries and 1024-byte strings; otherwise it is a protocol violation. Unsigned peer exchange announcements are limited to depth 2, 64 addresses, 8 entries and 1024-byte strings.
+Before step 1, the envelope MUST decode as strict JSON within 64 KiB, depth 2, 65,536 array elements (the byte arrays), 16 entries and 1024-byte strings; otherwise it is a protocol violation. Unsigned peer exchange announcements are limited to depth 2, 64 addresses, 8 entries and 1024-byte strings. A receiver uses a peer exchange announcement only when the peer it names is the peer that signed it at the gossip layer, ignores any other (no forwarding, no score penalty for the forwarder), and bounds the dials it makes from one announcement and per minute.
 
 The first failing step rejects the message. Validation outcomes MUST feed gossipsub peer scoring via `report_message_validation_result` — `Reject` on protocol-violation failures (signature, envelope parse, identity binding), `Ignore` on rate-limit drops, `Accept` on success — so the source's per-topic `invalid_message_deliveries` score moves correctly.
 
@@ -956,7 +971,7 @@ The §14 Verifiable Credentials path anchors credential integrity on Cardano in 
 
 The key of the issuer's `did:key` MUST be a required signer of the anchor transaction, however it is funded, so the anchor is attributable to the DID itself. Only the issuer's own node anchors; a credential received from elsewhere is never anchored by its holder. A node flushes a batch once its oldest queued credential was issued six hours ago, or once 256 are queued. A batch is bound to its exact signed bytes before it is sent and is never rebuilt. It is replaced by a new batch only when it failed on chain or can no longer be included (the tip has passed its validity interval by a margin).
 
-Each credential in a confirmed batch gets an **anchor receipt** (§14.12.3), kept beside the credential and exported in credential bundles (§20.4). A holder's node keeps the receipts that arrive with a bundle and looks their transactions up on the ledger.
+Each credential in a confirmed batch gets an **anchor receipt** (§14.12.3), kept beside the credential and exported in credential bundles (§14.20.5). A holder's node keeps the receipts that arrive with a bundle and looks their transactions up on the ledger.
 
 **Funding.** The fee is paid by the **anchor sponsor** when the network profile names one, and by the issuer's wallet otherwise. The sponsor is a Plutus V3 spending validator (`anchor_sponsor`) holding the Alexandria treasury's anchoring funds, split across many UTxOs, so no node needs a treasury key. It is parameterised by a fee cap, a rate-limit window, a maximum validity-interval width (smaller than the window) and an m-of-n reclaim multisig. Its inline datum is `next_allowed` (POSIX ms). Its `Sponsor` redeemer passes only when:
 
@@ -975,6 +990,29 @@ The user's 24-word BIP-39 mnemonic IS their identity. Key derivation follows CIP
 ### 11.5 Selective Disclosure
 
 Learners MUST retain full control over which credentials and reputation data are disclosed to third parties. No query result SHALL include data from credentials or proofs that the learner has not explicitly chosen to disclose.
+
+### 11.6 Standards Packages and Learning Records
+
+Spec: [`learning-standards-spec.md`](learning-standards-spec.md).
+
+**Package elements.** A course document element with `element_type` `package` carries one SCORM 1.2, SCORM 2004 or cmi5 package. Its content hash is the BLAKE3 hash of the archive's bytes, so every device computes the same hash. The course document format version is unchanged; a node that does not know the type shows the unknown-element notice. A package element carries no plugin, no plugin configuration and no grading data.
+
+**Activity identifiers.** xAPI activity identifiers are DID URLs under the DID fixed in the course's identity, so they survive a change of owner, staff or visibility. Every segment after the DID is percent-encoded except the RFC 3986 unreserved characters:
+
+```
+course       = <creator DID> "/courses/" <course id>
+element      = course "/elements/" <element id>
+pkg activity = element "/packages/" <package hash> "/activities/" <activity id>
+interaction  = pkg activity "/interactions/" <interaction id>
+```
+
+Identifiers are capped at 2083 characters; a longer package or interaction identifier falls back to a digest form. Actors are xAPI accounts under a fixed `urn:uuid` home page (`ACCOUNT_HOME_PAGE` in `alexandria_studio::xapi`), with names of at most 50 characters.
+
+**Record scope.** `AccessRequest` and `GrantStatement` (`alexandria-verify` 0.9.0) carry an optional `records` scope: `course_ids` (1 to 64), `kinds` (`completion`, always included, and optionally `interaction`) and `account` (`home_page`, `name`). In a request the account is the organisation's proposal and may be absent; in a grant it is required and is the account the records carry. A grant names skills, records or both. An update MAY narrow the scope and MUST NOT widen it or change the account. The field is omitted when absent, so older statements keep their bytes. Shared vectors: `crates/alexandria-verify/tests/vectors/access/`.
+
+**Record batches.** Under a record share the learner's app sends signed batches of statements to the organisation's hosted service at `POST /api/grants/{id}/records`. A request is `{batch, signature}`. The batch carries `format` `alexandria-record-batch/1`, the grant id, the learner's DID as `subject_did`, a fresh `batch_id`, `created` and the statements. The signature is Ed25519 by the learner's key over the ASCII format tag, one zero byte, then the JCS form of the batch, as for grant statements, and `created` must be within the clock skew grant statements allow. The service checks the batch against the grant: the grant is in force and shares records, every statement's actor is the grant's account, and every statement is inside the scope.
+
+**Record export.** The activity log exports as two files: a JSON array of xAPI statements, and a signature file `{format, signer, sha256, signature}` with `format` `alexandria-record-export/1`, the learner's `did:key` as `signer`, the statement file's SHA-256, and a base64url Ed25519 signature over the ASCII format tag, one zero byte, then the statement file's exact bytes. `alexandria_verify::record_export::verify` checks it. Shared vectors: `crates/alexandria-verify/tests/vectors/record-export/`.
 
 ---
 
@@ -1041,7 +1079,9 @@ Status only moves up. Flag severity is authoritative on the issuing device, and 
 
 At session start the issuing device locks the session to one trust profile: `core`, `attested` (core + device attestation), `camera` (core + camera) or `full` (core + both), the highest the device's attestation, capabilities, a camera benchmark, per-capability consent and the sponsor's policy floor permit. The selection is the first link of the session's commitment chain. A signal lost afterwards is recorded as degraded, never renegotiated, and a signal the profile does not include is recorded as not run.
 
-The verification rung records positive evidence independent of the device, as a strict ladder: `none` → `process` (response-process signals observed over every served item, from the backend's draw) → `probed` (every follow-up probe on the learner's own answers satisfied) → `consistent` (the outcome agrees with the learner's own history on the skill) → `live` (a live segment in an interview held in Alexandria). Missing or skipped evidence leaves a session a rung lower and never counts against the learner; a failed probe flags the session.
+The verification rung records positive evidence independent of the device, as a strict ladder: `none` → `process` (response-process signals observed over every served item, from the backend's draw) → `probed` (every follow-up probe on the learner's own answers satisfied, at least one of them asking a question the learner had not already answered) → `consistent` (the outcome agrees with the learner's own history on the skill) → `live` (a live segment in an interview held in Alexandria). Missing or skipped evidence leaves a session a rung lower and never counts against the learner; a failed probe flags the session.
+
+Probe rules. A same-item probe (`reseed`: the item again with a new seed) still runs, and a failed one still flags the session, but it never earns `probed`: only an authored follow-up or variant, a plugin's own probe or a generated probe does. A probe's time limit is fixed by the item, never by the attempt's pace: the limit its author set, or else the response-process reading floor over its prompt and option text at its difficulty, times 4, plus 20 seconds, clamped to 15 seconds–5 minutes. Plugin probes keep the grader's time box; a generated probe gets the reading-floor default from its own text and the item's difficulty. In a hosted attempt (§14.9.7) a probe is another item on the same skill the candidate was never sent, drawn, timed and graded by the issuer; one answered after its limit fails.
 
 A session reaches the credential through the `integrity` attestation block (§14.9.5), with the terminal status, the composite score, the profile, the rung and the coverage statement digest. Coverage statements and the measurement behind certified rates are specified in [`docs/sentinel.md`](sentinel.md) (Trust profiles, Verification rungs, Integrity Assurance).
 
@@ -1124,7 +1164,7 @@ These guarantees are architectural — they are enforced by the code structure, 
 
 **Threat**: Theft of an issuer's signing key enables the attacker to mint arbitrary VCs in the issuer's name.
 
-**Mitigations**: Key rotation is mandatory (§14.5.3); verifiers resolve the verification method valid at the credential's `validFrom` via the historical key registry, so rotating a compromised key does not invalidate pre-compromise credentials. The compromised issuer MUST revoke affected credentials via the §14.11.2 status list. §14.14.4 permits verifiers to downgrade the issuer weight for an issuer with a history of compromise or bad-faith revocation.
+**Mitigations**: A `did:key` cannot rotate (§14.5.3). A learner whose key is compromised starts a new identity; identity recovery is unspecified. An organisation removes the compromised key from its domain descriptor, which withdraws organisation backing from every credential that key signed while their signatures still verify. The compromised issuer SHOULD revoke affected credentials via the §14.11.2 status list while it still controls the key. §14.14.4 permits verifiers to downgrade the issuer weight for an issuer with a history of compromise or bad-faith revocation.
 
 ### 13.11 Status List Poisoning
 
@@ -1176,7 +1216,7 @@ Therefore, transferable NFTs MUST NOT be the source of truth for educational or 
 
 Pure soulbound-token systems are directionally useful but insufficient as a complete architecture because they typically fail one or more of: revocation flexibility, correction workflows, selective disclosure, portability across wallets and DID methods, and long-term resilience across infrastructure changes.
 
-A credentialing protocol for Alexandria MUST support: issuance, verification, expiration, revocation, selective presentation, key rotation, and issuer continuity (or graceful issuer death).
+A credentialing protocol for Alexandria MUST support: issuance, verification, expiration, revocation, selective presentation, organisation key replacement (§14.5.3), and issuer continuity (or graceful issuer death).
 
 Therefore, Alexandria adopts a VC-first architecture, optionally with SBT-like semantics at the presentation layer, but NOT as the canonical data model.
 
@@ -1247,9 +1287,11 @@ Subject(c) = s
 
 This binding MUST NOT be alterable after issuance except through explicit supersession by a newly issued credential (§14.11.4).
 
-#### 14.5.3 Key Rotation
+#### 14.5.3 Issuer Keys
 
-Issuers MUST support key rotation. A verifier evaluating signature `σ` created at issuance time `t_i` MUST use the issuer verification method valid for `t_i`, unless superseded by a cryptographically valid historical key registry.
+A `did:key` resolves to the key in its identifier, always. There is no personal key rotation: no registry entry, gossip announcement or bundle can change how a `did:key` resolves, and a verifier MUST NOT consult a key registry for one. A key registry is consulted only for a DID method that is not self-resolving.
+
+An organisation is identified by its domain: a DNS TXT descriptor (`alexandria-org/1`) lists the `did:key` identifiers allowed to sign for it. The credential's issuer MAY be an object whose `id` is the signing key's DID and which carries the organisation's `name` and `domain`, covered by the proof. Organisation backing is checked against the descriptor, which the verifier resolves and supplies: `verified` (with the descriptor's name and domain), `key_not_listed`, `wrong_domain`, `invalid_descriptor` or `descriptor_not_supplied`. Backing never changes the verification result. An organisation rotates by editing its key list; removing a key withdraws backing from everything that key signed, while the signatures still verify as plain keys. See [ADR 0007](./adr/0007-did-key-never-rotates.md).
 
 ### 14.6 Credential Taxonomy
 
@@ -1297,13 +1339,22 @@ Each credential MUST conform to the following logical structure.
       "evidenceRefs": ["urn:uuid:evidence-1", "urn:uuid:evidence-2"]
     }
   },
-  "credentialStatus": {
-    "id": "https://cloud.example/status-lists/did:key:z6MkIssuer123/1#271",
-    "type": "BitstringStatusListEntry",
-    "statusPurpose": "revocation",
-    "statusListIndex": "271",
-    "statusListCredential": "https://cloud.example/status-lists/did:key:z6MkIssuer123/1"
-  },
+  "credentialStatus": [
+    {
+      "id": "https://cloud.example/status-lists/did:key:z6MkIssuer123/1#271",
+      "type": "BitstringStatusListEntry",
+      "statusPurpose": "revocation",
+      "statusListIndex": "271",
+      "statusListCredential": "https://cloud.example/status-lists/did:key:z6MkIssuer123/1"
+    },
+    {
+      "id": "https://cloud.example/status-lists/did:key:z6MkIssuer123/2#271",
+      "type": "BitstringStatusListEntry",
+      "statusPurpose": "suspension",
+      "statusListIndex": "271",
+      "statusListCredential": "https://cloud.example/status-lists/did:key:z6MkIssuer123/2"
+    }
+  ],
   "termsOfUse": {
     "policyVersion": "1.0",
     "usage": "verification-permitted"
@@ -1315,14 +1366,24 @@ Each credential MUST conform to the following logical structure.
     "criticalCount": 0,
     "warningCount": 1,
     "assuranceLevel": "local",
+    "answerCustody": "device",
     "generatedAt": "2026-04-13T00:00:00Z",
-    "trustProfile": "core",
+    "trustProfile": "camera",
     "verificationRung": "probed",
     "coverageStatementDigest": "blake3:...",
-    "signalsRun": ["core"],
-    "signalsNotRun": ["device_attestation", "camera"],
-    "probe": { "outcome": "satisfied", "policies": ["reseed"], "satisfied": 2, "failed": 0, "skipped": 0 }
+    "signalsRun": ["core", "camera"],
+    "signalsDegraded": ["camera"],
+    "signalsNotRun": ["device_attestation"],
+    "cameraCoverage": 0.95,
+    "probe": { "outcome": "satisfied", "policies": ["authored"], "satisfied": 2, "failed": 0, "skipped": 0 }
   },
+  "relatedResource": [
+    {
+      "id": "https://cloud.example/coverage-statements/blake3:...",
+      "digestSRI": "sha256-...",
+      "mediaType": "application/json"
+    }
+  ],
   "proof": {
     "type": "DataIntegrityProof",
     "cryptosuite": "eddsa-jcs-2022",
@@ -1340,7 +1401,25 @@ declares only the W3C v2 context; Alexandria's own terms (`skillId`, `level`,
 through that context's issuer-dependent default vocabulary, so a JSON-LD
 processor expands the document without fetching anything that is not a W3C
 document. The proof is a W3C Data Integrity proof using the `eddsa-jcs-2022`
-cryptosuite, and `credentialStatus` is a Bitstring Status List entry.
+cryptosuite. `credentialStatus` is one Bitstring Status List entry or a list;
+Alexandria issues a revocation entry and a suspension entry at the same index
+(§14.11). `issuer` is the DID string, or an object with the DID as `id` (§14.5.3).
+
+`relatedResource` names the coverage statement again, at
+`{status host}/coverage-statements/{digest}` (or
+`urn:alexandria:coverage-statement:{digest}` without a status host), with a
+`digestSRI` over the statement's bytes. A verifier MUST reject a credential
+whose `relatedResource` names a statement other than the assertion's
+`coverageStatementDigest` (`coverageStatementMismatch`). Every statement text
+ever published stays resolvable offline from the verifier library's registry.
+
+`evidence` (VC Data Model 2.0) carries at most one `DeviceAttestationEvidence`
+entry when the session ran on an attested device or was backed by a companion
+phone (§14.9.5). A role credential carries an `AssessedCredentialEvidence`
+entry naming the credential it was issued on (§14.9.6), or, when it was issued
+from a hosted attempt, a `HostedAttemptEvidence` entry naming the attempt
+(§14.9.7). The example above, from a desktop without a companion phone,
+carries none.
 
 The optional `integrity` block is the **Sentinel integrity attestation** (§14.9.5). When present it is part of the signed envelope — the proof covers it, so the issuer attests to the figures and a verifier reads how the credential was earned, not merely that it was issued. Absent on credentials not backed by a monitored assessment session.
 
@@ -1407,6 +1486,7 @@ When a session is bound, the issuer summarises its terminal state into the `inte
 | `integrityScore` | Descriptive composite score in `[0,1]`, when the session recorded one |
 | `criticalCount`, `warningCount` | Flag counts by severity |
 | `assuranceLevel` | The device axis, below |
+| `answerCustody` | Who held the answers during the attempt: `device` (the candidate's device) or `issuer` (the answers never left the issuer). The device always writes `device`; only an issuer writes `issuer`, for a hosted attempt (§14.9.7). Absent reads as `device` |
 | `commitmentRoot` | Terminal root of the session's commitment chain |
 | `generatedAt` | Issuance time |
 | `trustProfile` | The profile the session was locked to: `core`, `attested`, `camera` or `full`. Absent when the session never selected one |
@@ -1415,31 +1495,39 @@ When a session is bound, the issuer summarises its terminal state into the `inte
 | `signalsRun` | Signal sets the profile ran: `core`, plus `device_attestation` and `camera` where included |
 | `signalsDegraded` | Signals the profile ran that were lost: `camera` when camera coverage was incomplete, `device_attestation` when the stored attestation no longer verifies |
 | `signalsNotRun` | Signal sets the profile does not include |
+| `cameraCoverage` | Fraction of committed windows that carried camera checks, in `[0,1]`; `0` with no windows. Present only when the profile includes the camera, and absent from assertions issued before the field existed |
 | `probe` | When a probe step ran: `outcome` (`failed` if any failed, else `satisfied` if any, else `skipped`), the `policies` used, and `satisfied` / `failed` / `skipped` counts |
 
-The profile, rung, digest, signal lists and probe summary are optional and omitted when empty. A verifier that re-serialises the typed credential to check its proof must know these fields, or it drops them and the proof fails (see the trust-profiles spec Notes on the `alexandria-verify` release).
+The profile, rung, digest, signal lists, camera coverage, probe summary and answer custody are optional and omitted when empty. A verifier that re-serialises the typed credential to check its proof must know these fields, or it drops them and the proof fails (see the trust-profiles spec Notes on the `alexandria-verify` release).
 
 `assuranceLevel` is one of:
 
 - `"local"` — privacy-first default. Figures are device-reported; under this level a determined attacker could suppress flags, so verifiers SHOULD weight `local` attestations accordingly.
-- `"device_attested"` — the issuing device re-verified, at issuance, a platform attestation bound to the session: Apple App Attest (an attestation object chaining to Apple's App Attestation Root CA over the session nonce, plus an assertion by the attested key over the terminal `commitmentRoot`) or Google Play Integrity (a classic token for the session nonce, decrypted and verified with the developer's response keys, `PLAY_RECOGNIZED` and `MEETS_DEVICE_INTEGRITY`). The platform vouches that an unmodified build of the app on a genuine device produced the session; it does not vouch for the person. A desktop cannot attest itself (App Attest reports unsupported on every Mac); it reaches this level only when the learner's own attested phone joined the session as a companion, which proves that a genuine app on the learner's phone joined, not that it watched.
+Levels form a ladder, `local` < `companion_attested` < `device_attested`:
+
+- `"companion_attested"` — a desktop session backed by the learner's own attested phone, joined as a companion. A genuine app on the learner's phone was present and attested during the session; nothing is claimed about the desktop or what it showed.
+- `"device_attested"` — the attempt ran in the attested app on the attested device: the issuing device's statement that it re-verified, at issuance, a platform attestation bound to the session: Apple App Attest (an attestation object chaining to Apple's App Attestation Root CA over the session nonce, plus an assertion by the attested key over the terminal `commitmentRoot`) or Google Play Integrity (a classic token for the session nonce, decrypted and verified with the developer's response keys, `PLAY_RECOGNIZED` and `MEETS_DEVICE_INTEGRITY`). The platform vouches that an unmodified build of the app on a genuine device produced the session; it does not vouch for the person. A desktop cannot attest itself (App Attest reports unsupported on every Mac) and never reaches this level. When Android attestation is enabled, this level requires the strong (hardware-backed) integrity verdict; the basic device verdict alone yields `local`.
 - `"anchored"` and `"high_assurance"` — reserved for a snapshot-commitment root anchored with a timestamp and immutability proof, and for an independently witnessed session. The implementation has no verified path to either, and a policy requiring a reserved level refuses issuance.
 
-The session nonce is `SHA-256("alexandria-device-attest-v1" ‖ 0x00 ‖ session_id ‖ 0x00 ‖ started_at)`. A stored level is never copied into a credential: the issuer recomputes the nonce and re-verifies the stored attestation, and embeds `"local"` when it does not verify. A companion phone's attestation is credited only when its binding names the issuing profile's own learner DID.
+The session nonce is `SHA-256("alexandria-device-attest-v1" ‖ 0x00 ‖ session_id ‖ 0x00 ‖ started_at)`. A stored level is never copied into a credential: the issuer recomputes the nonce and re-verifies the stored attestation, and embeds `"local"` when it does not verify. A companion phone's attestation is credited, as `companion_attested`, only when its binding names the issuing profile's own learner DID.
 
-The `integrityPolicy` bounds are each optional:
+`assuranceLevel` is the issuing device's word. What a verifier relies on is the **verified assurance level** it establishes from the credential's `DeviceAttestationEvidence` entry, with trust inputs it supplies (Apple root, app identifiers, Play Integrity response keys). The entry is *credential-bound* when the platform signed the credential's binding digest, `SHA-256(JCS({tag: "alexandria-attestation-binding-v1", commitmentRoot, subject, claim, integrity}))` (an App Attest assertion by the session's key, or a Play Integrity token with the digest as nonce), and *session-bound* when it carries only the session's own attestation. The issuer obtains credential-bound evidence at issuance, asking a companion phone over the link when one backs the session, and falls back to session-bound when it cannot. The verifier reports `attestation` as `not_supplied`, `verified_credential_bound`, `verified_session_bound`, `unverifiable` (no trust inputs for that platform) or `invalid` with a reason code; invalid evidence rejects the credential. A verified outcome carries `companion: true` (omitted while false) when the entry has a companion binding. `verifiedAssuranceLevel` is `companion_attested` for verified credential-bound evidence with a companion binding, `device_attested` for verified credential-bound evidence without one, and `local` otherwise. See [ADR 0006](./adr/0006-checkable-integrity-evidence.md).
 
-| Bound | Refuses issuance when |
-|---|---|
-| `minIntegrity` | The composite score is below it, or absent |
-| `maxCritical`, `maxWarning` | A flag count exceeds it |
-| `requireClean` | The status is not `completed` |
-| `requiredAssuranceLevel` | `assuranceLevel` differs |
-| `minTrustProfile` | The session's profile does not include every signal set the floor names (`camera` does not meet an `attested` floor). A camera counts only when at least 90% of committed windows had camera checks, and the attestation only when it verifies at issuance. The floor is also judged when the attempt starts, and issuance refuses unless the two judgements agree |
-| `minVerificationRung` | The session's rung is below it |
-| `probePolicy` | A policy other than `none` did not run, or a probe failed. A skipped probe is accepted; require a satisfied one with `minVerificationRung: probed` |
+The `integrityPolicy` (`IssuancePolicy`, snake_case fields) bounds are each optional:
 
-`probeConnectionId` names the model connection that writes generated probes under the `llm` policy; it is not judged at issuance. The camera coverage bound of earlier revisions (`minCameraCoverage`) is removed: coverage is now a property of the `camera` and `full` profiles. If **any** set bound is violated, issuance MUST be refused (no credential is minted); the issuer returns the first violated bound. A policy without a bound session is a request error. A bound session without a policy embeds the attestation but gates on nothing.
+| Bound | Refuses issuance when | Code |
+|---|---|---|
+| `required_answer_custody` | The credited answer custody is below it (`device` < `issuer`). `issuer` is credited only on a role credential from a hosted attempt, an assertion stating `issuer` beside a `HostedAttemptEvidence` entry that says the issuer held the answers and graded (`evaluate_hosted`); `evaluate` and `evaluate_assessed` credit `device` whatever the assertion states, since anyone, a candidate with a second key among them, can sign an assertion stating `issuer` | `custody_below_required` |
+| `pass_mark` | The assessed score is below the minimum fraction in [0,1] (default 0.7 when omitted), or the score is missing or invalid. The evaluator reads the skill claim, hosted attempt or assessed credential evidence for the corresponding issuance path. | `score_below_pass`, `no_score` |
+| `require_clean` | The status is not `completed` | `not_clean` |
+| `min_integrity` | The composite score is below it, or absent | `integrity_below_minimum`, `no_integrity_score` |
+| `max_critical`, `max_warning` | A flag count exceeds it | `too_many_critical`, `too_many_warnings` |
+| `required_assurance_level` | The verified assurance level is below it on the ladder. A minimum: `local` is met by every credential, `companion_attested` by verified credential-bound evidence with or without a companion binding, `device_attested` only by verified credential-bound evidence without one, reserved levels never | `assurance_below_required` |
+| `min_trust_profile` | The session's profile does not include every signal set the floor names (`camera` does not meet an `attested` floor). A signal counts when it is in `signalsRun` and not in `signalsNotRun` or `signalsDegraded`, with two refinements: a degraded camera still counts when `cameraCoverage` is from 0.9 to 1, and device attestation also needs evidence that verifies, credential- or session-bound, from the device the attempt ran on (companion evidence never credits it) | `trust_profile_below_floor` |
+| `min_verification_rung` (the required rung) | The credited rung is below it. A stated `probed`, `consistent` or `live` is credited only beside a probe step whose outcome is `satisfied` with `satisfied > 0`, `failed = 0` and `skipped = 0`; otherwise the rule credits `process`, and the refusal names the credited rung | `rung_below_minimum` |
+| `probe_policy` | A policy other than `none` did not run, or a probe failed. A skipped probe is accepted; require a satisfied one with `min_verification_rung: probed` | `probe_policy_not_run`, `probe_failed` |
+
+The rule is judged over verifier-visible facts only (the policy, the integrity assertion and the attestation outcome) by one function, `alexandria_verify::policy::evaluate`, in the table's order (custody, status, score, flags, assurance, floor, rung, probes; custody first, since no retake of the same kind of attempt can meet it), so an issuing device, a hosted service and a candidate's picker reach the same answer. The issuing device additionally judges the floor when the attempt starts and refuses unless the two judgements agree. `probe_connection_id` names the model connection that writes generated probes under the `llm` policy; it is not judged at issuance. The camera coverage bound of earlier revisions (`minCameraCoverage`) is removed: coverage is now a property of the `camera` and `full` profiles. If **any** set bound is violated, issuance MUST be refused (no credential is minted); the issuer returns the first violated bound. A policy without a bound session is a request error. A bound session without a policy embeds the attestation but gates on nothing.
 
 This makes a "trusted" credential one that was only minted when the assessment behind it satisfied the sponsor's integrity rules, with the evidence travelling inside the signed credential for any verifier to check.
 
@@ -1451,7 +1539,36 @@ An **organization** (sponsor) defines **role assessments** that map a job descri
 - `RoleAssessment` — `{ org_id, role_title, job_description, course_id?, skill_ids[], issuance_policy, required_assurance_level }`. The `issuance_policy` is the §14.9.5 `IssuancePolicy`; `required_assurance_level` is folded into it at issuance.
 - `AssessmentAttempt.role_assessment_id?` — the published role a learner chose to assess for, fixed at the first start and reported back on resume. Learners list candidate roles with `assessment_open_roles(skill_id)`; sponsors list a role's attempts with `list_role_attempts(role_assessment_id)` and issue from one.
 
-`issue_role_credential(role_assessment_id, subject, integrity_session_id)` is the keystone: it loads the role's policy, folds in the required assurance level, and issues a `RoleCredential` (claim `{ role: role_title, scope: org_name }`) through the §14.9.5 gated pipeline — so the role credential is refused unless the bound integrity session satisfies the sponsor's rules, and carries the integrity attestation for verifiers. Backing IPCs: `create_organization`, `list_organizations`, `create_role_assessment`, `list_role_assessments`, `get_role_assessment`, `set_role_assessment_status`, `issue_role_credential`, `assessment_open_roles`, `list_role_attempts`.
+`issue_role_credential(role_assessment_id, subject, integrity_session_id)` is the keystone: it loads the role's policy, folds in the required assurance level, and issues a `RoleCredential` (claim `{ role: role_title, scope: org_name }`) through the §14.9.5 gated pipeline — so the role credential is refused unless the bound integrity session satisfies the sponsor's rules, and carries the integrity attestation for verifiers. Issuance first requires that the session belongs to a graded, passed attempt for that role made by the named subject. When that attempt has its own `AssessmentCredential`, the role credential carries an `AssessedCredentialEvidence` entry naming it by id and integrity hash, with the attestation outcome and verified assurance level found for it, and the policy is judged from that entry (`policy::evaluate_assessed`). Candidates' devices hold the answers on this path, so every role made on a sponsor's device stores `required_answer_custody: device` and refuses `issuer`. A role requiring the `live` rung cannot yet issue here from a real interview: the candidate's live segment is recorded only in the interview's own check, never in the role attempt's session.
+
+**Organisation-issued credentials from the hosted service.** A remote candidate answers an organisation's credential request (§14.18.4) from their own device. The hosted service verifies the share, including its attestation evidence, judges the role's policy with the same rule, and issues a `RoleCredential` signed with the organisation's hosted key under its domain-listed `did:key`, with an issuer object naming the organisation, the candidate's integrity assertion unchanged and an `AssessedCredentialEvidence` entry. It carries revocation and suspension entries in lists the service hosts for that key. This share path stays for roles that accept `device` custody; a role requiring `issuer` custody (the hosted service's default for a new role, with the `probed` rung) refuses it with `custody_below_required` and is taken as a hosted attempt (§14.9.7). The candidate's app collects it with the signed `GET /api/credentials/for/{did}`, verifies it and stores it like any received credential. See [ADR 0008](./adr/0008-hosted-organisation-issued-credentials.md).
+
+**The policy in the request.** A credential request MAY carry the organisation's `issuance_policy` (§14.18.4). Before an attempt answering it starts, `exchange_prepare_assessment` fetches the request, checks the organisation's proof, and stores the request as verified; `exchange_start_assessment` does so again, judges the request's floor before any item, and stores the policy on the attempt. Trust profile selection takes the floor from the stored request named by `ProfileRequest.exchange_request_id` (never together with a role). `integrity_device_support` reports whether this device can attest a session or pair a phone, so the request view can say up front when a floor is out of reach. `exchange_credentials` marks each shareable credential with `meets_policy`, `refusal_code` and `refusal`, judged by the shared rule; a refused credential stays shareable, but the organisation will not issue its own credential for it. Backing IPCs: `create_organization`, `list_organizations`, `create_role_assessment`, `list_role_assessments`, `get_role_assessment`, `set_role_assessment_status`, `issue_role_credential`, `assessment_open_roles`, `list_role_attempts`.
+
+#### 14.9.7 Hosted attempts (issuer-held answers)
+
+An organisation MAY hold a role's items and answers in its hosted service (a hosted item bank) and run the attempt itself. The service draws the items, sends one at a time, stamps its own clock on send and receipt, grades and probes; the candidate's device shows the items and contributes integrity evidence only. A score or timing the device reports decides nothing. See [ADR 0009](./adr/0009-hosted-attempts-issuer-holds-answers.md); the candidate API is specified in the Cloud repository's hosted attempts document.
+
+- **Items on the wire.** A choice item carries `kind: "choice"`, the question, the options in this attempt's shuffled order and `select` (`one` or `many`). A plugin item carries `kind: "plugin"`, `plugin: {cid, starter}` naming a plugin the app bundles by its manifest's BLAKE3, the prompt as `question`, no options and `select: "submission"`; the device answers with `submission`, and the issuer grades it with the exact bundled grader over hidden test cases the device never receives, full marks counting as correct. A device MUST refuse an item naming a plugin it does not bundle. Item text MUST stay in memory and out of storage and logs on the device.
+- **Close.** The device sends its integrity assertion and, on an attested phone, a credential-bound `DeviceAttestationEvidence` whose binding proof covers the close digest `SHA-256("alexandria-hosted-attempt-close-v1" ‖ 0x00 ‖ commitmentRoot ‖ 0x00 ‖ did ‖ 0x00 ‖ attempt id)` (attempt id lowercase hyphenated) instead of a credential's binding digest: an App Attest assertion over it, or a Play Integrity token with it as nonce. Evidence from a companion phone verifies as `companion_attested`. The issuer checks the evidence's certificates at its own clock when the attempt closes, never at the assertion's `generatedAt`. On an attested role the close request itself carries an assertion from the registered key over its body, which holds the evidence.
+- **Attested requests.** When the role requires `device_attested`, the open request registers an App Attest key (challenge `SHA-256("alexandria-hosted-attempt-key-v1" ‖ 0x00 ‖ did ‖ 0x00 ‖ invite id ‖ 0x00 ‖ nonce)`), and every answer and the close carry an assertion from it over the request's signed challenge, a newline and the hex SHA-256 of the body, with the counter advancing. A request without a valid assertion is refused.
+- **Credential.** When the policy is met (judged by `alexandria_verify::policy::evaluate_hosted`), the issuer signs a `RoleCredential` whose assertion it writes: the device's session facts with `answerCustody: "issuer"`, the issuer's rung, probe step and verified level, and the coverage statement for that profile and rung. Its one evidence entry is a `HostedAttemptEvidence`:
+
+```json
+{
+  "type": "HostedAttemptEvidence",
+  "attemptId": "…",
+  "answerCustody": "issuer",
+  "gradedBy": "issuer",
+  "score": 0.75,
+  "probe": { "outcome": "satisfied", "policies": ["authored"], "satisfied": 1, "failed": 0, "skipped": 0 },
+  "attestation": { "outcome": "verified_credential_bound", "platform": "ios" },
+  "verifiedAssuranceLevel": "device_attested"
+}
+```
+
+`score` is the fraction of drawn items the issuer graded correct, in [0,1] (omitted when it states none). `probe` is omitted when no probe step ran. The policy rule takes the verified level, the floor's device attestation and the probe step (for the probe policy and the rung) from this entry, and status, score, flags, profile and rung from the assertion; the assertion's custody counts only beside an entry that says the issuer held the answers and graded. The entry's level counts only as far as its own `attestation` verifies it. The entry is valid only on an issuer-signed credential whose assertion states `issuer` custody (§14.13.1). When the policy is not met the issuer records the first unmet requirement and issues nothing; a role requiring `live` is held until an interview for the candidate and role, conducted by the panel after the attempt closed, holds a `live` result. The issuer's grade must reach its pass mark whatever the policy asks, so a hosted attempt is never held to less than a shared credential, which exists only once its assessment passed. The rung is the issuer's own finding, never the device's: `process` from its own timing of every item it drew, `probed` from its own probe step, `live` from the panel; never `consistent`, which needs the learner's history on the device.
+- **Probes state their limit first.** A probe is not sent with the answer that earns it: the reply carries the probe's time limit, and the probe's text is sent, and its clock started, only when the device asks for it after the candidate has seen the limit.
 
 ### 14.10 Non-Transferability Semantics
 
@@ -1486,9 +1603,13 @@ Each revocable credential MUST provide a resolvable status reference. A credenti
 
 The status reference is a Bitstring Status List entry: `statusListIndex` is a
 bit position in the issuer's list, counted from the most significant bit of
-each byte, and `statusListCredential` names the list. Lists are at least
-131,072 bits. The credential bundle (§14.20) carries each list this node issues as a signed
-`BitstringStatusListCredential`. Only the credential issuer may publish or
+each byte, and `statusListCredential` names the list. An Alexandria credential
+carries two entries at the same index: `revocation` into the issuer's list
+number 1 and `suspension` into list number 2 (§14.11.3). Lists are at least
+131,072 bits. A list travels in one signed form everywhere: the issuer's
+`BitstringStatusListCredential`, which is dated by its `validFrom`. A status
+host serves it, gossip carries it, and a credential bundle (§14.20.5) carries it
+for every list its credentials name. Only the credential issuer may publish or
 apply a status change for that credential. The implementation checks that the caller-derived DID matches both
 the credential issuer and status-list issuer before changing the bitmap or
 denormalized row.
@@ -1512,12 +1633,31 @@ signature is the authorisation, so any party may relay an issuer's list and no
 party may forge one. A verifier that fetches a list MUST apply the same checks
 to what it receives before reading a bit; a list that fails them is not
 evidence about the credential. A credential whose reference is a `urn:` names a
-list that travels only in the credential bundle. Both forms verify offline from a
-bundle; only the URL form verifies from the credential alone.
+list that travels only between nodes, by gossip and in credential bundles. Both
+forms verify offline from a bundle; only the URL form verifies from the
+credential alone.
+
+**Gossip and received copies.** The payload gossiped on `vc-status` is the
+issuer's signed `BitstringStatusListCredential` itself. The issuing node signs a
+list's document when it creates the list and again after any of its bits
+change, once per change, keeps it, and gossips it. Each signing of a list is
+dated after the one before, a second later if both fall in the same second,
+because a list's signed `validFrom` is the only ordering between its copies.
+
+A node applies a list document, whether gossiped or fetched, only when all of
+these hold: its `id` names the issuer that signed it (URL or URN form), its
+proof verifies against that issuer's key, its subject is a `revocation` or
+`suspension` list, its decoded bitmap is at most 1 MiB, and its `validFrom` is
+later than the copy already held. It never replaces a list held under another
+issuer, and never replaces from the network a list its own profile issues. It
+keeps the document verbatim beside the decoded bits, so the proof survives for
+export. The detached signature over `(list_id, issuer, purpose, version, bits)`
+that earlier builds gossiped is retired; those builds and this one do not read
+each other's payloads.
 
 #### 14.11.3 Suspension
 
-Temporary invalidation MAY be supported through status lists. For suspension interval `[t_s, t_r]`, a credential is suspended at verification time `t_v` if `t_s ≤ t_v ≤ t_r`. Suspended credentials MUST be excluded from positive active computations during suspension.
+Suspension is temporary invalidation through the suspension status list, published, hosted and bundled exactly as the revocation list is. Suspend sets the credential's bit and reinstate clears it; a timed suspension is lifted by the issuer's node when its time comes. A verifier reads only the bit: a set bit is `suspended`, and a missing or unreachable suspension list is pending (`suspension_list_missing`, `suspension_list_unavailable`), never "not suspended". The issuer's local reason and end time are its own bookkeeping and are not consulted by verification. Suspended credentials MUST be excluded from positive active computations during suspension.
 
 #### 14.11.4 Supersession
 
@@ -1605,28 +1745,87 @@ why an independent implementation is a few hundred lines rather than a project.
 A credential is self-verifying in the common case: `did:key` embeds the issuer's
 public key, so no lookup is needed and no service is consulted.
 
-Two situations break that, and an implementer should know before meeting one in
-production rather than after.
+Two facts are not in the credential, and an implementer should know before
+meeting them in production rather than after.
 
-**A rotated issuer key.** If the issuer rotated keys and signed with the new one
-while keeping their DID, self-resolution returns the *pre-rotation* key and the
-signature fails. Verifying it needs the key-registry entry whose
-`[validFrom, validUntil)` window contains the verification time. This is
-inherent to key rotation, not a defect: an identifier that embeds one key cannot
-also embed its successors.
+**Revocation and suspension.** A credential says where its status lists live,
+not what they say. A verifier without a list cannot know. It MUST return a
+pending outcome that identifies the missing list; it MUST NOT accept the
+credential or label it revoked or suspended. An unavailable lookup and a
+confirmed missing list are distinct pending reasons.
 
-**Revocation.** A credential says where its status list lives, not what the list
-says. A verifier without the list cannot know. It MUST return a pending outcome
-that identifies the missing status list; it MUST NOT accept the credential or
-label it revoked. An unavailable lookup and a confirmed missing list are
-distinct pending reasons.
+**An organisation's backing.** The signature names a key, not an organisation.
+Whether an organisation stands behind the key needs its domain descriptor
+(§14.5.3), which the verifier resolves itself.
 
-Both are why a credential bundle (§14.20) carries the key registry and the status lists
-alongside the credentials. A bundle is verifiable entirely offline. A bare
-credential can still have its signature and signed claims checked, but a
-status-bearing credential remains pending until its list is supplied. Neither
-case requires contacting Alexandria; it requires having been given the relevant
-data, which the bundle format exists to do.
+A credential bundle (§14.20.5) carries the status lists alongside the
+credentials, so it verifies entirely offline. The bundle comes from the person
+presenting it, so a list in it counts for a credential only as a document that
+credential's issuer signed; anything else leaves the credential pending, as if
+the list were not there. A bare credential can still have
+its signature and signed claims checked, but a status-bearing credential
+remains pending until its lists are supplied. Neither fact requires contacting
+Alexandria: the lists come from the bundle or the issuer's status host, and the
+descriptor from the organisation's own domain.
+
+### 14.12c Showing a verification result
+
+A verifier returns codes (§14.13.1); a person acts on the headline a surface
+shows them. A surface that dresses an unknown status as acceptance has the
+person rely on a credential its issuer may have revoked, so the headline is
+bound to the decision:
+
+A surface that shows a verification result MUST derive its headline from the
+acceptance decision (§14.13.3). A pending outcome MUST NOT use the wording,
+symbol or colour that surface uses for acceptance, and it MUST name what could
+not be read.
+
+This constrains presentation only. The verification procedure (§14.13.2) and
+the acceptance predicate (§14.13.3) are unchanged.
+
+**Wording.** A surface where someone checks another person's credential (the
+reference implementation's verify page, CLI, share preview and hosted console)
+SHOULD use the wording below, localised as the surface already localises, so
+that the same credential reads the same everywhere. Reason codes and
+per-check results sit under the surface's details, not in the headline.
+
+| Verdict | Shown when the decision is | Carries |
+|---|---|---|
+| Valid | `accept` | who stands behind it; the status date (`statusValidFrom`), or that the credential names no status list and so cannot be revoked |
+| Not valid | `reject` | one reason sentence, worst first: signature, issuer, revoked, suspended, expired, then the rest |
+| Can't confirm yet | `pending` | what is missing in plain words, and one next step |
+
+Who stands behind the credential, one of:
+
+| Case | Line |
+|---|---|
+| Names an organisation and its domain lists the signing key (§14.5.3) | Issued by {name} ({domain}) |
+| Names an organisation and its domain does not list the key | Signed by {key}. {name} does not list this key, so it does not stand behind this credential |
+| Names an organisation and the domain could not be checked | Signed by {key}. It names {name}; that could not be checked |
+| Names no organisation, and the issuer is not the holder | Signed by {key} |
+| The issuer is the holder | Self-reported. Nothing outside the holder's device checked these figures |
+
+The self-reported line is shown in the surface's caution colour; it does not
+change the verdict line.
+
+The next step for each pending reason:
+
+| Pending reason | Sentence and step |
+|---|---|
+| `status_list_missing`, `suspension_list_missing` | Status information is missing. Ask the holder for a new share link |
+| `status_list_unavailable`, `suspension_list_unavailable` | The status information supplied is not provably the issuer's. Ask the holder for a new share link |
+| `issuer_key_missing`, `issuer_key_unavailable` | This tool cannot identify the issuer. Check the credential with the Alexandria app |
+| any other | The plain name of what is missing. Check the credential with the Alexandria app |
+
+A tool that reads files may say share file or bundle where the table says share
+link. The details hold the per-check results, the reason codes, where the
+status came from (supplied with the credential by whoever shared it), that the
+tool cannot tell who holds the credential, and what the tool did not check.
+
+A view of the holder's own credentials may word a pending result differently,
+since the holder's device fetches a missing list by itself and the holder has
+nothing to do; the reference app says "Waiting for evidence". The rule above
+still binds it.
 
 ### 14.13 Verification Algorithm
 
@@ -1647,7 +1846,10 @@ The verifier MUST output a structured result:
   "suspended": false,
   "superseded": false,
   "verificationTime": "2026-04-13T00:00:00Z",
+  "statusValidFrom": "2026-04-12T09:30:00Z",
   "pendingReasons": [],
+  "attestation": { "outcome": "verified_credential_bound", "platform": "ios" },
+  "verifiedAssuranceLevel": "device_attested",
   "acceptanceDecision": "accept"
 }
 ```
@@ -1655,9 +1857,29 @@ The verifier MUST output a structured result:
 `acceptanceDecision` is one of `accept`, `pending`, or `reject`.
 `pendingReasons` contains stable snake-case reason codes:
 `issuer_key_missing`, `issuer_key_unavailable`, `status_list_missing`,
-`status_list_unavailable`, `suspension_state_unavailable`,
-`supersession_state_unavailable`, and `integrity_anchor_unavailable`. `statusValid` is false when a present status
+`status_list_unavailable`, `suspension_list_missing`,
+`suspension_list_unavailable`, `supersession_state_unavailable`, and
+`integrity_anchor_unavailable`. `attestation` and `verifiedAssuranceLevel` are
+described in §14.9.5; `coverageStatementMismatch` (§14.7) appears only when
+true. `custodyDefects` (omitted while empty) lists what is wrong with the
+credential's answer custody, read from its own content; any one rejects:
+`issuer_custody_self_issued` (a self-issued credential, issuer DID equal to
+subject DID, states `issuer`), `issuer_custody_unproven` (a credential that is
+not self-issued states `issuer` with no `HostedAttemptEvidence` entry: only a
+hosted attempt shows the issuer held the answers, and a candidate's second key
+is not self-issued by the DID test), `hosted_attempt_self_issued` (a self-issued
+credential carries `HostedAttemptEvidence`), `hosted_attempt_invalid` (a
+duplicate or unparsable entry, one not stating `issuer` custody and grader,
+or one stating a score outside [0,1])
+and `hosted_attempt_custody_mismatch` (the entry beside an assertion not
+stating `issuer`). Trust classification (`alexandria_verify::trust`,
+calculation version 6) recomputes them and calls a result that disagrees
+inconsistent. `statusValid` is false when a present status
 reference is malformed or its bit index lies outside the supplied list.
+`statusValidFrom` is the earliest `validFrom` among the signed status lists
+read for the credential: how current its revocation and suspension state is.
+It is omitted when no list was read or none carried a date. A signed list
+proves the status when it was signed and nothing later.
 `integrity_anchor_unavailable` is reported only when the policy requires an
 integrity anchor and the anchor lookup failed.
 
@@ -1684,12 +1906,14 @@ facts and final classification:
 
 1. validate the credential envelope and bounded field shapes
 2. validate subject binding and applicable time fields
-3. resolve each referenced status-list bit
-4. consult applicable suspension and supersession state
-5. resolve the issuer key at the verification time, preferring a supplied
-   historical key binding and otherwise using `did:key` self-resolution
+3. resolve each referenced status-list bit (revocation and suspension)
+4. consult supersession state
+5. resolve the issuer key: `did:key` self-resolution, or a supplied key
+   binding for a DID method that is not self-resolving
 6. recompute the `eddsa-jcs-2022` hash data and verify `proofValue`
-7. evaluate credential type, expiry, lifecycle, and integrity-anchor policy
+7. evaluate credential type, expiry, lifecycle, and integrity-anchor policy,
+   the coverage statement cross-check (§14.7) and any attestation evidence
+   (§14.9.5)
 8. emit all check facts, pending reason codes, and the decision
 
 A malformed key, proof, status index, or other completed mandatory check is a
@@ -1804,6 +2028,16 @@ Credential class default weights SHOULD follow:
 | RoleCredential | 0.60 |
 | AttestationCredential | 0.35 |
 | SelfAssertion | 0.25 |
+
+Weight follows verified provenance, not the declared type. A self-issued
+credential (issuer = subject) takes the `SelfAssertion` weight whatever type
+it declares, or an attested weight (0.30 in the reference implementation) when
+its attestation evidence verified `device_attested` (a `companion_attested`
+credential takes the `SelfAssertion` weight); only an issuer-signed
+credential takes its declared type's weight. A `suspended` or `flagged`
+session status removes a credential from aggregation only where the status is
+reliable (issuer-signed, or `device_attested` evidence); elsewhere it is
+ignored.
 
 Implementations MAY tune these but MUST expose the chosen values.
 
@@ -2014,7 +2248,11 @@ accepted once.
 
 The credential exchange (§14.21) is one such presentation carrying exactly one
 credential plus `request` (the organisation's request, under the holder's
-signature) and, when the holder is also the issuer, `issuerState`.
+signature) and, when the holder is also the issuer, `issuerState`. A request
+MAY carry `issuance_policy`, the policy the organisation will judge the answer
+against before issuing its own credential (§14.9.6). Being part of the request,
+it is covered by the organisation's request proof and the holder's signature.
+A request MUST NOT carry `probe_connection_id`; one that does is refused.
 
 ### 14.19 NFT Wrapper Rules
 
@@ -2045,6 +2283,74 @@ Therefore, revocation and aggregation SHOULD be designed to be reproducible by t
 #### 14.20.4 Strong Survivability Rule
 
 No credential issued under this protocol SHALL require Alexandria-controlled infrastructure as the sole means of later verification.
+
+#### 14.20.5 Credential Bundles
+
+A credential bundle is one JCS-canonical JSON document that carries
+credentials together with what a verifier needs to check them with nothing else
+to hand. Format `alexandria-credential-bundle/2.0` has four fields:
+`credentials`, `status_list_credentials` (the signed
+`BitstringStatusListCredential` of every status list the credentials name and
+the exporter holds), `anchor_receipts` (§14.12.3) and `coverage_statements`
+(§14.7). Issuer keys are not carried: a `did:key` is its key.
+
+An export takes a set of credentials; "export all" is every credential the
+node holds. A list the exporting profile issues is signed again at export time,
+so the copy carries the export date. Any other list goes as the document its
+issuer signed, kept verbatim when it arrived (§14.11.2). A list the node does
+not hold, or holds without its document, is left out and never synthesised; a
+verifier then reports its credentials pending.
+
+The bundle comes from the person presenting it, who is the party with a motive
+to hide a revocation. A verifier therefore counts a list in it for a credential
+only when all of these hold:
+
+1. the list document's proof verifies against the key its issuer's `did:key`
+   names;
+2. its issuer is the credential's issuer;
+3. its `id` is the list the credential's status entry names;
+4. its `statusPurpose` is the entry's purpose.
+
+A list document that is present under the named `id` but fails any of these is
+left out, and the credential is pending with `status_list_unavailable` (or
+`suspension_list_unavailable`). A list that is absent is pending with
+`status_list_missing` (or `suspension_list_missing`). Neither is an error: one
+bad list does not hide the results of credentials that do not depend on it, and
+a reject, such as a set revocation bit on a good list, still outranks a pending
+reason (§14.13.3). When two good copies of one list are present, the later
+`validFrom` counts.
+
+The earlier format, `alexandria-credential-bundle/1.0`, still opens and its
+credentials still verify, but its unsigned `status_lists` rows are never read:
+a list it carries only as a row is absent. Signed documents in it count like any
+other. A bundle is refused as a whole only when it is not a bundle, exceeds the
+structural limits of `alexandria_verify::bundle`, carries a credential over the
+single-credential limits, holds a credential entry that does not decode, or
+declares a format version the verifier does not know. An optional field of the
+wrong shape is read as absent, and a list document that does not decode is left
+out, so the credentials that need it are pending rather than the bundle
+refused. The reference implementation is `alexandria_verify::bundle::open`;
+`crates/alexandria-verify/tests/vectors/bundles/` holds the conformance
+vectors.
+
+A bundle of one credential is the form a holder shares (a share file). It
+carries no signature by the holder, so it shows that the credential is genuine
+and what its status was, not who holds it. A share link carries a share file in
+the part of an address after `#`: the verify page's address (the network
+profile's `verify_page_https_url`), `#`, the version tag `v1.`, then the share
+file compressed as raw DEFLATE (RFC 1951) and encoded as base64url without
+padding (RFC 4648 §5). A browser inflates it with
+`DecompressionStream('deflate-raw')`. A decoder refuses any other tag, padding
+or characters outside that alphabet, bytes after the end of the compressed
+stream, and output over the bundle size limit, so a short link cannot exhaust
+its memory. The decoded bytes are then opened as any other bundle. The
+reference implementation is `alexandria_verify::share_link`.
+
+A bundle proves each status as of when its issuer signed it, and nothing later.
+A presenter can still hand over an older, genuinely signed copy made before a
+revocation; `statusValidFrom` (§14.13.1) shows its date, and a list URL
+(§14.11.2) lets a verifier fetch the current copy from a source the presenter
+does not control.
 
 ### 14.21 System Interfaces
 
@@ -2264,6 +2570,7 @@ This yields strong underlying evidence quality, moderate confidence due to still
 8. Attestations MUST be weighted lower than rigorous credentials by default.
 9. Freshness, issuer trust, evidence quality, and issuer independence SHOULD all affect aggregation.
 10. The system MUST be survivable, portable, and auditable.
+11. A surface that shows a verification result MUST derive its headline from the acceptance decision, and MUST NOT show a pending outcome as acceptance (§14.12c).
 
 ---
 

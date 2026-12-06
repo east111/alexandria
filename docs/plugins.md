@@ -1,10 +1,11 @@
 # Community Plugin System
 
 Status: live
-Updated: 2026-10-27
+Updated: 2026-12-04
 
 Phase 1–2 implemented (iframe-sandboxed interactive plugins,
-WASM graders, capability consent, management UI). Phase-3 P2P catalog
+WASM graders, capability consent, management UI). Built-in plugin screens
+download when a course needs them and leave when nothing uses them. Phase-3 P2P catalog
 discovery is partial. The earlier Plugin DAO attestation authority is retired;
 its gossip topic remains reserved compatibility traffic only.
 
@@ -14,20 +15,39 @@ A plugin is a content-addressed bundle — a signed `manifest.json` plus a
 `ui/` directory rendered inside a sandboxed iframe, optionally with a
 deterministic `grader.wasm` for credential-bearing assessments. Plugins
 provide new **learning element types**: an element with
-`element_type = 'plugin'` and a non-null `plugin_cid` dispatches to the
-plugin host instead of a built-in renderer.
+`element_type = 'plugin'` and a non-null `plugin_id` dispatches to the
+plugin host instead of a built-in renderer. A standards package
+(`element_type = 'package'`, SCORM or cmi5) is not a plugin: it dispatches to
+`PackagePlayer`, and a package element can carry no plugin or plugin
+configuration (database triggers refuse it). See
+[learning-standards-spec.md](learning-standards-spec.md).
 
 First-party element types (MCQ, etc.) are themselves plugins — the host's
 own UI flows through the same contract, which keeps it production-grade.
 
 ### Identity & addressing
 
-- `plugin_cid` = BLAKE3 of the canonical `manifest.json` bytes. Identity.
-- Manifest `id` is `did:key:<author>#<slug>`; the manifest is signed by the
-  author's Ed25519 DID-Key. Built-ins skip signature verification — the
-  host binary is their trust root.
+- A plugin's name is its manifest `id`, `did:key:<author>#<slug>`; the
+  manifest is signed by the author's Ed25519 DID-Key. Built-ins skip
+  signature verification — the host binary is their trust root.
+- Lessons, assessment items, grants, saved state and signed course documents
+  name a plugin by `id` plus a minimum `version` (semantic). The newest
+  installed version compatible with it under semver caret rules plays it:
+  the same major from 1.0, the same minor for 0.y, only that release for
+  0.0.z (`plugins::identity`, `registry::resolve`). A manifest edit no
+  longer orphans a lesson.
+- `plugin_cid` = BLAKE3 of the canonical `manifest.json` bytes. It names one
+  installed version (its directory and `plugin://` origin) and is the
+  integrity check; credentials record it (`plugin_manifest:<cid>`).
 - The manifest shape is frozen at `api_version = "1"`. New fields are
   additive and optional so a 2026 manifest still parses in 2046.
+- A community plugin must list all five platforms (macOS, Windows, Linux,
+  iOS, Android) in its manifest. Installing one that leaves any out is
+  refused, and the message names what is missing
+  (`manifest::require_every_platform`). An optional `test_record` field
+  points store review at the tests behind the claim. Built-ins list all
+  five; the [platform test record](#platform-test-record) shows which
+  claims a test backs.
 
 ### Dependencies
 
@@ -45,8 +65,9 @@ When a plugin is installed the host resolves each dependency to an
 already-installed bundle (a built-in, or one installed earlier / by the
 user) and records the edge in `plugin_dependencies`. A
 dependency that can't be resolved fails the install and rolls it back —
-Phase 1 has no on-demand bundle fetch, so dependencies must already be
-present (built-ins always are). Resolution is by id, not CID, so it
+Phase 1 has no on-demand bundle fetch, so a community plugin's dependencies
+must already be present. A built-in's dependencies install from the binary
+first. Resolution is by id, not CID, so it
 survives a dependency being reinstalled at a new version.
 
 Two guarantees follow:
@@ -63,6 +84,117 @@ The Settings → Plugins UI shows both directions on each card (*Requires* /
 *Required by*) via `plugin_list_dependencies` + the manifest. Edges cascade
 away automatically when either endpoint is uninstalled.
 
+### Scope and install on use
+
+A manifest's `scope` says when a plugin is stored on the device:
+
+- `global` installs at startup for everyone. Only MCQ is global.
+- `course` installs on use. Every other built-in is course-scoped.
+
+A course-scoped plugin installs, with its dependencies, when:
+
+- a learner enrols in a course that uses it (`install_course_plugins`;
+  a network course's signed document names every plugin lesson's plugin);
+- an author saves a lesson with it (picking it in the editor's dropdown only
+  shows the download size);
+- its activity opens, for example in the player, a preview or instructor
+  review (`plugin_ensure_installed`, called by `PluginHost`);
+- a hosted assessment attempt needs it.
+
+Profile setup and the example courses install no plugins. Graders are
+compiled off the database lock during install. At startup every built-in is
+announced to the catalog.
+
+Built-in graders run from the bytes embedded in the binary; only the
+compiled `.cwasm` cache is written to disk. Community plugins grade from the
+`grader.wasm` in their directory. The design and its decisions are in
+[plugin-downloads-spec.md](plugin-downloads-spec.md).
+
+### Downloads
+
+The binary holds MCQ whole and, for every other built-in, only its manifest
+and grader. Its screen (the files under `ui/`, plus `icon.svg`, `README.md`
+and `screenshots/`) downloads when the plugin installs. The binary embeds
+the BLAKE3 hash and size of every screen file of the release
+(`plugins::screen_index`), and each file is fetched by hash from, in order:
+
+1. `plugins/builtin/` on disk (debug builds only);
+2. this profile's content store, then peers;
+3. each `plugin_file_origins` entry of the [network profile](network-profiles.md),
+   as `{origin}/{release tag}/{BLAKE3}` (the release job uploads the files
+   there).
+
+A copy whose hash or size does not match is refused and the next source is
+tried. Files are stored once per device under `<app data>/plugin-files/`,
+read-only, and hard-linked into each profile that uses them
+(`plugins::files`). A download that stops resumes file by file.
+
+What the learner sees:
+
+- **Enrolling** shows each activity's download size, "On this device" for
+  plugins already here, and the total. Enrolment never waits on a download:
+  offline or short of space, each activity says so instead.
+- **On mobile data** a download over 20 MB waits for Wi-Fi, at enrolment
+  for the whole course and in an activity for that activity's own size. The
+  learner can choose **Download now**; otherwise it starts by itself once the
+  connection is unmetered. Under 20 MB downloads at once. Desktops are always
+  unmetered.
+- **In the activity** the frame shows the download's progress, waiting for
+  Wi-Fi, **Connect to the internet** (retries once online), or **Not enough
+  space** with the exact extra bytes and **Try again**. Nothing is deleted to
+  make room. Any other failure shows its error with **Retry**.
+
+`plugin_download_state` tells an activity what it would download;
+`plugin_ensure_installed` emits `plugin-download-progress` and marks a
+failure as `plugin-download:need-space:<bytes>` or
+`plugin-download:unavailable:`.
+
+Connection cost comes from `net::is_metered`: Android asks
+`ConnectivityManager.isActiveNetworkMetered()`, iOS watches `NWPathMonitor`
+(an expensive or constrained path is metered), and an unknown answer counts
+as metered. The UI reads it through `network_is_metered`.
+
+### Keeping and removing
+
+A built-in course plugin stays on the device while any of these uses it
+(`plugins::lifecycle`):
+
+- an enrolment that has not been left;
+- a course this profile authored (untouched example courses excepted);
+- an assessment attempt that has not ended, or a hosted attempt;
+- a pending instructor review.
+
+Dependencies of a kept plugin are kept. Every other course built-in loses
+its screen from the profile; its row, settings, consent and compiled grader
+stay, and its next use downloads the screen again. The device store then
+deletes files no profile links any more. Release runs at startup and after
+leaving or deleting a course, editing a lesson, posting a review and closing
+a hosted attempt.
+
+When a learner completes a course that uses plugins, the app offers to
+**Leave course** and remove them. Leaving keeps credentials and progress
+history. A completed or left course can be **Restarted**: it re-enrols from
+the start and downloads its plugins again. Earlier passing submissions keep
+counting toward the course's completion claim.
+
+### Sharing with peers
+
+A device announces the plugin files it stores and serves them to peers the
+way it serves course content (`plugins::sharing`), so a classroom can fill
+from one download. Phones serve plugin files only when the connection is
+not metered; desktops always serve. Every fetched copy is still checked
+against the embedded hash.
+
+### Updates
+
+When a new app version ships a new screen for an installed plugin, the
+earlier screen keeps working while the new files download. Once every file
+has verified, the new screen replaces it in one step
+(`registry::apply_screen_update`). While an update downloads the activity
+shows a quiet banner. A graded activity on the earlier screen runs as
+practice: it is graded and stored, issues no credential, and says so
+up front. Updates never wait for Wi-Fi.
+
 ## Architecture
 
 ### Backend (Rust, `src-tauri/src/plugins/`)
@@ -73,8 +205,13 @@ away automatically when either endpoint is uninstalled.
 | `verifier` | Ed25519 signature verify; compute the BLAKE3 `plugin_cid` |
 | `registry` | On-disk bundle store + SQLite install/list/uninstall, capability grant/revoke, enable/disable, README read, in-bundle asset read |
 | `asset_protocol` | `plugin://<cid>/` URI handler; injects the bootstrap script + per-plugin nonce CSP |
-| `builtins` | First-party bundles embedded via `include_bytes!`, installed (and refreshed) at startup; prunes stale builtin rows when a builtin's manifest/CID changes |
-| `catalog` | Discovery cache for the `/alexandria/plugins/1.0` gossip topic |
+| `builtins` | First-party bundles: MCQ embedded whole, every other built-in only its manifest and grader. Startup installs only MCQ (the one `global` built-in) and announces every built-in to the catalog; the others install on use (see [Scope and install on use](#scope-and-install-on-use)). Prunes stale builtin rows when a builtin's manifest/CID changes |
+| `screen_index` | The release's built-in screen files by BLAKE3 hash and size, generated by `build.rs` |
+| `files` | The per-device plugin file store and the fetcher (sources, hash checks, free space) |
+| `lifecycle` | Which built-in screens a profile keeps; releases the rest |
+| `sharing` | Announces stored plugin files to peers and decides whether to serve them |
+| `identity` / `publisher` | Name + minimum version resolution; first-party publishers from the network profile |
+| `catalog` | Discovery cache for the `/alexandria/plugins/1.0` gossip topic. Startup deletes built-in rows for CIDs the binary no longer ships |
 | `wasm_runtime` | Wasmtime grader sandbox (every platform — see the `grader` cfg in `build.rs`) |
 | `irl_review` | Local instructor-review inbox (see below) |
 
@@ -124,7 +261,10 @@ half.
 Executing a grader and authorizing its result to issue a credential are separate
 decisions. The current temporary trust root is the application bundle: issuance
 requires the exact canonical manifest bytes, plugin CID, grader CID, and grader
-bytes embedded for a bundled plugin. CID strings copied onto different bytes,
+bytes embedded for a bundled plugin. Every credential a plugin grade issues,
+from a lesson or an assessment bank, records the manifest hash
+(`plugin_manifest:<cid>`) and the grader hash (`grade:<grader>:<content>:<submission>`).
+CID strings copied onto different bytes,
 modified manifests, unknown plugins, and rows in the legacy
 `plugin_attestations` table are rejected. General policy-approved community
 graders are deferred to remediation package G06.
@@ -145,7 +285,7 @@ graders are deferred to remediation package G06.
 - **`pages/PluginDocs.vue`** — full-page README viewer.
 - **`utils/markdown.ts`** — sanitized Markdown renderer for README docs.
 - **`components/course/elementRegistry.ts`** — maps `element_type` →
-  renderer; `'plugin'` → `PluginHost`.
+  renderer; `'plugin'` → `PluginHost`, `'package'` → `PackagePlayer`.
 
 ### Sandbox & security
 
@@ -157,14 +297,14 @@ graders are deferred to remediation package G06.
   `script-src 'self' plugin://<cid> 'nonce-…' 'wasm-unsafe-eval'`. The
   injected bootstrap script carries the per-response nonce; plugin-author
   inline scripts remain blocked.
-- The `allow` attribute (microphone, camera, midi, …) is built from the
-  manifest's **declared** capabilities; runtime gating is enforced by the
-  host through the consent flow, not by toggling the attribute (WKWebView
-  reads `allow` once at load).
-- On macOS the host installs a WKUIDelegate
-  (`src-tauri/src/macos_media_delegate.rs`) that auto-grants WebKit-level
-  media-capture requests — the plugin's own consent already ran through
-  `PermissionPrompt`, so the redundant native prompt is suppressed.
+- The host builds the iframe's `allow` attribute from **granted** capabilities
+  and reloads the frame when that attribute changes. On macOS the host also
+  passes the current camera and microphone grants to its WebKit media delegate.
+- Standards package content is never served under `plugin://`. It has its own
+  `package` scheme with a looser script policy (inline script and evaluation,
+  which legacy authoring tools emit), confined by a launch-scoped path prefix
+  and the isolation rules in
+  [learning-standards-spec.md](learning-standards-spec.md#serving-and-isolation).
 
 ## The `window.alex` API (protocol v1)
 
@@ -178,21 +318,51 @@ Injected by `bootstrap.js`. The only surface a plugin needs:
 | `submit(submission, metadata)` | Credential / review submission |
 | `persistState(blob)` | Opaque per-element state |
 | `emitEvent(type, payload)` | Telemetry / host-mediated events |
+| `pickFiles(options)` | Open the host's file picker; resolves with the chosen files' names, sizes and bytes (empty if cancelled). Choosing is the consent, so no capability is needed |
+| `progress(info)` | Show the host's progress card over the activity while the plugin sets up, such as loading a model or starting a runtime. `info` is `{ title, detail?, fraction? }` (0–1) or `{ title, detail?, step, steps }` (0-based step); `null` hides it. The card does not block the activity, so the plugin's own Stop or Cancel stays usable. Downloads of a plugin's files show the same card |
 | `onHost(handler)` | Receive `init`, `capability_granted/revoked`, `theme_changed` |
+
+### Authoring lesson content
+
+An interactive plugin can set `"authoring": true` in its manifest to open its
+own editor in the course composer. This requires the `interactive` kind; a
+graded plugin may also carry one (Chart Maker does). Read `init.payload.mode`
+to choose the author or learner view.
+Both receive the lesson configuration in `init.payload.content`.
+
+In author mode, send the complete public lesson configuration as a JSON
+object. For example, Workout Assist can stage its built-in arm raise with
+`await window.alex.emitEvent('author_config', { preset: 'arm-raise' })`.
+The host accepts up to 2,000,000 UTF-8 bytes of serialized JSON. The event
+stages the change in the composer. **Save** writes it to the draft, and
+publishing the course makes the configuration available to learners by hash.
+Because the published configuration is public, the host refuses an
+`author_config` with a top-level `grader_private` block.
 
 ### Capabilities
 
 Declarable in v1: `microphone`, `camera`, `midi`, `fullscreen`,
 `clipboard`, `storage`, `ml_inference`, `instructor_review`. Consent is per-plugin with scope
-`once` / `session` / `always`; `always` persists in `plugin_permissions`.
+`once` / `session` / `always`; `always` persists in `plugin_permissions`,
+keyed by manifest id and capability, so it carries to newer versions. The
+host applies only grants the mounted version declares: a version that adds a
+capability is asked for it, and an undeclared request is refused unprompted.
+
+A plugin is first-party when its author DID is in the network profile's
+`first_party_plugin_publishers` (`plugins::publisher::is_first_party`); the
+built-ins' publisher is listed there.
 
 ### Theming
 
 At init the host sends a `theme` map of `--app-*` and `--theme-*` CSS
 tokens (background, foreground, border, accent, success, warning, error…);
 `bootstrap.js` applies them to the plugin's `documentElement`. Plugins
-should style with `var(--theme-*)`. A future `theme_changed` message
-hot-swaps tokens for the planned custom-accent picker.
+should style with `var(--theme-*)`. Values can arrive in any CSS colour
+syntax (WKWebView sends hex), so a plugin that inspects a token, for
+example to pick a light or dark editor theme, should resolve it with a
+canvas or a styled element rather than parse `rgb()`. A future
+`theme_changed` message hot-swaps tokens for the planned custom-accent
+picker.
 
 ## Management UI — Settings → Plugins
 
@@ -229,7 +399,7 @@ Markdown (`utils/markdown.ts` + DOMPurify). Relative image references
 DIDs are opaque, so author / learner / reviewer identities render as
 usernames via the `useDisplayNames` composable (backed by
 `resolve_display_names`): the active profile's own DID → its display name,
-built-in authors → "Alexandria", everything else → a short-DID fallback.
+first-party publishers → "Alexandria", everything else → a short-DID fallback.
 See [`settings.md`](settings.md) — usernames are mandatory for every
 profile.
 
@@ -237,15 +407,22 @@ profile.
 
 The player suppresses auto-advance for `element_type = 'plugin'` — plugins
 are interactive (replay, retry, review results), so the learner clicks
-**Next** themselves. See `shouldAutoAdvance` in `Player.vue`.
+**Next** themselves. Package elements (`element_type = 'package'`) never
+auto-advance either. See `shouldAutoAdvance` in `Player.vue`.
 
 ## Built-in plugins
 
+Every built-in except `mcq` is course-scoped and installs on use.
+
 | Slug | Kind | Notes |
 |------|------|-------|
-| `mcq` | graded | Multiple-choice, deterministic WASM grader |
-| `music-trainer` | interactive | Capability-prompt demo (mic + amplitude meter) |
+| `mcq` | graded | Multiple-choice, deterministic WASM grader. The only global built-in |
+| `music-trainer` | interactive | Capability-prompt demo (mic + amplitude meter); colours follow the app theme |
 | `music-reviews` | interactive | Scrolling-timeline pitch trainer; see its `README.md`. Pitch detection unit-tested via `ui/pitch.test.js` |
+| `workout-assist` | interactive | Records a coach's demonstration and compares the learner's visible joint angles with the recorded poses. Only the learner's camera is mirrored; the coach clip plays as recorded and is compared as a mirror image |
+| `model-explorer` | interactive | 3D Model Explorer: turn, take apart and rebuild a model, then answer tap, name, order and reassemble challenges. Has an author-mode editor |
+| `language-lab` | graded, interactive | Dictation, reading, writing, sentence building and read-aloud practice with an on-device pronunciation check; see its `README.md`. Its settings appear once it is installed |
+| `chart-maker` | graded, interactive | Type a function and see its graph in a Normal or Scientific calculator, or find the function that draws a target graph; see its `README.md`. Has an author-mode editor |
 | `irl-review` | interactive | Upload work for human instructor review |
 | `editor-javascript` | graded | Write and run JavaScript with live evaluation; runs locally in a sandboxed Boa engine (pure-Rust JS → WebAssembly) against test cases; graded submissions are re-run by the host's deterministic grader |
 | `editor-typescript` | graded | Same, TypeScript — types are stripped in-engine (sucrase) then run on Boa |
@@ -259,6 +436,65 @@ Boa for C/C++) and CodeMirror live in each bundle's `ui/vendor/` and
 **are committed**, so the app and CI build with no extra step. Regenerate
 them with `plugins/builtin/editor-shared/build.sh` only after bumping a
 runtime version; they are embedded via `include_bytes!`.
+
+Workout Assist bundles Google's **MoveNet SinglePose Thunder v4** graph
+and weights with TensorFlow.js under Apache 2.0. After the camera and
+`ml_inference` grants, pose estimation runs on the device. The coach's take
+includes timed poses and, when available, a silent video. Learner camera
+frames stay on the learner's device. [Model download](https://www.kaggle.com/models/google/movenet/tfJs/singlepose-thunder/4) · [Recording and practice walkthrough](../demo-world/content/README.md#workout-assist)
+
+### Platform test record
+
+Every manifest lists all five platforms; this table shows which claims a
+recorded test backs. A cell gives the date and kind of the latest test, or
+"not tested". Browser-engine runs load the plugin page outside the app on a
+macOS host. "Grader only" means the grader ran but the plugin screen did not.
+
+| Plugin | macOS | Windows | Linux | iOS | Android |
+|---|---|---|---|---|---|
+| `mcq` | not tested | not tested | not tested | not tested | not tested |
+| `music-trainer` | 2026-12-03 WebKit (Playwright) | not tested | not tested | 2026-12-03 simulator | not tested |
+| `music-reviews` | not tested | not tested | not tested | 2026-12-03 simulator | not tested |
+| `workout-assist` | not tested | not tested | not tested | not tested | not tested |
+| `model-explorer` | not tested | not tested | not tested | not tested | not tested |
+| `language-lab` | not tested | not tested | not tested | not tested | not tested |
+| `chart-maker` | not tested | not tested | not tested | not tested | not tested |
+| `irl-review` | not tested | not tested | not tested | not tested | not tested |
+| `editor-javascript` | not tested | not tested | not tested | not tested | 2026-12-02 emulator, grader only (CI) |
+| `editor-typescript` | not tested | not tested | not tested | not tested | not tested |
+| `editor-python` | not tested | not tested | not tested | not tested | not tested |
+| `editor-cpp` | not tested | not tested | not tested | not tested | not tested |
+| `editors` | not tested | not tested | not tested | not tested | not tested |
+
+Add a row's cell only after the test has run, in the same change.
+
+## App Review notes
+
+For Apple's review of the iOS app (guidelines 2.5.2 and 4.7):
+
+- **Downloaded code runs only in WebKit.** A plugin screen is HTML,
+  JavaScript, WebAssembly and media shown in the app's WebKit view, in a
+  sandboxed iframe on its own `plugin://` origin with `connect-src 'none'`.
+  Graders, the only code that runs outside WebKit (wasmtime), are embedded in
+  the binary and never downloaded.
+- **The editors' interpreters run inside WebKit.** JavaScript and
+  TypeScript run on the Boa engine compiled to WebAssembly (TypeScript types
+  are stripped by sucrase first), Python on RustPython compiled to
+  WebAssembly, and C/C++ on JSCPP inside Boa. They are part of each editor's
+  screen and need `'wasm-unsafe-eval'`, nothing more.
+- **The bridge is small.** `window.alex` (protocol v1, above) is the only
+  surface a plugin page has: `ready`, `requestCapability`, `complete`,
+  `submit`, `persistState`, `emitEvent`, `pickFiles`, `progress` and `onHost`. The
+  capabilities it can ask for are `microphone`, `camera`, `midi`,
+  `fullscreen`, `clipboard`, `storage`, `ml_inference` and
+  `instructor_review`, each behind a consent prompt. There is no network
+  capability.
+- **Built-ins are first-party.** The website lists every plugin, generated
+  from the manifests at each release (4.7.4): the release job attaches
+  `plugin-index.json` (`alexandria-plugin-screens stage … --release <tag>`),
+  and each listing links to `/plugins/browse?plugin=<manifest id>`, which
+  brings that plugin into view. Guideline 4.7.2 is raised with Apple only if
+  review asks.
 
 ## IRL Review flow
 

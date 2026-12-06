@@ -214,7 +214,10 @@ async fn in_flight_pull_is_dropped_after_pause_revoke_or_pause_and_resume() {
                                             sealed: proto::seal(&[1; 32], &notice)?,
                                         },
                                     );
-                                    assert!(matches!(response, GuardianResponse::Acknowledged));
+                                    assert!(matches!(
+                                        response,
+                                        GuardianResponse::Acknowledged { .. }
+                                    ));
                                 }
                             }
                             Ok(())

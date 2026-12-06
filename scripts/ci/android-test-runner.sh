@@ -18,6 +18,12 @@ adb shell "mkdir -p $dev_dir"
 adb push "$bin" "$dev_bin" >/dev/null
 adb shell "chmod 755 $dev_bin"
 
+# Tests that install a built-in fill their device store from the plugin source
+# tree, which is not on the device: push it and name it with
+# ALEXANDRIA_PLUGIN_SOURCE (read by `DeviceStore::fill_from_source`).
+plugin_src="$(cd "$(dirname "$0")/../.." && pwd)/plugins/builtin"
+adb push "$plugin_src" "$dev_dir/plugins-builtin" >/dev/null
+
 # TMPDIR: the wiring test writes a plugin bundle to a scratch dir; point it at
 # device-writable storage. Forward remaining args (test filter, --exact, etc.).
 #
@@ -26,7 +32,7 @@ adb shell "chmod 755 $dev_bin"
 # line only ever ran after a *passing* test — meaning the cleanup below was
 # skipped for exactly the runs that leave a binary behind on the device.
 code=0
-adb shell "cd $dev_dir && TMPDIR=$dev_dir $dev_bin $*" || code=$?
+adb shell "cd $dev_dir && TMPDIR=$dev_dir ALEXANDRIA_PLUGIN_SOURCE=$dev_dir/plugins-builtin $dev_bin $*" || code=$?
 
 adb shell "rm -rf $dev_dir" || true
 exit "$code"

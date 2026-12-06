@@ -8,15 +8,30 @@
  * permission flipped on screen but not on the server would tell somebody they
  * had withdrawn consent when they had not.
  *
+ * A grant that shares learning records (a record share) lists the courses,
+ * whether individual responses go too and the identifier the records carry,
+ * and can be narrowed: fewer courses, or responses no longer sent. Widening
+ * needs a new request. "Stop sharing" ends record sends too.
+ *
+ * On a supervised profile each grant names the guardian who allowed it.
+ * Turning "Keep up to date" on asks a guardian first; the switch stays off
+ * until one allows it. A grant a guardian withdrew leaves the list at once
+ * (sending has stopped, even before the revoke reaches the organisation),
+ * with a notice until dismissed.
+ *
  * Below the grants sit the two older views of the same question — which
  * institutions see the learner by name, and who has looked — because "who
- * can see me" is one question to the person asking it.
+ * can see me" is one question to the person asking it. Beside who has looked
+ * (hosted) sits what this device sent of the learner's records (local).
  */
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useLocalApi } from '@/composables/useLocalApi'
+import { useGuardianApprovals, useSupervision } from '@/composables/useGuardianApprovals'
 import { AppButton, AppSwitch, ConfirmDialog } from '@/components/ui'
 import OrgBadge from './OrgBadge.vue'
+import RecordSendLog from '@/components/records/RecordSendLog.vue'
+import { useRecordSendLog } from '@/composables/useRecordSendLog'
 import { bloomName } from '@/utils/bloom'
 import type { CloudPull, GrantView, GrantsView, OrgCheck, SyncReport } from '@/types'
 
@@ -28,7 +43,10 @@ const props = defineProps<{
 interface AccessEntry {
   directory: string
   institution: string
-  role: string
+  /** `console_view`, `record_store_read` or `forwarded`. */
+  kind: string
+  /** Who looked, for a console view only. */
+  role: string | null
   moduleId: string | null
   granularity: string
   at: string
@@ -43,6 +61,9 @@ interface Visibility {
 
 const { invoke } = useLocalApi()
 const { t, locale } = useI18n()
+const approvals = useGuardianApprovals()
+const { severalGuardians, guardianName } = useSupervision()
+const guardianWords = computed(() => guardianName.value ?? t('guardian.requests.yourGuardian'))
 
 const grants = ref<GrantView[]>([])
 const visibility = ref<Visibility[]>([])
@@ -55,15 +76,48 @@ const error = ref('')
 const syncing = ref(false)
 const syncReport = ref<SyncReport | null>(null)
 const stopping = ref<GrantView | null>(null)
+const sendLog = useRecordSendLog()
+/** Per grant: the courses and responses a narrowing would keep. */
+const keptCourses = ref<Record<string, string[]>>({})
+const keptInteractions = ref<Record<string, boolean>>({})
 let generation = 0
 
-const active = computed(() => grants.value.filter((g) => g.revokedAt === null))
-const revoked = computed(() => grants.value.filter((g) => g.revokedAt !== null))
+const active = computed(() => grants.value.filter((g) => g.revokedAt === null && g.withdrawnBy === null))
+const revoked = computed(() => grants.value.filter((g) => g.revokedAt !== null || g.withdrawnBy !== null))
+/** Grants a guardian withdrew whose notice is not dismissed yet. */
+const withdrawals = computed(() =>
+  approvals.grantRequests.value.filter((r) => r.change === 'grant' && r.status === 'withdrawn' && r.grant_id !== null),
+)
+/** A request to keep `grantId` up to date that no guardian has answered. */
+const syncAsk = (grantId: string) =>
+  approvals.grantRequests.value.find((r) => r.change === 'keep_in_sync' && r.grant_id === grantId && r.status === 'pending') ?? null
 
 const orgOf = (g: GrantView): OrgCheck => ({ name: g.orgName, domain: g.orgDomain, verified: true, problem: null })
 
 function when(unix: number): string {
   return new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium' }).format(new Date(unix * 1000))
+}
+
+/**
+ * One access log entry as a sentence. Roles and kinds are words from the
+ * hosted service, so each maps to its own translated sentence; none of them
+ * reaches the screen as it arrived.
+ */
+function accessSentence(a: AccessEntry): string {
+  const where = a.institution
+  if (a.kind === 'forwarded') return t('organisations.access.views.forwarded', { organisation: where })
+  if (a.kind === 'record_store_read') return t('organisations.access.views.recordStore', { organisation: where })
+  if (a.granularity !== 'named') return t('organisations.access.views.aggregate', { where })
+  const who = a.role === 'instructor' || a.role === 'administrator'
+    ? t(`organisations.access.views.roles.${a.role}`)
+    : t('organisations.access.views.roles.someone')
+  return t('organisations.access.views.named', { who, where })
+}
+
+function whenDay(iso: string): string {
+  const parsed = new Date(iso)
+  if (Number.isNaN(parsed.getTime())) return iso
+  return new Intl.DateTimeFormat(locale.value, { dateStyle: 'medium' }).format(parsed)
 }
 
 function whenIso(iso: string): string {
@@ -102,6 +156,7 @@ function replace(next: GrantView) {
 async function refresh() {
   const run = ++generation
   loading.value = true
+  void sendLog.refresh()
   const [g, v, l] = await Promise.allSettled([
     invoke<GrantsView>('org_grants'),
     invoke<CloudPull<Visibility>>('fetch_visibility'),
@@ -131,10 +186,81 @@ async function setSync(g: GrantView, sync: boolean) {
   grantError.value = { ...grantError.value, [g.grantId]: '' }
   try {
     replace(await invoke<GrantView>('org_grant_set_sync', { grantId: g.grantId, sync }))
+    // On a supervised profile turning it on asked a guardian instead.
+    await approvals.refreshGrants()
   } catch (e) {
     grantError.value = { ...grantError.value, [g.grantId]: String(e) }
   } finally {
     changing.value = ''
+  }
+}
+
+const kept = (g: GrantView): string[] => keptCourses.value[g.grantId] ?? g.records?.courses.map((c) => c.id) ?? []
+const keepsInteractions = (g: GrantView): boolean =>
+  keptInteractions.value[g.grantId] ?? g.records?.include_interactions ?? false
+
+function toggleKept(g: GrantView, courseId: string, on: boolean) {
+  const current = kept(g)
+  keptCourses.value = {
+    ...keptCourses.value,
+    [g.grantId]: on ? [...new Set([...current, courseId])] : current.filter((c) => c !== courseId),
+  }
+}
+
+function setKeptInteractions(g: GrantView, on: boolean) {
+  keptInteractions.value = { ...keptInteractions.value, [g.grantId]: on }
+}
+
+const narrows = (g: GrantView): boolean =>
+  !!g.records &&
+  kept(g).length > 0 &&
+  (kept(g).length < g.records.courses.length || (g.records.include_interactions && !keepsInteractions(g)))
+
+/** Share records from fewer courses, or stop sending responses, under the same grant. */
+async function narrowRecords(g: GrantView) {
+  if (changing.value || !narrows(g)) return
+  changing.value = g.grantId
+  grantError.value = { ...grantError.value, [g.grantId]: '' }
+  try {
+    replace(
+      await invoke<GrantView>('org_grant_narrow_records', {
+        grantId: g.grantId,
+        courseIds: kept(g),
+        includeInteractions: keepsInteractions(g),
+      }),
+    )
+    const courses = { ...keptCourses.value }
+    const responses = { ...keptInteractions.value }
+    delete courses[g.grantId]
+    delete responses[g.grantId]
+    keptCourses.value = courses
+    keptInteractions.value = responses
+  } catch (e) {
+    grantError.value = { ...grantError.value, [g.grantId]: String(e) }
+  } finally {
+    changing.value = ''
+  }
+}
+
+async function cancelSyncAsk(g: GrantView, id: string) {
+  if (changing.value) return
+  changing.value = g.grantId
+  try {
+    await approvals.cancel(id)
+    await approvals.dismiss(id)
+  } catch (e) {
+    grantError.value = { ...grantError.value, [g.grantId]: String(e) }
+  } finally {
+    await approvals.refreshGrants()
+    changing.value = ''
+  }
+}
+
+async function dismissWithdrawal(id: string) {
+  try {
+    await approvals.dismiss(id)
+  } finally {
+    await approvals.refreshGrants()
   }
 }
 
@@ -191,7 +317,12 @@ async function toggleVisibility(v: Visibility) {
 
 defineExpose({ refresh })
 
-onMounted(refresh)
+onMounted(() => {
+  void refresh()
+  void approvals.refreshGrants()
+})
+// Something a guardian allowed or withdrew reached the organisation.
+watch(() => approvals.grantsSent.value, () => void refresh())
 onUnmounted(() => { generation++ })
 </script>
 
@@ -215,6 +346,19 @@ onUnmounted(() => { generation++ })
     </p>
     <p v-if="error" role="alert" class="text-sm text-destructive">{{ error }}</p>
 
+    <div
+      v-for="w in withdrawals"
+      :key="w.id"
+      class="alert alert-warning"
+      role="status"
+      data-testid="grant-withdrawn"
+    >
+      <span class="flex-1">
+        {{ t('organisations.access.withdrawnNotice', { guardian: w.decided_by_name ?? guardianWords, org: w.payload.organisation }) }}
+      </span>
+      <AppButton size="xs" variant="ghost" @click="dismissWithdrawal(w.id)">{{ t('organisations.access.dismiss') }}</AppButton>
+    </div>
+
     <p v-if="!loading && !active.length" class="text-sm text-muted-foreground">{{ t('organisations.access.empty') }}</p>
 
     <article
@@ -234,6 +378,59 @@ onUnmounted(() => { generation++ })
           {{ s.name }}<span v-if="s.bloomLevel !== null" class="ms-1 opacity-70">{{ bloomLabel(s.bloomLevel) }}</span>
         </li>
       </ul>
+      <div v-if="g.records" class="space-y-1" data-testid="grant-records">
+        <p class="text-sm font-medium text-foreground">{{ t('organisations.records.share.heading') }}</p>
+        <p class="text-xs text-muted-foreground">
+          {{ g.records.courses.map((c) => c.title).join(', ') }}
+          <template v-if="g.records.include_interactions"> · {{ t('organisations.records.withResponses') }}</template>
+        </p>
+        <p class="break-all text-xs text-muted-foreground">
+          {{ t('organisations.records.carries', { identifier: g.records.actor_name }) }}
+        </p>
+        <p v-if="!g.records.status" class="text-xs text-muted-foreground">{{ t('organisations.records.share.stopped') }}</p>
+        <p v-else-if="g.records.status.last_error" class="text-xs text-destructive">
+          {{ t('organisations.records.status.error', { error: g.records.status.last_error }) }}
+        </p>
+        <details
+          v-if="g.records.status && (g.records.courses.length > 1 || g.records.include_interactions)"
+          data-testid="grant-records-narrow"
+        >
+          <summary class="cursor-pointer text-xs text-foreground">{{ t('organisations.records.share.narrow') }}</summary>
+          <div class="mt-2 space-y-1">
+            <label v-for="c in g.records.courses" :key="c.id" class="flex items-center gap-2 text-sm text-foreground">
+              <input
+                type="checkbox"
+                :checked="kept(g).includes(c.id)"
+                :data-testid="`narrow-course-${c.id}`"
+                @change="toggleKept(g, c.id, ($event.target as HTMLInputElement).checked)"
+              />
+              <span>{{ c.title }}</span>
+            </label>
+            <label v-if="g.records.include_interactions" class="flex items-center gap-2 text-sm text-foreground">
+              <input
+                type="checkbox"
+                :checked="keepsInteractions(g)"
+                data-testid="narrow-interactions"
+                @change="setKeptInteractions(g, ($event.target as HTMLInputElement).checked)"
+              />
+              <span>{{ t('organisations.records.consent.interactions') }}</span>
+            </label>
+            <p class="text-xs text-muted-foreground">{{ t('organisations.records.share.narrowNote', { org: g.orgName }) }}</p>
+            <AppButton
+              size="sm"
+              variant="outline"
+              data-testid="narrow-apply"
+              :disabled="changing === g.grantId || !narrows(g)"
+              @click="narrowRecords(g)"
+            >
+              {{ t('organisations.records.share.narrowApply') }}
+            </AppButton>
+          </div>
+        </details>
+      </div>
+      <p v-if="g.allowedBy" class="text-xs text-success" data-testid="grant-allowed-by">
+        {{ t('organisations.access.allowedBy', { guardian: g.allowedBy, date: when(g.grantedAt) }) }}
+      </p>
       <p class="text-xs text-muted-foreground">
         {{ t('organisations.access.sharedOn', { date: when(g.grantedAt) }) }}
         <template v-if="g.viewCount !== null">
@@ -248,13 +445,22 @@ onUnmounted(() => { generation++ })
       <div class="flex flex-wrap items-center gap-3 border-t border-border pt-3">
         <AppSwitch
           :model-value="g.sync"
-          :disabled="changing === g.grantId"
+          :disabled="changing === g.grantId || syncAsk(g.grantId) !== null"
           :label="t('organisations.access.keepUpToDate')"
           @update:model-value="(v: boolean) => setSync(g, v)"
         />
         <span class="min-w-0 flex-1">
           <span class="block text-sm text-foreground">{{ t('organisations.access.keepUpToDate') }}</span>
-          <span v-if="g.syncError" class="block text-xs text-destructive">
+          <span v-if="syncAsk(g.grantId)" class="block text-xs text-warning-text" data-testid="grant-sync-waiting">
+            {{ severalGuardians ? t('organisations.access.syncWaitingSeveral') : t('organisations.access.syncWaiting', { guardian: guardianWords }) }}
+            <button
+              type="button"
+              class="ms-1 underline"
+              :disabled="changing === g.grantId"
+              @click="cancelSyncAsk(g, syncAsk(g.grantId)!.id)"
+            >{{ t('organisations.requests.guardian.cancel') }}</button>
+          </span>
+          <span v-else-if="g.syncError" class="block text-xs text-destructive">
             {{ t('organisations.access.syncFailed', { error: g.syncError }) }}
           </span>
           <span v-else-if="g.syncedAt" class="block text-xs text-muted-foreground">
@@ -274,7 +480,11 @@ onUnmounted(() => { generation++ })
       </summary>
       <ul class="mt-2 space-y-1">
         <li v-for="g in revoked" :key="g.grantId" class="text-sm text-muted-foreground">
-          {{ g.orgName }} ({{ g.orgDomain }}) · {{ t('organisations.access.stoppedOn', { date: when(g.revokedAt!) }) }}
+          {{ g.orgName }} ({{ g.orgDomain }}) ·
+          <template v-if="g.withdrawnBy">
+            {{ t('organisations.access.withdrawnOn', { guardian: g.withdrawnBy, date: g.withdrawnAt ? whenDay(g.withdrawnAt) : when(g.revokedAt ?? g.grantedAt) }) }}
+          </template>
+          <template v-else>{{ t('organisations.access.stoppedOn', { date: when(g.revokedAt!) }) }}</template>
         </li>
       </ul>
     </details>
@@ -306,10 +516,7 @@ onUnmounted(() => { generation++ })
       <p v-if="!views.length" class="text-sm text-muted-foreground">{{ t('organisations.access.views.empty') }}</p>
       <ul v-else class="space-y-1">
         <li v-for="(a, i) in views" :key="i" class="text-sm text-foreground">
-          <template v-if="a.granularity === 'named'">
-            {{ t('organisations.access.views.named', { who: a.role, where: a.institution }) }}
-          </template>
-          <template v-else>{{ t('organisations.access.views.aggregate', { where: a.institution }) }}</template>
+          {{ accessSentence(a) }}
           <span v-if="a.moduleId" class="text-muted-foreground">
             {{ t('organisations.access.views.module', { module: a.moduleId }) }}
           </span>
@@ -317,6 +524,9 @@ onUnmounted(() => { generation++ })
         </li>
       </ul>
     </div>
+
+    <!-- The local half of the access log: what this device sent, and to whom. -->
+    <RecordSendLog />
 
     <div v-if="problems.length" class="space-y-1" data-testid="access-problems">
       <h3 class="text-sm font-medium text-foreground">{{ t('organisations.problems.heading') }}</h3>

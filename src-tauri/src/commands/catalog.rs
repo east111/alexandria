@@ -186,18 +186,7 @@ mod tests {
         assert_eq!(entries.len(), 3);
     }
 
-    #[test]
-    fn hydrate_course_rolls_back_when_an_element_fails() {
-        let db = test_db();
-        db.conn()
-            .execute_batch(
-                "CREATE TRIGGER reject_hydrated_element
-                 BEFORE INSERT ON course_elements
-                 BEGIN
-                     SELECT RAISE(ABORT, 'injected element failure');
-                 END;",
-            )
-            .unwrap();
+    fn hydrate_fixture() -> (CatalogHydrateRow, SignedCourseDocument) {
         let row = CatalogHydrateRow {
             course_id: "course-hydrate".into(),
             author_address: "author-hydrate".into(),
@@ -226,6 +215,7 @@ mod tests {
                     element_type: "text".into(),
                     content_hash: Some("element-cid".into()),
                     duration_seconds: None,
+                    plugin: None,
                     video_chapters: vec![],
                 }],
             }],
@@ -238,6 +228,72 @@ mod tests {
             public_key: "verified-before-persistence".into(),
         };
 
+        (row, document)
+    }
+
+    #[test]
+    fn every_hydrated_plugin_lesson_keeps_its_name_and_minimum_version() {
+        let db = test_db();
+        let (row, mut doc) = hydrate_fixture();
+        let named = |slug| {
+            let bundle = crate::plugins::builtins::BUILTIN_PLUGINS
+                .iter()
+                .find(|b| b.slug == slug)
+                .unwrap();
+            crate::plugins::builtins::bundle_ref(bundle).unwrap()
+        };
+        let (workout, editor) = (named("workout-assist"), named("editor-javascript"));
+        let element = &mut doc.chapters[0].elements[0];
+        element.element_type = "plugin".into();
+        element.plugin = Some(workout.clone());
+        let mut graded = element.clone();
+        graded.id = "graded".into();
+        graded.content_hash = None;
+        graded.plugin = Some(editor.clone());
+        let mut text = element.clone();
+        text.id = "text".into();
+        text.element_type = "text".into();
+        doc.chapters[0].elements.extend([graded, text]);
+        hydrate_catalog_course_db(db.conn(), &row, &doc).unwrap();
+
+        let saved = |id: &str| -> (Option<String>, Option<String>, Option<String>) {
+            db.conn()
+                .query_row(
+                    "SELECT plugin_id, plugin_min_version, content_cid FROM course_elements WHERE id = ?1",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .unwrap()
+        };
+        assert_eq!(
+            saved("element-hydrate"),
+            (
+                Some(workout.plugin_id),
+                Some(workout.min_version),
+                Some("element-cid".into())
+            )
+        );
+        assert_eq!(
+            saved("graded"),
+            (Some(editor.plugin_id), Some(editor.min_version), None)
+        );
+        let (text_plugin, _, _) = saved("text");
+        assert!(text_plugin.is_none(), "only plugin elements bind a plugin");
+    }
+
+    #[test]
+    fn hydrate_course_rolls_back_when_an_element_fails() {
+        let db = test_db();
+        db.conn()
+            .execute_batch(
+                "CREATE TRIGGER reject_hydrated_element
+                 BEFORE INSERT ON course_elements
+                 BEGIN
+                     SELECT RAISE(ABORT, 'injected element failure');
+                 END;",
+            )
+            .unwrap();
+        let (row, document) = hydrate_fixture();
         let error = hydrate_catalog_course_db(db.conn(), &row, &document).unwrap_err();
         assert!(error.contains("injected element failure"), "got: {error}");
         for table in ["courses", "course_chapters", "course_elements"] {
@@ -249,6 +305,57 @@ mod tests {
                 .unwrap();
             assert_eq!(count, 0, "{table} must roll back as one hydration unit");
         }
+    }
+
+    /// Learning records anchor activity identifiers to the DID that created
+    /// the course, so hydration keeps it, and keeps the first one it saw.
+    #[test]
+    fn hydrating_a_course_keeps_the_did_that_created_it() {
+        let db = test_db();
+        let row = CatalogHydrateRow {
+            course_id: "course-creator".into(),
+            author_address: "author-creator".into(),
+            content_cid: "cid-creator".into(),
+            version: 1,
+        };
+        let did = |seed: u8| {
+            alexandria_verify::did::derive_did_key(&ed25519_dalek::SigningKey::from_bytes(
+                &[seed; 32],
+            ))
+        };
+        let document = |author: u8| SignedCourseDocument {
+            version: 2,
+            course_id: row.course_id.clone(),
+            author_address: row.author_address.clone(),
+            author_did: Some(did(author)),
+            title: "Hydrated course".into(),
+            description: None,
+            thumbnail_hash: None,
+            tags: vec![],
+            skill_ids: vec![],
+            chapters: vec![],
+            created_at: 1,
+            updated_at: 1,
+            kind: "course".into(),
+            completion_policy: None,
+            tutor_policy: Default::default(),
+            signature: "verified-before-persistence".into(),
+            public_key: "verified-before-persistence".into(),
+        };
+        let creator = || -> Option<String> {
+            db.conn()
+                .query_row(
+                    "SELECT creator_did FROM courses WHERE id = 'course-creator'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+
+        hydrate_catalog_course_db(db.conn(), &row, &document(1)).unwrap();
+        assert_eq!(creator().as_deref(), Some(did(1).as_str()));
+        hydrate_catalog_course_db(db.conn(), &row, &document(2)).unwrap();
+        assert_eq!(creator().as_deref(), Some(did(1).as_str()));
     }
 }
 
@@ -309,11 +416,11 @@ fn get_catalog_entry_db(
 }
 
 #[derive(Debug)]
-struct CatalogHydrateRow {
-    course_id: String,
-    author_address: String,
-    content_cid: String,
-    version: i64,
+pub(crate) struct CatalogHydrateRow {
+    pub(crate) course_id: String,
+    pub(crate) author_address: String,
+    pub(crate) content_cid: String,
+    pub(crate) version: i64,
 }
 
 /// Hydrate local course/chapter/element tables from catalog announcements.
@@ -410,7 +517,7 @@ pub async fn hydrate_catalog_courses(
     Ok(hydrated)
 }
 
-fn hydrate_catalog_course_db(
+pub(crate) fn hydrate_catalog_course_db(
     conn: &rusqlite::Connection,
     row: &CatalogHydrateRow,
     signed_doc: &SignedCourseDocument,
@@ -427,9 +534,10 @@ fn hydrate_catalog_course_db(
             .map_err(|error| error.to_string())?;
 
         conn.execute(
-            "INSERT INTO courses (id, title, description, author_address, content_cid, thumbnail_cid, tags, skill_ids, version, course_document_version, completion_policy_json, status, published_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'published', datetime('now'), datetime('now')) \
+            "INSERT INTO courses (id, title, description, author_address, content_cid, thumbnail_cid, tags, skill_ids, version, course_document_version, completion_policy_json, creator_did, status, published_at, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'published', datetime('now'), datetime('now')) \
              ON CONFLICT(id) DO UPDATE SET \
+             creator_did = COALESCE(courses.creator_did, excluded.creator_did), \
              title = excluded.title, description = excluded.description, \
              author_address = excluded.author_address, content_cid = excluded.content_cid, \
              thumbnail_cid = excluded.thumbnail_cid, tags = excluded.tags, \
@@ -449,6 +557,7 @@ fn hydrate_catalog_course_db(
                 row.version,
                 i64::from(signed_doc.version),
                 completion_policy_json,
+                signed_doc.author_did.as_ref().map(|did| did.as_str()),
             ],
         )
         .map_err(|e| format!("upsert course failed: {e}"))?;
@@ -480,8 +589,17 @@ fn hydrate_catalog_course_db(
             .map_err(|e| format!("insert chapter failed: {e}"))?;
 
             for element in &chapter.elements {
+                // A plugin lesson stores the name and minimum version the
+                // signed document carries, so enrolling installs the plugin
+                // and the lesson resolves like one authored here. Its public
+                // configuration (`content_hash`) reaches the plugin only when
+                // the resolved manifest has a visual editor (`PluginHost`).
+                let binding = element
+                    .plugin
+                    .as_ref()
+                    .filter(|_| element.element_type == "plugin");
                 conn.execute(
-                    "INSERT INTO course_elements (id, chapter_id, title, element_type, content_cid, position, duration_seconds) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    "INSERT INTO course_elements (id, chapter_id, title, element_type, content_cid, position, duration_seconds, plugin_id, plugin_min_version) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                     params![
                         element.id,
                         chapter.id,
@@ -490,6 +608,8 @@ fn hydrate_catalog_course_db(
                         element.content_hash,
                         element.position,
                         element.duration_seconds,
+                        binding.as_ref().map(|b| &b.plugin_id),
+                        binding.as_ref().map(|b| &b.min_version),
                     ],
                 )
                 .map_err(|e| format!("insert element failed: {e}"))?;

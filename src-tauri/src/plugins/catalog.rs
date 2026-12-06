@@ -47,6 +47,7 @@ pub fn upsert_announcement(
                platforms_json = excluded.platforms_json, \
                has_grader = excluded.has_grader, \
                grader_cid = excluded.grader_cid, \
+               source = excluded.source, \
                announced_at = CASE \
                  WHEN excluded.announced_at > plugin_catalog.announced_at \
                  THEN excluded.announced_at ELSE plugin_catalog.announced_at END, \
@@ -70,6 +71,21 @@ pub fn upsert_announcement(
         )
         .map_err(|e| format!("failed to upsert plugin catalog row: {e}"))?;
     Ok(())
+}
+
+/// Delete `source = 'builtin'` rows whose CID is not in `keep_cids`. A
+/// builtin's CID changes with its manifest, so rows for manifests this binary
+/// no longer ships would otherwise linger as duplicates in Browse. Rows from
+/// any other source are never touched.
+pub fn prune_builtins_except(db: &Database, keep_cids: &[String]) -> Result<usize, String> {
+    let keep_json = serde_json::to_string(keep_cids).map_err(|e| e.to_string())?;
+    db.conn()
+        .execute(
+            "DELETE FROM plugin_catalog WHERE source = 'builtin' \
+             AND plugin_cid NOT IN (SELECT value FROM json_each(?1))",
+            params![keep_json],
+        )
+        .map_err(|e| format!("failed to prune plugin catalog rows: {e}"))
 }
 
 /// Convenience: build an announcement from an installed plugin's parsed
@@ -141,11 +157,15 @@ fn row_to_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<PluginCatalogEntry>
     let capabilities: Vec<PluginCapability> = serde_json::from_str(&caps_json).unwrap_or_default();
     let subject_tags: Vec<String> = serde_json::from_str(&tags_json).unwrap_or_default();
     let platforms: Vec<String> = serde_json::from_str(&plat_json).unwrap_or_default();
+    let author_did: String = row.get(3)?;
+    let plugin_cid: String = row.get(0)?;
     Ok(PluginCatalogEntry {
-        plugin_cid: row.get(0)?,
+        first_party: crate::plugins::publisher::is_first_party(&author_did),
+        plugin_id: crate::plugins::builtins::builtin_plugin_id(&plugin_cid),
+        plugin_cid,
         name: row.get(1)?,
         version: row.get(2)?,
-        author_did: row.get(3)?,
+        author_did,
         description: row.get(4)?,
         api_version: row.get(5)?,
         kinds,
@@ -200,6 +220,33 @@ mod tests {
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].plugin_cid, "cid-a");
         assert_eq!(list[0].source, "gossip");
+    }
+
+    #[test]
+    fn an_entry_is_first_party_by_its_publisher_not_its_source() {
+        let db = test_db();
+        let publisher = crate::network_profile::embedded_preprod()
+            .unwrap()
+            .first_party_plugin_publishers[0]
+            .clone();
+        let mut ours = sample_announcement("cid-ours");
+        ours.author_did = publisher;
+        upsert_announcement(&db, &ours, "local").unwrap();
+        upsert_announcement(&db, &sample_announcement("cid-theirs"), "builtin").unwrap();
+
+        assert!(get_entry(&db, "cid-ours").unwrap().unwrap().first_party);
+        assert!(!get_entry(&db, "cid-theirs").unwrap().unwrap().first_party);
+    }
+
+    #[test]
+    fn upsert_updates_source() {
+        let db = test_db();
+        let a = sample_announcement("cid-a");
+        upsert_announcement(&db, &a, "gossip").unwrap();
+        upsert_announcement(&db, &a, "builtin").unwrap();
+
+        let entry = get_entry(&db, "cid-a").unwrap().unwrap();
+        assert_eq!(entry.source, "builtin");
     }
 
     #[test]

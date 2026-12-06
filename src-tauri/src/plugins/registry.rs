@@ -3,8 +3,12 @@
 //! Install, list, uninstall, and capability grant/revoke operations. All
 //! paths are rooted at `plugins_dir` (typically `app_data_dir/plugins/`).
 //! Installed bundles live at `plugins_dir/<plugin_cid>/` where the cid is
-//! the hex-encoded BLAKE3 of the manifest bytes.
+//! the hex-encoded BLAKE3 of the manifest bytes: the CID names one exact
+//! installed version. Everything else that points at a plugin names it by
+//! manifest id and minimum version, and [`resolve`] picks the installed
+//! version that serves it.
 
+use std::borrow::Cow;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -15,9 +19,12 @@ use crate::db::Database;
 use crate::domain::plugin::{
     InstalledPlugin, PluginCapability, PluginManifest, PluginPermissionRecord,
 };
+use crate::plugins::files::DeviceStore;
+use crate::plugins::identity::PluginRef;
+use crate::plugins::screen_index::{self, ScreenFile};
 use crate::plugins::{manifest, verifier};
 
-const MANIFEST_FILENAME: &str = "manifest.json";
+pub(crate) const MANIFEST_FILENAME: &str = "manifest.json";
 const SIGNATURE_FILENAME: &str = "manifest.sig";
 pub const GRADER_FILENAME: &str = "grader.wasm";
 
@@ -28,6 +35,18 @@ pub const COMMUNITY_SIGNATURE_BYTES: u64 = 64;
 pub const COMMUNITY_MAX_FILES: u64 = 512;
 pub const COMMUNITY_MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 pub const COMMUNITY_MAX_TOTAL_BYTES: u64 = 32 * 1024 * 1024;
+
+/// The largest single file a plugin by `author_did` may carry: the community
+/// per-file cap, or `None` for a first-party publisher, whose files are pinned
+/// by hash in the binary's screen index (spec decision 9). Every other limit
+/// still applies.
+pub fn max_file_bytes(author_did: &str) -> Option<u64> {
+    max_file_bytes_for(crate::plugins::publisher::is_first_party(author_did))
+}
+
+fn max_file_bytes_for(first_party: bool) -> Option<u64> {
+    (!first_party).then_some(COMMUNITY_MAX_FILE_BYTES)
+}
 
 /// Read a plugin file with a hard byte ceiling that remains effective if the
 /// file grows after its metadata is inspected.
@@ -40,7 +59,7 @@ pub fn read_file_with_limit(path: &Path, limit: u64) -> Result<Vec<u8>, String> 
     let input = fs::File::open(path).map_err(|e| e.to_string())?;
     let mut bytes = Vec::with_capacity(usize::try_from(size.min(limit)).unwrap_or(0));
     input
-        .take(limit + 1)
+        .take(limit.saturating_add(1))
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
     if bytes.len() as u64 > limit {
@@ -61,10 +80,10 @@ const GRADER_BACKEND: &str = "pulley";
 #[cfg(not(target_os = "ios"))]
 const GRADER_BACKEND: &str = "cranelift";
 
-/// Filename for a grader's precompiled `.cwasm` sibling of `grader.wasm`,
+/// Filename for a grader's precompiled `.cwasm` in its plugin directory,
 /// written at install time so the first grade of a session is a fast
 /// `deserialize` instead of a cranelift compile. Host/arch/wasmtime-version
-/// specific and always regenerable from `grader.wasm`, so it is never shipped
+/// specific and always regenerable from the grader bytes, so it is never shipped
 /// or verified.
 ///
 /// Made unique per OS + arch + backend: Wasmtime already refuses to
@@ -189,6 +208,11 @@ fn write_builtin_grader(
 /// must run on every platform, and `wasm_runtime` is `#[cfg(grader)]`.
 pub const CWASM_DIGEST_SUFFIX: &str = ".blake3";
 
+/// Written beside a downloaded built-in screen once every file of it is in
+/// place: the [`screen_digest`] of the build's screen it holds. A screen whose
+/// marker differs is an earlier build's (see [`screen_state`]).
+pub const SCREEN_MARKER_FILENAME: &str = ".screen";
+
 /// Versioned sidecar that binds native code to the exact WebAssembly source
 /// from which it was compiled.
 ///
@@ -257,6 +281,7 @@ fn purge_precompiled_graders(dest_dir: &Path) {
 fn verify_bundle_files(
     dest_dir: &Path,
     expected: &std::collections::BTreeMap<String, String>,
+    max_file: Option<u64>,
 ) -> Result<(), String> {
     // Everything actually present, as bundle-relative paths.
     let mut found = std::collections::BTreeSet::new();
@@ -266,7 +291,7 @@ fn verify_bundle_files(
         if rel.starts_with('/') || rel.contains("..") {
             return Err(format!("manifest lists an invalid file path '{rel}'"));
         }
-        let got = hash_file_bounded(&dest_dir.join(rel))
+        let got = hash_file_bounded(&dest_dir.join(rel), max_file)
             .map_err(|e| format!("manifest lists '{rel}' but it could not be verified: {e}"))?;
         if !got.eq_ignore_ascii_case(want) {
             return Err(format!(
@@ -291,7 +316,7 @@ fn verify_bundle_files(
     Ok(())
 }
 
-fn hash_file_bounded(path: &Path) -> Result<String, String> {
+fn hash_file_bounded(path: &Path, max_file: Option<u64>) -> Result<String, String> {
     let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
     let mut hasher = blake3::Hasher::new();
     let mut total = 0_u64;
@@ -304,10 +329,9 @@ fn hash_file_bounded(path: &Path) -> Result<String, String> {
         total = total
             .checked_add(read as u64)
             .ok_or_else(|| "file size overflow".to_string())?;
-        if total > COMMUNITY_MAX_FILE_BYTES {
+        if let Some(limit) = max_file.filter(|limit| total > *limit) {
             return Err(format!(
-                "file exceeds the {} byte community-plugin limit",
-                COMMUNITY_MAX_FILE_BYTES
+                "file exceeds the {limit} byte community-plugin limit"
             ));
         }
         hasher.update(&buffer[..read]);
@@ -317,7 +341,9 @@ fn hash_file_bounded(path: &Path) -> Result<String, String> {
 
 /// Validate the complete untrusted source envelope before allocating buffers
 /// for the manifest/signature or copying files into the profile directory.
-fn validate_community_bundle_limits(root: &Path) -> Result<(), String> {
+/// `max_file` is the per-file cap ([`max_file_bytes`]); `None` checks every
+/// other limit, before the author is known.
+fn validate_bundle_limits(root: &Path, max_file: Option<u64>) -> Result<(), String> {
     let mut pending = vec![root.to_path_buf()];
     let mut file_count = 0_u64;
     let mut total_bytes = 0_u64;
@@ -369,10 +395,9 @@ fn validate_community_bundle_limits(root: &Path) -> Result<(), String> {
                     COMMUNITY_MAX_FILES
                 ));
             }
-            if size > COMMUNITY_MAX_FILE_BYTES {
+            if let Some(limit) = max_file.filter(|limit| size > *limit) {
                 return Err(format!(
-                    "community plugin file '{relative}' exceeds the {} byte per-file limit",
-                    COMMUNITY_MAX_FILE_BYTES
+                    "community plugin file '{relative}' exceeds the {limit} byte per-file limit"
                 ));
             }
             if relative == MANIFEST_FILENAME && size > COMMUNITY_MAX_MANIFEST_BYTES {
@@ -442,7 +467,7 @@ pub fn install_from_directory(
     let manifest_path = src_dir.join(MANIFEST_FILENAME);
     let signature_path = src_dir.join(SIGNATURE_FILENAME);
 
-    validate_community_bundle_limits(src_dir)?;
+    validate_bundle_limits(src_dir, None)?;
 
     let manifest_bytes = read_file_with_limit(&manifest_path, COMMUNITY_MAX_MANIFEST_BYTES)
         .map_err(|e| format!("cannot read manifest.json: {e}"))?;
@@ -456,8 +481,14 @@ pub fn install_from_directory(
     }
 
     let manifest = manifest::parse_and_validate(&manifest_bytes)?;
+    manifest::require_every_platform(&manifest)?;
 
     verifier::verify_manifest_signature(&manifest_bytes, &signature_bytes, &manifest.author_did)?;
+
+    // The per-file cap depends on the publisher, now that the signature
+    // proves who it is.
+    let max_file = max_file_bytes(&manifest.author_did);
+    validate_bundle_limits(src_dir, max_file)?;
 
     let expected_files = manifest.files.as_ref().ok_or_else(|| {
         "community plugin manifests must include a complete non-empty 'files' hash map".to_string()
@@ -491,13 +522,13 @@ pub fn install_from_directory(
     }
     fs::create_dir_all(&dest_dir).map_err(|e| format!("failed to create plugin dir: {e}"))?;
 
-    copy_tree_bounded(src_dir, &dest_dir)
+    copy_tree_bounded(src_dir, &dest_dir, max_file)
         .map_err(|e| format!("failed to copy plugin bundle: {e}"))?;
 
     // Re-check the copied envelope before deleting supplied precompiled
     // artifacts. This catches source mutation during copy and keeps the
     // destination within the same resource limits as the inspected source.
-    if let Err(error) = validate_community_bundle_limits(&dest_dir) {
+    if let Err(error) = validate_bundle_limits(&dest_dir, max_file) {
         let _ = fs::remove_dir_all(&dest_dir);
         return Err(error);
     }
@@ -563,7 +594,7 @@ pub fn install_from_directory(
     // signature, same CID, entirely different UI. `files` closes that, and a
     // DAO attestation over the CID starts meaning something about the code
     // that actually runs.
-    if let Err(e) = verify_bundle_files(&dest_dir, expected_files) {
+    if let Err(e) = verify_bundle_files(&dest_dir, expected_files, max_file) {
         let _ = fs::remove_dir_all(&dest_dir);
         return Err(e);
     }
@@ -571,15 +602,17 @@ pub fn install_from_directory(
     // Precompile the grader (if any) from the CID-verified copy on disk. Never
     // trust a `.cwasm` a community bundle might ship — regenerate it locally.
     if manifest.grader.is_some() {
-        if let Ok(grader_bytes) =
-            read_file_with_limit(&dest_dir.join(GRADER_FILENAME), COMMUNITY_MAX_FILE_BYTES)
-        {
+        if let Ok(grader_bytes) = read_file_with_limit(
+            &dest_dir.join(GRADER_FILENAME),
+            max_file.unwrap_or(COMMUNITY_MAX_TOTAL_BYTES),
+        ) {
             write_precompiled_grader(&dest_dir, &grader_bytes);
         }
     }
 
     let record = InstalledPlugin {
         plugin_cid: plugin_cid.clone(),
+        plugin_id: manifest.id.clone(),
         name: manifest.name.clone(),
         version: manifest.version.clone(),
         author_did: manifest.author_did.clone(),
@@ -594,10 +627,11 @@ pub fn install_from_directory(
     db.conn()
         .execute(
             "INSERT INTO plugin_installed \
-             (plugin_cid, name, version, author_did, install_path, source, manifest_json, installed_at, enabled) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1)",
+             (plugin_cid, plugin_id, name, version, author_did, install_path, source, manifest_json, installed_at, enabled) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1)",
             params![
                 record.plugin_cid,
+                record.plugin_id,
                 record.name,
                 record.version,
                 record.author_did,
@@ -639,29 +673,33 @@ pub fn install_from_directory(
 ///  * Source is recorded as `SOURCE_BUILTIN` so the UI can distinguish.
 ///
 /// Idempotent: same `plugin_cid` (BLAKE3 of manifest bytes) → no-op.
+/// Install a built-in. Its screen files must already be in `store`
+/// (fetched with [`crate::plugins::files::fetch_files`]); MCQ's are embedded.
 pub fn install_builtin(
     db: &Database,
     plugins_dir: &Path,
+    store: &DeviceStore,
     bundle: &BuiltinBundle<'_>,
 ) -> Result<InstalledPlugin, String> {
-    install_builtin_prepared(db, plugins_dir, bundle, None)
+    install_builtin_prepared(db, plugins_dir, store, bundle, None)
 }
 
 pub(crate) fn install_builtin_prepared(
     db: &Database,
     plugins_dir: &Path,
+    store: &DeviceStore,
     bundle: &BuiltinBundle<'_>,
     prepared: Option<&PreparedGrader>,
 ) -> Result<InstalledPlugin, String> {
     let manifest = manifest::parse_and_validate(bundle.manifest_json)?;
     let plugin_cid = verifier::compute_plugin_cid(bundle.manifest_json);
+    let screens = builtin_screen_files(&manifest);
 
     if let Some(existing) = get_installed(db, &plugin_cid)? {
-        // Dev iteration: the manifest (and therefore the CID) often stays
-        // stable across edits to ui/*.js / *.html / README, so the early
-        // return would leave stale files on disk. Refresh the embedded
-        // bytes every startup for builtins — they're authoritative.
-        refresh_builtin_files(plugins_dir, &plugin_cid, bundle, prepared)?;
+        // The manifest (and therefore the CID) often stays the same across
+        // screen edits, so the early return would leave stale files on
+        // disk. Startup only gets here when the build changed.
+        refresh_builtin_files(plugins_dir, &plugin_cid, bundle, &screens, store, prepared)?;
         resolve_and_record_dependencies(db, &plugin_cid, &manifest.dependencies)?;
         return Ok(existing);
     }
@@ -692,27 +730,27 @@ pub(crate) fn install_builtin_prepared(
                 "builtin grader hash mismatch: manifest declared {declared}, embedded is {computed}"
             ));
         }
-        fs::write(dest_dir.join(GRADER_FILENAME), grader_bytes)
-            .map_err(|e| format!("failed to write builtin grader: {e}"))?;
+        // The grader itself stays in the binary (see `load_grader`); only
+        // the regenerable compiled cache goes on disk.
         write_builtin_grader(&dest_dir, grader_bytes, prepared)?;
     }
 
-    for (rel_path, bytes) in bundle.ui_files {
-        let dest_path = dest_dir.join(rel_path);
-        if let Some(parent) = dest_path.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("failed to create builtin ui subdir: {e}"))?;
-        }
-        // Same path-traversal guard as install_from_directory.
-        if rel_path.starts_with('/') || rel_path.contains("..") {
-            return Err(format!("invalid builtin ui path '{rel_path}'"));
-        }
-        fs::write(&dest_path, bytes)
-            .map_err(|e| format!("failed to write builtin ui file '{rel_path}': {e}"))?;
+    if let Err(e) = write_embedded_ui(&dest_dir, bundle) {
+        let _ = fs::remove_dir_all(&dest_dir);
+        return Err(e);
+    }
+    if let Err(e) = store
+        .link_into(&screens, &dest_dir)
+        .map_err(|e| e.to_string())
+        .and_then(|()| write_screen_marker(&dest_dir, &screens))
+    {
+        let _ = fs::remove_dir_all(&dest_dir);
+        return Err(format!("plugin '{}' screen: {e}", bundle.slug));
     }
 
     let record = InstalledPlugin {
         plugin_cid: plugin_cid.clone(),
+        plugin_id: manifest.id.clone(),
         name: manifest.name.clone(),
         version: manifest.version.clone(),
         author_did: manifest.author_did.clone(),
@@ -727,10 +765,11 @@ pub(crate) fn install_builtin_prepared(
     db.conn()
         .execute(
             "INSERT INTO plugin_installed \
-             (plugin_cid, name, version, author_did, install_path, source, manifest_json, installed_at, enabled) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1)",
+             (plugin_cid, plugin_id, name, version, author_did, install_path, source, manifest_json, installed_at, enabled) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1)",
             params![
                 record.plugin_cid,
+                record.plugin_id,
                 record.name,
                 record.version,
                 record.author_did,
@@ -766,6 +805,8 @@ fn refresh_builtin_files(
     plugins_dir: &Path,
     plugin_cid: &str,
     bundle: &BuiltinBundle<'_>,
+    screens: &[&ScreenFile],
+    store: &DeviceStore,
     prepared: Option<&PreparedGrader>,
 ) -> Result<(), String> {
     let dest_dir = plugins_dir.join(plugin_cid);
@@ -777,8 +818,13 @@ fn refresh_builtin_files(
         .map_err(|e| format!("failed to refresh builtin manifest: {e}"))?;
 
     if let Some(grader_bytes) = bundle.grader_wasm {
-        fs::write(dest_dir.join(GRADER_FILENAME), grader_bytes)
-            .map_err(|e| format!("failed to refresh builtin grader: {e}"))?;
+        // Builds before graders ran from the binary copied `grader.wasm`
+        // here; nothing reads it now, so drop it.
+        match fs::remove_file(dest_dir.join(GRADER_FILENAME)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("failed to remove stale builtin grader: {e}")),
+        }
         // The grader bytes are keyed by the (stable) manifest CID, so the
         // `.cwasm` from the initial install is still valid — only (re)compile
         // when it's missing, so we don't pay a multi-MB cranelift compile on
@@ -789,7 +835,28 @@ fn refresh_builtin_files(
         }
     }
 
+    write_embedded_ui(&dest_dir, bundle)?;
+    // A downloaded screen is replaced only once every file of this build's
+    // screen is in the store; until then the installed one keeps working.
+    if screens.iter().all(|file| store.has(file)) {
+        store
+            .link_into(screens, &dest_dir)
+            .map_err(|e| e.to_string())
+            .and_then(|()| write_screen_marker(&dest_dir, screens))
+            .map_err(|e| format!("plugin '{}' screen: {e}", bundle.slug))?;
+    } else {
+        log::info!(
+            "builtin '{}': this build's screen is not downloaded yet; keeping the installed one",
+            bundle.slug
+        );
+    }
+    Ok(())
+}
+
+/// Write the screen files embedded in the binary (MCQ's).
+fn write_embedded_ui(dest_dir: &Path, bundle: &BuiltinBundle<'_>) -> Result<(), String> {
     for (rel_path, bytes) in bundle.ui_files {
+        // Same path-traversal guard as install_from_directory.
         if rel_path.starts_with('/') || rel_path.contains("..") {
             return Err(format!("invalid builtin ui path '{rel_path}'"));
         }
@@ -799,9 +866,54 @@ fn refresh_builtin_files(
                 .map_err(|e| format!("failed to create builtin ui subdir: {e}"))?;
         }
         fs::write(&dest_path, bytes)
-            .map_err(|e| format!("failed to refresh builtin ui file '{rel_path}': {e}"))?;
+            .map_err(|e| format!("failed to write builtin ui file '{rel_path}': {e}"))?;
     }
     Ok(())
+}
+
+/// Load the grader bytes for an installed plugin, checked against the grader
+/// CID its manifest declares.
+///
+/// A built-in's grader runs straight from the bytes embedded in the binary;
+/// nothing executable is written to its plugin directory (Apple guideline
+/// 2.5.2 forbids running downloaded code outside WebKit, and the binary is
+/// the trust root anyway). The `plugin_cid` is BLAKE3 of the manifest, so a
+/// CID that names an embedded bundle pins that bundle's exact grader.
+/// Community plugins grade from the `grader.wasm` in `bundle_dir`, whose
+/// bytes are re-hashed here so a file swapped after install is refused.
+///
+/// The compiled `.cwasm` cache stays in `bundle_dir` either way, bound to
+/// the grader CID by its digest record.
+pub fn load_grader(
+    bundle_dir: &Path,
+    plugin_cid: &str,
+    grader_cid: &str,
+) -> Result<Cow<'static, [u8]>, String> {
+    let bytes = match crate::plugins::builtins::find_bundle_by_cid(plugin_cid) {
+        Some(bundle) => Cow::Borrowed(
+            bundle
+                .grader_wasm
+                .ok_or_else(|| format!("built-in plugin '{}' has no grader", bundle.slug))?,
+        ),
+        None => {
+            let grader_path = bundle_dir.join(GRADER_FILENAME);
+            Cow::Owned(
+                read_file_with_limit(&grader_path, COMMUNITY_MAX_FILE_BYTES).map_err(|e| {
+                    format!(
+                        "failed to read grader.wasm at {}: {e}",
+                        grader_path.display()
+                    )
+                })?,
+            )
+        }
+    };
+    let computed = blake3::hash(&bytes).to_hex().to_string();
+    if computed != grader_cid {
+        return Err(format!(
+            "grader hash mismatch: manifest declared {grader_cid}, loaded grader is {computed}"
+        ));
+    }
+    Ok(bytes)
 }
 
 /// Static descriptor of a built-in plugin bundle. The host embeds these
@@ -811,35 +923,181 @@ pub struct BuiltinBundle<'a> {
     pub slug: &'a str,
     pub manifest_json: &'a [u8],
     pub grader_wasm: Option<&'a [u8]>,
+    /// Screen files embedded in the binary. Only MCQ has any; every other
+    /// built-in's screen is in [`screen_index`] and comes from the device
+    /// store ([`builtin_screen_files`]).
     pub ui_files: &'a [(&'a str, &'a [u8])],
 }
 
-/// The distinct plugin CIDs a course's elements reference.
-pub fn course_plugin_cids(db: &Database, course_id: &str) -> Result<Vec<String>, String> {
+/// The screen files this binary indexes for a built-in manifest: none for
+/// MCQ (embedded) or for a manifest version this build does not ship.
+pub fn builtin_screen_files(manifest: &PluginManifest) -> Vec<&'static ScreenFile> {
+    screen_index::files_of(&manifest.id, &manifest.version).collect()
+}
+
+/// One digest for a screen: its files' paths and hashes, in path order.
+pub fn screen_digest(screens: &[&ScreenFile]) -> String {
+    let mut lines: Vec<String> = screens
+        .iter()
+        .map(|f| format!("{}:{}\n", f.path, f.blake3))
+        .collect();
+    lines.sort();
+    blake3::hash(lines.concat().as_bytes()).to_hex().to_string()
+}
+
+fn write_screen_marker(dir: &Path, screens: &[&ScreenFile]) -> Result<(), String> {
+    fs::write(dir.join(SCREEN_MARKER_FILENAME), screen_digest(screens))
+        .map_err(|e| format!("failed to record the installed screen: {e}"))
+}
+
+/// Which screen an installed plugin holds, against this build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScreenState {
+    /// This build's screen (always, for community plugins and MCQ).
+    Current,
+    /// A whole earlier screen: it still works, and this build's is due.
+    Old,
+    /// No complete screen on disk (released, or never fully installed).
+    Missing,
+}
+
+/// The [`ScreenState`] of an installed plugin. A built-in installed under an
+/// earlier build's manifest, or holding an earlier build's files, is
+/// [`ScreenState::Old`] while its files are all there.
+pub fn screen_state(installed: &InstalledPlugin) -> ScreenState {
+    if installed.source != SOURCE_BUILTIN {
+        return ScreenState::Current;
+    }
+    let Ok(m) = manifest::parse_and_validate(installed.manifest_json.as_bytes()) else {
+        return ScreenState::Current;
+    };
+    let dir = Path::new(&installed.install_path);
+    let held = builtin_screen_files(&m);
+    let current = crate::plugins::builtins::find_bundle_by_id(&m.id);
+    let current_cid = current.map(|b| verifier::compute_plugin_cid(b.manifest_json));
+    if current_cid.as_deref() != Some(installed.plugin_cid.as_str()) {
+        // An earlier manifest: this build indexes no files for its version,
+        // so the recorded marker says whether its screen is all there.
+        return if dir.join(SCREEN_MARKER_FILENAME).is_file() {
+            ScreenState::Old
+        } else {
+            ScreenState::Missing
+        };
+    }
+    if held.is_empty() {
+        return ScreenState::Current;
+    }
+    if !held.iter().all(|file| dir.join(&file.path).is_file()) {
+        return ScreenState::Missing;
+    }
+    match fs::read_to_string(dir.join(SCREEN_MARKER_FILENAME)) {
+        Ok(marker) if marker == screen_digest(&held) => ScreenState::Current,
+        _ => ScreenState::Old,
+    }
+}
+
+/// Bring `bundle` up to this build's screen once the device store holds all
+/// of it: install or refresh the current version, then remove the earlier
+/// versions of the same built-in, so the swap happens in one step. Returns
+/// `false`, changing nothing, while any file is still missing from the store.
+pub(crate) fn apply_screen_update(
+    db: &Database,
+    plugins_dir: &Path,
+    store: &DeviceStore,
+    bundle: &BuiltinBundle<'_>,
+    prepared: Option<&PreparedGrader>,
+) -> Result<bool, String> {
+    let m = manifest::parse_and_validate(bundle.manifest_json)?;
+    let screens = builtin_screen_files(&m);
+    if !screens.iter().all(|file| store.has(file)) {
+        return Ok(false);
+    }
+    let current = install_builtin_prepared(db, plugins_dir, store, bundle, prepared)?;
+    for earlier in installed_versions(db, &m.id)? {
+        if earlier.plugin_cid != current.plugin_cid && earlier.source == SOURCE_BUILTIN {
+            uninstall(db, plugins_dir, &earlier.plugin_cid)?;
+        }
+    }
+    Ok(true)
+}
+
+/// The plugins a course's lessons name, one reference per plugin. Where two
+/// lessons name the same plugin with different minimums, the higher minimum
+/// is kept, since a version that satisfies it satisfies both within a major.
+pub fn course_plugin_refs(db: &Database, course_id: &str) -> Result<Vec<PluginRef>, String> {
     let conn = db.conn();
     let mut stmt = conn
         .prepare(
-            "SELECT DISTINCT e.plugin_cid FROM course_elements e \
+            "SELECT e.plugin_id, COALESCE(e.plugin_min_version, '0.0.0') FROM course_elements e \
              JOIN course_chapters c ON e.chapter_id = c.id \
              WHERE c.course_id = ?1 AND e.element_type = 'plugin' \
-               AND e.plugin_cid IS NOT NULL AND e.plugin_cid <> ''",
+               AND e.plugin_id IS NOT NULL AND e.plugin_id <> '' \
+             ORDER BY e.plugin_id",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map(params![course_id], |r| r.get::<_, String>(0))
+        .query_map(params![course_id], |r| {
+            Ok(PluginRef::new(
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+            ))
+        })
         .map_err(|e| e.to_string())?;
-    let mut out = Vec::new();
+    let mut out: Vec<PluginRef> = Vec::new();
     for r in rows {
-        out.push(r.map_err(|e| e.to_string())?);
+        let wanted = r.map_err(|e| e.to_string())?;
+        match out.iter_mut().find(|p| p.plugin_id == wanted.plugin_id) {
+            Some(existing) => {
+                if PluginRef::new(&wanted.plugin_id, &existing.min_version)
+                    .accepts(&wanted.min_version)
+                {
+                    existing.min_version = wanted.min_version;
+                }
+            }
+            None => out.push(wanted),
+        }
     }
     Ok(out)
+}
+
+/// The installed version that serves `plugin_ref`: of the installed versions
+/// with its manifest id, the newest compatible one (semver caret, see
+/// [`PluginRef::accepts`]) at least its minimum. `None` when no installed version satisfies it.
+///
+/// This is the one place a stored plugin reference becomes an installed
+/// bundle; every caller that plays, grades or grants goes through it.
+pub fn resolve(db: &Database, plugin_ref: &PluginRef) -> Result<Option<InstalledPlugin>, String> {
+    let versions = installed_versions(db, &plugin_ref.plugin_id)?;
+    Ok(plugin_ref
+        .newest(versions.iter().map(|p| (p.version.as_str(), p)))
+        .cloned())
+}
+
+/// Every installed version of the plugin with this manifest id.
+pub(crate) fn installed_versions(
+    db: &Database,
+    plugin_id: &str,
+) -> Result<Vec<InstalledPlugin>, String> {
+    let mut stmt = db
+        .conn()
+        .prepare(
+            "SELECT plugin_cid, plugin_id, name, version, author_did, install_path, source, manifest_json, installed_at, enabled \
+             FROM plugin_installed WHERE plugin_id = ?1",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![plugin_id], row_to_installed)
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(rows)
 }
 
 /// Look up a single installed plugin by CID.
 pub fn get_installed(db: &Database, plugin_cid: &str) -> Result<Option<InstalledPlugin>, String> {
     db.conn()
         .query_row(
-            "SELECT plugin_cid, name, version, author_did, install_path, source, manifest_json, installed_at, enabled \
+            "SELECT plugin_cid, plugin_id, name, version, author_did, install_path, source, manifest_json, installed_at, enabled \
              FROM plugin_installed WHERE plugin_cid = ?1",
             params![plugin_cid],
             row_to_installed,
@@ -853,7 +1111,7 @@ pub fn list_installed(db: &Database) -> Result<Vec<InstalledPlugin>, String> {
     let mut stmt = db
         .conn()
         .prepare(
-            "SELECT plugin_cid, name, version, author_did, install_path, source, manifest_json, installed_at, enabled \
+            "SELECT plugin_cid, plugin_id, name, version, author_did, install_path, source, manifest_json, installed_at, enabled \
              FROM plugin_installed ORDER BY installed_at DESC",
         )
         .map_err(|e| e.to_string())?;
@@ -875,21 +1133,20 @@ pub fn get_manifest(db: &Database, plugin_cid: &str) -> Result<PluginManifest, S
     manifest::parse_and_validate(record.manifest_json.as_bytes())
 }
 
-/// Find an installed plugin by its manifest `id` (`did:key:<author>#<slug>`)
-/// rather than by CID. Dependencies are declared by id (stable across
-/// reinstalls), so resolution maps id → the concrete installed bundle.
-pub fn get_installed_by_id(
-    db: &Database,
-    plugin_id: &str,
-) -> Result<Option<InstalledPlugin>, String> {
-    for p in list_installed(db)? {
-        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&p.manifest_json) {
-            if value.get("id").and_then(|v| v.as_str()) == Some(plugin_id) {
-                return Ok(Some(p));
-            }
-        }
-    }
-    Ok(None)
+/// The reference a manifest dependency (declared by id, without a version)
+/// stands for: the newest installed version's major, at least that version.
+/// Recorded at install time, so the dependency then resolves like any other
+/// reference.
+fn dependency_ref(db: &Database, plugin_id: &str) -> Result<Option<PluginRef>, String> {
+    let newest = installed_versions(db, plugin_id)?
+        .into_iter()
+        .filter_map(|p| {
+            crate::plugins::identity::parse_version(&p.version)
+                .ok()
+                .map(|v| (v, p.version))
+        })
+        .max_by(|(a, _), (b, _)| a.cmp(b));
+    Ok(newest.map(|(_, version)| PluginRef::new(plugin_id, version)))
 }
 
 /// Resolve a freshly-installed plugin's declared dependencies and record the
@@ -906,10 +1163,10 @@ pub fn resolve_and_record_dependencies(
     dependencies: &[String],
 ) -> Result<(), String> {
     let mut missing = Vec::new();
-    let mut resolved: Vec<(String, String)> = Vec::new();
+    let mut resolved: Vec<PluginRef> = Vec::new();
     for dep_id in dependencies {
-        match get_installed_by_id(db, dep_id)? {
-            Some(dep) => resolved.push((dep_id.clone(), dep.plugin_cid)),
+        match dependency_ref(db, dep_id)? {
+            Some(dep) => resolved.push(dep),
             None => missing.push(dep_id.clone()),
         }
     }
@@ -919,55 +1176,66 @@ pub fn resolve_and_record_dependencies(
             missing.join(", ")
         ));
     }
-    for (dep_id, dep_cid) in resolved {
+    for dep in resolved {
         db.conn()
             .execute(
-                "INSERT INTO plugin_dependencies (plugin_cid, dependency_id, dependency_cid) \
+                "INSERT INTO plugin_dependencies (plugin_cid, dependency_id, dependency_min_version) \
                  VALUES (?1, ?2, ?3) \
-                 ON CONFLICT(plugin_cid, dependency_id) DO UPDATE SET dependency_cid = excluded.dependency_cid",
-                params![dependent_cid, dep_id, dep_cid],
+                 ON CONFLICT(plugin_cid, dependency_id) DO UPDATE SET dependency_min_version = excluded.dependency_min_version",
+                params![dependent_cid, dep.plugin_id, dep.min_version],
             )
             .map_err(|e| format!("failed to record plugin dependency: {e}"))?;
     }
     Ok(())
 }
 
-/// The installed plugins that `plugin_cid` depends on.
+/// The installed bundles `plugin_cid`'s dependencies resolve to.
 pub fn list_dependencies(db: &Database, plugin_cid: &str) -> Result<Vec<InstalledPlugin>, String> {
-    let dep_cids: Vec<String> = {
-        let conn = db.conn();
-        let mut stmt = conn
-            .prepare("SELECT dependency_cid FROM plugin_dependencies WHERE plugin_cid = ?1")
-            .map_err(|e| e.to_string())?;
-        let rows = stmt
-            .query_map(params![plugin_cid], |row| row.get::<_, String>(0))
-            .map_err(|e| e.to_string())?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())?;
-        rows
-    };
     let mut out = Vec::new();
-    for cid in dep_cids {
-        if let Some(p) = get_installed(db, &cid)? {
+    for dep in dependency_refs(db, plugin_cid)? {
+        if let Some(p) = resolve(db, &dep)? {
             out.push(p);
         }
     }
     Ok(out)
 }
 
-/// The installed plugins that depend on `dependency_cid` (reverse edges).
-/// Used to refuse uninstalling a plugin others still need.
+fn dependency_refs(db: &Database, plugin_cid: &str) -> Result<Vec<PluginRef>, String> {
+    let conn = db.conn();
+    let mut stmt = conn
+        .prepare(
+            "SELECT dependency_id, dependency_min_version FROM plugin_dependencies WHERE plugin_cid = ?1",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![plugin_cid], |row| {
+            Ok(PluginRef::new(
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    Ok(rows)
+}
+
+/// The installed plugins whose dependencies resolve to the bundle
+/// `dependency_cid`. Used to refuse uninstalling a plugin others still need.
 pub fn list_dependents(
     db: &Database,
     dependency_cid: &str,
 ) -> Result<Vec<InstalledPlugin>, String> {
+    let Some(dependency) = get_installed(db, dependency_cid)? else {
+        return Ok(Vec::new());
+    };
     let dependent_cids: Vec<String> = {
         let conn = db.conn();
         let mut stmt = conn
-            .prepare("SELECT plugin_cid FROM plugin_dependencies WHERE dependency_cid = ?1")
+            .prepare("SELECT plugin_cid FROM plugin_dependencies WHERE dependency_id = ?1")
             .map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map(params![dependency_cid], |row| row.get::<_, String>(0))
+            .query_map(params![dependency.plugin_id], |row| row.get::<_, String>(0))
             .map_err(|e| e.to_string())?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?;
@@ -975,28 +1243,46 @@ pub fn list_dependents(
     };
     let mut out = Vec::new();
     for cid in dependent_cids {
-        if let Some(p) = get_installed(db, &cid)? {
-            out.push(p);
+        let mut served_here = false;
+        for dep in dependency_refs(db, &cid)? {
+            if dep.plugin_id == dependency.plugin_id
+                && resolve(db, &dep)?.is_some_and(|p| p.plugin_cid == dependency_cid)
+            {
+                served_here = true;
+            }
+        }
+        if served_here {
+            if let Some(p) = get_installed(db, &cid)? {
+                out.push(p);
+            }
         }
     }
     Ok(out)
 }
 
-/// Remove a plugin bundle from disk and its rows from the DB.
+/// Remove a plugin bundle from disk and its rows from the DB. Removing the
+/// last installed version of a plugin also clears its capability grants.
 pub fn uninstall(db: &Database, plugins_dir: &Path, plugin_cid: &str) -> Result<(), String> {
+    let Some(installed) = get_installed(db, plugin_cid)? else {
+        return Err(format!("plugin not installed: {plugin_cid}"));
+    };
     // DB side first — if it fails, disk is untouched.
-    let rows = db
-        .conn()
+    db.conn()
         .execute(
             "DELETE FROM plugin_installed WHERE plugin_cid = ?1",
             params![plugin_cid],
         )
         .map_err(|e| e.to_string())?;
-    if rows == 0 {
-        return Err(format!("plugin not installed: {plugin_cid}"));
+    if installed_versions(db, &installed.plugin_id)?.is_empty() {
+        db.conn()
+            .execute(
+                "DELETE FROM plugin_permissions WHERE plugin_id = ?1",
+                params![installed.plugin_id],
+            )
+            .map_err(|e| e.to_string())?;
     }
 
-    // Disk side. CASCADE on plugin_permissions has already cleared consent.
+    // Disk side.
     let dir = plugins_dir.join(plugin_cid);
     if dir.exists() {
         fs::remove_dir_all(&dir).map_err(|e| format!("failed to remove plugin dir: {e}"))?;
@@ -1004,11 +1290,12 @@ pub fn uninstall(db: &Database, plugins_dir: &Path, plugin_cid: &str) -> Result<
     Ok(())
 }
 
-/// Grant a capability on a plugin. Upserts — calling twice with different
-/// scopes overwrites the previous grant.
+/// Grant a capability on a plugin (by manifest id, so the grant follows it
+/// across versions). Upserts — calling twice with different scopes
+/// overwrites the previous grant.
 pub fn grant_capability(
     db: &Database,
-    plugin_cid: &str,
+    plugin_id: &str,
     capability: PluginCapability,
     scope: &str,
     granted_until: Option<&str>,
@@ -1016,22 +1303,21 @@ pub fn grant_capability(
     if !matches!(scope, "once" | "session" | "always") {
         return Err(format!("invalid permission scope '{scope}'"));
     }
-    // The plugin must actually be installed — enforced by the FK, but
-    // a nicer error than a cryptic constraint failure is worth the pre-check.
-    if get_installed(db, plugin_cid)?.is_none() {
-        return Err(format!("plugin not installed: {plugin_cid}"));
+    // Some version of the plugin must actually be installed.
+    if installed_versions(db, plugin_id)?.is_empty() {
+        return Err(format!("plugin not installed: {plugin_id}"));
     }
 
     db.conn()
         .execute(
             "INSERT INTO plugin_permissions \
-             (plugin_cid, capability, scope, granted_at, granted_until) \
+             (plugin_id, capability, scope, granted_at, granted_until) \
              VALUES (?1, ?2, ?3, datetime('now'), ?4) \
-             ON CONFLICT(plugin_cid, capability) DO UPDATE SET \
+             ON CONFLICT(plugin_id, capability) DO UPDATE SET \
                scope = excluded.scope, \
                granted_at = excluded.granted_at, \
                granted_until = excluded.granted_until",
-            params![plugin_cid, capability.as_str(), scope, granted_until],
+            params![plugin_id, capability.as_str(), scope, granted_until],
         )
         .map_err(|e| e.to_string())?;
     Ok(())
@@ -1039,13 +1325,13 @@ pub fn grant_capability(
 
 pub fn revoke_capability(
     db: &Database,
-    plugin_cid: &str,
+    plugin_id: &str,
     capability: PluginCapability,
 ) -> Result<(), String> {
     db.conn()
         .execute(
-            "DELETE FROM plugin_permissions WHERE plugin_cid = ?1 AND capability = ?2",
-            params![plugin_cid, capability.as_str()],
+            "DELETE FROM plugin_permissions WHERE plugin_id = ?1 AND capability = ?2",
+            params![plugin_id, capability.as_str()],
         )
         .map_err(|e| e.to_string())?;
     Ok(())
@@ -1053,19 +1339,19 @@ pub fn revoke_capability(
 
 pub fn list_permissions(
     db: &Database,
-    plugin_cid: &str,
+    plugin_id: &str,
 ) -> Result<Vec<PluginPermissionRecord>, String> {
     let mut stmt = db
         .conn()
         .prepare(
-            "SELECT plugin_cid, capability, scope, granted_at, granted_until \
-             FROM plugin_permissions WHERE plugin_cid = ?1",
+            "SELECT plugin_id, capability, scope, granted_at, granted_until \
+             FROM plugin_permissions WHERE plugin_id = ?1",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map(params![plugin_cid], |row| {
+        .query_map(params![plugin_id], |row| {
             Ok(PluginPermissionRecord {
-                plugin_cid: row.get(0)?,
+                plugin_id: row.get(0)?,
                 capability: row.get(1)?,
                 scope: row.get(2)?,
                 granted_at: row.get(3)?,
@@ -1079,18 +1365,53 @@ pub fn list_permissions(
 }
 
 fn row_to_installed(row: &rusqlite::Row<'_>) -> rusqlite::Result<InstalledPlugin> {
-    let enabled_int: i64 = row.get(8)?;
+    let enabled_int: i64 = row.get(9)?;
     Ok(InstalledPlugin {
         plugin_cid: row.get(0)?,
-        name: row.get(1)?,
-        version: row.get(2)?,
-        author_did: row.get(3)?,
-        install_path: row.get(4)?,
-        source: row.get(5)?,
-        manifest_json: row.get(6)?,
-        installed_at: row.get(7)?,
+        plugin_id: row.get(1)?,
+        name: row.get(2)?,
+        version: row.get(3)?,
+        author_did: row.get(4)?,
+        install_path: row.get(5)?,
+        source: row.get(6)?,
+        manifest_json: row.get(7)?,
+        installed_at: row.get(8)?,
         enabled: enabled_int != 0,
     })
+}
+
+/// Point every install's recorded `install_path` at `plugins_dir/<cid>`,
+/// where every bundle is written. iOS moves an app's data container when the
+/// app is reinstalled or updated, so a path recorded by an earlier install no
+/// longer exists and the plugin's screen reads as missing. Run on profile
+/// open, before anything reads the paths. Returns the number of rows moved.
+pub fn rebase_install_paths(db: &Database, plugins_dir: &Path) -> Result<usize, String> {
+    let rows: Vec<(String, String)> = {
+        let conn = db.conn();
+        let mut stmt = conn
+            .prepare("SELECT plugin_cid, install_path FROM plugin_installed")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        rows
+    };
+    let mut moved = 0;
+    for (cid, recorded) in rows {
+        let current = plugins_dir.join(&cid).to_string_lossy().to_string();
+        if recorded != current {
+            db.conn()
+                .execute(
+                    "UPDATE plugin_installed SET install_path = ?1 WHERE plugin_cid = ?2",
+                    params![current, cid],
+                )
+                .map_err(|e| e.to_string())?;
+            moved += 1;
+        }
+    }
+    Ok(moved)
 }
 
 /// Remove every `source = 'builtin'` install whose CID is not in
@@ -1168,7 +1489,8 @@ pub fn read_docs(plugins_dir: &Path, plugin_cid: &str) -> Result<String, String>
 /// Copy an already-inspected community bundle while enforcing the same limits
 /// against bytes actually read. The second bound prevents a mutable source
 /// file from growing without limit between metadata inspection and copying.
-fn copy_tree_bounded(src: &Path, dst: &Path) -> Result<(), String> {
+fn copy_tree_bounded(src: &Path, dst: &Path, max_file: Option<u64>) -> Result<(), String> {
+    let file_limit = max_file.unwrap_or(COMMUNITY_MAX_TOTAL_BYTES);
     let mut pending = vec![(src.to_path_buf(), dst.to_path_buf())];
     let mut file_count = 0_u64;
     let mut total_bytes = 0_u64;
@@ -1211,15 +1533,11 @@ fn copy_tree_bounded(src: &Path, dst: &Path) -> Result<(), String> {
                 .map_err(|e| format!("cannot open {}: {e}", source.display()))?;
             let mut output = fs::File::create(&destination)
                 .map_err(|e| format!("cannot create {}: {e}", destination.display()))?;
-            let copied = io::copy(
-                &mut input.by_ref().take(COMMUNITY_MAX_FILE_BYTES + 1),
-                &mut output,
-            )
-            .map_err(|e| format!("cannot copy {}: {e}", source.display()))?;
-            if copied > COMMUNITY_MAX_FILE_BYTES {
+            let copied = io::copy(&mut input.by_ref().take(file_limit + 1), &mut output)
+                .map_err(|e| format!("cannot copy {}: {e}", source.display()))?;
+            if copied > file_limit {
                 return Err(format!(
-                    "bundle file grew beyond the {} byte per-file limit while copying",
-                    COMMUNITY_MAX_FILE_BYTES
+                    "bundle file grew beyond the {file_limit} byte per-file limit while copying"
                 ));
             }
             total_bytes = total_bytes
@@ -1342,6 +1660,7 @@ mod tests {
                 "name": "Demo",
                 "author_did": "{}",
                 "kinds": ["interactive"],
+                "platforms": ["macos", "windows", "linux", "ios", "android"],
                 "entry": "ui/index.html"
             }}"#,
             did.as_str(),
@@ -1373,18 +1692,32 @@ mod tests {
     /// re-sign the manifest after editing it.
     fn build_bundle_with_key(dir: &Path, slug: &str, deps: &[String]) -> (String, SigningKey) {
         let sk = SigningKey::generate(&mut OsRng);
+        let id = build_versioned(dir, &sk, slug, "0.1.0", deps);
+        (id, sk)
+    }
+
+    /// A signed bundle at `version`, by the author `sk`. Bundles built with
+    /// the same key and slug are versions of one plugin (same manifest id).
+    fn build_versioned(
+        dir: &Path,
+        sk: &SigningKey,
+        slug: &str,
+        version: &str,
+        deps: &[String],
+    ) -> String {
         let did = did_from_verifying_key(&sk.verifying_key());
         let id = format!("{}#{}", did.as_str(), slug);
         let deps_json = serde_json::to_string(deps).unwrap();
         let manifest_json = format!(
             r#"{{
                 "id": "{id}",
-                "version": "0.1.0",
+                "version": "{version}",
                 "api_version": "1",
                 "host_min_version": "0.1.0",
                 "name": "Plugin {slug}",
                 "author_did": "{did}",
                 "kinds": ["interactive"],
+                "platforms": ["macos", "windows", "linux", "ios", "android"],
                 "entry": "ui/index.html",
                 "dependencies": {deps_json}
             }}"#,
@@ -1398,8 +1731,91 @@ mod tests {
         let digest = blake3::hash(&fs::read(dir.join("ui/index.html")).unwrap())
             .to_hex()
             .to_string();
-        add_files_map(dir, &sk, &[("ui/index.html", &digest)]);
-        (id, sk)
+        add_files_map(dir, sk, &[("ui/index.html", &digest)]);
+        id
+    }
+
+    #[test]
+    fn a_lesson_pinned_to_1_2_resolves_to_installed_1_9_and_refuses_2_0() {
+        let db = test_db();
+        let plugins_dir = TempDir::new().unwrap();
+        let author = SigningKey::generate(&mut OsRng);
+        let mut id = String::new();
+        let mut installed = std::collections::HashMap::new();
+        for version in ["1.0.0", "1.9.0", "2.0.0"] {
+            let src = TempDir::new().unwrap();
+            id = build_versioned(src.path(), &author, "editor", version, &[]);
+            let plugin = install_from_directory(&db, plugins_dir.path(), src.path()).unwrap();
+            installed.insert(version, plugin.plugin_cid);
+        }
+
+        let lesson = PluginRef::new(&id, "1.2.0");
+        let resolved = resolve(&db, &lesson).unwrap().expect("1.9 satisfies 1.2");
+        assert_eq!(resolved.version, "1.9.0");
+        assert_eq!(resolved.plugin_cid, installed["1.9.0"]);
+        assert_eq!(resolved.plugin_id, id);
+
+        // Without 1.9, neither the older 1.0 nor the breaking 2.0 will do.
+        uninstall(&db, plugins_dir.path(), &installed["1.9.0"]).unwrap();
+        assert!(resolve(&db, &lesson).unwrap().is_none());
+        assert_eq!(
+            resolve(&db, &PluginRef::new(&id, "2.0.0"))
+                .unwrap()
+                .map(|p| p.version),
+            Some("2.0.0".to_string())
+        );
+    }
+
+    /// Before 1.0 the minor version is the breaking one (semver caret):
+    /// a lesson pinned to 0.1 takes 0.1.5 but not 0.2.0.
+    #[test]
+    fn a_lesson_pinned_to_0_1_resolves_to_installed_0_1_5_and_refuses_0_2_0() {
+        let db = test_db();
+        let plugins_dir = TempDir::new().unwrap();
+        let author = SigningKey::generate(&mut OsRng);
+        let mut id = String::new();
+        let mut installed = std::collections::HashMap::new();
+        for version in ["0.1.5", "0.2.0"] {
+            let src = TempDir::new().unwrap();
+            id = build_versioned(src.path(), &author, "editor", version, &[]);
+            let plugin = install_from_directory(&db, plugins_dir.path(), src.path()).unwrap();
+            installed.insert(version, plugin.plugin_cid);
+        }
+
+        let lesson = PluginRef::new(&id, "0.1.0");
+        let resolved = resolve(&db, &lesson).unwrap().expect("0.1.5 satisfies 0.1");
+        assert_eq!(resolved.version, "0.1.5");
+
+        uninstall(&db, plugins_dir.path(), &installed["0.1.5"]).unwrap();
+        assert!(
+            resolve(&db, &lesson).unwrap().is_none(),
+            "0.2.0 may break a lesson written for 0.1"
+        );
+    }
+
+    #[test]
+    fn camera_consent_survives_a_version_bump_and_the_old_version_leaving() {
+        let db = test_db();
+        let plugins_dir = TempDir::new().unwrap();
+        let author = SigningKey::generate(&mut OsRng);
+        let old_src = TempDir::new().unwrap();
+        let id = build_versioned(old_src.path(), &author, "camera", "1.0.0", &[]);
+        let old = install_from_directory(&db, plugins_dir.path(), old_src.path()).unwrap();
+        grant_capability(&db, &id, PluginCapability::Camera, "always", None).unwrap();
+
+        let new_src = TempDir::new().unwrap();
+        build_versioned(new_src.path(), &author, "camera", "1.1.0", &[]);
+        install_from_directory(&db, plugins_dir.path(), new_src.path()).unwrap();
+        uninstall(&db, plugins_dir.path(), &old.plugin_cid).unwrap();
+
+        let grants: Vec<String> = list_permissions(&db, &id)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.capability)
+            .collect();
+        // The camera grant carries; the microphone was never granted, so a
+        // version that adds it is asked.
+        assert_eq!(grants, vec!["camera".to_string()]);
     }
 
     #[test]
@@ -1423,8 +1839,10 @@ mod tests {
         assert_eq!(dependents.len(), 1);
         assert_eq!(dependents[0].plugin_cid, parent.plugin_cid);
 
-        // Resolving by id maps to the concrete installed bundle.
-        let by_id = get_installed_by_id(&db, &dep_id).unwrap().unwrap();
+        // The dependency is recorded by name and resolves to the bundle.
+        let by_id = resolve(&db, &PluginRef::new(&dep_id, "0.1.0"))
+            .unwrap()
+            .unwrap();
         assert_eq!(by_id.plugin_cid, dep.plugin_cid);
     }
 
@@ -1586,6 +2004,32 @@ mod tests {
     }
 
     #[test]
+    fn first_party_publishers_have_no_per_file_cap() {
+        assert_eq!(max_file_bytes_for(false), Some(COMMUNITY_MAX_FILE_BYTES));
+        assert_eq!(max_file_bytes_for(true), None);
+        let first_party = &crate::network_profile::embedded_preprod()
+            .unwrap()
+            .first_party_plugin_publishers[0];
+        assert_eq!(max_file_bytes(first_party), None);
+        assert_eq!(
+            max_file_bytes("did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK"),
+            Some(COMMUNITY_MAX_FILE_BYTES)
+        );
+
+        let src = TempDir::new().unwrap();
+        build_bundle(src.path());
+        fs::File::create(src.path().join("large.bin"))
+            .unwrap()
+            .set_len(COMMUNITY_MAX_FILE_BYTES + 1)
+            .unwrap();
+        assert!(validate_bundle_limits(src.path(), Some(COMMUNITY_MAX_FILE_BYTES)).is_err());
+        validate_bundle_limits(src.path(), None).unwrap();
+        let path = src.path().join("large.bin");
+        assert!(hash_file_bounded(&path, Some(COMMUNITY_MAX_FILE_BYTES)).is_err());
+        hash_file_bounded(&path, None).unwrap();
+    }
+
+    #[test]
     fn rejects_bundle_larger_than_32_mib_in_aggregate() {
         let db = test_db();
         let plugins_dir = TempDir::new().unwrap();
@@ -1612,19 +2056,19 @@ mod tests {
 
         grant_capability(
             &db,
-            &installed.plugin_cid,
+            &installed.plugin_id,
             PluginCapability::Microphone,
             "always",
             None,
         )
         .unwrap();
-        let perms = list_permissions(&db, &installed.plugin_cid).unwrap();
+        let perms = list_permissions(&db, &installed.plugin_id).unwrap();
         assert_eq!(perms.len(), 1);
         assert_eq!(perms[0].capability, "microphone");
         assert_eq!(perms[0].scope, "always");
 
-        revoke_capability(&db, &installed.plugin_cid, PluginCapability::Microphone).unwrap();
-        assert!(list_permissions(&db, &installed.plugin_cid)
+        revoke_capability(&db, &installed.plugin_id, PluginCapability::Microphone).unwrap();
+        assert!(list_permissions(&db, &installed.plugin_id)
             .unwrap()
             .is_empty());
     }
@@ -1698,7 +2142,14 @@ mod tests {
         let wasm = bundle.grader_wasm.unwrap();
         let prepared = prepare_grader(wasm);
         let expected = prepared.compiled.as_ref().unwrap().clone();
-        let installed = install_builtin_prepared(&db, dir.path(), bundle, Some(&prepared)).unwrap();
+        let installed = install_builtin_prepared(
+            &db,
+            dir.path(),
+            crate::plugins::files::test_store(),
+            bundle,
+            Some(&prepared),
+        )
+        .unwrap();
         let cwasm = Path::new(&installed.install_path).join(grader_cwasm_filename());
         assert_eq!(fs::read(&cwasm).unwrap(), expected);
         assert_eq!(
@@ -1722,13 +2173,20 @@ mod tests {
                 .to_string(),
             compiled: Err("test compilation failure".into()),
         };
-        let installed = install_builtin_prepared(&db, dir.path(), bundle, Some(&prepared)).unwrap();
+        let installed = install_builtin_prepared(
+            &db,
+            dir.path(),
+            crate::plugins::files::test_store(),
+            bundle,
+            Some(&prepared),
+        )
+        .unwrap();
         assert!(!Path::new(&installed.install_path)
             .join(grader_cwasm_filename())
             .exists());
-        assert!(Path::new(&installed.install_path)
-            .join(GRADER_FILENAME)
-            .exists());
+        // The install still succeeds; grading loads the embedded grader and
+        // compiles it on first use.
+        assert!(get_installed(&db, &installed.plugin_cid).unwrap().is_some());
     }
 
     #[test]
@@ -1790,6 +2248,105 @@ mod tests {
         assert!(err.contains("does not list"), "{err}");
     }
 
+    /// A community plugin has no embedded bytes, so it keeps grading from the
+    /// `grader.wasm` it shipped, and a file swapped after install is refused.
+    #[test]
+    #[cfg(grader)]
+    fn a_community_plugin_grades_from_its_on_disk_grader() {
+        use crate::plugins::wasm_runtime::{GraderBudgets, GraderRuntime};
+
+        let db = test_db();
+        let plugins_dir = TempDir::new().unwrap();
+        let src = TempDir::new().unwrap();
+        let (_, sk) = build_bundle_with_key(src.path(), "quiz", &[]);
+
+        // A community copy of the MCQ grader under its own manifest.
+        let wasm = include_bytes!("../../../plugins/builtin/mcq-grader/dist/mcq_grader.wasm");
+        let grader_cid = blake3::hash(wasm).to_hex().to_string();
+        fs::write(src.path().join(GRADER_FILENAME), wasm).unwrap();
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(src.path().join(MANIFEST_FILENAME)).unwrap()).unwrap();
+        manifest["kinds"] = serde_json::json!(["graded"]);
+        manifest["grader"] = serde_json::json!({
+            "cid": grader_cid,
+            "blake3": grader_cid,
+            "entrypoint": "alex_grade",
+        });
+        fs::write(
+            src.path().join(MANIFEST_FILENAME),
+            serde_json::to_string_pretty(&manifest).unwrap(),
+        )
+        .unwrap();
+        let ui_digest = blake3::hash(&fs::read(src.path().join("ui/index.html")).unwrap())
+            .to_hex()
+            .to_string();
+        add_files_map(
+            src.path(),
+            &sk,
+            &[
+                ("ui/index.html", &ui_digest),
+                (GRADER_FILENAME, &grader_cid),
+            ],
+        );
+
+        let installed = install_from_directory(&db, plugins_dir.path(), src.path()).unwrap();
+        let bundle_dir = Path::new(&installed.install_path);
+        assert!(bundle_dir.join(GRADER_FILENAME).exists());
+
+        let bytes = load_grader(bundle_dir, &installed.plugin_cid, &grader_cid).unwrap();
+        assert_eq!(&*bytes, &wasm[..]);
+        let input = serde_json::to_vec(&serde_json::json!({
+            "version": "1",
+            "content": { "kind": "single", "options": ["A", "B"], "correct_indices": [1] },
+            "submission": { "selected_indices": [1] },
+        }))
+        .unwrap();
+        let record = GraderRuntime::new()
+            .unwrap()
+            .grade(
+                &grader_cid,
+                &bytes,
+                Some(&bundle_dir.join(grader_cwasm_filename())),
+                &input,
+                GraderBudgets::default(),
+            )
+            .unwrap();
+        assert_eq!(record.score, 1.0);
+
+        fs::write(bundle_dir.join(GRADER_FILENAME), b"\0asm swapped").unwrap();
+        let error = load_grader(bundle_dir, &installed.plugin_cid, &grader_cid)
+            .expect_err("a swapped community grader must be refused");
+        assert!(error.contains("hash mismatch"), "{error}");
+    }
+
+    /// A built-in's grader comes from the binary, so a `grader.wasm` planted
+    /// in its directory is never what runs.
+    #[test]
+    fn a_planted_grader_beside_a_builtin_is_ignored() {
+        let db = test_db();
+        let dir = TempDir::new().unwrap();
+        let bundle = crate::plugins::builtins::find_bundle_by_cid(
+            &crate::plugins::builtins::mcq_plugin_cid(),
+        )
+        .unwrap();
+        let installed =
+            install_builtin(&db, dir.path(), crate::plugins::files::test_store(), bundle).unwrap();
+        let bundle_dir = Path::new(&installed.install_path);
+        fs::write(bundle_dir.join(GRADER_FILENAME), b"\0asm planted").unwrap();
+
+        let grader_cid = get_manifest(&db, &installed.plugin_cid)
+            .unwrap()
+            .grader
+            .unwrap()
+            .cid;
+        let bytes = load_grader(bundle_dir, &installed.plugin_cid, &grader_cid).unwrap();
+        assert_eq!(&*bytes, bundle.grader_wasm.unwrap());
+
+        // A later startup refresh clears the stray file away.
+        install_builtin(&db, dir.path(), crate::plugins::files::test_store(), bundle).unwrap();
+        assert!(!bundle_dir.join(GRADER_FILENAME).exists());
+    }
+
     /// A bundle whose files match installs normally.
     #[test]
     fn a_manifest_that_pins_matching_files_installs() {
@@ -1848,6 +2405,56 @@ mod tests {
         fs::write(dir.join(MANIFEST_FILENAME), &json).unwrap();
         let sig = sk.sign(json.as_bytes());
         fs::write(dir.join(SIGNATURE_FILENAME), sig.to_bytes()).unwrap();
+    }
+
+    /// Re-sign the manifest in `dir` after setting `field` to `value`.
+    fn set_manifest_field(dir: &Path, sk: &SigningKey, field: &str, value: serde_json::Value) {
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.join(MANIFEST_FILENAME)).unwrap()).unwrap();
+        manifest[field] = value;
+        let json = serde_json::to_string_pretty(&manifest).unwrap();
+        fs::write(dir.join(MANIFEST_FILENAME), &json).unwrap();
+        let sig = sk.sign(json.as_bytes());
+        fs::write(dir.join(SIGNATURE_FILENAME), sig.to_bytes()).unwrap();
+    }
+
+    #[test]
+    fn a_four_platform_community_plugin_is_refused_and_a_five_platform_one_installs() {
+        let db = test_db();
+        let plugins_dir = TempDir::new().unwrap();
+
+        let four = TempDir::new().unwrap();
+        let (_, sk) = build_bundle_with_key(four.path(), "four", &[]);
+        set_manifest_field(
+            four.path(),
+            &sk,
+            "platforms",
+            serde_json::json!(["macos", "windows", "linux", "ios"]),
+        );
+        let err = install_from_directory(&db, plugins_dir.path(), four.path()).unwrap_err();
+        assert!(err.contains("leaves out: android"), "{err}");
+        assert!(list_installed(&db).unwrap().is_empty());
+
+        let none = TempDir::new().unwrap();
+        let (_, sk) = build_bundle_with_key(none.path(), "none", &[]);
+        set_manifest_field(none.path(), &sk, "platforms", serde_json::json!([]));
+        let err = install_from_directory(&db, plugins_dir.path(), none.path()).unwrap_err();
+        assert!(err.contains("macos, windows, linux, ios, android"), "{err}");
+
+        let five = TempDir::new().unwrap();
+        let (_, sk) = build_bundle_with_key(five.path(), "five", &[]);
+        set_manifest_field(
+            five.path(),
+            &sk,
+            "test_record",
+            serde_json::json!("https://example.org/five/test-record"),
+        );
+        let installed = install_from_directory(&db, plugins_dir.path(), five.path()).unwrap();
+        let m = manifest::parse_and_validate(installed.manifest_json.as_bytes()).unwrap();
+        assert_eq!(
+            m.test_record.as_deref(),
+            Some("https://example.org/five/test-record")
+        );
     }
 
     #[test]

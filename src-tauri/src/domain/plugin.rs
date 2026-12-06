@@ -74,19 +74,19 @@ pub enum PluginKind {
     Graded,
 }
 
-/// When a plugin is installed on a learner's machine. Author-declared and
-/// covered by the signed manifest.
+/// When a plugin is stored on a device. Author-declared and covered by the
+/// signed manifest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum PluginScope {
-    /// Installed for everyone at startup — broadly useful (e.g. MCQ).
+    /// Installed for everyone at startup. MCQ is the only global built-in.
     #[default]
     Global,
-    /// Installed on demand the first time a learner enrolls in a course that
-    /// requires it. Once installed it is machine-wide (shared by any course
-    /// referencing the same `plugin_cid`). Heavier plugins (e.g. the code
-    /// editors, with multi-MB graders) are course-scoped so they aren't
-    /// compiled for users who never take a course that needs them.
+    /// Installed on use: on enrolment in a course that requires it, when an
+    /// author saves a lesson with it, when one of its activities opens, or
+    /// when a hosted attempt needs it. Once installed it is shared by every
+    /// course on the profile naming the same plugin (manifest id). Every
+    /// built-in except MCQ is course-scoped.
     Course,
 }
 
@@ -115,10 +115,13 @@ pub struct PluginManifest {
     pub author_did: String,
     /// Which element kinds the plugin provides.
     pub kinds: Vec<PluginKind>,
-    /// When the plugin is installed on a learner's machine. `Global` installs at
-    /// startup for everyone; `Course` installs on first enrollment in a course
-    /// that requires it. Author-declared, covered by the DAO manifest attestation.
-    /// Defaults to `Global` so pre-scope manifests are unchanged.
+    /// Offers a visual editor for public lesson content in author mode.
+    #[serde(default)]
+    pub authoring: bool,
+    /// When the plugin is stored on a device: `Global` installs at startup,
+    /// `Course` installs on use (see [`PluginScope`]). Author-declared,
+    /// covered by the signed manifest. Defaults to `Global` so pre-scope
+    /// manifests are unchanged.
     #[serde(default)]
     pub scope: PluginScope,
     /// Declared capabilities. Per-capability consent is required at runtime.
@@ -138,6 +141,10 @@ pub struct PluginManifest {
     /// treated as "best effort everywhere" but the UI surfaces it.
     #[serde(default)]
     pub platforms: Vec<String>,
+    /// Where store review finds the plugin's test record: the runs that back
+    /// its platform claims (a URL or content hash). Optional.
+    #[serde(default)]
+    pub test_record: Option<String>,
     /// Relative path to a small icon inside the bundle (optional).
     pub icon_path: Option<String>,
     /// BLAKE3 (hex) of every executable, grader, UI, and supporting file in
@@ -166,6 +173,97 @@ pub struct PluginManifest {
     /// Additive/optional — empty for plugins with no dependencies.
     #[serde(default)]
     pub dependencies: Vec<String>,
+    /// Author-declared user settings, rendered as a form on the plugin's
+    /// settings page and delivered to the plugin in its `init` payload.
+    /// Additive/optional — empty for plugins with no settings. See
+    /// `plugins::settings` for the validation rules.
+    #[serde(default)]
+    pub settings: Vec<PluginSettingSpec>,
+}
+
+/// One setting a plugin declares in its manifest `settings` array.
+///
+/// `type` is kept as a string so a manifest naming a type this host does not
+/// know still parses (forward compatibility): unknown types are skipped by the
+/// settings page and never reach the plugin. Known types are listed in
+/// [`PluginSettingType`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginSettingSpec {
+    /// Stable storage key, `[a-z0-9_]{1,40}`, unique within the manifest.
+    pub key: String,
+    /// `toggle`, `select`, `number`, `text`, or a host widget such as
+    /// `speech_packs`.
+    #[serde(rename = "type")]
+    pub setting_type: String,
+    /// Author-supplied label (plain text, not translated by the host).
+    pub label: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Default value; type depends on `type`. Optional: toggles default to
+    /// `false`, selects to their first option, text to `""`, numbers to 0
+    /// clamped into `min..=max`.
+    #[serde(default)]
+    pub default: Option<serde_json::Value>,
+    /// `select` choices.
+    #[serde(default)]
+    pub options: Vec<PluginSettingOption>,
+    /// `number` bounds and step.
+    #[serde(default)]
+    pub min: Option<f64>,
+    #[serde(default)]
+    pub max: Option<f64>,
+    #[serde(default)]
+    pub step: Option<f64>,
+    /// `text` maximum length in characters (default 200).
+    #[serde(default)]
+    pub max_length: Option<u32>,
+    /// Extra search terms for the global Settings search.
+    #[serde(default)]
+    pub keywords: Vec<String>,
+}
+
+/// One choice of a `select` setting.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginSettingOption {
+    pub value: String,
+    pub label: String,
+}
+
+/// The setting types this host understands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginSettingType {
+    Toggle,
+    Select,
+    Number,
+    Text,
+    /// Host widget: the pronunciation language-pack manager. Stores no value.
+    SpeechPacks,
+}
+
+impl PluginSettingType {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "toggle" => Some(Self::Toggle),
+            "select" => Some(Self::Select),
+            "number" => Some(Self::Number),
+            "text" => Some(Self::Text),
+            "speech_packs" => Some(Self::SpeechPacks),
+            _ => None,
+        }
+    }
+
+    /// Whether settings of this type store a value the plugin receives.
+    /// Host widgets render host UI and store nothing.
+    pub fn has_value(self) -> bool {
+        !matches!(self, Self::SpeechPacks)
+    }
+}
+
+impl PluginSettingSpec {
+    /// The known type, or `None` for a type this host does not understand.
+    pub fn known_type(&self) -> Option<PluginSettingType> {
+        PluginSettingType::parse(&self.setting_type)
+    }
 }
 
 fn default_entry() -> String {
@@ -190,8 +288,13 @@ fn default_grader_entrypoint() -> String {
 /// A plugin installed on this node. Mirrors the `plugin_installed` table.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InstalledPlugin {
-    /// BLAKE3 CID of the plugin bundle (root directory). Identity.
+    /// BLAKE3 of the bundle's `manifest.json`: identifies this exact
+    /// version on disk and is what credentials record. Stored references
+    /// name the plugin by `plugin_id` instead.
     pub plugin_cid: String,
+    /// The manifest `id` (`did:key:<author>#<slug>`), shared by every
+    /// version of the plugin. See [`crate::plugins::identity`].
+    pub plugin_id: String,
     /// Display name lifted from the manifest for convenience.
     pub name: String,
     pub version: String,
@@ -218,7 +321,8 @@ pub struct InstalledPlugin {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IrlSubmission {
     pub id: String,
-    pub plugin_cid: String,
+    /// The reviewing plugin's manifest id.
+    pub plugin_id: String,
     pub element_id: Option<String>,
     pub enrollment_id: Option<String>,
     pub learner_did: String,
@@ -242,7 +346,8 @@ pub struct IrlSubmission {
 /// A persisted per-plugin permission record. Mirrors `plugin_permissions`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PluginPermissionRecord {
-    pub plugin_cid: String,
+    /// Grants follow the plugin's manifest id across versions.
+    pub plugin_id: String,
     pub capability: String,
     /// `"once"`, `"session"`, `"always"`.
     pub scope: String,
@@ -298,4 +403,12 @@ pub struct PluginCatalogEntry {
     pub source: String,
     pub announced_at: String,
     pub last_seen_at: String,
+    /// The author is a first-party publisher
+    /// ([`crate::plugins::publisher::is_first_party`]). Derived on read, not
+    /// stored; only as trustworthy as the entry's `author_did`.
+    pub first_party: bool,
+    /// The manifest `id` (`did:key:<author>#<slug>`) when this entry is a
+    /// built-in shipped in this binary, read from its embedded manifest; `None`
+    /// otherwise. Lets a link name a plugin across versions.
+    pub plugin_id: Option<String>,
 }

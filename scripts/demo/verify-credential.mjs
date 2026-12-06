@@ -14,7 +14,10 @@
 //
 // <file.json> may be: a bare credential, an array of credentials, or the
 // bundle the app exports from Credentials → Export (which also carries the
-// issuer key registry and status lists, so revocation can be checked offline).
+// status lists, so revocation can be checked offline). The bundle comes from
+// the person presenting it, so a list in it counts for a credential only as a
+// document that credential's issuer signed for that entry; anything else
+// leaves the credential pending. Unsigned `status_lists` rows are never read.
 //
 // A credential whose `statusListCredential` is an https URL names a list the
 // issuer publishes; this fetches it (plain GET, one request per list), checks
@@ -77,6 +80,12 @@ export function didKeyToPublicKey(did) {
   return decoded.slice(2)
 }
 
+/** The issuer's DID: `issuer` itself, or the `id` of an issuer object (VC 2.0). */
+export function issuerId(vc) {
+  const issuer = vc?.issuer
+  return issuer && typeof issuer === 'object' ? issuer.id ?? null : issuer ?? null
+}
+
 function b64urlDecode(s) {
   return new Uint8Array(Buffer.from(s.replace(/-/g, '+').replace(/_/g, '/'), 'base64'))
 }
@@ -92,13 +101,14 @@ function ed25519Verify(publicKey, message, signature) {
 /**
  * Verify one credential.
  * @param {object} vc the signed credential
- * @param {object} [context] { now: Date, keyRegistry: [{did,key_id,public_key_hex,valid_from,valid_until}], statusLists: { [listId]: Uint8Array } }
+ * @param {object} [context] { now: Date, keyRegistry: [{did,key_id,public_key_hex}], statusLists: { [listId]: Uint8Array } }
  */
 export function verifyCredential(vc, context = {}) {
   const now = context.now ?? new Date()
+  const issuer = issuerId(vc)
   const result = {
     id: vc.id ?? null,
-    issuer: vc.issuer ?? null,
+    issuer,
     subject: vc.credentialSubject?.id ?? null,
     claim: vc.credentialSubject ? {
       skillId: vc.credentialSubject.skillId ?? null,
@@ -109,19 +119,27 @@ export function verifyCredential(vc, context = {}) {
     validity: 'unknown',
     status: 'unknown',
     reasons: [],
+    // Why the result is pending, in the verification library's terms.
+    pendingReasons: [],
+    // The bits read, whatever the decision; and the earliest `validFrom` of
+    // the lists they were read from, null when none was dated.
+    revoked: false,
+    suspended: false,
+    statusValidFrom: null,
   }
 
-  // 1. Issuer key: a registry entry covering `now`, else did:key self-resolution.
+  // 1. Issuer key: a did:key is its key, whatever the registry says; any
+  // other DID method is looked up in the registry.
   let publicKey = null
-  const registry = (context.keyRegistry ?? []).filter((k) => k.did === vc.issuer)
-  const covering = registry.find((k) => new Date(k.valid_from) <= now && (!k.valid_until || now < new Date(k.valid_until)))
-  if (covering) publicKey = Buffer.from(covering.public_key_hex, 'hex')
+  const registered = (context.keyRegistry ?? []).find((k) => k.did === issuer)
+  if (registered && !String(issuer).startsWith('did:key:')) publicKey = Buffer.from(registered.public_key_hex, 'hex')
   else {
-    try { publicKey = didKeyToPublicKey(vc.issuer) } catch (e) {
+    try { publicKey = didKeyToPublicKey(issuer) } catch (e) {
       // Not self-resolving and no registry entry: the signature cannot be
       // judged either way. That is pending, not a forgery.
       result.signature = 'unverified: issuer key not available'
       result.reasons.push(`issuer: ${e.message}`)
+      result.pendingReasons.push('issuer_key_missing')
     }
   }
 
@@ -132,7 +150,7 @@ export function verifyCredential(vc, context = {}) {
   else if (proof.type !== 'DataIntegrityProof' || proof.cryptosuite !== 'eddsa-jcs-2022') {
     result.reasons.push(`unsupported proof: ${proof.type} / ${proof.cryptosuite ?? 'no cryptosuite'}`)
   } else if (proof.proofPurpose !== 'assertionMethod') result.reasons.push('proofPurpose is not assertionMethod')
-  else if (typeof proof.verificationMethod !== 'string' || proof.verificationMethod.split('#')[0] !== vc.issuer || !proof.verificationMethod.split('#')[1]) {
+  else if (typeof proof.verificationMethod !== 'string' || proof.verificationMethod.split('#')[0] !== issuer || !proof.verificationMethod.split('#')[1]) {
     result.reasons.push('verificationMethod is not controlled by the issuer')
   } else if (publicKey) {
     try {
@@ -160,25 +178,95 @@ export function verifyCredential(vc, context = {}) {
   const subjectBound = typeof result.subject === 'string' && result.subject.startsWith('did:')
   if (!subjectBound) result.reasons.push('credentialSubject.id is not a DID, so the credential is not bound to a holder')
 
-  // Bitstring Status List, if the bundle carries it. Bit n = byte n/8, bit n%8 from the most significant bit.
-  const status = vc.credentialStatus
-  if (!status) result.status = 'no status list named'
+  // Bitstring Status Lists, if the bundle carries them: a revocation entry and
+  // a suspension entry, each into its own list. Bit n = byte n/8, bit n%8 from
+  // the most significant bit. A list not at hand is pending, never "clear".
+  // A list is a bitstring already checked for this credential (fetched, or
+  // supplied by the caller), or a bundle's signed documents under that id, of
+  // which only one the credential's issuer signed for this purpose counts.
+  const entries = statusEntries(vc).filter((e) => e.statusPurpose === 'revocation' || e.statusPurpose === 'suspension')
+  if (!entries.length) result.status = 'no status list named'
   else {
-    const list = context.statusLists?.[status.statusListCredential]
-    const index = Number.parseInt(status.statusListIndex, 10)
-    if (!list) result.status = isListUrl(status.statusListCredential)
-      ? 'pending: status list not fetched (run without --offline, or export a bundle)'
-      : 'pending: status list not supplied (export a bundle to include it)'
-    else if (!Number.isInteger(index) || index < 0 || index >= list.length * 8) { result.status = 'invalid status reference'; result.reasons.push('statusListIndex is out of range') }
-    else result.status = (list[index >> 3] >> (7 - (index & 7))) & 1 ? 'revoked' : 'active'
+    /** `{ bits, validFrom }` of the list that counts for `entry`, or null. */
+    const listFor = (entry) => {
+      const id = entry.statusListCredential
+      const held = context.statusLists?.[id]
+      if (held == null) return null
+      if (!Array.isArray(held)) return { bits: held, validFrom: context.listInfo?.[id]?.validFrom ?? null }
+      const counted = held.filter((l) => l.issuer === issuer && l.purpose === entry.statusPurpose)
+      // Two good copies of one list: the later signing is the more current.
+      return counted.reduce((best, l) => (!best || isOlder(best.validFrom, l.validFrom) ? l : best), null)
+    }
+    const read = (entry) => {
+      const id = entry.statusListCredential
+      const found = listFor(entry)
+      const list = found?.bits
+      // The status is as current as the oldest list it was read from.
+      if (found?.validFrom && (!result.statusValidFrom || isOlder(found.validFrom, result.statusValidFrom))) {
+        result.statusValidFrom = found.validFrom
+      }
+      const index = Number.parseInt(entry.statusListIndex, 10)
+      const what = entry.statusPurpose === 'suspension' ? 'suspension list' : 'status list'
+      const present = context.statusLists?.[id] != null || (context.rejectedListIds ?? []).includes(id)
+      if (!list) {
+        // The library's reasons: `*_unavailable` when a list was there but
+        // does not count, `*_missing` when there was none.
+        const reason = `${entry.statusPurpose === 'suspension' ? 'suspension' : 'status'}_list_${present ? 'unavailable' : 'missing'}`
+        if (!result.pendingReasons.includes(reason)) result.pendingReasons.push(reason)
+      }
+      if (!list && present) return `pending: the bundle's ${what} is not one the issuer signed for this entry`
+      if (!list) return isListUrl(id)
+        ? `pending: ${what} not fetched (run without --offline, or export a bundle)`
+        : `pending: ${what} not supplied (export a bundle to include it)`
+      if (!Number.isInteger(index) || index < 0 || index >= list.length * 8) return 'invalid'
+      return (list[index >> 3] >> (7 - (index & 7))) & 1 ? 'set' : 'clear'
+    }
+    const outcome = Object.fromEntries(entries.map((e) => [e.statusPurpose, read(e)]))
+    result.revoked = outcome.revocation === 'set'
+    result.suspended = outcome.suspension === 'set'
+    const pending = Object.values(outcome).find((o) => o.startsWith('pending'))
+    if (Object.values(outcome).includes('invalid')) { result.status = 'invalid status reference'; result.reasons.push('statusListIndex is out of range') }
+    else if (outcome.revocation === 'set') result.status = 'revoked'
+    else if (pending) result.status = pending
+    else if (outcome.suspension === 'set') { result.status = 'suspended'; result.reasons.push('suspended by its issuer') }
+    else result.status = 'active'
   }
+
+  // 7. A coverage statement named by `relatedResource` must be the one the
+  // integrity assertion names by digest. The digest is the address's last
+  // part (URN, or a URL path ending `/coverage-statements/{digest}`), so this
+  // needs no statement registry.
+  const namedDigest = vc.integrity?.coverageStatementDigest ?? null
+  const coverageMismatch = (Array.isArray(vc.relatedResource) ? vc.relatedResource : [])
+    .map((r) => coverageStatementDigest(String(r?.id ?? '')))
+    .some((d) => d !== null && d !== namedDigest)
+  if (coverageMismatch) result.reasons.push('relatedResource names a coverage statement other than the integrity assertion’s')
 
   const rejected =
     result.signature === 'invalid' || !subjectBound || result.validity === 'expired' || result.validity === 'not yet valid'
-    || result.status === 'revoked' || result.status === 'invalid status reference'
+    || result.status === 'revoked' || result.status === 'suspended' || result.status === 'invalid status reference'
+    || coverageMismatch
   const pending = result.signature.startsWith('unverified') || result.status.startsWith('pending')
   result.decision = rejected ? 'reject' : pending ? 'pending' : 'accept'
   return result
+}
+
+/** The digest a coverage statement address embeds, or null if `id` is not one. */
+export function coverageStatementDigest(id) {
+  const urn = 'urn:alexandria:coverage-statement:'
+  let digest = null
+  if (id.startsWith(urn)) digest = id.slice(urn.length)
+  else {
+    const at = id.lastIndexOf('/coverage-statements/')
+    if (at >= 0 && id.slice(0, at).includes('://')) digest = id.slice(at + '/coverage-statements/'.length)
+  }
+  return digest && !digest.includes('/') ? digest : null
+}
+
+/** `credentialStatus` as a list: VC 2.0 allows one entry or several. */
+export function statusEntries(vc) {
+  const status = vc?.credentialStatus
+  return status == null ? [] : Array.isArray(status) ? status : [status]
 }
 
 /** Is this status list reference one a verifier can fetch? https, or http on loopback for development. */
@@ -216,9 +304,10 @@ export async function resolveStatusLists(credentials, statusLists, options = {})
   const problems = []
   const wanted = new Map()
   for (const vc of credentials) {
-    const reference = vc?.credentialStatus
-    if (reference && isListUrl(reference.statusListCredential)) {
-      wanted.set(reference.statusListCredential, { issuer: vc.issuer, purpose: reference.statusPurpose })
+    for (const reference of statusEntries(vc)) {
+      if (isListUrl(reference.statusListCredential)) {
+        wanted.set(reference.statusListCredential, { issuer: issuerId(vc), purpose: reference.statusPurpose })
+      }
     }
   }
   for (const [url, { issuer, purpose }] of wanted) {
@@ -229,7 +318,7 @@ export async function resolveStatusLists(credentials, statusLists, options = {})
       if (text.length > 1 << 20) throw new Error('response larger than 1 MiB')
       const listVc = JSON.parse(text)
       if (listVc.id !== url) throw new Error(`document id ${listVc.id} is not the URL fetched`)
-      if (listVc.issuer !== issuer) throw new Error('list is not issued by the credential issuer')
+      if (issuerId(listVc) !== issuer) throw new Error('list is not issued by the credential issuer')
       if (!(listVc.type ?? []).includes('BitstringStatusListCredential')) throw new Error('not a BitstringStatusListCredential')
       const subject = listVc.credentialSubject ?? {}
       if (subject.type !== 'BitstringStatusList') throw new Error('subject is not a BitstringStatusList')
@@ -238,7 +327,7 @@ export async function resolveStatusLists(credentials, statusLists, options = {})
       if (checked.signature !== 'valid') throw new Error(`list signature: ${checked.reasons.join('; ') || checked.signature}`)
       const fetched = decodeEncodedList(subject.encodedList)
       const fetchedFrom = typeof listVc.validFrom === 'string' ? listVc.validFrom : null
-      const copy = url in statusLists ? listInfo[url] ?? { source: 'bundle', validFrom: null } : null
+      const copy = heldCopy(statusLists[url], listInfo[url], issuer, purpose)
       if (copy && isOlder(fetchedFrom, copy.validFrom)) {
         problems.push(`${url}: the host served a list from ${fetchedFrom}, older than the exported copy from ${copy.validFrom}; using the exported copy`)
         continue
@@ -250,6 +339,21 @@ export async function resolveStatusLists(credentials, statusLists, options = {})
     }
   }
   return problems
+}
+
+/**
+ * The copy already held for a list, as `{ validFrom }`, counting only what
+ * could count for the credential: a bitstring already checked, or a bundle
+ * document its issuer signed for this purpose. A document someone else signed
+ * under the same id is not a copy, so its date cannot make the host's list
+ * look older. Null when nothing counts.
+ */
+function heldCopy(held, info, issuer, purpose) {
+  if (held == null) return null
+  if (!Array.isArray(held)) return { validFrom: info?.validFrom ?? null }
+  const counted = held.filter((l) => l.issuer === issuer && l.purpose === purpose)
+  if (!counted.length) return null
+  return { validFrom: counted.reduce((best, l) => (best === null || isOlder(best, l.validFrom) ? l.validFrom : best), null) }
 }
 
 /** Is `a` strictly earlier than `b`? Unknown dates are never older, so a list without one does not lose to a dated copy by default. */
@@ -274,34 +378,65 @@ export function decodeEncodedList(encoded) {
 }
 
 /**
- * Accept a bare credential, an array, or an exported bundle. A bundle's
- * `BitstringStatusListCredential` documents are verified against their
- * issuer's did:key before their bits are trusted; raw `status_lists` rows are
- * read only when no signed list credential covers that list id.
+ * A bundle's `BitstringStatusListCredential` document, if it is a status list
+ * signed by its own issuer: `{ id, issuer, purpose, bits, validFrom }`.
+ * Whether it counts for a credential is decided per credential, in
+ * `verifyCredential`. Anything else is null.
+ */
+function signedList(listVc) {
+  if (!listVc || typeof listVc !== 'object' || typeof listVc.id !== 'string') return null
+  const subject = listVc.credentialSubject ?? {}
+  if (!(Array.isArray(listVc.type) && listVc.type.includes('BitstringStatusListCredential'))) return null
+  if (subject.type !== 'BitstringStatusList' || typeof subject.statusPurpose !== 'string') return null
+  if (verifyCredential(listVc, { keyRegistry: [] }).signature !== 'valid') return null
+  try {
+    return {
+      id: listVc.id,
+      issuer: issuerId(listVc),
+      purpose: subject.statusPurpose,
+      bits: decodeEncodedList(subject.encodedList),
+      validFrom: typeof listVc.validFrom === 'string' ? listVc.validFrom : null,
+    }
+  } catch { return null }
+}
+
+/**
+ * Accept a bare credential, an array, or an exported bundle.
+ *
+ * A bundle comes from the person presenting it, so its status lists are
+ * believed only as signed `BitstringStatusListCredential` documents, and a
+ * document counts for a credential only when its proof verifies against its
+ * issuer's did:key, its issuer is the credential's issuer, its `id` is the
+ * list the credential's entry names, and its purpose is the entry's purpose.
+ * `statusLists[id]` holds the documents that verify, for that per-credential
+ * check; `rejectedListIds` names lists present only as documents that do not,
+ * so a credential naming one is pending as unavailable rather than missing.
+ * Unsigned `status_lists` rows (format 1.0) are never read.
  */
 export function loadInput(json) {
-  if (Array.isArray(json)) return { credentials: json, keyRegistry: [], statusLists: {}, listInfo: {} }
+  if (Array.isArray(json)) return { credentials: json, keyRegistry: [], statusLists: {}, listInfo: {}, rejectedListIds: [] }
   if (json && typeof json.format_version === 'string' && Array.isArray(json.credentials)) {
     const statusLists = {}
     const listInfo = {}
-    const keyRegistry = json.key_registry ?? []
-    for (const listVc of json.status_list_credentials ?? []) {
-      const checked = verifyCredential(listVc, { keyRegistry })
-      const subject = listVc.credentialSubject ?? {}
-      if (checked.signature === 'valid' && subject.type === 'BitstringStatusList' && typeof listVc.id === 'string') {
-        statusLists[listVc.id] = decodeEncodedList(subject.encodedList)
-        listInfo[listVc.id] = { source: 'bundle', validFrom: typeof listVc.validFrom === 'string' ? listVc.validFrom : null }
+    const rejectedListIds = []
+    // A `key_registry` field in an older bundle is ignored: issuer keys come
+    // from the issuers' did:key identifiers.
+    const keyRegistry = []
+    for (const listVc of Array.isArray(json.status_list_credentials) ? json.status_list_credentials : []) {
+      const list = signedList(listVc)
+      if (!list) {
+        if (typeof listVc?.id === 'string') rejectedListIds.push(listVc.id)
+        continue
+      }
+      ;(statusLists[list.id] ??= []).push(list)
+      // For a caller's report; the fetch path dates a copy per credential.
+      if (!listInfo[list.id] || isOlder(listInfo[list.id].validFrom, list.validFrom)) {
+        listInfo[list.id] = { source: 'bundle', validFrom: list.validFrom }
       }
     }
-    for (const row of json.status_lists ?? []) {
-      if (!(row.list_id in statusLists)) {
-        statusLists[row.list_id] = new Uint8Array(Buffer.from(row.bits_b64, 'base64'))
-        listInfo[row.list_id] = { source: 'bundle', validFrom: null }
-      }
-    }
-    return { credentials: json.credentials, keyRegistry, statusLists, listInfo }
+    return { credentials: json.credentials, keyRegistry, statusLists, listInfo, rejectedListIds }
   }
-  if (json && json.proof) return { credentials: [json], keyRegistry: [], statusLists: {}, listInfo: {} }
+  if (json && json.proof) return { credentials: [json], keyRegistry: [], statusLists: {}, listInfo: {}, rejectedListIds: [] }
   throw new Error('input is not a credential, an array of credentials, or an alexandria-credential-bundle')
 }
 
@@ -313,21 +448,25 @@ async function main(argv) {
   }
   const atIndex = argv.indexOf('--at')
   const now = atIndex >= 0 ? new Date(argv[atIndex + 1]) : new Date()
-  const { credentials, keyRegistry, statusLists, listInfo } = loadInput(JSON.parse(readFileSync(file, 'utf8')))
+  const input = loadInput(JSON.parse(readFileSync(file, 'utf8')))
+  const { credentials, keyRegistry, statusLists, listInfo } = input
   if (!argv.includes('--offline')) {
     for (const problem of await resolveStatusLists(credentials, statusLists, { keyRegistry, listInfo })) console.error(`status list: ${problem}`)
   }
   let worst = 0
   for (const vc of credentials) {
-    const r = verifyCredential(vc, { now, keyRegistry, statusLists })
+    const r = verifyCredential(vc, { ...input, now })
     console.log(`\n${r.id ?? '(no id)'}`)
     console.log(`  issuer     ${r.issuer}`)
     console.log(`  subject    ${r.subject}`)
     if (r.claim) console.log(`  claim      ${r.claim.skillId}  level ${r.claim.level}  score ${r.claim.score}`)
     console.log(`  signature  ${r.signature}`)
     console.log(`  validity   ${r.validity}`)
-    const listId = vc.credentialStatus?.statusListCredential
-    console.log(`  status     ${r.status}${listId && statusLists[listId] ? describeListSource(listId, listInfo[listId]) : ''}`)
+    const listId = statusEntries(vc).find((e) => e.statusPurpose === 'revocation')?.statusListCredential
+    const listRead = listId && statusLists[listId] && !r.status.startsWith('pending')
+    // A bundle copy is dated by the documents that counted for this credential.
+    const source = listInfo[listId]?.source === 'fetched' ? listInfo[listId] : { source: 'bundle', validFrom: r.statusValidFrom ?? null }
+    console.log(`  status     ${r.status}${listRead ? describeListSource(listId, source) : ''}`)
     console.log(`  decision   ${r.decision.toUpperCase()}`)
     for (const reason of r.reasons) console.log(`             - ${reason}`)
     if (r.issuer) console.log(`  resolve    https://dev.uniresolver.io/#${r.issuer}  (third-party did:key resolver)`)

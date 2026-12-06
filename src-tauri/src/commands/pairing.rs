@@ -180,7 +180,7 @@ pub async fn pairing_accept_code(
         let node = state.p2p_node.lock().await;
         let node = node.as_ref().ok_or("start the P2P node before pairing")?;
         // Best-effort dial; the request itself also triggers dialing.
-        let _ = node.connect_peer(peer, addrs).await;
+        let _ = node.connect_paired_device(peer, addrs).await;
         node.sync_with_peer(peer, request)
             .await
             .map_err(|e| format!("sync with paired device failed: {e}"))?

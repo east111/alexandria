@@ -79,26 +79,95 @@ const FORBIDDEN_TABLES: [&str; 19] = [
     "opinion_withdrawals",
 ];
 
-/// The baseline is migration 1 and later schema changes append to it. The
-/// runner requires applied history to be an exact prefix of this list, so a
-/// gap or a reused number would strand every database that recorded it.
+/// The baseline is migration 1 and later schema changes append to it in
+/// strictly increasing version order. Gaps between version numbers are
+/// allowed when parallel streams reserve numbers; names and versions may
+/// never be reused.
 #[test]
-fn the_baseline_comes_first_and_migrations_are_contiguous() {
+fn the_baseline_comes_first_and_migrations_only_increase() {
     let (version, name, _) = MIGRATIONS[0];
     assert_eq!(version, 1);
     assert_eq!(
         name, "baseline",
         "the baseline must not reuse the old chain's name for version 1"
     );
+    // Numbers are allocated per stream of work, so a branch may skip the
+    // numbers other streams hold; they still only go up.
     let mut names = std::collections::HashSet::new();
-    for (index, (version, name, _)) in MIGRATIONS.iter().enumerate() {
-        assert_eq!(
-            *version,
-            index as i64 + 1,
-            "migration versions must be contiguous"
-        );
+    let mut previous = 0;
+    for (version, name, _) in MIGRATIONS {
+        assert!(*version > previous, "migration {version} is out of order");
+        previous = *version;
         assert!(names.insert(*name), "migration name {name} is reused");
     }
+}
+
+/// A migration is never edited once a release has applied it: a database that
+/// recorded it keeps the shape it produced, and the change never reaches that
+/// database. Change the schema by appending a migration instead. This digest
+/// changes only if the baseline text does.
+#[test]
+fn the_baseline_is_never_edited_in_place() {
+    use sha2::{Digest, Sha256};
+    let (_, _, baseline) = MIGRATIONS[0];
+    assert_eq!(
+        hex::encode(Sha256::digest(baseline.as_bytes())),
+        "ac6cbae0875b47f1ff7829e4873f474dd51295d23a80b08cb19484cc61b40dd7",
+        "the baseline changed: put the change in a new migration at the end of MIGRATIONS"
+    );
+}
+
+/// A profile from before status lists carried their signed documents gains
+/// the columns, and the lists it already held are marked as received until
+/// issuing adopts the issuer's own.
+#[test]
+fn status_lists_from_an_earlier_release_gain_document_and_issued_here() {
+    let db = Database::open_in_memory().expect("open database");
+    let before = MIGRATIONS
+        .iter()
+        .position(|(_, name, _)| *name == "status_list_documents")
+        .expect("status_list_documents migration");
+    db.run_migrations_from(&MIGRATIONS[..before])
+        .expect("apply earlier migrations");
+    db.conn()
+        .execute(
+            "INSERT INTO credential_status_lists (list_id, issuer_did, bits, signature) \
+             VALUES ('urn:list:1', 'did:key:z6Mk', x'00', 'sig')",
+            [],
+        )
+        .unwrap();
+
+    db.run_migrations().expect("apply the rest");
+
+    let cols = columns(db.conn(), "credential_status_lists");
+    assert!(cols.contains(&"document".to_string()));
+    assert!(cols.contains(&"issued_here".to_string()));
+    assert!(!cols.contains(&"signature".to_string()));
+    let held: i64 = db
+        .conn()
+        .query_row(
+            "SELECT issued_here FROM credential_status_lists WHERE list_id = 'urn:list:1'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(held, 0);
+    db.conn()
+        .execute(
+            "INSERT INTO credential_status_lists (list_id, issuer_did, bits) \
+             VALUES ('urn:list:2', 'did:key:z6Mk', x'00')",
+            [],
+        )
+        .unwrap();
+    let new: i64 = db
+        .conn()
+        .query_row(
+            "SELECT issued_here FROM credential_status_lists WHERE list_id = 'urn:list:2'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(new, 1);
 }
 
 #[test]
@@ -141,7 +210,7 @@ fn retired_columns_are_absent() {
 #[test]
 fn the_schema_keeps_what_the_runtime_reads() {
     let db = migrated();
-    // A sample of tables and the single view that surviving code queries. The
+    // A sample of tables and the reputation view that surviving code queries. The
     // bundled seed defect was exactly this shape -- code reading a table the
     // schema no longer served -- so the view is asserted by name.
     for table in [
@@ -161,8 +230,9 @@ fn the_schema_keeps_what_the_runtime_reads() {
     assert!(names(db.conn(), "view")
         .iter()
         .any(|v| v == "current_reputation_assertions"));
-    // Three triggers each for integrity, chat search and guardian access.
-    assert_eq!(names(db.conn(), "trigger").len(), 9);
+    // Three integrity triggers, three keeping chat search in step, and four
+    // refusing to grade a package element, plus sixteen maintaining palette search and two clearing reading positions and three enforcing guardian access.
+    assert_eq!(names(db.conn(), "trigger").len(), 31);
 }
 
 /// Asserting that a wanted object is present cannot catch an unwanted one
@@ -173,7 +243,10 @@ fn the_view_set_is_exact() {
     let db = migrated();
     let mut views = names(db.conn(), "view");
     views.sort();
-    assert_eq!(views, vec!["current_reputation_assertions".to_string()]);
+    assert_eq!(
+        views,
+        ["current_reputation_assertions", "meaning_documents"]
+    );
 }
 
 /// The baseline was verified once, during construction, against a replay of
@@ -199,7 +272,25 @@ fn the_view_set_is_exact() {
 /// anchor queue, 2 indexes. Submission history for replaced expired
 /// transactions adds 1 table and 1 index; the journal's validity-bound window
 /// adds 1 index. Response-process coverage by item adds 1 table (keyed by
-/// session and item, without rowid, so no index). Guardian family learning
+/// session and item, without rowid, so no index). The lookup-only key
+/// registry drops its 2 validity-window indexes. Credential requests stored
+/// as verified add 1 table (primary key only). Standards packages add 1
+/// table (primary key only). Package attempts add 3 tables (attempts,
+/// activity state, sequencing state; keys and unique constraints only, so no
+/// named index) and 4 triggers that refuse grading a package element.
+/// Learning records add 2 tables (records, per-recipient outbox) and 2
+/// indexes, plus a column on courses. Record sending adds 4 tables
+/// (recipients, destinations, destination secrets, access log) and 1 index.
+/// cmi5 sessions add 3 tables (sessions, statements, xAPI documents) and 2
+/// indexes. Plugin identity adds 1 index (installed versions by manifest id).
+/// Hosted attempt keys add 1 table (keyed by origin and attempt, without
+/// rowid, so no index).
+/// Learning record tombstones add 1 table and 1 index (by registration).
+/// The guardian approval queue replaces the 2 model-connection approval
+/// tables and their index with 3 tables and 1 index (requests by subject).
+/// Reading positions add 1 device-only table (keyed by course and element,
+/// without rowid, so no named index) and 2 triggers to clear it on completion.
+/// Guardian family learning
 /// adds 15 tables (per-recipient outbox, attempt audiences, assessment disclosures, shares,
 /// activity items, child identities, family activities and participants,
 /// guardian observations, family goals, private saved questions, blocked hosts,
@@ -212,14 +303,14 @@ fn the_schema_object_counts_are_pinned() {
         .into_iter()
         .filter(|t| t != "_migrations" && t != "_schema_identity")
         .count();
-    assert_eq!(tables, 163, "table count changed");
-    assert_eq!(names(db.conn(), "index").len(), 144, "index count changed");
+    assert_eq!(tables, 194, "table count changed");
+    assert_eq!(names(db.conn(), "index").len(), 153, "index count changed");
     assert_eq!(
         names(db.conn(), "trigger").len(),
-        9,
+        31,
         "trigger count changed"
     );
-    assert_eq!(names(db.conn(), "view").len(), 1, "view count changed");
+    assert_eq!(names(db.conn(), "view").len(), 2, "view count changed");
 }
 
 /// The scalar function the old chain registered on every open. Nothing in the
@@ -687,13 +778,40 @@ fn provisional_notifications_upgrade_preserves_data_and_backfills_call_kinds() {
             (38, "llm_probes".into()),
             (39, "integrity_observed_items".into()),
             (40, "integrity_pending_flags".into()),
-            (41, "guardian_family_learning".into()),
-            (42, "guardian_notebook_covers".into()),
-            (43, "safety_delivery".into()),
-            (44, "guardian_link_offers".into()),
-            (45, "guardian_assessment_breakdown".into()),
-            (46, "family_planner_receipts".into()),
-            (47, "guardian_offer_identity".into())
+            (41, "key_registry_lookup_only".into()),
+            (42, "status_list_valid_from".into()),
+            (43, "exchange_requests".into()),
+            (44, "packages".into()),
+            (45, "package_attempts".into()),
+            (46, "learning_records".into()),
+            (47, "record_sending".into()),
+            (48, "cmi5_sessions".into()),
+            (49, "plugin_identity".into()),
+            (50, "attempt_item_manifest".into()),
+            (51, "hosted_attempt_keys".into()),
+            (52, "learning_record_tombstones".into()),
+            (53, "guardian_approvals".into()),
+            (54, "guardian_approval_subjects".into()),
+            (55, "unit_statement_outbox".into()),
+            (56, "status_list_documents".into()),
+            (57, "interview_panel_sent_scorecard".into()),
+            (58, "search_history".into()),
+            (59, "enrollment_last_lesson".into()),
+            (60, "interview_consent_provenance".into()),
+            (61, "chat_message_cached_input".into()),
+            (62, "chat_title_origin".into()),
+            (63, "reading_positions".into()),
+            (64, "ranked_keyword_search".into()),
+            (65, "meaning_search_vectors".into()),
+            (66, "enrollment_bookmarks".into()),
+            (67, "authenticated_interview_choices".into()),
+            (68, "guardian_family_learning".into()),
+            (69, "guardian_notebook_covers".into()),
+            (70, "safety_delivery".into()),
+            (71, "guardian_link_offers".into()),
+            (72, "guardian_assessment_breakdown".into()),
+            (73, "family_planner_receipts".into()),
+            (74, "guardian_offer_identity".into())
         ]
     );
     let applied_at: String = db
@@ -724,6 +842,32 @@ fn provisional_notifications_with_missing_storage_are_not_marked_upgraded() {
         assert_eq!(marker, "notifications");
         assert!(!columns(db.conn(), "tutoring_sessions").contains(&"kind".to_string()));
     }
+}
+
+#[test]
+fn existing_thread_names_survive_the_title_origin_upgrade() {
+    let db = Database::open_in_memory().unwrap();
+    let previous = MIGRATIONS.partition_point(|(version, _, _)| *version < 62);
+    db.run_migrations_from(&MIGRATIONS[..previous]).unwrap();
+    db.conn()
+        .execute_batch(
+            "INSERT INTO chat_threads(id, title, created_at, updated_at)
+         VALUES ('named', 'My notes', 'now', 'now'), ('empty', '', 'now', 'now');",
+        )
+        .unwrap();
+    db.run_migrations().unwrap();
+
+    use crate::ai_chat::store::{set_automatic_title, thread};
+    assert!(
+        set_automatic_title(db.conn(), "named", "Another name", "later")
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(thread(db.conn(), "named").unwrap().title, "My notes");
+    assert_eq!(
+        thread(db.conn(), "empty").unwrap().title_origin,
+        "placeholder"
+    );
 }
 
 #[test]
@@ -894,7 +1038,7 @@ fn guardian_family_learning_tables_columns_and_sync_isolation() {
     for table in new_tables {
         assert!(
             table_exists(db.conn(), table),
-            "expected migration 41 table `{table}`"
+            "expected migration 68 table `{table}`"
         );
         assert!(
             !crate::domain::sync::SYNCABLE_TABLES.contains(&table),
@@ -932,21 +1076,24 @@ fn guardian_family_learning_tables_columns_and_sync_isolation() {
 #[test]
 fn guardian_family_learning_migration_preserves_existing_links_and_children() {
     let db = Database::open_in_memory().unwrap();
-    db.run_migrations_from(&MIGRATIONS[..40]).unwrap();
+    db.run_migrations_from(&MIGRATIONS[..67]).unwrap();
     db.conn()
         .execute_batch(
             "INSERT INTO guardian_links (id, side, peer_did, shared_key, status, created_at)
              VALUES ('l-pre', 'guardian', 'did:key:zChild', X'0102030405060708090a0b0c0d0e0f100102030405060708090a0b0c0d0e0f10', 'active', '2026-10-01 12:00:00');
              INSERT INTO guardian_activity_rows (link_id, table_name, entity_id, payload_json, updated_at)
              VALUES ('l-pre', 'enrollments', 'en1', '{\"id\":\"en1\"}', '2026-10-01 12:05:00');
-             INSERT INTO guardian_ai_requests (id, link_id, connection_name, endpoint, model, status, received_at)
-             VALUES ('req1', 'l-pre', 'OpenAI', 'https://api.openai.com/v1', 'gpt-4', 'pending', '2026-10-01 12:10:00');",
+             INSERT INTO guardian_ward_requests (id, link_id, kind, payload_json, binding, requested_at, status, answer, received_at)
+             VALUES ('req1','l-pre','record_destination','{}','digest','2026-10-01','approved','allow','2026-10-01');
+             INSERT INTO guardian_approval_requests (id,kind,subject,payload_json,binding,status,requested_at)
+             VALUES ('req2','org_grant','example','{}','digest2','pending','2026-10-01');
+             INSERT INTO guardian_approval_deliveries VALUES ('req2','l-pre','pending');",
         )
         .unwrap();
 
     assert_eq!(
         super::run_migrations_on_connection(db.conn()).unwrap(),
-        MIGRATIONS.len() - 40
+        MIGRATIONS.len() - 67
     );
 
     let (status, linked_from, link_label): (String, Option<String>, String) = db
@@ -974,7 +1121,7 @@ fn guardian_family_learning_migration_preserves_existing_links_and_children() {
     let req_count: i64 = db
         .conn()
         .query_row(
-            "SELECT COUNT(*) FROM guardian_ai_requests WHERE link_id = 'l-pre'",
+            "SELECT COUNT(*) FROM guardian_ward_requests w JOIN guardian_approval_deliveries d USING(link_id) WHERE w.link_id='l-pre' AND w.answer='allow' AND d.request_id='req2' AND d.status='pending'",
             [],
             |r| r.get(0),
         )
@@ -1018,4 +1165,27 @@ fn provisional_notifications_unknown_histories_are_refused_without_rewriting_the
             1
         );
     }
+}
+
+#[test]
+fn keyword_search_backfills_existing_course_metadata_on_upgrade() {
+    let db = Database::open_in_memory().unwrap();
+    let before = MIGRATIONS
+        .iter()
+        .position(|(version, _, _)| *version == 64)
+        .unwrap();
+    db.run_migrations_from(&MIGRATIONS[..before]).unwrap();
+    db.conn()
+        .execute(
+            "INSERT INTO courses (id, title, author_address) VALUES ('c', 'Geometry', 'author')",
+            [],
+        )
+        .unwrap();
+    assert!(crate::keyword_search::search(db.conn(), "geom")
+        .unwrap()
+        .is_empty());
+    db.run_migrations().unwrap();
+    let hits = crate::keyword_search::search(db.conn(), "geom").unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].id, "c");
 }

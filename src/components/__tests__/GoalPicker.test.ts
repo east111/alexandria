@@ -2,27 +2,30 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import GoalPicker from '../goals/GoalPicker.vue'
-import LearningDecisionReview from '../LearningDecisionReview.vue'
 import en from '@/locales/en'
 import type { GoalResolution, GoalTemplate } from '@/types'
 
 const { listGoalTemplates, resolveGoal, addGoal, locked } = vi.hoisted(() => ({ listGoalTemplates: vi.fn(), resolveGoal: vi.fn(), addGoal: vi.fn(), locked: { callback: () => {} } }))
 vi.mock('@/composables/useGoals', () => ({ useGoals: () => ({ listGoalTemplates, resolveGoal, addGoal }) }))
 vi.mock('@/composables/useProfiles', () => ({ onProfileLocked: (callback: () => void) => { locked.callback = callback; return () => {} } }))
-const render = () => mount(GoalPicker, { global: { plugins: [createI18n({ legacy: false, locale: 'en', messages: { en } })], stubs: { LearningDecisionReview: true } } })
+const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
+vi.mock('@/composables/useLocalApi', () => ({ useLocalApi: () => ({ invoke }) }))
+const render = () => mount(GoalPicker, { global: { plugins: [createI18n({ legacy: false, locale: 'en', messages: { en } })] } })
 const result: GoalResolution = { label: 'Learn Rust.', goal_skill_ids: [], suggestions: [{ skill_id: 'skill_rust', name: 'Rust', matched: 'Rust', score: 0.8 }], resolution_provenance: 'goal_parsed' }
 const button = (wrapper: ReturnType<typeof render>, text: string) => wrapper.findAll('button').find(b => b.text() === text)!
-beforeEach(() => { listGoalTemplates.mockReset().mockResolvedValue([]); resolveGoal.mockReset(); addGoal.mockReset() })
+beforeEach(() => { invoke.mockReset().mockResolvedValue({ record: null }); listGoalTemplates.mockReset().mockResolvedValue([]); resolveGoal.mockReset(); addGoal.mockReset() })
 
 describe('learning goal entry', () => {
   it('uses the goal task and requires selection after adding a Jev suggestion', async () => {
     const wrapper = render(); await flushPromises()
     await button(wrapper, 'Learning goal').trigger('click')
     await wrapper.get('textarea').setValue('Learn Rust.')
-    const review = wrapper.getComponent(LearningDecisionReview)
-    expect(review.props('task')).toBe('learning_goal')
-    review.vm.$emit('suggestion', { skill_id: 'skill_rust', name: 'Rust', matched: 'Rust', score: 0 })
+    expect(invoke).not.toHaveBeenCalled()
+    resolveGoal.mockResolvedValue({ ...result, suggestions: [] })
+    invoke.mockResolvedValue({ record: { decisions: [{ skill_id: 'skill_rust', relation: { value: 'required' } }] }, evidence: { skill_rust: 'Learn Rust.' }, names: { skill_rust: 'Rust' } })
+    await button(wrapper, 'Find skills').trigger('click')
     await flushPromises()
+    expect(invoke).toHaveBeenCalledWith('decision_learning_review', { source: 'Learn Rust.', task: 'learning_goal' })
     expect(addGoal).not.toHaveBeenCalled()
     const checkbox = wrapper.get('input[type="checkbox"]')
     expect((checkbox.element as HTMLInputElement).checked).toBe(false)
@@ -39,11 +42,13 @@ describe('learning goal entry', () => {
     resolveGoal.mockReturnValue(new Promise<GoalResolution>(resolve => { finish = resolve }))
     await button(wrapper, 'Find skills').trigger('click')
     expect(resolveGoal).toHaveBeenCalledWith({ kind: 'learning_goal', text: 'Learn Rust.' })
+    expect(invoke).not.toHaveBeenCalled()
     await wrapper.get('textarea').setValue('Learn SQL.')
     finish(result); await flushPromises()
     expect(wrapper.findAll('input[type="checkbox"]')).toHaveLength(0)
     resolveGoal.mockResolvedValue(result)
     await button(wrapper, 'Find skills').trigger('click'); await flushPromises()
+    expect(invoke).toHaveBeenCalledWith('decision_learning_review', { source: 'Learn SQL.', task: 'learning_goal' })
     expect(wrapper.findAll('input[type="checkbox"]')).toHaveLength(1)
     locked.callback(); await flushPromises()
     expect(wrapper.findAll('input[type="checkbox"]')).toHaveLength(0)

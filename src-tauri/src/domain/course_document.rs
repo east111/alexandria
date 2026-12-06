@@ -10,9 +10,30 @@
 use serde::{Deserialize, Serialize};
 
 use alexandria_studio::model::TutorPolicy;
+
+use crate::plugins::identity::PluginRef;
 pub use alexandria_verify::course::CourseCompletionPolicy;
 
 pub const COURSE_DOCUMENT_VERSION: u32 = 2;
+
+/// The element type of a package element: one whole standards package
+/// (SCORM 1.2, SCORM 2004 or cmi5), whose `content_hash` is the hash of the
+/// package archive. A new value of the free `element_type` string, so the
+/// document format version does not change; a node that does not know it
+/// shows its unknown-element notice. See `crate::packages`.
+pub const PACKAGE_ELEMENT_TYPE: &str = "package";
+
+/// The element types a course's completion is assessed on: each needs a
+/// passing graded submission (an `interactive` element, a completion) before
+/// a completion witness can be claimed. The one list every reader of
+/// "assessed" uses. [`PACKAGE_ELEMENT_TYPE`] is never in it: a package
+/// result is a self-report from untrusted script (ADR 0003).
+pub const ASSESSED_ELEMENT_TYPES: [&str; 3] = ["quiz", "interactive", "assessment"];
+
+/// The score (0..1) at which an assessed element counts as passed: for a
+/// course-completion witness and for the pass or fail a learning record
+/// states.
+pub const ASSESSMENT_PASS_SCORE: f64 = 0.6;
 
 /// The unsigned course document payload (everything that gets signed).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -86,10 +107,19 @@ pub struct DocumentElement {
     pub position: i64,
     /// Element title.
     pub title: String,
-    /// Element type: video, text, quiz, interactive, assessment.
+    /// Element type: video, text, quiz, interactive, assessment, plugin,
+    /// [`PACKAGE_ELEMENT_TYPE`], among others.
     pub element_type: String,
-    /// BLAKE3 hash of the element content blob (video, PDF, etc.).
+    /// BLAKE3 hash of the element content blob (video, PDF, package
+    /// archive, etc.).
     pub content_hash: Option<String>,
+    /// The plugin a `plugin` element plays in: its manifest id
+    /// (`did:key:<publisher>#<slug>`) and the oldest version the lesson
+    /// accepts. Present for every plugin element, so a learner's device can
+    /// install what the course needs. For a plugin with a visual editor
+    /// (`authoring`), `content_hash` is the public lesson configuration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<PluginRef>,
     /// Duration in seconds (for video/audio elements).
     pub duration_seconds: Option<i64>,
     /// Optional timestamp-based chapter markers for video elements.
@@ -201,6 +231,7 @@ mod tests {
                     element_type: "text".into(),
                     content_hash: Some("hash1".into()),
                     duration_seconds: None,
+                    plugin: None,
                     video_chapters: vec![],
                 }],
             }],
@@ -278,6 +309,7 @@ mod tests {
                     element_type: "video".into(),
                     content_hash: Some("hash".into()),
                     duration_seconds: Some(300),
+                    plugin: None,
                     video_chapters: vec![VideoChapter {
                         title: "Intro".into(),
                         start_seconds: 0,
@@ -291,6 +323,7 @@ mod tests {
                     element_type: "assessment".into(),
                     content_hash: None,
                     duration_seconds: None,
+                    plugin: None,
                     video_chapters: vec![],
                 },
             ],

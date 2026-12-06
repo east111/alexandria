@@ -29,6 +29,7 @@ DOC = ROOT / "docs" / "database-schema.md"
 # the MIGRATIONS list. An entry the generator cannot resolve is an error, not a
 # gap: a document missing a migration would describe a schema no build has.
 EXTERNAL_SOURCES = {
+    "alexandria_studio::keyword_search::SCHEMA": ROOT / "crates" / "alexandria-studio" / "src" / "keyword_search_schema.sql",
     "MIGRATION_003_PERSONHOOD": ROOT / "crates" / "alexandria-personhood" / "src" / "schema.sql",
     "alexandria_studio::store::SCHEMA": ROOT / "crates" / "alexandria-studio" / "src" / "schema.sql",
 }
@@ -39,12 +40,13 @@ DOMAINS = [
     ("Private synthetic receipts", r"^personhood_private_challenges$"),
     ("Identity", r"^local_identity$"),
     ("Guardianship", r"^guardian_"),
+    ("Palette search", r"^(keyword|meaning)_"),
     ("Taxonomy", r"^(subject_fields|subjects|skills|skill_prerequisites|skill_relations|taxonomy_versions)$"),
-    ("Courses and learning", r"^(courses|course_chapters|course_elements|element_skill_tags|enrollments|element_progress|course_notes|video_chapters|catalog)$"),
-    ("Assessments", r"^(question_banks|assessment_items|assessment_item_skills|assessment_item_probes|assessment_attempts|assessment_probes|attempt_items)$"),
+    ("Courses and learning", r"^(courses|course_chapters|course_elements|element_skill_tags|enrollments|enrollment_bookmarks|element_progress|course_notes|reading_positions|video_chapters|catalog)$"),
+    ("Assessments", r"^(question_banks|assessment_items|assessment_item_skills|assessment_item_probes|assessment_attempts|assessment_probes|attempt_items|hosted_attempt_keys)$"),
     ("Goals", r"^goal_template"),
     ("Community plugins", r"^(plugin_|element_submissions$)"),
-    ("Verifiable credentials", r"^(key_registry|credentials|credential_status_lists|credential_anchors|anchor_batches|anchor_receipts|anchor_observations|credentials_pending_verification|credential_allowlist|presentations_seen|pinboard_observations)$"),
+    ("Verifiable credentials", r"^(key_registry|credentials|credential_status_lists|credential_anchors|anchor_batches|anchor_receipts|anchor_observations|credentials_pending_verification|credential_allowlist|presentations_seen|pinboard_observations|exchange_requests)$"),
     ("Chain journal", r"^chain_submission"),
     ("Completion and endorsements", r"^(completion_|course_completion_endorsements$)"),
     ("Discussions", r"^(opinions|discussion_)"),
@@ -54,15 +56,20 @@ DOMAINS = [
     ("Integrity (Sentinel)", r"^(integrity_|sentinel_)"),
     ("Interviews", r"^interview_"),
     ("Hiring answers", r"^hiring_responses$"),
-    ("Organisation access", r"^(org_descriptors|org_grants|listing_publications)$"),
+    ("Organisation access", r"^(org_descriptors|org_grants|org_grant_requests|listing_publications)$"),
     ("Organizations and role assessments", r"^(organizations|role_assessments)$"),
     ("Classrooms and tutoring", r"^(classroom|tutoring_)"),
     ("Genesis trust", r"^governance_genesis_trust_anchors$"),
     ("P2P, content and sync", r"^(peers|pins|sync_log|devices|sync_state|sync_queue|pending_pairings|dht_records|peer_profiles|username_claims|content_mappings|stake_pubkey_registry)$"),
     ("Settings", r"^app_settings$"),
+    ("Search history", r"^search_history$"),
     ("Instructor studio", r"^(studio_|course_tutor_policies$|course_lesson_feedback$)"),
     ("AI chat", r"^(chat_|learning_memory$|ai_connection_approvals$)"),
     ("Notifications", r"^(notification|push_)"),
+    ("Standards packages", r"^(packages|package_attempts|package_activity_state|package_sequencing_state)$"),
+    ("Learning records", r"^(learning_records|learning_record_outbox|learning_record_tombstones|unit_statement_outbox)$"),
+    ("Record sending", r"^(record_recipients|record_destinations|record_destination_secrets|record_destination_requests|record_destination_request_secrets|record_access_log)$"),
+    ("cmi5 sessions", r"^(cmi5_sessions|cmi5_statements|xapi_documents)$"),
 ]
 
 
@@ -211,7 +218,7 @@ def render(tables, indexes, views, triggers):
     w("**Engine**: SQLCipher (rusqlite, `bundled-sqlcipher`) — each profile is its own encrypted database, opened with `PRAGMA key`.")
     applied = migrations()
     w(f"**Schema**: {len(applied)} migrations from a baseline, family `{family}`, epoch {epoch}.")
-    w(f"**Objects**: {len(tables)} tables, {len(indexes)} indexes, {len(views)} view, {len(triggers)} triggers.")
+    w(f"**Objects**: {len(tables)} tables, {len(indexes)} indexes, {len(views)} {'view' if len(views) == 1 else 'views'}, {len(triggers)} triggers.")
     w("")
     w("---")
     w("")
@@ -262,6 +269,8 @@ def render(tables, indexes, views, triggers):
     w("- **Singleton identity per profile**: `local_identity` has `CHECK (id = 1)`. Each profile is its own database file, so the singleton is per profile, not per device.")
     w("- **No server tables**: the app is profile-based and local-first.")
     w("- **External content**: course content, published profiles and evidence bundles live in the iroh content store as BLAKE3-addressed blobs; SQLite holds metadata, references and caches.")
+    w("- **Standards packages**: a package archive lives in the content store, or as a draft in the profile's `packages/` directory, and its extracted files in `packagecache/`; SQLite holds package descriptions and attempt state.")
+    w("- **Package results never reach grading**: the four `package_element_*` triggers refuse a submission, a skill tag, a plugin or a plugin configuration on a package element, because a package's result is a self-report from untrusted script.")
     w("- **Text timestamps**: ISO-8601 `TEXT`, for portability and inspection.")
     w("- **Canonical source**: exact DDL, defaults, `CHECK` constraints and indexes are in `src-tauri/src/db/schema.rs`. This document is a rendering of it.")
     w("")

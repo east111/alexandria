@@ -7,7 +7,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { useLocalApi } from '@/composables/useLocalApi'
 import { AppButton, AppBadge, EmptyState, StatusBadge } from '@/components/ui'
 import PluginHost from '@/components/plugin/PluginHost.vue'
-import type { Element, IrlSubmission, PluginManifest } from '@/types'
+import type { Element, InstalledPlugin, IrlSubmission, PluginManifest } from '@/types'
+import { newestPerPlugin } from '@/utils/pluginVersion'
 
 const { invoke } = useLocalApi()
 const route = useRoute()
@@ -17,6 +18,8 @@ const submissionId = route.params.id as string
 
 const submission = ref<IrlSubmission | null>(null)
 const pluginManifest = ref<PluginManifest | null>(null)
+/** The reviewing plugin as installed here: its newest version reviews. */
+const reviewPlugin = ref<InstalledPlugin | null>(null)
 const loading = ref(true)
 const error = ref('')
 
@@ -53,7 +56,8 @@ const reviewElement = computed<Element | null>(() => {
     content_inline: JSON.stringify({ submission: payload, skills }),
     position: 0,
     duration_seconds: null,
-    plugin_cid: s.plugin_cid,
+    plugin_id: s.plugin_id,
+    plugin_min_version: reviewPlugin.value?.version ?? null,
   }
 })
 
@@ -89,11 +93,15 @@ onMounted(async () => {
     for (const s of declaredSkills.value) skillRatings.value[s] = 0.8
     // Load the submitting plugin's manifest to decide whether it renders its
     // own review UI. Best-effort — fall back to the native form on failure.
-    const cid = submission.value?.plugin_cid
-    if (cid) {
-      pluginManifest.value = await invoke<PluginManifest>('plugin_get_manifest', {
-        pluginCid: cid,
-      }).catch(() => null)
+    const id = submission.value?.plugin_id
+    if (id) {
+      const installed = await invoke<InstalledPlugin[]>('plugin_list').catch(() => [])
+      reviewPlugin.value = newestPerPlugin(installed).find(p => p.plugin_id === id) ?? null
+      if (reviewPlugin.value) {
+        pluginManifest.value = await invoke<PluginManifest>('plugin_get_manifest', {
+          pluginCid: reviewPlugin.value.plugin_cid,
+        }).catch(() => null)
+      }
     }
   } catch (e) {
     error.value = String(e)

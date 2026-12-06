@@ -1,5 +1,7 @@
 //! Per-evidence weight components (§14.3–§14.8).
 
+use alexandria_verify::attestation::{AttestationOutcome, VerifiedAssuranceLevel};
+
 use crate::crypto::did::Did;
 use crate::domain::vc::CredentialType;
 
@@ -26,6 +28,58 @@ pub fn type_weight(credential_type: CredentialType, config: &AggregationConfig) 
         .copied()
         .unwrap_or(0.0)
         .max(0.0)
+}
+
+/// Credential-class weight by verified provenance: the one place that
+/// decides which class weight a piece of evidence takes.
+///
+/// Weight follows who signed, not the type a credential declares. A
+/// self-issued credential (its issuer is its subject) is the holder's word,
+/// so it takes the `SelfAssertion` weight whatever type it names, or
+/// `attested_weight` when its attestation evidence verified `device_attested`
+/// (credential-bound, from the device the attempt ran on); an issuer-signed
+/// credential takes its declared type's weight. A paired phone's evidence
+/// (`companion_attested`) vouches for the phone, not the desktop that
+/// produced the figures, so it takes the plain self-claim weight.
+///
+/// Inputs the session-status rule rules out never reach here: they are left
+/// out where verified inputs become aggregation inputs
+/// ([`session_status_counts`]).
+pub fn provenance_weight(evidence: &AggregationInput, config: &AggregationConfig) -> f64 {
+    if !evidence.self_issued {
+        return type_weight(evidence.credential_type, config);
+    }
+    if device_attested(&evidence.attestation) {
+        config.attested_weight.max(0.0)
+    } else {
+        type_weight(CredentialType::SelfAssertion, config)
+    }
+}
+
+/// Whether the platform of the device the attempt ran on vouched for this
+/// credential's own content. A paired phone's credential-bound evidence does
+/// not: the phone signs whatever digest the desktop hands it.
+fn device_attested(attestation: &AttestationOutcome) -> bool {
+    attestation.verified_assurance_level() == VerifiedAssuranceLevel::DeviceAttested
+}
+
+/// The session-status rule, shared by derived states and reputation.
+///
+/// Status matters only where a reader can rely on it: an issuer-signed
+/// credential (the issuer vouches for it) or one whose attestation evidence
+/// verified `device_attested` (the platform vouches for the content that
+/// states it). For these, a `suspended` or `flagged` session counts for
+/// nothing and every other status, `review` included, counts in full. For
+/// any other credential the status is the holder's word either way, so it
+/// is ignored: reporting a bad session honestly must not score below
+/// forging a clean one.
+pub fn session_status_counts(
+    self_issued: bool,
+    attestation: &AttestationOutcome,
+    session_status: Option<&str>,
+) -> bool {
+    let reliable = !self_issued || device_attested(attestation);
+    !(reliable && matches!(session_status, Some("suspended" | "flagged")))
 }
 
 /// Freshness (§14.6): `w_fresh = e^{-λ · Δt_years}`.
@@ -120,6 +174,8 @@ mod tests {
             proctoring_reliability: proctor,
             evidence_traceability: trace,
             self_issued: false,
+            attestation: Default::default(),
+            session_status: None,
         }
     }
 

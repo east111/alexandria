@@ -1,9 +1,12 @@
-//! Paired attested phone: a desktop session borrows a phone's platform
-//! attestation.
+//! Paired attested phone: a genuine phone is present and attested during a
+//! desktop session.
 //!
 //! Desktops have no hardware attestation Alexandria can use (on macOS,
 //! `DCAppAttestService.isSupported` is false), so a desktop session stays
-//! `local` on its own. The learner can pair their phone for one session:
+//! `local` on its own. The learner can pair their phone for one session,
+//! which makes the session `companion_attested`, never `device_attested`:
+//! the phone attests whatever digest the desktop hands it, so it says
+//! nothing about the desktop or the software it ran.
 //!
 //! 1. The desktop shows a one-time **offer** (a code): the session id and
 //!    start instant, the learner's DID, the desktop's iroh address and a
@@ -31,7 +34,7 @@
 //!    only per-window camera scores, never frames.
 //!
 //! Ceiling: the phone proves "a genuine build on a genuine phone, signed in
-//! as this learner, joined this session". It does not prove the phone
+//! as this learner, joined this session", not that the desktop is genuine. It does not prove the phone
 //! stayed in the room or watched the learner. The camera scores it sends are
 //! not signed one by one, and the end assertion signs the root the desktop
 //! presents without the phone recomputing it, so it says "this phone was
@@ -41,21 +44,17 @@ pub mod session;
 pub mod transport;
 
 use base64::Engine as _;
-use ed25519_dalek::{Signer as _, SigningKey, Verifier as _};
+use ed25519_dalek::{Signer as _, SigningKey};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use crate::sentinel::attestation::{
-    self as att, native::Captured, AttestationPayload, DeviceAttestation, TrustConfig, Unverified,
+    self as att, native::Captured, DeviceAttestation, TrustConfig, Unverified,
 };
 
 /// ALPN of the companion protocol on the shared iroh endpoint.
 pub const ALPN: &[u8] = b"alexandria/sentinel-companion/1";
 /// How long an offer stays valid (seconds).
 pub const OFFER_TTL_SECS: i64 = 300;
-
-const NONCE_TAG: &[u8] = b"alexandria-companion-attest-v1\0";
-const STATEMENT_TAG: &str = "alexandria-companion-statement-v1";
 
 /// What the desktop shows for the phone to join. Encoded as a code
 /// ([`CompanionOffer::encode`]); it carries a secret, so it is shown, not
@@ -128,34 +127,10 @@ impl CompanionOffer {
     }
 }
 
-/// The nonce the phone's platform attests: the desktop session's nonce
-/// bound to the learner and to the phone's transport identity.
-pub fn companion_nonce(
-    session_nonce: &[u8; 32],
-    learner_did: &str,
-    phone_endpoint: &str,
-) -> [u8; 32] {
-    let mut h = Sha256::new();
-    h.update(NONCE_TAG);
-    h.update(session_nonce);
-    h.update(learner_did.as_bytes());
-    h.update(b"\0");
-    h.update(phone_endpoint.as_bytes());
-    h.finalize().into()
-}
-
-/// Stored with a companion's attestation: who it vouches for and which
-/// phone delivered it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CompanionBinding {
-    pub learner_did: String,
-    /// The phone's iroh endpoint id (hex), as authenticated by the
-    /// connection that delivered the hello.
-    pub phone_endpoint: String,
-    /// Ed25519 signature by the learner DID key over [`statement`].
-    pub did_signature_b64: String,
-}
+/// The nonce the phone's platform attests and the binding stored with a
+/// companion's attestation are defined by the verifier library, which checks
+/// them in credential evidence too.
+pub use alexandria_verify::attestation::{companion_nonce, CompanionBinding};
 
 /// The phone's first message.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -192,26 +167,6 @@ pub fn answer_offer(
     ))
 }
 
-/// The bytes the learner DID signs: the binding's subject and phone, the
-/// attested nonce, and a digest of the start-of-session attestation
-/// material (the end assertion is added later and is not covered).
-fn statement(record: &DeviceAttestation, learner_did: &str, phone_endpoint: &str) -> Vec<u8> {
-    let start_material = match &record.payload {
-        AttestationPayload::AppAttest {
-            key_id_b64,
-            attestation_b64,
-            ..
-        } => format!("app_attest|{key_id_b64}|{attestation_b64}"),
-        AttestationPayload::PlayIntegrity { token } => format!("play_integrity|{token}"),
-    };
-    let digest = hex::encode(Sha256::digest(start_material.as_bytes()));
-    format!(
-        "{STATEMENT_TAG}\n{learner_did}\n{phone_endpoint}\n{}\n{}\n{digest}",
-        record.app_id, record.nonce_hex
-    )
-    .into_bytes()
-}
-
 /// Phone side: wrap the platform's output into the hello.
 pub fn build_hello(
     offer: &CompanionOffer,
@@ -230,7 +185,11 @@ pub fn build_hello(
         captured_at: captured_at.into(),
         companion: None,
     };
-    let signature = learner_key.sign(&statement(&record, &offer.learner_did, phone_endpoint));
+    let signature = learner_key.sign(&alexandria_verify::attestation::companion_statement(
+        &record,
+        &offer.learner_did,
+        phone_endpoint,
+    ));
     record.companion = Some(CompanionBinding {
         learner_did: offer.learner_did.clone(),
         phone_endpoint: phone_endpoint.into(),
@@ -251,28 +210,7 @@ pub fn bound_nonce(
     binding: &CompanionBinding,
     session_nonce: &[u8; 32],
 ) -> Result<[u8; 32], Unverified> {
-    let failed = |reason: &str| Unverified::Failed {
-        reason: format!("companion: {reason}"),
-    };
-    let did = alexandria_verify::did::parse_did_key(&binding.learner_did)
-        .map_err(|_| failed("binding names no did:key learner"))?;
-    let key = alexandria_verify::did::resolve_did_key(&did)
-        .map_err(|_| failed("binding names no did:key learner"))?;
-    let signature = base64::engine::general_purpose::STANDARD
-        .decode(binding.did_signature_b64.trim())
-        .ok()
-        .and_then(|b| ed25519_dalek::Signature::from_slice(&b).ok())
-        .ok_or_else(|| failed("learner signature is malformed"))?;
-    key.verify(
-        &statement(record, &binding.learner_did, &binding.phone_endpoint),
-        &signature,
-    )
-    .map_err(|_| failed("learner signature does not verify"))?;
-    Ok(companion_nonce(
-        session_nonce,
-        &binding.learner_did,
-        &binding.phone_endpoint,
-    ))
+    alexandria_verify::attestation::companion_bound_nonce(record, binding, session_nonce)
 }
 
 /// What the desktop keeps from an accepted hello.
@@ -280,9 +218,10 @@ pub fn bound_nonce(
 pub struct Accepted {
     /// Store on `integrity_sessions.attestation_json`.
     pub record: DeviceAttestation,
-    /// `device_attested` when the platform attestation verified now,
-    /// `local` when there is no trust material for it (Android without
-    /// response keys).
+    /// `companion_attested` when the phone's platform attestation verified
+    /// now, `local` when there is no trust material for it (Android without
+    /// response keys). Never `device_attested`: the phone vouches for
+    /// itself, not for the desktop.
     pub assurance_level: String,
     pub unverified: Option<Unverified>,
     pub camera_benchmark: Option<crate::sentinel::camera_budget::BenchmarkResult>,
@@ -328,7 +267,7 @@ pub fn accept_hello(
     }
     let nonce = bound_nonce(record, binding, &offer.session_nonce()).map_err(reason)?;
     let (assurance_level, unverified) = match att::verify(record, &nonce, None, cfg, now_unix) {
-        Ok(_) => (att::ASSURANCE_DEVICE_ATTESTED.to_string(), None),
+        Ok(_) => (att::ASSURANCE_COMPANION_ATTESTED.to_string(), None),
         Err(Unverified::NoTrustMaterial) => (
             att::ASSURANCE_LOCAL.to_string(),
             Some(Unverified::NoTrustMaterial),
@@ -346,17 +285,18 @@ pub fn accept_hello(
 fn reason(why: Unverified) -> String {
     match why {
         Unverified::NoTrustMaterial => "no trust material for the phone's platform".into(),
-        Unverified::Failed { reason } => reason,
+        Unverified::Failed { reason, .. } => reason,
     }
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::sentinel::attestation::app_attest::tests::{build_assertion, build_world, World};
+    use crate::sentinel::attestation::AttestationPayload;
     use crate::sentinel::attestation::{
         apple_app_id, effective_assurance, Platform, SessionAttestationFacts,
     };
+    use alexandria_verify::attestation::test_support::{build_assertion, build_world, World};
 
     pub(crate) const SESSION: &str = "isess_desktop";
     pub(crate) const STARTED: &str = "2026-11-12T10:00:00Z";
@@ -428,7 +368,7 @@ pub(crate) mod tests {
         SessionAttestationFacts {
             session_id: SESSION.into(),
             started_at: STARTED.into(),
-            stored_assurance_level: att::ASSURANCE_DEVICE_ATTESTED.into(),
+            stored_assurance_level: att::ASSURANCE_COMPANION_ATTESTED.into(),
             attestation_json: Some(serde_json::to_string(record).unwrap()),
             commitment_root: None,
             learner_did: learner,
@@ -436,13 +376,13 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_paired_phone_attestation_reaches_device_attested_and_re_verifies_at_issuance() {
+    fn a_paired_phone_attestation_reaches_companion_attested_and_re_verifies_at_issuance() {
         let now = build_world(&apple_app_id(), [0; 32], b"appattest\0\0\0\0\0\0\0", 0).now;
         let offer = offer(now);
         let (w, hello) = hello_from(&offer, &learner(), now);
 
         let accepted = accept_hello(&offer, &hello, PHONE, &trust(&w), now).unwrap();
-        assert_eq!(accepted.assurance_level, att::ASSURANCE_DEVICE_ATTESTED);
+        assert_eq!(accepted.assurance_level, att::ASSURANCE_COMPANION_ATTESTED);
 
         // Issuance recomputes everything from the stored record and the
         // profile's learner.
@@ -453,7 +393,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             (level.as_str(), why),
-            (att::ASSURANCE_DEVICE_ATTESTED, None)
+            (att::ASSURANCE_COMPANION_ATTESTED, None)
         );
     }
 
@@ -565,7 +505,7 @@ pub(crate) mod tests {
         f.commitment_root = Some(root.into());
         assert_eq!(
             effective_assurance(&f, &trust(&w), now).0,
-            att::ASSURANCE_DEVICE_ATTESTED
+            att::ASSURANCE_COMPANION_ATTESTED
         );
         f.commitment_root = Some("moved".into());
         assert_eq!(
