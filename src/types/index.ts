@@ -8,6 +8,33 @@ import type { NotificationKind, NotificationSource, PushErrorCode } from '@/gene
 
 export type { ChatLocation }
 
+// ---- Search history ----
+
+export interface OpenedItem {
+  id: string
+  kind: 'skill' | 'course' | 'catalog' | 'classroom'
+  title: string
+  subtitle: string | null
+  icon: string | null
+  route: string
+}
+
+export interface RecentItem extends OpenedItem {
+  used_at: number
+}
+
+export interface RecentSearch {
+  id: string
+  surface: string
+  query: string
+  used_at: number
+}
+
+export interface SearchHistory {
+  searches: RecentSearch[]
+  items: RecentItem[]
+}
+
 // ---- Identity & Profile ----
 
 export interface Identity {

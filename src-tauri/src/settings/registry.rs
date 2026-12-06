@@ -268,14 +268,18 @@ pub mod keys {
         default: || false,
     };
 
-    pub const UI_OMNI_RECENTS: SettingKey<JsonSetting> = SettingKey {
-        key: "ui.omni_recents",
-        scope: Scope::Sync,
+    /// Whether the search palette remembers recent searches and opened items
+    /// on this device. Device-scoped: search history never leaves the device,
+    /// and turning this off clears the `search_history` table in the same
+    /// backend action.
+    pub const SEARCH_REMEMBER_RECENT: SettingKey<bool> = SettingKey {
+        key: "search.remember_recent",
+        scope: Scope::Device,
         allowed_values: None,
-        category: "Search",
-        label: "Omni-search recent queries",
-        description: "Recently used search terms shown when the omni-search opens.",
-        default: || JsonSetting(serde_json::json!([])),
+        category: "Privacy",
+        label: "Remember recent searches",
+        description: "Keep recent searches and opened items on this device only. Turning this off clears what is saved.",
+        default: || true,
     };
 
     // ── Sentinel (integrity ML) ────────────────────────────────
@@ -707,7 +711,7 @@ pub fn all_entries(
         entry!(UI_KEYBOARD_SHORTCUTS),
         #[cfg(feature = "meaning-search-preview")]
         entry!(UI_SEARCH_PACK_OFFER_SEEN),
-        entry!(UI_OMNI_RECENTS),
+        entry!(SEARCH_REMEMBER_RECENT),
         entry!(SENTINEL_AI_SCORING),
         entry!(SENTINEL_PASTE_CLASSIFIER),
         entry!(SENTINEL_CAMERA_ENABLED),
@@ -785,7 +789,7 @@ pub fn lookup(key: &str) -> Option<KeyMeta> {
     check!(UI_KEYBOARD_SHORTCUTS);
     #[cfg(feature = "meaning-search-preview")]
     check!(UI_SEARCH_PACK_OFFER_SEEN);
-    check!(UI_OMNI_RECENTS);
+    check!(SEARCH_REMEMBER_RECENT);
     check!(SENTINEL_AI_SCORING);
     check!(SENTINEL_PASTE_CLASSIFIER);
     check!(SENTINEL_CAMERA_ENABLED);
@@ -995,5 +999,26 @@ mod tests {
     fn lookup_unknown_key_returns_none() {
         assert!(lookup_meta("totally.made_up").is_none());
         assert!(lookup_meta("ui.theme").is_some());
+    }
+
+    #[test]
+    fn remember_recent_searches_is_device_scoped_and_legacy_omni_recents_is_gone() {
+        let overrides = std::collections::HashMap::new();
+        let entries = all_entries(&overrides);
+        assert!(lookup("ui.omni_recents").is_none());
+        assert!(!entries.iter().any(|e| e.key == "ui.omni_recents"));
+
+        let remember = entries
+            .iter()
+            .find(|e| e.key == "search.remember_recent")
+            .expect("search.remember_recent is registered");
+        assert_eq!(remember.scope, Scope::Device);
+        assert_eq!(remember.kind, "bool");
+        assert_eq!(remember.default_value, "true");
+        assert_eq!(remember.current_value, "true");
+        assert_eq!(
+            lookup_meta("search.remember_recent"),
+            Some((Scope::Device, "bool"))
+        );
     }
 }

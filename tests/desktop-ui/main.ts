@@ -128,7 +128,13 @@ if (screen === 'motion') {
   } })
 } else if (screen === 'motion-surfaces' || screen === 'system-settings' || screen === 'main-app') {
   const { motionBackend } = await import('./motionBackend')
-  const backend = motionBackend(params.get('theme') === 'dark' ? 'dark' : 'light', params.has('developer'), params.get('previewPack'))
+  const { withSearchHistory } = await import('./searchHistoryBackend')
+  // `?history=some|none` puts the search history store and its switch over
+  // the backend, seeded with a few rows or none.
+  const history = params.get('history')
+  const surfaces = motionBackend(params.get('theme') === 'dark' ? 'dark' : 'light', params.has('developer'), params.get('previewPack'))
+  const searchHistory = history === 'some' || history === 'none' ? withSearchHistory(surfaces, history) : null
+  const backend = { ...surfaces, invoke: searchHistory?.invoke ?? surfaces.invoke }
   // Backend events: listeners are kept by event name, so the spec can emit.
   const callbacks = new Map<number, (message: unknown) => void>()
   const listeners = new Map<string, number[]>()
@@ -197,6 +203,7 @@ if (screen === 'motion') {
     notify: (kind: AppNotification['kind']) => emit('notifications:new', { session, row: backend.notify(kind) }),
     removeNotification: (kind: AppNotification['kind']) => emit('notifications:changed', { session, unread: backend.removeNotification(kind) }),
   } })
+  if (searchHistory) Object.assign(window, { searchHistoryFixture: searchHistory })
 } else if (screen === 'activity-log') {
   // The real activity log page over an in-memory log. `?records=<n>` seeds n
   // launches instead of the four mixed records. Calls are recorded.
@@ -352,6 +359,18 @@ if (screen === 'motion') {
       ]),
     ]),
   }).use(i18n).mount('#app')
+} else if (screen === 'omni-history') {
+  // The search palette with remembered rows over an in-memory history store.
+  const { omniHistoryBackend } = await import('./omniHistoryBackend')
+  const backend = omniHistoryBackend()
+  Object.defineProperty(window, '__TAURI_INTERNALS__', { configurable: true, value: {
+    invoke: backend.invoke, transformCallback: () => 1, unregisterCallback: () => {},
+  } })
+  Object.assign(window, { omniHistory: backend })
+  const { default: OmniHistoryFixture } = await import('./OmniHistoryFixture.vue')
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }] })
+  await router.push('/')
+  createApp(OmniHistoryFixture).use(i18n).use(router).mount('#app')
 } else if (screen === 'confirm-dialog') {
   const { default: ConfirmDialogFixture } = await import('./ConfirmDialogFixture.vue')
   createApp(ConfirmDialogFixture).use(i18n).mount('#app')
