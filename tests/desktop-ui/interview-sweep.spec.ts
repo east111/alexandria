@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { controlBar, DESKTOP, NARROW_DESKTOP, openCall, PHONE } from './callFixture'
+import { callRecord, controlBar, DESKTOP, NARROW_DESKTOP, openCall, PHONE } from './callFixture'
 import { expectDialogStandsOff } from './dialogElevation'
 import urInterviews from '../../src/locales/ur/interviews.json' with { type: 'json' }
 
@@ -111,6 +111,7 @@ for (const seat of ['own', 'panel', 'candidate', 'tutoring'] as const) {
     await expect(mini).toBeVisible()
     await auditButtons(page, 44, '[data-testid="mini-call"]')
     await auditMinFontSize(page, 12, '[data-testid="mini-call"]')
+    expect(await callRecord(page)).toMatchObject({ forbidden: [], media: [] })
   })
 }
 
@@ -263,4 +264,30 @@ test('dark mode: lobby, interviewer list dialogs, candidate interviews and revie
   await expect(page.getByRole('heading', { name: 'Engineering Manager · Demo Learner' })).toBeVisible({ timeout: 20_000 })
   await expect(page.locator('html')).toHaveClass(/\bdark\b/)
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1)
+})
+
+for (const [seat, title] of [['panel', 'Audio devices'], ['candidate', 'Sound Devices']] as const) {
+  test(`dark mode: the ${seat} iOS sound picker uses the fixture devices`, async ({ page }) => {
+    await page.setViewportSize(PHONE)
+    await page.goto(`/tests/desktop-ui/?screen=call&seat=${seat}&platform=ios&theme=dark`)
+    await page.getByRole('button', { name: 'More', exact: true }).click()
+    await page.getByTestId('call-devices').click()
+    await expect(page.getByRole('dialog').getByRole('option', { name: /Fixture microphone/ })).toBeAttached()
+    await checkDarkDialog(page, title)
+    expect(await callRecord(page)).toMatchObject({ forbidden: [], media: [] })
+  })
+}
+
+test('dark mode: tutoring QR and manual invite dialogs fit a phone', async ({ page }) => {
+  await openCall(page, { seat: 'tutoring', theme: 'dark', viewport: PHONE })
+  await page.getByRole('button', { name: 'Invite', exact: true }).click()
+  const panel = page.getByRole('region', { name: 'Call panels' })
+  await panel.getByRole('button', { name: 'Show QR code to invite' }).click()
+  await checkDarkDialog(page, 'Scan to join')
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+    configurable: true, value: { writeText: () => Promise.reject(new Error('Fixture clipboard unavailable')) },
+  }))
+  await panel.getByRole('button', { name: 'Copy Invite' }).click()
+  await checkDarkDialog(page, 'Invite')
+  expect(await callRecord(page)).toMatchObject({ forbidden: [], media: [] })
 })
