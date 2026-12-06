@@ -24,7 +24,7 @@ Wave 1 has four parts. Each ships on its own and none depends on another.
 3. **Cheaper, faster tutor and chat.** The lesson and instructions are cached with the provider where the provider supports it, so later turns in a conversation start faster and cost a fraction. Connection setup suggests a small model. Threads name themselves after the first exchange.
 4. **Author's helper in Studio.** While writing a lesson an author can ask for a draft quiz, a hint ladder, a summary with key terms, flashcards and image descriptions. Each draft is labelled machine-made, and nothing reaches the course until the author approves it. Learners get the result as ordinary course content: offline, with no key, at any age.
 
-Across all four: hosted features in the app use the person's own connection and key, never one the project pays for. The interface never names the provider behind **Optional AI checks**.
+Across all four: hosted features in the app use the person's own connection and key, never one the project pays for. Jev classifies and ranks in the background of eligible features. Learners use the ordinary feature action. A profile or deployment supplies the key and controls hosted processing.
 
 ## User Stories
 
@@ -40,7 +40,7 @@ Across all four: hosted features in the app use the person's own connection and 
 10. As a learner with a small phone, I want the pack kept out of the installer and removable in Settings, so that storage stays mine to manage.
 11. As a learner, I want search to stay instant while the pack loads or a course is being indexed, so that the palette never feels slower than before.
 12. As a learner, I want a failed or damaged pack to fall back silently to ordinary search, so that I never see an error for something I did not ask for.
-13. As a learner with a provider key, I want the optional relevance check to stay available on top of local results, so that nothing I rely on is taken away.
+13. As a learner with a provider key, I want relevance ranking to run automatically on local results when configured, so that nothing I rely on is taken away.
 14. As a child under 13, I want the same smarter search as everyone, so that being young does not mean a worse app.
 15. As a child under 13, I want nothing I type to be sent to a hosted model, so that the promise made to my guardian holds.
 16. As a learner aged 13 to 17, I want hosted tutor and chat to follow the approvals my guardian already gave, so that cheaper models change the price and not the rules.
@@ -94,7 +94,7 @@ Across all four: hosted features in the app use the person's own connection and 
 - **Content-hash cache.** Vectors, drafts and decision results are keyed by the hash of their input plus the model or pack revision, inside one profile or one Cloud tenant. Nothing is cached across profiles or tenants.
 - **Provenance label.** Machine-made text carries a reviewed flag, the same idea as the unreviewed-translation flag on locales. It shows as "Machine-made · review" until a person approves the text.
 - **Local first.** Every feature has a result that stands without a model. A model result replaces a local one only if it is still current; no screen waits on a network.
-- **Jev stays the decision tier.** The pin moves from 1.13 to 1.14 once the decisions crate's contract tests and offline evaluator pass against 1.14 responses. The crate still rejects a reply that names any other model, so the vendored copies in Cloud and monitoring move in the same coordinated change. Task approvals for assist do not change. Interface copy stays **Optional AI checks**, **AI provider API key** and **Check with AI**.
+- **Jev stays the decision tier.** The pin moves from 1.13 to 1.14 once the decisions crate's contract tests and offline evaluator pass against 1.14 responses. The crate still rejects a reply that names any other model, so the vendored copies in Cloud and monitoring move in the same coordinated change. Task approvals for assist do not change. The normal feature action triggers the decision service when a configured key and the relevant processing permissions are present. Suggestions stay available locally during an outage. The chat model picker contains text-generation connections.
 - **Hiring boundary.** In anything that touches hiring, machine-written text appears only as suggestions a person picks. No scorecard summaries and no candidate ranking.
 
 ### (a) On-device search
@@ -190,7 +190,7 @@ Held, with no date:
 
 Also out:
 
-- An embedding shortlist before **Check with AI**, reviewed skill aliases in every language, and ranked course suggestions. They build on (a) and follow once it has shipped.
+- An embedding shortlist before the automatic decision review, reviewed skill aliases in every language, and ranked course suggestions. They build on (a) and follow once it has shipped.
 - Any project-paid key in the app, any hosted feature for learners under 13, and learner-side generation of drafts or captions.
 - Putting model use on customer invoices.
 - Translating the interface with a smaller model, and every item in the research's "not recommended" list.

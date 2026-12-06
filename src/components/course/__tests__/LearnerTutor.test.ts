@@ -68,6 +68,7 @@ describe('learner BYOM tutor', () => {
       if (command === 'studio_get_tutor_policy') return Promise.resolve({ enabled: true, guidance: 'balanced', initial_prompt: 'Use short examples.' })
       if (command === 'studio_list_connections') return Promise.resolve([connection])
       if (command === 'studio_get_tutor_thread') return Promise.resolve(emptyReply)
+      if (command === 'decision_tutor_review') return Promise.resolve({ lesson_support: { value: 'unsupported' }, routing: { value: 'prerequisite' } })
       if (command === 'studio_ask_tutor') return Promise.resolve({
         ...emptyReply,
         thread: {
@@ -102,6 +103,10 @@ describe('learner BYOM tutor', () => {
       connectionId: 'cloud',
       question: 'Give me a hint',
     })
+    expect(invoke).toHaveBeenCalledWith('decision_tutor_review', { courseId: 'course', elementId: 'lesson', connectionId: 'cloud' })
     expect(document.body.textContent).toContain('Start with the first definition.')
+    expect(document.body.textContent).toContain('Compare it with the lesson text.')
+    expect(document.body.textContent).toContain('background concept')
+    expect(document.body.textContent).not.toContain('Check with AI')
   })
 })

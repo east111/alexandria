@@ -1,19 +1,18 @@
 # Optional Jev integration
 
 Status: live
-Updated: 2026-10-27
+Updated: 2026-12-06
 
-Jev is off by default. It proposes structured checks; it does not generate course prose, grade assessments, establish proficiency, issue credentials, change prerequisites, or make governance decisions.
+Jev classifies supplied material for existing features. The app uses the active profile’s configured decision-service key. The tutor and Studio use their own selected text models to write replies and drafts.
 
 ## App configuration
 
-Open **Instructor → AI settings → Optional AI checks**. The UI does not name the provider: the key field is **AI provider API key** and the action is **Check with AI**. Configuration and the provider key belong to the active profile. Keys use the existing SQLCipher-backed Studio secret store and are never returned to the frontend. “Remove saved key” erases the saved value. Choose the individual tasks, enable hosted processing, and save. Shadow mode also sends selected content to TypeSafe AI. The button beside a draft/document makes that disclosure before a request.
+Open **Instructor → AI settings → Suggestions** to enter a key or change processing preferences. New profiles select reviewed suggestions for all six tasks. Existing profiles keep their saved mode, task selections and hosted-processing choice. The key is kept in the profile’s SQLCipher-backed Studio secret store. **Remove saved key** erases it. An eligible task runs automatically when its normal action occurs. With no usable key, local matching, search, editing and tutor replies remain available.
 
-- Job descriptions and document claims: request a check, inspect the quotation and relation, then add a suggestion to the existing confirmation list. Added suggestions are initially unchecked. A document remains a self-asserted claim.
-- Studio: check an editable output against selected course sources, outcomes, prerequisites, and worked-example expectations. Checks never apply a draft. Existing review/apply conflict checks still control writes.
-- Search: local results appear first. Optional relevance checks use up to 20 candidates per domain; local ordering remains on failure and once keyboard navigation begins. This cannot recover candidates absent from retrieval.
-- Tutor: an explicit check uses only the current locally available text lesson and the last two conversation messages. Existing tutor access rules and assessment exclusions apply. It neither generates a reply nor reads answer keys. CID-only lessons keep the existing tutor behavior without this optional check.
-- **Goals → Add a goal → Learning goal** accepts a free-text learning objective, offers local matching and an explicit AI review (**Check with AI**, served by Jev) using the `learning_goal` rubric. Model suggestions remain unchecked until selected. Source, tab and profile changes discard pending local/model results. Job links retain the local flow.
+- **Goals and document skills.** **Find skills** reviews the submitted learning goal, pasted job description or extracted document. Quoted evidence appears in the ordinary skill list. Additional suggestions start unchecked. Editing the source invalidates the review. Job links use local resolution.
+- **Studio.** When a completed run reaches draft review, selecting an output or finishing a text edit checks the saved course context and the draft. Specific editing prompts appear for criteria that need attention. The instructor controls applying the draft.
+- **Search.** Local results appear immediately. The ranking check can reorder retrieved candidates until the learner starts navigating. It uses up to 20 candidates per domain.
+- **Tutor.** After the chosen tutor returns a new reply, the decision service checks the current local lesson text and the last exchange. A grounding concern directs the learner back to the lesson. Opening history does not send old conversations. Assessment, age and tutor access rules apply.
 
 Assist requires a reviewed task-specific evaluation and the operator environment variable `ALEXANDRIA_JEV_APPROVED_TASKS` (comma-separated `job_description,learning_goal,document_claim,studio_review,search,tutor`). This is an operator attestation, not an automatic claim that evaluation passed. Enable only tasks and source languages covered by the approved report. No task is approved by this change. Shadow checks return no model-derived changes to the UI.
 
@@ -54,6 +53,6 @@ cargo run -p alexandria-decisions --example evaluate -- manifest.json taxonomy.j
 
 The manifest fields are `dataset_id`, `provenance`, `split` (`development`, `held_out`, or `synthetic`), `independently_labelled`, `language`, `task`, `taxonomy_digest`, `model`, `rubric_version`, and preselected `thresholds`. Each JSONL example supplies `id`, `source`, `candidates`, human `expected` labels, `baseline` labels, a saved `response` or `record`, and `latency_ms`. Labels contain `skill_id`, `relation`, and nullable canonical `bloom`. Missing responses count as failures and missed positives. Reports contain candidate recall counts, precision/recall counts, necessity errors, Bloom overstatement/absolute error, threshold coverage counts, token usage when available, and latency percentiles. They always return `rollout_approved: false`.
 
-Human held-out data, task/language calibration, measured production latency/cost, and owner rollout approval remain required. Synthetic tests establish contract behavior, not model quality. Live evaluation is a separately configured action; no paid inference or private-data upload was performed during implementation.
+Human held-out data, task/language calibration, measured production latency/cost, and owner rollout approval remain required. The [live English smoke comparison](small-models/02-jev-pin-1-14.md) exercised both pinned versions on three purpose-written descriptions through the system HTTPS client. The Rust client timed out on the test host. Packaged-app transport verification remains open.
 
 API and model references: https://docs.typesafe.ai/api and https://docs.typesafe.ai/models (checked 2026-09-30).

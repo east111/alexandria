@@ -7,7 +7,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { onProfileLocked } from '@/composables/useProfiles'
 import { useGoals } from '@/composables/useGoals'
-import LearningDecisionReview from '@/components/LearningDecisionReview.vue'
+import { useReviewedSkills } from '@/composables/useReviewedSkills'
 import { AppButton, AppInput, AppBadge } from '@/components/ui'
 import type { Goal, GoalTemplate, SkillSuggestion } from '@/types'
 
@@ -37,17 +37,20 @@ let templateGeneration = 0
 // JD path
 const jdMode = ref<'link' | 'paste'>('paste')
 const jdText = ref('')
+const reviewSource = ref('')
 const jdUrl = ref('')
 const suggestions = ref<SkillSuggestion[]>([])
+const visibleSuggestions = useReviewedSkills(reviewSource, () => tab.value === 'learning_goal' ? 'learning_goal' : 'job_description', suggestions)
 const chosen = ref<Set<string>>(new Set())
 const jdLabel = ref('')
 
 let generation = 0
 function clearSuggestions() {
+  reviewSource.value = ''
   generation++
   suggestions.value = []; chosen.value = new Set(); jdLabel.value = ''; error.value = ''; busy.value = false
 }
-watch([jdText, jdUrl, jdMode, tab], clearSuggestions)
+watch([jdText, jdUrl, jdMode, tab], clearSuggestions, { flush: 'sync' })
 const removeProfileListener = onProfileLocked(() => { clearSuggestions(); templateGeneration++; templates.value = []; selectedKey.value = ''; templatesLoading.value = false; templatesError.value = ''; jdText.value = ''; jdUrl.value = '' })
 onBeforeUnmount(() => { generation++; templateGeneration++; removeProfileListener() })
 
@@ -106,6 +109,7 @@ async function addTemplateGoal() {
 }
 
 async function parseJd() {
+  reviewSource.value = ''
   const requestGeneration = ++generation
   busy.value = true
   error.value = ''
@@ -120,6 +124,7 @@ async function parseJd() {
     )
     if (requestGeneration !== generation) return
     suggestions.value = res.suggestions
+    reviewSource.value = tab.value === 'learning_goal' || jdMode.value === 'paste' ? jdText.value : ''
     jdLabel.value = res.label
     // Pre-check strong matches (score >= 0.6).
     chosen.value = new Set(res.suggestions.filter((s) => s.score >= 0.6).map((s) => s.skill_id))
@@ -139,7 +144,7 @@ function toggle(id: string) {
 }
 
 async function addJdGoal() {
-  const ids = suggestions.value.filter((s) => chosen.value.has(s.skill_id)).map((s) => s.skill_id)
+  const ids = visibleSuggestions.value.filter((s) => chosen.value.has(s.skill_id)).map((s) => s.skill_id)
   if (!ids.length) return
   busy.value = true
   try {
@@ -237,13 +242,12 @@ async function addJdGoal() {
         {{ $t('goals.picker.findSkills') }}
       </AppButton>
 
-      <LearningDecisionReview v-if="tab === 'learning_goal' || jdMode === 'paste'" :source="jdText" :task="tab === 'learning_goal' ? 'learning_goal' : 'job_description'" @suggestion="s => { if (!suggestions.some(item => item.skill_id === s.skill_id)) suggestions.push(s) }" />
-      <div v-if="suggestions.length" class="space-y-2">
+      <div v-if="visibleSuggestions.length" class="space-y-2">
         <p class="text-sm text-muted-foreground">
           {{ $t('goals.picker.foundSkills') }}
         </p>
         <label
-          v-for="s in suggestions"
+          v-for="s in visibleSuggestions"
           :key="s.skill_id"
           class="flex items-center gap-3 rounded-lg border border-border p-2.5 text-sm"
         >
@@ -258,6 +262,6 @@ async function addJdGoal() {
       </div>
     </div>
 
-    <p v-if="error" class="text-sm text-error">{{ error }}</p>
+    <p v-if="error && !(visibleSuggestions.length && error === t('goals.picker.noMatchingSkills'))" class="text-sm text-error">{{ error }}</p>
   </div>
 </template>
