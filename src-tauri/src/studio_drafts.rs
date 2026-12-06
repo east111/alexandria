@@ -553,7 +553,7 @@ mod tests {
         .unwrap();
         assert_eq!(kept.value.status, "applied");
         let after = lesson(&conn).unwrap();
-        assert!(after.contains("## Flashcards"));
+        assert!(after.contains("<h2>Flashcards</h2>"));
         assert!(after.contains("<summary>Conditional probability</summary>"));
         assert!(after.contains("<p>The probability of A given that B occurred.</p>"));
 

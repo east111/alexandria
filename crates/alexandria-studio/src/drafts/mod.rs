@@ -745,7 +745,7 @@ mod tests {
         else {
             panic!("flashcards should apply in place");
         };
-        assert!(with_cards.contains("## Flashcards\n\n"));
+        assert!(with_cards.contains("<h2>Flashcards</h2>"));
         assert!(with_cards.contains("<details>\n<summary>Numerator</summary>\n<p>The number of parts taken.</p>\n</details>"));
     }
 

@@ -418,7 +418,7 @@ impl DraftKind {
                 // Each card is a disclosure: the front shows, the back opens
                 // on a tap, with no script and no connection.
                 let mut text = append_to(lesson);
-                text.push_str(&format!("## {flashcards_heading}\n\n"));
+                text.push_str(&format!("<h2>{}</h2>\n", escape_html(flashcards_heading)));
                 for card in draft.cards {
                     text.push_str(&format!(
                         "<details>\n<summary>{}</summary>\n<p>{}</p>\n</details>\n",

@@ -160,7 +160,7 @@ export function courseEditorBackend(options: { fixture?: PackageFixtureName, cmi
         if (kind === 'summary' && element) {
           element.content_inline = `${element.content_inline ?? ''}\n\n## ${labels.summary_heading ?? 'Summary'}`
         } else if (kind === 'flashcards' && element) {
-          element.content_inline = `${element.content_inline ?? ''}\n\n## ${labels.flashcards_heading ?? 'Flashcards'}`
+          element.content_inline = `${element.content_inline ?? ''}\n\n<h2>${labels.flashcards_heading ?? 'Flashcards'}</h2>`
         } else if (kind === 'quiz' && element) {
           const questions = (parsed.questions as { question: string, options: string[], correct_index: number }[]).map((q, index) => ({
             id: `q${index + 1}`,
