@@ -628,6 +628,8 @@ mod tests {
         conn.execute("INSERT INTO integrity_sessions(id) VALUES ('attempt')", [])
             .unwrap();
         assert_eq!(list(conn, T0 + 2).unwrap(), SearchHistory::default());
+        assert!(SettingsStore::set_raw(conn, keys::SEARCH_REMEMBER_RECENT.key, "false").is_err());
+        assert!(SettingsStore::get(conn, keys::SEARCH_REMEMBER_RECENT));
         record(conn, Some("during attempt"), &item("course:s"), T0 + 3).unwrap();
         assert_eq!(clear(conn, T0 + 3).unwrap(), SearchHistory::default());
         restore(conn, &saved, T0 + 4).unwrap();

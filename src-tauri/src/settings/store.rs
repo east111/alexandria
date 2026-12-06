@@ -20,6 +20,10 @@ pub enum SettingsError {
         kind: &'static str,
         value: String,
     },
+    #[error("Turn off search history after the assessment or interview check ends.")]
+    SearchHistoryPaused,
+    #[error("could not check whether search history is paused: {0}")]
+    SearchHistoryGate(alexandria_studio::Error),
     #[error("database error: {0}")]
     Db(#[from] rusqlite::Error),
 }
@@ -209,6 +213,11 @@ fn write_setting(
     if wipe_search {
         conn.execute_batch("SAVEPOINT settings_write")?;
         let res = (|| -> Result<(), SettingsError> {
+            if alexandria_studio::gate::assessment_in_progress(conn)
+                .map_err(SettingsError::SearchHistoryGate)?
+            {
+                return Err(SettingsError::SearchHistoryPaused);
+            }
             upsert_setting(conn, key, value, scope)?;
             crate::search_history::wipe(conn)?;
             Ok(())
