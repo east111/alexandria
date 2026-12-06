@@ -13,7 +13,7 @@ import type { SettingEntry } from '@/composables/useSettings'
  * Unknown commands are recorded, then
  * answered with an empty list (`list_*`, `*_list`) or null.
  */
-export function motionBackend(theme: 'light' | 'dark' = 'light') {
+export function motionBackend(theme: 'light' | 'dark' = 'light', developerBuild = false) {
   const course = (id: string, title: string, kind: 'course' | 'tutorial'): Course => ({
     id, title, kind, description: 'Fixture learning content', author_address: 'stake-instructor', author_name: 'Fixture instructor',
     content_cid: null, thumbnail_cid: null, thumbnail_svg: null, tags: null, skill_ids: ['skill-sorting'],
@@ -44,6 +44,7 @@ export function motionBackend(theme: 'light' | 'dark' = 'light') {
     key, scope, category: '', label: key, description: '', kind, default_value: value, current_value: value, is_default: true,
   })
   const settings: SettingEntry[] = [
+    ...(developerBuild ? [entry('dev.local_decisions_only', 'device', 'bool', 'false')] : []),
     entry('chat.auto_titles', 'sync', 'bool', 'true'),
     entry('learner.targets', 'sync', 'json', JSON.stringify(goals)),
     entry('ui.theme', 'sync', 'string', theme),
@@ -147,6 +148,7 @@ export function motionBackend(theme: 'light' | 'dark' = 'light') {
 
   async function invoke(command: string, args?: Record<string, unknown>): Promise<unknown> {
     switch (command) {
+      case 'dev_seed_catalog': return { enabled: developerBuild, resources: [] }
       case 'search_pack_status': return { state: searchPackReady ? 'ready' : 'absent', size_bytes: 135_137_323 }
       case 'search_pack_install':
         if (!args?.allowMetered) return 'needs_consent'

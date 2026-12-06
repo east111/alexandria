@@ -1,4 +1,8 @@
 {
+  "developer": {
+    "localDecisions": "Utiliser uniquement les décisions locales",
+    "localDecisionsHelp": "Utilisez les règles intégrées d’Alexandria pour les suggestions, le classement des résultats de recherche et les vérifications. Ce profil ne fera plus appel à Jev sur cet appareil."
+  },
   "searchPack": {
     "title": "Pack de recherche sur cet appareil",
     "downloading": "Téléchargement…",

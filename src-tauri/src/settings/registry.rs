@@ -549,6 +549,16 @@ pub mod keys {
         default: || JsonSetting(serde_json::json!({})),
     };
 
+    pub const DEV_LOCAL_DECISIONS_ONLY: SettingKey<bool> = SettingKey {
+        key: "dev.local_decisions_only",
+        scope: Scope::Device,
+        allowed_values: None,
+        category: "Developer",
+        label: "Use local decisions only",
+        description: "Use Alexandria’s built-in logic for features that ordinarily consult Jev.",
+        default: || false,
+    };
+
     /// Whether chat shows what it will send, and to which provider, before
     /// the first message of a chat and whenever that changes. Off by default:
     /// the destination and attachments stay visible in the message box, and
@@ -715,6 +725,8 @@ pub fn all_entries(
         entry!(LEARNER_TARGETS),
         entry!(CHAT_REVIEW_BEFORE_SEND),
         entry!(CHAT_AUTO_TITLES),
+        #[cfg(any(debug_assertions, feature = "dev-seeding"))]
+        entry!(DEV_LOCAL_DECISIONS_ONLY),
         entry!(IDENTITY_LOCAL_DID),
     ]
 }
@@ -789,6 +801,8 @@ pub fn lookup(key: &str) -> Option<KeyMeta> {
     check!(LEARNER_TARGETS);
     check!(CHAT_REVIEW_BEFORE_SEND);
     check!(CHAT_AUTO_TITLES);
+    #[cfg(any(debug_assertions, feature = "dev-seeding"))]
+    check!(DEV_LOCAL_DECISIONS_ONLY);
     check!(IDENTITY_LOCAL_DID);
     None
 }
@@ -855,6 +869,22 @@ mod tests {
         let theme = entries.iter().find(|e| e.key == "ui.theme").unwrap();
         assert_eq!(theme.current_value, "system");
         assert!(theme.is_default);
+    }
+
+    #[test]
+    fn local_decisions_override_is_only_registered_in_development_builds() {
+        let key = keys::DEV_LOCAL_DECISIONS_ONLY.key;
+        let development = cfg!(any(debug_assertions, feature = "dev-seeding"));
+        assert_eq!(
+            lookup_meta(key),
+            development.then_some((Scope::Device, "bool"))
+        );
+        let entries = all_entries(&Default::default());
+        let entry = entries.iter().find(|entry| entry.key == key);
+        assert_eq!(
+            entry.map(|entry| entry.default_value.as_str()),
+            development.then_some("false")
+        );
     }
 
     #[test]

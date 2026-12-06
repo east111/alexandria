@@ -18,6 +18,22 @@ Assist requires a reviewed task-specific evaluation and the operator environment
 
 Profile changes and settings revisions invalidate pending responses. Learning checks verify that candidate definitions still match the bundled snapshot before returning a provider result. Source edits invalidate the visible review. No database lock spans network I/O. Model input excludes credential records and assessment keys.
 
+## Development override
+
+**Settings → Developer → Use local decisions only** bypasses Jev for this app
+profile on this device, including when a key is configured or shadow comparisons
+are enabled. Goals, job descriptions and document claims use local skill
+matching. Search keeps its local order, Studio keeps its normal draft review,
+and the tutor returns the selected model’s reply without a Jev follow-up.
+Switch it off to resume the profile’s saved processing preferences. Production
+app builds use those preferences directly.
+
+Cloud and the monitoring observer each read their own configuration at startup.
+Set `ALEXANDRIA_JEV_MODE=off` for a Cloud deployment to skip the optional review
+of job-description extraction. Set `MONITOR_JEV_MODE=off` for an observer to
+collect relay observations without classifying incidents through Jev. The app
+switch controls only calls originating in the app.
+
 ## Local learning shadow comparisons
 
 Storage is a separate profile opt-in, off for existing and new settings. Enable **Keep local learning shadow comparisons** to retain JD, learning-goal and document-claim comparisons in the SQLCipher profile database (`decision_shadow_samples`). Each sample includes submitted source text, candidate IDs, local matcher suggestions, validated provider response/usage, the source/taxonomy-bound record, and elapsed time. Search, Studio and tutor shadow results are not retained.

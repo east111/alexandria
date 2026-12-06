@@ -3871,6 +3871,8 @@ export type MessageKey =
   | 'settings.assistants.title'
   | 'settings.assistants.unavailable'
   | 'settings.assistants.verifyScope'
+  | 'settings.developer.localDecisions'
+  | 'settings.developer.localDecisionsHelp'
   | 'settings.export.decrypting'
   | 'settings.export.enterPassword'
   | 'settings.export.passwordPlaceholder'
