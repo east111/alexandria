@@ -67,3 +67,16 @@ done
 ```
 
 Replay checks the corpus and request hashes, both model pins and all three answer contracts. It runs `examples/evaluate.rs` on the saved replies. Failed calls count as missed predictions. Record both genuine reports here after capture. The evaluator's confidence cutoffs select predictions and its reports always set `rollout_approved` to false. A claim about model quality still needs independently labelled examples and pre-agreed metric targets.
+
+### Live results, 2026-12-06
+
+The first six Rust requests per version returned transport errors. A read-only request using the same Rust client reproduced a connection timeout on this host. The system HTTPS client authenticated. The owner approved one repeat of the same twelve requests through that client within the original USD 1 total budget. All twelve encoded bodies matched the original request hashes. All twelve responses returned HTTP 200 and named the requested version. Offline replay passed the Choice, Score and Noul contracts for both pins.
+
+| Model report | Expected skills found at 0.50 | Expected skills found at 0.80 | False positives at either cutoff |
+|---|---:|---:|---:|
+| [1.13](../../scripts/jev-fixtures/english-jd-smoke/recordings/jev-1.13.0.report.json) | 4/4 | 3/4 | 0 |
+| [1.14](../../scripts/jev-fixtures/english-jd-smoke/recordings/jev-1.14.0.report.json) | 3/4 | 3/4 | 0 |
+
+On the database-reviewer description, 1.13 marked SQL required at 0.63 confidence. Version 1.14 classified it as mentioned at 0.42. The lexical baseline found four expected skills and one false positive. The development credential was used for this smoke test only. The twelve successful calls reported 10,138 input tokens, an estimated USD 0.000425796 at the published rate. The transport failures supplied no billing information.
+
+The [1.13 capture](../../scripts/jev-fixtures/english-jd-smoke/recordings/jev-1.13.0.capture.jsonl) and [1.14 capture](../../scripts/jev-fixtures/english-jd-smoke/recordings/jev-1.14.0.capture.jsonl) can be replayed offline. Keep the existing 1.13 pin. The three synthetic cases do not justify a version upgrade. A packaged-app transport check and independent task-specific quality evaluation remain open.
