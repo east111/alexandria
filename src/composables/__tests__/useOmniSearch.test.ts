@@ -17,9 +17,19 @@ const mockResults: Record<string, unknown> = {}
 // Every command name the composable invoked, in order.
 const mockInvokedCommands: string[] = []
 
+vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => {} }))
+
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(async (cmd: string) => {
     mockInvokedCommands.push(cmd)
+    if (cmd === 'claim_search_pack_offer') {
+      const bytes = mockResults.claim_search_pack_offer
+      if (bytes) {
+        mockResults.claim_search_pack_offer = null
+        mockResults.list_settings = [{ key: 'ui.search_pack_offer_seen', current_value: 'true' }]
+      }
+      return bytes
+    }
     if (cmd in mockResults) return mockResults[cmd]
     return []
   }),
@@ -54,6 +64,137 @@ beforeEach(() => {
 // ── Tests ──────────────────────────────────────────────────────────
 
 describe('useOmniSearch', () => {
+  function enablePreview(state = 'ready') {
+    mockResults.list_settings = [{ key: 'ui.search_pack_offer_seen', current_value: 'false' }]
+    mockResults.claim_search_pack_offer = state === 'absent' ? 135_137_323 : null
+  }
+
+  const typoResult = {
+    used_meaning: true,
+    hits: [
+      { kind: 'skill', id: 's', title: 'Geometry', layer: 'meaning' },
+      { kind: 'course', id: 'c', title: 'Geometry puzzles', layer: 'keyword' },
+    ],
+    corrected_query: 'Geometry',
+  }
+
+  it('publishes the fused order and correction, then passes the original query to Jev without provenance', async () => {
+    enablePreview()
+    mockResults.list_courses = [{ id: 'c', title: 'Geometry puzzles' }]
+    mockResults.list_skills = [{ id: 'other:skill', name: 'Substring' }]
+    mockResults.meaning_search = typoResult
+    const s = (await freshUseOmniSearch())()
+    s.open()
+    s.setQuery('Geomtery')
+    await waitForDebounce()
+    expect(s.visibleItems.value.map(item => [item.id, item.meaning])).toEqual([['skill:s', true], ['course:c', undefined]])
+    expect(s.correctedQuery.value).toBe('Geometry')
+    expect(s.query.value).toBe('Geomtery')
+    const { invoke } = await import('@tauri-apps/api/core')
+    expect(invoke).toHaveBeenCalledWith('meaning_search', {
+      query: 'Geomtery', substrings: [{ kind: 'skill', id: 'other:skill', title: 'Substring' }],
+    }, expect.anything())
+    expect(invoke).toHaveBeenCalledWith('decision_search', {
+      query: 'Geomtery', candidates: [
+        { id: 'skill:s', title: 'Geometry', description: '' },
+        { id: 'course:c', title: 'Geometry puzzles', description: '' },
+      ],
+    }, expect.anything())
+    expect(s.select()).toBe('/skills/s')
+    expect(s.recents.value[0]).not.toHaveProperty('meaning')
+    expect(s.correctedQuery.value).toBeNull()
+  })
+
+  it.each([false, true])('applies late Jev ranks only before navigation (navigated=%s)', async navigated => {
+    enablePreview()
+    mockResults.list_courses = [{ id: 'c', title: 'Geometry puzzles' }]
+    mockResults.meaning_search = typoResult
+    let finish!: (ranks: unknown) => void
+    mockResults.decision_search = new Promise(resolve => { finish = resolve })
+    const s = (await freshUseOmniSearch())()
+    s.open()
+    s.setQuery('Geomtery')
+    await waitForDebounce()
+    if (navigated) s.navigate(1)
+    finish({ 'course:c': { probabilities: { relevant: 1 } } })
+    await new Promise(done => setTimeout(done, 0))
+    const ids = s.results.value.map(item => item.id)
+    expect(ids).toEqual(navigated ? ['skill:s', 'course:c'] : ['course:c', 'skill:s'])
+    expect(s.results.value.find(item => item.id === 'skill:s')?.meaning).toBe(true)
+    expect(s.select()).toBe('/courses/c')
+  })
+
+  it.each(['absent', 'downloading', 'damaged', 'wrong_revision'])('preserves keyword and substring results when the pack is %s', async state => {
+    enablePreview(state)
+    mockResults.list_skills = [{ id: 's', name: 'Substring' }]
+    mockResults.keyword_search = [{ kind: 'catalog', id: 'k', title: 'Keyword' }]
+    mockResults.meaning_search = { used_meaning: false, corrected_query: null, hits: [] }
+    const s = (await freshUseOmniSearch())()
+    s.open()
+    s.setQuery('x')
+    await waitForDebounce()
+    expect(s.visibleItems.value.map(item => [item.id, item.meaning])).toEqual([['catalog:k', undefined], ['skill:s', undefined]])
+    expect(s.loading.value).toBe(false)
+    expect(s.correctedQuery.value).toBeNull()
+    expect(!!s.packOffer.value).toBe(state === 'absent')
+  })
+
+  it('never invokes meaning search or offers the pack with the production registry', async () => {
+    mockResults.list_settings = []
+    mockResults.meaning_search = typoResult
+    const s = (await freshUseOmniSearch())()
+    s.open()
+    s.setQuery('Geomtery')
+    await waitForDebounce()
+    expect(mockInvokedCommands).not.toContain('meaning_search')
+    expect(mockInvokedCommands).not.toContain('claim_search_pack_offer')
+    expect(s.packOffer.value).toBeNull()
+  })
+
+  it.each(['navigate', 'retype', 'close', 'failure'] as const)('keeps pending meaning work from replacing the current selection after %s', async action => {
+    enablePreview()
+    let resolve!: (result: typeof typoResult) => void
+    let reject!: (err: Error) => void
+    mockResults.meaning_search = new Promise((ok, fail) => { resolve = ok; reject = fail })
+    mockResults.keyword_search = [{ kind: 'skill', id: 'k', title: 'Keyword' }]
+    mockResults.list_skills = [{ id: 's', name: 'Substring' }]
+    const s = (await freshUseOmniSearch())()
+    s.open()
+    s.setQuery('Geomtery')
+    await waitForDebounce()
+    expect(s.visibleItems.value[0]?.title).toBe('Keyword')
+    expect(s.loading.value).toBe(false)
+    if (action === 'navigate') s.navigate(1)
+    if (action === 'retype') s.setQuery('next')
+    if (action === 'close') s.close()
+    if (action === 'failure') reject(new Error('unavailable'))
+    else resolve(typoResult)
+    await new Promise(done => setTimeout(done, 0))
+    expect(s.correctedQuery.value).toBeNull()
+    expect(s.visibleItems.value.find(item => item.meaning)).toBeUndefined()
+    if (action === 'navigate') expect(s.select()).toBe('/skills/s')
+    s.close()
+  })
+
+  it.each(['dismiss', 'close'])('remembers the offer after %s and restart, while another profile can see it', async action => {
+    enablePreview('absent')
+    const s = (await freshUseOmniSearch())()
+    s.open()
+    await vi.waitFor(() => expect(s.packOffer.value?.bytes).toBe(135_137_323))
+    if (action === 'dismiss') s.dismissPackOffer()
+    s.close()
+    const reopened = (await freshUseOmniSearch())()
+    reopened.open()
+    await new Promise(done => setTimeout(done, 0))
+    expect(reopened.packOffer.value).toBeNull()
+    expect(mockInvokedCommands.filter(cmd => cmd === 'claim_search_pack_offer')).toHaveLength(1)
+    reopened.close()
+    enablePreview('absent') // Open a fresh profile database on the same device.
+    const other = (await freshUseOmniSearch())()
+    other.open()
+    await vi.waitFor(() => expect(other.packOffer.value?.stage).toBe('available'))
+  })
+
   it('shows keyword hits in rank order before substring hits and checks the merged candidates', async () => {
     mockResults.keyword_search = [
       { kind: 'course', id: 'c', title: 'Graph theory' },

@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { AppButton } from '@/components/ui'
 import { useModalFocus } from '@/composables/useModalFocus'
 import { useRouter } from 'vue-router'
 import { useOmniSearch } from '@/composables/useOmniSearch'
 import { useKeyboardShortcuts } from '@/composables/useKeyboardShortcuts'
 
 const router = useRouter()
+const { t, locale } = useI18n()
 const { registerAction } = useKeyboardShortcuts()
 const {
   isOpen,
@@ -14,6 +17,11 @@ const {
   selectedIndex,
   visibleItems,
   groupedItems,
+  correctedQuery,
+  packOffer,
+  dismissPackOffer,
+  installOfferedPack,
+  highlight,
   open,
   close,
   setQuery,
@@ -26,6 +34,16 @@ const dialog = ref<HTMLElement | null>(null)
 const layer = useModalFocus(() => isOpen.value, dialog, close)
 const inputRef = ref<HTMLInputElement | null>(null)
 const listRef = ref<HTMLElement | null>(null)
+
+const offerRef = ref<HTMLElement | null>(null)
+const offerSize = computed(() => t('speech.packs.megabytes', {
+  value: new Intl.NumberFormat(locale.value, { maximumFractionDigits: 1 })
+    .format((packOffer.value?.bytes ?? 0) / 1_000_000),
+}))
+
+watch(packOffer, value => {
+  if (!value && isOpen.value && offerRef.value?.contains(document.activeElement)) inputRef.value?.focus()
+})
 
 const showEmptyHint = computed(
   () => isOpen.value && query.value.trim().length === 0 && visibleItems.value.length === 0,
@@ -127,7 +145,7 @@ watch(isOpen, async (val) => {
           <div
             v-if="isOpen"
             ref="dialog"
-            class="card overflow-hidden w-full max-w-[40rem] shadow-lg"
+            class="card max-h-[85dvh] overflow-y-auto w-full max-w-[40rem] shadow-lg"
             role="dialog"
             aria-modal="true"
             :aria-label="$t('omni.ariaLabel')"
@@ -151,6 +169,10 @@ watch(isOpen, async (val) => {
                 esc
               </kbd>
             </div>
+
+            <p v-if="correctedQuery" role="status" class="px-4 pt-3 text-sm text-muted-foreground">
+              {{ t('omni.correctedQuery', { query: correctedQuery }) }}
+            </p>
 
             <!-- Empty hint (no query, no recents) -->
             <div v-if="showEmptyHint" class="px-4 py-8 text-center">
@@ -202,7 +224,8 @@ watch(isOpen, async (val) => {
                         : 'hover:bg-muted/40 text-foreground'
                     "
                     @click="onClickItem(index)"
-                    @mousemove="selectedIndex = index"
+                    @mousemove="highlight(index)"
+                    @focus="highlight(index)"
                   >
                     <span v-if="item.icon" class="text-base flex-shrink-0">{{ item.icon }}</span>
                     <span v-else class="w-4 h-4 flex-shrink-0 text-muted-foreground">
@@ -229,10 +252,27 @@ watch(isOpen, async (val) => {
                         {{ item.subtitle }}
                       </span>
                     </span>
+                    <span v-if="item.meaning && section.key !== 'recent'" class="shrink-0 max-w-[40%] text-end text-xs text-muted-foreground">
+                      {{ t('omni.onDevice') }}
+                    </span>
                   </button>
                 </TransitionGroup>
               </div>
             </div>
+
+            <section v-if="packOffer" ref="offerRef" class="flex flex-wrap items-center gap-2 border-t border-border px-4 py-3" :aria-label="t('settings.searchPack.title')">
+              <p role="status" class="grow basis-52 text-sm text-foreground">
+                <template v-if="packOffer.stage === 'metered'">{{ t('settings.searchPack.metered', { size: offerSize }) }}</template>
+                <template v-else-if="packOffer.stage === 'installing'">{{ t('settings.searchPack.downloading') }}</template>
+                <template v-else>{{ t('omni.packOffer', { size: offerSize }) }}</template>
+              </p>
+              <AppButton :aria-disabled="packOffer.stage === 'installing'" size="sm" @click="installOfferedPack">
+                {{ packOffer.stage === 'metered' ? t('settings.searchPack.useData') : t('speech.packs.download') }}
+              </AppButton>
+              <AppButton variant="outline" size="sm" @click="dismissPackOffer">
+                {{ packOffer.stage === 'available' ? t('omni.noThanks') : t('common.actions.close') }}
+              </AppButton>
+            </section>
 
             <!-- Footer: keyboard hints -->
             <div class="flex items-center justify-between px-4 h-9 border-t border-border text-[11px] text-muted-foreground">

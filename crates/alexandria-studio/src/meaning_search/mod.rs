@@ -37,6 +37,7 @@ pub struct Hit {
 #[derive(Debug, Default, Serialize)]
 pub struct Results {
     pub hits: Vec<Hit>,
+    pub used_meaning: bool,
     pub corrected_query: Option<String>,
 }
 
@@ -116,6 +117,7 @@ fn merge(
         })
         .map(|e| e.title.clone());
     Results {
+        used_meaning: !dense.is_empty(),
         hits,
         corrected_query,
     }

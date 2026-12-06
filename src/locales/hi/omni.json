@@ -10,5 +10,9 @@
   "noResults": "“{query}” के लिए कोई परिणाम नहीं",
   "recent": "हाल के",
   "hintNavigate": "नेविगेट",
-  "hintSelect": "चुनें"
+  "hintSelect": "चुनें",
+  "correctedQuery": "“{query}” के नतीजे दिखाए जा रहे हैं",
+  "onDevice": "इस डिवाइस पर",
+  "packOffer": "शब्दों के अर्थ से खोजने के लिए खोज पैक ({size}) डाउनलोड करें। यह ऑफ़लाइन भी काम करता है।",
+  "noThanks": "नहीं, धन्यवाद"
 }

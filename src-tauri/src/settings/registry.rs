@@ -258,6 +258,16 @@ pub mod keys {
     };
 
     // ── Search ─────────────────────────────────────────────────
+    pub const UI_SEARCH_PACK_OFFER_SEEN: SettingKey<bool> = SettingKey {
+        key: "ui.search_pack_offer_seen",
+        scope: Scope::Device,
+        allowed_values: None,
+        category: "Search",
+        label: "On-device search pack offered",
+        description: "Whether this profile has seen the search pack offer on this device.",
+        default: || false,
+    };
+
     pub const UI_OMNI_RECENTS: SettingKey<JsonSetting> = SettingKey {
         key: "ui.omni_recents",
         scope: Scope::Sync,
@@ -695,6 +705,8 @@ pub fn all_entries(
         entry!(UI_SKILL_GRAPH_VIEW),
         entry!(UI_SKILL_GRAPH_EXPANDED_VIEW),
         entry!(UI_KEYBOARD_SHORTCUTS),
+        #[cfg(feature = "meaning-search-preview")]
+        entry!(UI_SEARCH_PACK_OFFER_SEEN),
         entry!(UI_OMNI_RECENTS),
         entry!(SENTINEL_AI_SCORING),
         entry!(SENTINEL_PASTE_CLASSIFIER),
@@ -771,6 +783,8 @@ pub fn lookup(key: &str) -> Option<KeyMeta> {
     check!(UI_SKILL_GRAPH_VIEW);
     check!(UI_SKILL_GRAPH_EXPANDED_VIEW);
     check!(UI_KEYBOARD_SHORTCUTS);
+    #[cfg(feature = "meaning-search-preview")]
+    check!(UI_SEARCH_PACK_OFFER_SEEN);
     check!(UI_OMNI_RECENTS);
     check!(SENTINEL_AI_SCORING);
     check!(SENTINEL_PASTE_CLASSIFIER);
@@ -884,6 +898,19 @@ mod tests {
         assert_eq!(
             entry.map(|entry| entry.default_value.as_str()),
             development.then_some("false")
+        );
+    }
+
+    #[test]
+    fn palette_offer_is_device_scoped_and_only_registered_in_preview_builds() {
+        let preview = cfg!(feature = "meaning-search-preview");
+        let key = "ui.search_pack_offer_seen";
+        assert_eq!(lookup_meta(key), preview.then_some((Scope::Device, "bool")));
+        let entries = all_entries(&Default::default());
+        let entry = entries.iter().find(|entry| entry.key == key);
+        assert_eq!(
+            entry.map(|entry| entry.default_value.as_str()),
+            preview.then_some("false")
         );
     }
 

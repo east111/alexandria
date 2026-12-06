@@ -10,5 +10,9 @@
   "noResults": "Aucun résultat pour «{query}»",
   "recent": "Récent",
   "hintNavigate": "naviguer",
-  "hintSelect": "sélectionner"
+  "hintSelect": "sélectionner",
+  "correctedQuery": "Résultats pour « {query} »",
+  "onDevice": "Sur cet appareil",
+  "packOffer": "Téléchargez le pack de recherche ({size}) pour rechercher par sens, même hors ligne.",
+  "noThanks": "Non merci"
 }

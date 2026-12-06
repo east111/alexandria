@@ -69,6 +69,7 @@ export const TAURI_COMMANDS = [
   "check_my_username_conflict",
   "check_username_availability",
   "claim_course_completion",
+  "claim_search_pack_offer",
   "claim_username",
   "classroom_approve_member",
   "classroom_archive",

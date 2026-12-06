@@ -128,7 +128,7 @@ if (screen === 'motion') {
   } })
 } else if (screen === 'motion-surfaces' || screen === 'system-settings' || screen === 'main-app') {
   const { motionBackend } = await import('./motionBackend')
-  const backend = motionBackend(params.get('theme') === 'dark' ? 'dark' : 'light', params.has('developer'))
+  const backend = motionBackend(params.get('theme') === 'dark' ? 'dark' : 'light', params.has('developer'), params.get('previewPack'))
   // Backend events: listeners are kept by event name, so the spec can emit.
   const callbacks = new Map<number, (message: unknown) => void>()
   const listeners = new Map<string, number[]>()
