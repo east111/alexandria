@@ -7,6 +7,22 @@ async function bounds(element: Locator) {
   return box!
 }
 
+for (const platform of ['macos', 'android']) {
+  test(`the interview lobby keeps the drag strip only on desktop at 900×600 (${platform})`, async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 600 })
+    await page.goto(`/tests/desktop-ui/?screen=call&lobby=true&platform=${platform}`)
+    await expect(page.getByRole('button', { name: 'Start interview' })).toBeVisible({ timeout: 15_000 })
+    const dragStrip = page.locator('[data-tauri-drag-region="deep"]')
+    if (platform === 'macos') {
+      await expect(page.getByRole('banner')).toHaveAttribute('data-tauri-drag-region', 'deep')
+      await expect(dragStrip).toHaveCount(1)
+    } else {
+      await expect(page.getByRole('button', { name: 'Open search' })).toBeHidden()
+      await expect(dragStrip).toHaveCount(0)
+    }
+  })
+}
+
 for (const seat of ['own', 'panel'] as const) {
   for (const theme of ['light', 'dark'] as const) {
     for (const viewport of [PHONE, SMALL_PHONE]) {
