@@ -23,6 +23,7 @@ pub mod example_courses;
 pub(crate) mod exchange_requests;
 pub mod goals;
 pub mod guardian_approval;
+mod interview_choices;
 pub mod interview_panel;
 #[cfg(test)]
 mod json_limit_boundaries;
