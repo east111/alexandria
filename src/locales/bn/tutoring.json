@@ -124,9 +124,9 @@
     "dismiss": "খারিজ করুন",
     "selfPreviewAlt": "আপনার প্রিভিউ",
     "peerVideoAlt": "{name}-এর ভিডিও",
-    "endedDescription": "This session has ended. Empty rooms close automatically after five minutes. Ask the host for a new session invite.",
-    "notJoinedTitle": "You are not in this session",
-    "notJoinedDescription": "Join with a current invite to take part. Your camera and microphone turn on when you join."
+    "endedDescription": "এই সেশন শেষ হয়েছে। খালি রুম পাঁচ মিনিট পরে নিজে থেকে বন্ধ হয়। হোস্টের কাছে নতুন সেশনের আমন্ত্রণ চান।",
+    "notJoinedTitle": "আপনি এই সেশনে নেই",
+    "notJoinedDescription": "অংশ নিতে বর্তমান আমন্ত্রণ দিয়ে যোগ দিন। যোগ দিলে আপনার ক্যামেরা ও মাইক্রোফোন চালু হবে।"
   },
   "controls": {
     "mute": "মিউট করুন",
