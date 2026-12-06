@@ -16,5 +16,12 @@
   "course": "Cursos",
   "catalog": "Catálogo público",
   "classroom": "Aulas",
-  "resultCount": "{count} resultado | {count} resultados"
+  "resultCount": "{count} resultado | {count} resultados",
+  "clearAll": "Borrar todo",
+  "removeLabel": "Quitar «{title}» de las búsquedas recientes",
+  "removed": "Se quitó «{title}» de las búsquedas recientes",
+  "cleared": "Historial de búsqueda borrado",
+  "undo": "Deshacer",
+  "hintRemove": "quitar",
+  "deviceOnly": "Solo en este dispositivo"
 }

@@ -16,5 +16,12 @@
   "course": "Cours",
   "catalog": "Catalogue public",
   "classroom": "Salles de classe",
-  "resultCount": "{count} résultat | {count} résultats"
+  "resultCount": "{count} résultat | {count} résultats",
+  "clearAll": "Tout effacer",
+  "removeLabel": "Retirer «{title}» des recherches récentes",
+  "removed": "«{title}» retiré des recherches récentes",
+  "cleared": "Historique de recherche effacé",
+  "undo": "Annuler",
+  "hintRemove": "retirer",
+  "deviceOnly": "Sur cet appareil uniquement"
 }
