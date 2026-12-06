@@ -99,8 +99,9 @@ Select **×** beside an entry to remove it, or highlight it and press
 **Clear all** clears both groups. Choose **Undo** within six seconds, while the
 palette is still open, to restore them. Your encrypted profile database keeps
 up to 20 searches and eight opened items on this device. Entries expire after
-90 days without use. During an assessment, the palette hides saved history
-and pauses recording. To turn remembering off, open
+90 days without use. During an assessment or interview check, the palette hides
+saved entries and pauses recording. Your earlier history is available again
+when the check ends. To clear it or turn remembering off, open
 [Settings → Security & Privacy → Privacy](settings.md#search-history).
 
 ## Starting over
