@@ -1133,7 +1133,7 @@ mod tests {
             !history_read.load(Ordering::Relaxed),
             "chat read palette history"
         );
-        for message in started.request.messages {
+        for message in &started.request.messages {
             assert!(!message.content.contains("Private palette"));
         }
     }
