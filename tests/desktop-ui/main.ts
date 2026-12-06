@@ -128,7 +128,13 @@ if (screen === 'motion') {
   } })
 } else if (screen === 'motion-surfaces' || screen === 'main-app') {
   const { motionBackend } = await import('./motionBackend')
-  const backend = motionBackend(params.get('theme') === 'dark' ? 'dark' : 'light')
+  const { withSearchHistory } = await import('./searchHistoryBackend')
+  // `?history=some|none` puts the search history store and its switch over
+  // the backend, seeded with a few rows or none.
+  const history = params.get('history')
+  const surfaces = motionBackend(params.get('theme') === 'dark' ? 'dark' : 'light')
+  const searchHistory = history === 'some' || history === 'none' ? withSearchHistory(surfaces, history) : null
+  const backend = { ...surfaces, invoke: searchHistory?.invoke ?? surfaces.invoke }
   // Backend events: listeners are kept by event name, so the spec can emit.
   const callbacks = new Map<number, (message: unknown) => void>()
   const listeners = new Map<string, number[]>()
@@ -194,6 +200,7 @@ if (screen === 'motion') {
     notify: (kind: AppNotification['kind']) => emit('notifications:new', { session, row: backend.notify(kind) }),
     removeNotification: (kind: AppNotification['kind']) => emit('notifications:changed', { session, unread: backend.removeNotification(kind) }),
   } })
+  if (searchHistory) Object.assign(window, { searchHistoryFixture: { calls: searchHistory.calls, list: searchHistory.list } })
 } else if (screen === 'activity-log') {
   // The real activity log page over an in-memory log. `?records=<n>` seeds n
   // launches instead of the four mixed records. Calls are recorded.

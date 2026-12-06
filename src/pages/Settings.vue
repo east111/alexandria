@@ -36,6 +36,7 @@ import OrganisationsSettings from '@/components/organisations/OrganisationsSetti
 import CloudOriginField from '@/components/settings/CloudOriginField.vue'
 import IntegrityHistorySection from '@/components/integrity/IntegrityHistorySection.vue'
 import AssistantAccessPanel from '@/components/settings/AssistantAccessPanel.vue'
+import SearchHistoryPrivacy from '@/components/settings/SearchHistoryPrivacy.vue'
 import LanguageSelector from '@/components/settings/LanguageSelector.vue'
 import type { SettingsSectionId } from '@/composables/useSettingsModal'
 import type { Identity, PluginSettingsIndexEntry, SeedCatalog } from '@/types'
@@ -60,6 +61,9 @@ interface SectionMeta {
   desc: string
   /** Free-text terms the search box matches against, beyond label/desc. */
   keywords: string[]
+  /** Groups a search can land on: when every search term occurs in one of
+   *  these, opening the section scrolls to that group (`?group=<id>`). */
+  groups?: { id: string, keywords: string[] }[]
 }
 const developerEnabled = ref(false)
 // Heroicons outline paths (24px, stroke), one per settings section.
@@ -85,7 +89,9 @@ const SECTIONS = computed<SectionMeta[]>(() => [
   { id: 'account', label: t('settings.nav.sections.account.label'), desc: t('settings.nav.sections.account.desc'),
     keywords: ['display name', 'bio', 'stake address', 'payment address', 'peer id', 'profile hash', 'publish', 'did'] },
   { id: 'security', label: t('settings.nav.sections.security.label'), desc: t('settings.nav.sections.security.desc'),
-    keywords: ['recovery phrase', 'mnemonic', 'export', 'seed', 'lock wallet', 'vault', 'biometric', 'touch id', 'face id', 'password'] },
+    keywords: ['recovery phrase', 'mnemonic', 'export', 'seed', 'lock wallet', 'vault', 'biometric', 'touch id', 'face id', 'password',
+               'search history', 'recent searches', 'clear'],
+    groups: [{ id: 'privacy', keywords: ['privacy', 'search history', 'recent searches', 'clear'] }] },
   { id: 'personalization', label: t('settings.nav.sections.personalization.label'), desc: t('settings.nav.sections.personalization.desc'),
     keywords: ['language', 'locale', 'translation', 'idioma', 'langue', 'भाषा', 'motion', 'animation', 'reduced', 'theme', 'light', 'dark', 'system', 'appearance', 'keyboard shortcuts', 'keybindings', 'hotkeys'] },
   { id: 'system', label: t('settings.nav.sections.system.label'), desc: t('settings.nav.sections.system.desc'),
@@ -163,10 +169,17 @@ function matchedKeywords(s: SectionMeta): string[] {
   return s.keywords.filter((k) => terms.some((t) => k.toLowerCase().includes(t))).slice(0, 4)
 }
 
+/** The group of `s` the current search lands on, if any. */
+function matchedGroup(s: SectionMeta): string | undefined {
+  const terms = searchTerms(searchQuery.value)
+  if (!terms.length) return undefined
+  return s.groups?.find((g) => matchesAllTerms(g.keywords, terms))?.id
+}
+
 function onSearchEnter() {
   const first = filteredSections.value[0]
   if (first) {
-    setSection(first.id)
+    setSection(first.id, matchedGroup(first))
     return
   }
   const plugin = pluginResults.value[0]
@@ -182,9 +195,9 @@ const activeSection = computed<SettingsSectionId>(() => {
     : 'account'
 })
 
-function setSection(id: SettingsSectionId) {
-  if (route.params.section === id && !activePluginCid.value) return
-  void router.push(`/settings/${id}`)
+function setSection(id: SettingsSectionId, group?: string) {
+  if (route.params.section === id && !activePluginCid.value && route.query.group === group) return
+  void router.push({ path: `/settings/${id}`, query: group ? { group } : {} })
 }
 
 /** `/settings/plugins/:cid` — one plugin's settings page inside the shell. */
@@ -201,12 +214,24 @@ const navigationHeading = ref<HTMLElement | null>(null)
 // The new section settles in where the old one stood; focus and scroll
 // never wait for it.
 const settleSection = useSettleIn()
-watch(() => [route.params.section, route.params.cid], async () => {
+// `?group=<id>` (a search that named a group) scrolls to that group instead
+// of the top of the section.
+function revealGroup(): boolean {
+  const group = typeof route.query.group === 'string' ? route.query.group : null
+  const el = group ? contentScroll.value?.querySelector<HTMLElement>(`[data-settings-group="${CSS.escape(group)}"]`) : null
+  el?.scrollIntoView({ block: 'start' })
+  return Boolean(el)
+}
+watch(() => [route.params.section, route.params.cid, route.query.group], async () => {
   await nextTick()
-  contentScroll.value?.scrollTo?.({ top: 0 })
+  if (!revealGroup()) contentScroll.value?.scrollTo?.({ top: 0 })
   if (showingSection.value) sectionHeading.value?.focus({ preventScroll: true })
   else navigationHeading.value?.focus({ preventScroll: true })
   settleSection(showingSection.value ? contentScroll.value : null)
+})
+onMounted(async () => {
+  await nextTick()
+  revealGroup()
 })
 
 // ---- Profile ----
@@ -539,8 +564,8 @@ async function copyText(value: string | undefined | null) {
   }
 }
 
-function onSectionClick(id: SettingsSectionId) {
-  setSection(id)
+function onSectionClick(s: SectionMeta) {
+  setSection(s.id, matchedGroup(s))
 }
 </script>
 
@@ -588,7 +613,7 @@ function onSectionClick(id: SettingsSectionId) {
                   class="settings-nav-item pressable selection-indicator"
                   :class="{ 'settings-nav-item--active': activeSection === s.id && showingSection }"
                   :aria-current="activeSection === s.id && showingSection ? 'page' : undefined"
-                  @click="onSectionClick(s.id)"
+                  @click="onSectionClick(s)"
                 >
                   <span class="settings-nav-icon" aria-hidden="true">
                     <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75">
@@ -861,6 +886,11 @@ function onSectionClick(id: SettingsSectionId) {
                         {{ biometricDiagnostics }}
                       </p>
                     </div>
+                  </div>
+
+                  <div data-settings-group="privacy" class="scroll-mt-4">
+                    <h4 class="settings-group-title">{{ $t('settings.security.privacyTitle') }}</h4>
+                    <SearchHistoryPrivacy />
                   </div>
                 </template>
 
