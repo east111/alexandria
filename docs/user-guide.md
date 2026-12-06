@@ -89,6 +89,21 @@ scored) are kept in the profile's database. Open them from the avatar menu →
 **Activity log**: you can export them as a signed file of standard xAPI
 statements, delete some or all of them, and see any record a recipient refused.
 
+### Search history
+
+Open the search palette with the field empty. **Recent searches** repeats a search
+you previously opened a result from. **Jump back in** opens the item itself.
+Select **×** beside an entry to remove it, or highlight it and press
+**Shift+Delete** or **Shift+Backspace**. Removing one entry is immediate.
+
+**Clear all** clears both groups. Choose **Undo** within six seconds, while the
+palette is still open, to restore them. Your encrypted profile database keeps
+up to 20 searches and eight opened items on this device. Entries expire after
+90 days without use. During an assessment or interview check, the palette hides
+saved entries and pauses recording. Your earlier history is available again
+when the check ends. To clear it or turn remembering off, open
+[Settings → Security & Privacy → Privacy](settings.md#search-history).
+
 ## Starting over
 
 Delete one profile from the picker. To wipe **every** profile on the device:

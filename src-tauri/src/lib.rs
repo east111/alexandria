@@ -23,6 +23,7 @@ pub mod example_courses;
 pub(crate) mod exchange_requests;
 pub mod goals;
 pub mod guardian_approval;
+mod interview_choices;
 pub mod interview_panel;
 #[cfg(test)]
 mod json_limit_boundaries;
@@ -43,6 +44,7 @@ pub mod plugins;
 pub mod profile;
 pub mod ratelimit;
 pub mod record_sending;
+pub mod search_history;
 pub mod sentinel;
 pub mod settings;
 pub mod speech;
@@ -876,6 +878,13 @@ pub fn run() {
                 let _ = w.set_focus();
             }
         }));
+
+    // Haptics run on iOS only (a success tap on lesson completion and a
+    // selection tick on tab change; `src/composables/useHaptics.ts`). The
+    // plugin's Android success pattern ignores the system Touch feedback
+    // setting, so Android does not load it.
+    #[cfg(target_os = "ios")]
+    let builder = builder.plugin(tauri_plugin_haptics::init());
 
     // macOS uses the system menu bar. Windows and Linux use the in-app
     // navigation without adding a native menu strip to the window.
@@ -1715,6 +1724,11 @@ pub fn run() {
             commands::cli_install::cli_install,
             commands::cli_install::cli_uninstall,
             // App settings (per-profile, scope=sync|device)
+            commands::search_history::search_history_list,
+            commands::search_history::search_history_record,
+            commands::search_history::search_history_delete,
+            commands::search_history::search_history_clear,
+            commands::search_history::search_history_restore,
             commands::settings::list_settings,
             commands::settings::set_setting,
             commands::settings::reset_setting,
@@ -1782,6 +1796,11 @@ pub fn run() {
             commands::enrollment::restart_course,
             commands::enrollment::update_progress,
             commands::enrollment::get_progress,
+            commands::enrollment::resume_lesson,
+            commands::enrollment::record_last_lesson,
+            commands::enrollment::save_reading_position,
+            commands::enrollment::get_reading_position,
+            commands::enrollment::clear_reading_position,
             commands::enrollment::record_element_submission,
             commands::enrollment::get_element_submission,
             // Standards package launches (package scheme)
@@ -2127,6 +2146,7 @@ pub fn run() {
             commands::interview::interview_list,
             commands::interview::interview_get,
             commands::interview::interview_record_consent,
+            commands::interview::interview_receive_consent,
             commands::interview::interview_append_transcript,
             commands::interview::interview_recommend_followups,
             commands::interview::interview_set_followup_status,
@@ -2192,6 +2212,7 @@ pub fn run() {
             commands::tutoring::tutoring_send_chat,
             commands::tutoring::tutoring_send_transcript,
             commands::tutoring::tutoring_send_interview_signal,
+            commands::tutoring::tutoring_send_interview_consent,
             commands::tutoring::sentinel_voice_listen,
             commands::tutoring::sentinel_voice_stop,
             commands::tutoring::tutoring_status,
@@ -2199,6 +2220,8 @@ pub fn run() {
             commands::tutoring::tutoring_list_sessions,
             commands::tutoring::tutoring_check_devices,
             commands::tutoring::tutoring_list_devices,
+            commands::tutoring::tutoring_test_speaker,
+            commands::tutoring::tutoring_open_media_settings,
             commands::tutoring::tutoring_get_audio_level,
             commands::tutoring::tutoring_diagnostics,
             // Classrooms
@@ -2265,6 +2288,7 @@ pub fn run() {
             commands::interview_panel::interview_panel_check_link,
             commands::interview_panel::interview_panel_open,
             commands::interview_panel::interview_panel_status,
+            commands::interview_panel::interview_panel_seats,
             commands::interview_panel::interview_panel_set_room,
             commands::interview_panel::interview_panel_scorecard,
             commands::hiring::hiring_interview_room,

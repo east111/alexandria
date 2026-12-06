@@ -7,7 +7,6 @@ import { useAccountStatus } from '@/composables/useAccountStatus'
 import { initTheme, initThemeFromSettings } from '@/composables/useTheme'
 import { initLocaleFromSettings } from '@/composables/useLocale'
 import { initShortcutsFromSettings } from '@/composables/useKeyboardShortcuts'
-import { initOmniRecentsFromSettings } from '@/composables/useOmniSearch'
 import { initSentinelFlagsFromSettings, useSentinel } from '@/composables/useSentinel'
 import { initUpdateCheck } from '@/composables/useAppUpdate'
 import { clearSettingsCache, useSettings } from '@/composables/useSettings'
@@ -165,7 +164,6 @@ async function hydrateProfileScopedState() {
       initThemeFromSettings(),
       initLocaleFromSettings(),
       initShortcutsFromSettings(),
-      initOmniRecentsFromSettings(),
       initSentinelFlagsFromSettings(),
       hydrateBehavioralProfile(),
     ])
@@ -267,7 +265,7 @@ onUnmounted(() => {
   <AppLockScreen v-if="showLockScreen" :state="lockState === 'failed' ? 'failed' : 'locking'" @retry="retryLock" />
   <AppStartupStatus v-else-if="!ready" />
   <component v-else :is="layout">
-    <router-view />
+    <router-view :key="route.name === 'interview-room' || route.name === 'interview-session' || route.name === 'panel-session' ? route.path : undefined" />
   </component>
 
   <!-- Signed-update prompt; self-hides until a check finds an update. -->

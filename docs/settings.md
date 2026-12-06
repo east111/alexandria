@@ -30,6 +30,21 @@ selector, and individual resource checkboxes. Selections persist across filters;
 the scrolling content, above the app's bottom navigation. Results are expandable,
 and resetting still requires reviewing affected data and checking confirmation.
 
+## Search history
+
+Under **Security & Privacy → Privacy**, **Remember recent searches** is on by
+default for each profile on this device. Switching it off asks for confirmation
+if the profile has saved history. Confirming erases the saved searches and opened
+items. Turning it on again starts with an empty history.
+
+During an assessment or interview check, Alexandria hides saved history and
+pauses recording. Wait until the check ends to clear history or turn remembering
+off. The saved entries and your preference are preserved during the check.
+
+To empty the history and keep remembering future searches, choose **Clear search
+history** and confirm. This is permanent. For individual removal or a six-second
+Undo after clearing both groups, use the [search palette](user-guide.md#search-history).
+
 ## How it works
 
 ```
@@ -190,5 +205,5 @@ All of these now live in one table, with one API, with sync.
 - Frontend composable — `src/composables/useSettings.ts`
 - Frontend hydration hooks (called after profile unlock) —
   `useTheme.initThemeFromSettings`, `useKeyboardShortcuts.initShortcutsFromSettings`,
-  `useOmniSearch.initOmniRecentsFromSettings`, `useSentinel.initSentinelFlagsFromSettings`
+  `useSentinel.initSentinelFlagsFromSettings`
 - "All settings" panel — `src/components/settings/AdvancedSettingsPanel.vue`

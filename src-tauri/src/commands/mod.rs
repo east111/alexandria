@@ -67,6 +67,7 @@ pub mod profile;
 pub mod record_destinations;
 pub mod reputation;
 pub mod role_assessment;
+pub mod search_history;
 pub mod search_pack;
 pub mod sentinel_display;
 pub mod sentinel_environment;

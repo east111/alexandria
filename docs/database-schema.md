@@ -9,8 +9,8 @@ Status: live
 > it with `--check` to see whether this file is stale.
 
 **Engine**: SQLCipher (rusqlite, `bundled-sqlcipher`) — each profile is its own encrypted database, opened with `PRAGMA key`.
-**Schema**: 60 migrations from a baseline, family `alexandria.profile`, epoch 1.
-**Objects**: 162 tables, 141 indexes, 2 views, 26 triggers.
+**Schema**: 67 migrations from a baseline, family `alexandria.profile`, epoch 1.
+**Objects**: 165 tables, 143 indexes, 2 views, 28 triggers.
 
 ---
 
@@ -79,10 +79,17 @@ and requires a database's history to be an exact prefix of this list:
 54. `guardian_approval_subjects`
 55. `unit_statement_outbox`
 56. `status_list_documents`
+57. `interview_panel_sent_scorecard`
+58. `search_history`
+59. `enrollment_last_lesson`
+60. `interview_consent_provenance`
 61. `chat_message_cached_input`
 62. `chat_title_origin`
+63. `reading_positions`
 64. `ranked_keyword_search`
 65. `meaning_search_vectors`
+66. `enrollment_bookmarks`
+67. `authenticated_interview_choices`
 
 A database is stamped with its schema family before any normal query runs:
 
@@ -330,7 +337,7 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `signature` TEXT — Ed25519 signature
 - `applied_at` TEXT NOT NULL default `datetime('now')`
 
-### Courses and learning (9)
+### Courses and learning (11)
 
 #### `catalog`
 
@@ -431,6 +438,12 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `skill_id` TEXT PK → `skills.id`
 - `weight` REAL NOT NULL default `1.0`
 
+#### `enrollment_bookmarks`
+
+- `id` TEXT PK → `enrollments.id`
+- `element_id` TEXT
+- `updated_at` TEXT NOT NULL
+
 #### `enrollments`
 
 - `id` TEXT PK — blake2b(stake_address + course_id)
@@ -442,6 +455,14 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `course_document_cid` TEXT
 - `course_document_version` INTEGER
 - `completion_policy_json` TEXT
+- `last_element_id` TEXT
+
+#### `reading_positions`
+
+- `course_id` TEXT PK → `courses.id`
+- `element_id` TEXT PK → `course_elements.id`
+- `scroll_top` REAL NOT NULL
+- `updated_at` TEXT NOT NULL default `datetime('now')`
 
 #### `video_chapters`
 
@@ -1283,6 +1304,11 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `consented_at` TEXT
 - `revoked_at` TEXT
 - `created_at` TEXT NOT NULL default `datetime('now')`
+- `consent_voice` INTEGER NOT NULL default `0`
+- `consent_source` TEXT
+- `member_id` TEXT
+- `this_device` INTEGER NOT NULL default `0`
+- `consent_message_ms` INTEGER
 
 #### `interview_sessions`
 
@@ -1309,6 +1335,9 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `cloud_panelist_id` TEXT
 - `cloud_panel_token` TEXT
 - `cloud_org` TEXT
+- `sent_scorecard_json` TEXT
+- `sent_scorecard_at` TEXT
+- `consent_opening` TEXT
 
 #### `interview_transcript_segments`
 
@@ -1635,6 +1664,22 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `value` TEXT NOT NULL
 - `updated_at` TEXT NOT NULL default `datetime('now')`
 - `scope` TEXT NOT NULL default `'sync'`
+
+### Search history (1)
+
+#### `search_history`
+
+- `id` TEXT PK
+- `entry` TEXT NOT NULL
+- `surface` TEXT
+- `query` TEXT
+- `query_key` TEXT
+- `item_kind` TEXT
+- `title` TEXT
+- `subtitle` TEXT
+- `icon` TEXT
+- `route` TEXT
+- `used_at` INTEGER NOT NULL
 
 ### Instructor studio (5)
 
@@ -2079,7 +2124,7 @@ WHERE d.kind <> 'classroom' OR (r.status = 'active' AND EXISTS (
 ));
 ```
 
-Triggers: `chat_message_search_delete`, `chat_message_search_insert`, `chat_message_search_update`, `completion_request_existing_journal`, `completion_request_journal_handoff`, `invalidate_meaning_vector`, `keyword_catalog_delete`, `keyword_catalog_insert`, `keyword_catalog_update`, `keyword_classroom_delete`, `keyword_classroom_insert`, `keyword_classroom_update`, `keyword_course_delete`, `keyword_course_insert`, `keyword_course_update`, `keyword_document_delete`, `keyword_document_insert`, `keyword_document_update`, `keyword_skill_delete`, `keyword_skill_insert`, `keyword_skill_update`, `package_element_never_graded`, `package_element_never_skill_tagged`, `package_element_no_grading_insert`, `package_element_no_grading_update`, `snapshot_submission_checkpoint`.
+Triggers: `chat_message_search_delete`, `chat_message_search_insert`, `chat_message_search_update`, `completion_request_existing_journal`, `completion_request_journal_handoff`, `invalidate_meaning_vector`, `keyword_catalog_delete`, `keyword_catalog_insert`, `keyword_catalog_update`, `keyword_classroom_delete`, `keyword_classroom_insert`, `keyword_classroom_update`, `keyword_course_delete`, `keyword_course_insert`, `keyword_course_update`, `keyword_document_delete`, `keyword_document_insert`, `keyword_document_update`, `keyword_skill_delete`, `keyword_skill_insert`, `keyword_skill_update`, `package_element_never_graded`, `package_element_never_skill_tagged`, `package_element_no_grading_insert`, `package_element_no_grading_update`, `reading_position_on_completed_insert`, `reading_position_on_completed_update`, `snapshot_submission_checkpoint`.
 
 ---
 
@@ -2150,6 +2195,7 @@ erDiagram
     course_elements ||--o{ element_skill_tags : element_id
     enrollments ||--o{ element_submissions : enrollment_id
     course_elements ||--o{ element_submissions : element_id
+    enrollments ||--o{ enrollment_bookmarks : id
     courses ||--o{ enrollments : course_id
     guardian_links ||--o{ guardian_activity_rows : link_id
     guardian_links ||--o{ guardian_approval_deliveries : link_id
@@ -2185,6 +2231,8 @@ erDiagram
     enrollments ||--o{ package_attempts : enrollment_id
     package_attempts ||--o{ package_sequencing_state : attempt_id
     plugin_installed ||--o{ plugin_dependencies : plugin_cid
+    course_elements ||--o{ reading_positions : element_id
+    courses ||--o{ reading_positions : course_id
     record_destination_requests ||--o{ record_destination_request_secrets : request_id
     guardian_approval_requests ||--o{ record_destination_requests : request_id
     record_destinations ||--o{ record_destination_secrets : recipient_id
