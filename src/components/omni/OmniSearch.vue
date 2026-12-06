@@ -82,9 +82,8 @@ function flatIndexFor(groupType: string, itemId: string): number {
 }
 
 /**
- * What the list shows: results grouped by type while there is a query, or the
- * recents as one untitled section. Each row carries its place in the whole
- * list, which keyboard selection and clicks share.
+ * Each row carries its place in the displayed order, shared by clicks and
+ * keyboard selection across ranked results, domain groups and recents.
  */
 const sections = computed(() => query.value.length > 0
   ? groupedItems.value.map(group => ({
@@ -208,7 +207,7 @@ watch(isOpen, async (val) => {
                     <span v-if="item.icon" class="text-base flex-shrink-0">{{ item.icon }}</span>
                     <span v-else class="w-4 h-4 flex-shrink-0 text-muted-foreground">
                       <!-- Recent: a clock. Results: their domain icon. -->
-                      <svg v-if="!section.label" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                      <svg v-if="section.key === 'recent'" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                         <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
                       </svg>
                       <svg v-else-if="item.type === 'skill'" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">

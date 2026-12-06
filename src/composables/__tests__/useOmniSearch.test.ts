@@ -54,6 +54,83 @@ beforeEach(() => {
 // ── Tests ──────────────────────────────────────────────────────────
 
 describe('useOmniSearch', () => {
+  it('shows keyword hits in rank order before substring hits and checks the merged candidates', async () => {
+    mockResults.keyword_search = [
+      { kind: 'course', id: 'c', title: 'Graph theory' },
+      { kind: 'skill', id: 's', title: 'Graph traversal' },
+    ]
+    mockResults.list_courses = [{ id: 'c', title: 'Graph theory' }]
+    mockResults.list_skills = [{ id: 'extra', name: 'Paragraphs' }]
+    const s = (await freshUseOmniSearch())()
+    s.setQuery('graph')
+    await waitForDebounce()
+    const expected = ['course:c', 'skill:s', 'skill:extra']
+    expect(s.visibleItems.value.map(item => item.id)).toEqual(expected)
+    expect(s.groupedItems.value.flatMap(group => group.items.map(item => item.id))).toEqual(expected)
+    const { invoke } = await import('@tauri-apps/api/core')
+    expect(invoke).toHaveBeenCalledWith('decision_search', {
+      query: 'graph', candidates: [
+        { id: 'course:c', title: 'Graph theory', description: '' },
+        { id: 'skill:s', title: 'Graph traversal', description: '' },
+        { id: 'skill:extra', title: 'Paragraphs', description: '' },
+      ],
+    }, expect.anything())
+  })
+
+  it('finds announced courses before installation and opens a shared course route only once', async () => {
+    mockResults.keyword_search = [
+      { kind: 'catalog', id: 'remote', title: 'Remote course' },
+      { kind: 'catalog', id: 'local', title: 'Local course' },
+      { kind: 'course', id: 'local', title: 'Local course' },
+    ]
+    mockResults.list_courses = [{ id: 'local', title: 'Local course' }]
+    const s = (await freshUseOmniSearch())()
+    s.setQuery('rem loc')
+    await waitForDebounce()
+    expect(s.visibleItems.value.map(item => item.route)).toEqual(['/courses/remote', '/courses/local'])
+  })
+
+  it('keeps substring results usable while keyword search is pending or unavailable', async () => {
+    let reject!: (error: Error) => void
+    mockResults.keyword_search = new Promise((_, fail) => { reject = fail })
+    mockResults.list_courses = [{ id: 'c', title: 'Micrographs' }]
+    const s = (await freshUseOmniSearch())()
+    s.setQuery('graph')
+    await waitForDebounce()
+    const fallback = [{ id: 'course:c', type: 'course', title: 'Micrographs', route: '/courses/c', subtitle: undefined }]
+    expect(s.loading.value).toBe(false)
+    expect(s.visibleItems.value).toEqual(fallback)
+    reject(new Error('index unavailable'))
+    await vi.waitFor(() => expect(mockInvokedCommands).toContain('decision_search'))
+    expect(s.visibleItems.value).toEqual(fallback)
+    expect(s.groupedItems.value.map(group => group.type)).toEqual(['course'])
+  })
+
+  it('applies optional relevance scores to the merged local results', async () => {
+    mockResults.keyword_search = [{ kind: 'skill', id: 'algebra', title: 'Algebra' }]
+    mockResults.list_courses = [{ id: 'geo', title: 'Geometry' }]
+    mockResults.decision_search = { 'course:geo': { probabilities: { relevant: 1 } } }
+    const s = (await freshUseOmniSearch())()
+    s.setQuery('geo')
+    await waitForDebounce()
+    expect(s.visibleItems.value.map(item => item.id)).toEqual(['course:geo', 'skill:algebra'])
+  })
+
+  it('discards a late keyword result after the learner types another query', async () => {
+    let resolve!: (hits: unknown[]) => void
+    mockResults.keyword_search = new Promise(done => { resolve = done })
+    mockResults.list_skills = [{ id: 'one', name: 'Graphs' }]
+    const s = (await freshUseOmniSearch())()
+    s.setQuery('graph')
+    await waitForDebounce()
+    mockResults.keyword_search = []
+    mockResults.list_skills = [{ id: 'two', name: 'Painting' }]
+    s.setQuery('paint')
+    resolve([{ kind: 'skill', id: 'late', title: 'Linear algebra' }])
+    await waitForDebounce()
+    expect(s.visibleItems.value.map(item => item.id)).toEqual(['skill:two'])
+  })
+
   it('starts closed, empty', async () => {
     const s = (await freshUseOmniSearch())()
     expect(s.isOpen.value).toBe(false)

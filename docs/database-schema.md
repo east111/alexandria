@@ -9,8 +9,8 @@ Status: live
 > it with `--check` to see whether this file is stale.
 
 **Engine**: SQLCipher (rusqlite, `bundled-sqlcipher`) — each profile is its own encrypted database, opened with `PRAGMA key`.
-**Schema**: 57 migrations from a baseline, family `alexandria.profile`, epoch 1.
-**Objects**: 159 tables, 141 indexes, 1 view, 10 triggers.
+**Schema**: 58 migrations from a baseline, family `alexandria.profile`, epoch 1.
+**Objects**: 161 tables, 141 indexes, 1 view, 25 triggers.
 
 ---
 
@@ -80,6 +80,7 @@ and requires a database's history to be an exact prefix of this list:
 55. `unit_statement_outbox`
 56. `status_list_documents`
 61. `chat_message_cached_input`
+64. `ranked_keyword_search`
 
 A database is stamped with its schema family before any normal query runs:
 
@@ -251,6 +252,21 @@ Columns dropped with them: `local_identity.account_role` (superseded by the
 - `delivered` INTEGER NOT NULL default `0` — that answer reached the ward
 - `received_at` TEXT NOT NULL
 - `decided_at` TEXT
+
+### Palette search (2)
+
+#### `keyword_documents`
+
+- `rowid` INTEGER PK
+- `kind` TEXT NOT NULL
+- `entry_id` TEXT NOT NULL
+- `title` TEXT NOT NULL
+- `body` TEXT NOT NULL
+
+#### `keyword_search_fts`
+
+- `title` ANY
+- `body` ANY
 
 ### Taxonomy (6)
 
@@ -2035,7 +2051,7 @@ CREATE VIEW current_reputation_assertions AS
 SELECT * FROM reputation_assertions WHERE input_policy_state = 'valid';
 ```
 
-Triggers: `chat_message_search_delete`, `chat_message_search_insert`, `chat_message_search_update`, `completion_request_existing_journal`, `completion_request_journal_handoff`, `package_element_never_graded`, `package_element_never_skill_tagged`, `package_element_no_grading_insert`, `package_element_no_grading_update`, `snapshot_submission_checkpoint`.
+Triggers: `chat_message_search_delete`, `chat_message_search_insert`, `chat_message_search_update`, `completion_request_existing_journal`, `completion_request_journal_handoff`, `keyword_catalog_delete`, `keyword_catalog_insert`, `keyword_catalog_update`, `keyword_classroom_delete`, `keyword_classroom_insert`, `keyword_classroom_update`, `keyword_course_delete`, `keyword_course_insert`, `keyword_course_update`, `keyword_document_delete`, `keyword_document_insert`, `keyword_document_update`, `keyword_skill_delete`, `keyword_skill_insert`, `keyword_skill_update`, `package_element_never_graded`, `package_element_never_skill_tagged`, `package_element_no_grading_insert`, `package_element_no_grading_update`, `snapshot_submission_checkpoint`.
 
 ---
 

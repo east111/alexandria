@@ -209,6 +209,7 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
     // How much of a chat answer's input the provider read from its prompt
     // cache, when it said. See `crate::ai_chat::store`.
     (61, "chat_message_cached_input", "ALTER TABLE chat_messages ADD COLUMN cached_input_tokens INTEGER;"),
+    (64, "ranked_keyword_search", alexandria_studio::keyword_search::SCHEMA),
 ];
 
 pub(crate) const MIGRATION_018_CALL_KINDS: &str = r#"

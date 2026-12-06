@@ -142,6 +142,10 @@ export function motionBackend() {
 
   async function invoke(command: string, args?: Record<string, unknown>): Promise<unknown> {
     switch (command) {
+      case 'keyword_search': return args?.query === 'sort alg' ? [
+        { kind: 'course', id: courses[0]!.id, title: courses[0]!.title },
+        { kind: 'skill', id: skills[0]!.id, title: skills[0]!.name },
+      ] : []
       case 'list_settings': return structuredClone(settings)
       case 'set_setting': {
         const found = settings.find(item => item.key === args?.key)
