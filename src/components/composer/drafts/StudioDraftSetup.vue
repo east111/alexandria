@@ -19,7 +19,8 @@ interface QuizQuestionChoice {
 const props = defineProps<{
   courseId: string
   elementId: string
-  elementType: string
+  kind?: DraftKind
+  elementType?: string
   contentInline?: string | null
 }>()
 const emit = defineEmits<{ drafted: [draft: StudioDocument<StudioRun>]; close: [] }>()
@@ -33,6 +34,7 @@ const busy = ref(false)
 const error = ref('')
 
 const availableKinds = computed<DraftKind[]>(() => {
+  if (props.kind) return [props.kind]
   if (props.elementType === 'quiz') return ['hint_ladder']
   if (props.elementType === 'text') return ['summary', 'quiz', 'flashcards']
   return []

@@ -653,7 +653,7 @@ pub async fn studio_prepare_draft(
     item: Option<String>,
 ) -> Result<StudioDocument<StudioRun>, String> {
     with_db(&state, |db| {
-        crate::studio_drafts::prepare(
+        crate::studio_drafts::prepare_for_item(
             db,
             &course_id,
             &element_id,

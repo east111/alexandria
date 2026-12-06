@@ -199,6 +199,7 @@ export function courseEditorBackend(options: { fixture?: PackageFixtureName, cmi
           kind,
           reviewed: true,
           edited: JSON.stringify(parsed) !== REPLIES[kind],
+          ...(JSON.stringify(parsed) !== REPLIES[kind] && { reviewed_output: parsed }),
           ...(run.draft?.item ? { item: run.draft.item } : {}),
           ...(keptElementId ? { kept_element_id: keptElementId } : {}),
         }

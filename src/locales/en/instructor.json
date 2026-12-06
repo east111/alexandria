@@ -492,7 +492,7 @@
       "keepHelps": {
         "summary": "Keep adds the summary and key terms to the end of the lesson.",
         "quiz": "Keep adds a practice quiz right after this lesson.",
-        "hint_ladder": "Keep attaches these three hints to the question.",
+        "hint_ladder": "Keep attaches these three hints to the question. The published course includes this practice question, its answer and the hints.",
         "flashcards": "Keep adds these flashcards to the end of the lesson."
       },
       "keptMessages": {

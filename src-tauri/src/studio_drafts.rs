@@ -19,10 +19,21 @@ use rusqlite::Connection;
 
 use crate::ai_access::{may_use, no_attempt_in_progress, Surface};
 
+/// Prepares a whole-lesson draft using the author's selected connection.
+pub fn prepare(
+    db: &Connection,
+    course_id: &str,
+    element_id: &str,
+    kind: DraftKind,
+    connection_id: &str,
+) -> alexandria_studio::Result<StudioDocument<StudioRun>> {
+    prepare_for_item(db, course_id, element_id, kind, None, connection_id)
+}
+
 /// Stores a draft request for `element_id` (and optional `item`, such as a
 /// question id for a hint ladder) to `connection_id`, or returns the stored
 /// draft for the same input and model.
-pub fn prepare(
+pub fn prepare_for_item(
     db: &Connection,
     course_id: &str,
     element_id: &str,
@@ -33,7 +44,7 @@ pub fn prepare(
     no_attempt_in_progress(db, Surface::StudioRun).map_err(run_error)?;
     store::owns_course(db, course_id)?;
     may_use(db, &store::connection(db, connection_id)?.value).map_err(run_error)?;
-    drafts::prepare(db, course_id, element_id, kind, item, connection_id)
+    drafts::prepare_for_item(db, course_id, element_id, kind, item, connection_id)
 }
 
 /// The request to send for a prepared (or failed) draft, after the gates.
@@ -151,7 +162,7 @@ mod tests {
         item: Option<&str>,
         connection_id: &str,
     ) -> alexandria_studio::Result<StudioDocument<StudioRun>> {
-        prepare(conn, "course", element_id, kind, item, connection_id)
+        prepare_for_item(conn, "course", element_id, kind, item, connection_id)
     }
 
     fn ask(
@@ -292,6 +303,7 @@ mod tests {
         .unwrap();
         let meta = kept.value.draft.unwrap();
         assert!(meta.reviewed && meta.edited);
+        assert_eq!(meta.reviewed_output.unwrap()["summary"], "My own words.");
         assert!(lesson(&conn).unwrap().contains("My own words."));
     }
 
@@ -410,6 +422,11 @@ mod tests {
             crate::assessment::mcq::score(&to_mcq(kept_q), &json!({"selected_indices": [1]})).score,
             0.0
         );
+
+        // Asking for the same quiz again must keep the reviewed element and its Undo.
+        let again = ask_kind(&conn, "lesson", DraftKind::Quiz, None, "c1").unwrap();
+        assert_eq!(again.value.status, "applied");
+        assert_eq!(again.revision, kept.revision);
 
         // Undo removes the newly created quiz and restores element positions.
         let undone = store::undo_run(&conn, &kept.id, kept.revision).unwrap();
@@ -596,6 +613,39 @@ mod tests {
         )
         .unwrap();
         assert_ne!(ask(&conn, "c1").unwrap().id, review.id);
+    }
+
+    #[test]
+    fn an_existing_summary_review_is_resumed_only_for_its_own_lesson() {
+        let conn = author();
+        let review = draft(&conn, GOOD_SUMMARY);
+        let connection = &review.value.steps[0].connection;
+        let old_key = json!([
+            "draft",
+            "summary",
+            review.value.context,
+            connection.id,
+            connection.endpoint,
+            connection.model
+        ]);
+        let old_id = blake3::hash(old_key.to_string().as_bytes())
+            .to_hex()
+            .to_string();
+        let mut existing = serde_json::to_value(&review.value).unwrap();
+        existing["id"] = json!(old_id);
+        existing["draft"] = json!({"kind":"summary","reviewed":false,"edited":false});
+        drafts::discard(&conn, &review.id, review.revision).unwrap();
+        store::put(&conn, "run", &old_id, 0, &existing).unwrap();
+
+        let resumed = ask(&conn, "c1").unwrap();
+        assert_eq!(resumed.id, old_id);
+        assert_eq!(resumed.value.status, "review");
+
+        conn.execute("INSERT INTO course_elements (id, chapter_id, title, element_type, content_inline, position)
+                      SELECT 'copy', chapter_id, title, element_type, content_inline, 1 FROM course_elements WHERE id='lesson'", []).unwrap();
+        let other = ask_kind(&conn, "copy", DraftKind::Summary, None, "c1").unwrap();
+        assert_ne!(other.id, old_id);
+        assert_eq!(other.value.element_id, "copy");
     }
 
     #[test]

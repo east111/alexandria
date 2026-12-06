@@ -91,8 +91,6 @@ for (const theme of ['light', 'dark']) {
       expect(kept?.args.labels).toEqual({
         summary_heading: 'Summary',
         key_terms_heading: 'Key terms',
-        flashcards_heading: 'Flashcards',
-        quiz_title: 'House rules quiz',
       })
       await noSideScroll(page)
     })
@@ -180,6 +178,8 @@ test('by keyboard: Edit works on quiz, flashcards and hint ladder drafts', async
   await firstQuestion.fill('Which step comes before servicing a machine?')
   await quizPanel.getByRole('button', { name: 'Keep edits' }).click()
   await expect(quizPanel.locator('[data-draft-label]')).toHaveText('Edited and reviewed')
+
+  await expect(quizPanel.locator('[data-draft-question]').first()).toContainText('Which step comes before servicing a machine?')
 
   // Flashcards edit
   const cardsPanel = await ask(page, 'flashcards')

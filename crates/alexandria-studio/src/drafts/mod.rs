@@ -25,6 +25,9 @@
 //! be published ([`unreviewed`]).
 
 mod kinds;
+mod practice;
+
+pub use practice::{practice_release, reviewed_practice_items, PracticeRelease};
 
 pub use kinds::{
     hint_ladder_payload, lesson_payload, DraftLabels, DraftSource, Flashcard, Flashcards,
@@ -49,9 +52,17 @@ const MAX_LESSON_BYTES: usize = 128_000;
 const DISCARDED: &str =
     "The reply did not match the draft format, so it was discarded. The lesson is unchanged.";
 
-/// Back-compat alias for [`lesson_payload`], used by the summary payload tests.
-pub fn summary_payload(lesson_title: &str, lesson_text: &str) -> Value {
-    lesson_payload(lesson_title, lesson_text)
+pub use kinds::lesson_payload as summary_payload;
+
+/// Prepares a whole-lesson draft.
+pub fn prepare(
+    conn: &Connection,
+    course_id: &str,
+    element_id: &str,
+    kind: DraftKind,
+    connection_id: &str,
+) -> Result<StudioDocument<StudioRun>> {
+    prepare_for_item(conn, course_id, element_id, kind, None, connection_id)
 }
 
 /// Stores a draft request, nothing sent: the connection it goes to, the
@@ -60,7 +71,7 @@ pub fn summary_payload(lesson_title: &str, lesson_text: &str) -> Value {
 /// model; a draft kept earlier and then undone goes back to review. The caller
 /// has checked that the course is the profile holder's and may use the
 /// connection.
-pub fn prepare(
+pub fn prepare_for_item(
     conn: &Connection,
     course_id: &str,
     element_id: &str,
@@ -100,9 +111,46 @@ pub fn prepare(
     )
     .to_hex()
     .to_string();
-    if let Some(mut stored) = store::get::<StudioRun>(conn, "run", &id)? {
+    // Summaries saved before item-specific drafts used a payload-only key.
+    // Resume those reviews only for the lesson that owns them.
+    let mut stored = store::get::<StudioRun>(conn, "run", &id)?;
+    if stored.is_none() && kind == DraftKind::Summary {
+        let previous_key = serde_json::to_vec(&(
+            "draft",
+            kind,
+            &context,
+            &connection.id,
+            &connection.endpoint,
+            &connection.model,
+        ))?;
+        let previous_id = blake3::hash(&previous_key).to_hex();
+        stored = store::get::<StudioRun>(conn, "run", previous_id.as_str())?
+            .filter(|doc| doc.value.course_id == course_id && doc.value.element_id == element_id);
+    }
+    if let Some(mut stored) = stored {
         if !matches!(stored.value.status.as_str(), "applied" | "undone") {
             return Ok(stored);
+        }
+        // Keeping a quiz creates a sibling and keeping hints leaves the source
+        // question intact. In both cases the same request can find an applied run.
+        if stored.value.status == "applied" {
+            let still_applied = if let Some(created_id) = stored
+                .value
+                .draft
+                .as_ref()
+                .and_then(|meta| meta.kept_element_id.as_deref())
+            {
+                conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM course_elements e JOIN course_chapters c ON c.id=e.chapter_id WHERE e.id=?1 AND c.course_id=?2)",
+                    params![created_id, course_id],
+                    |row| row.get::<_, bool>(0),
+                )?
+            } else {
+                Some(fingerprint(&target)?) == stored.value.applied_fingerprint
+            };
+            if still_applied {
+                return Ok(stored);
+            }
         }
         stored.value.status = "review".into();
         stored.value.applied_fingerprint = None;
@@ -112,10 +160,11 @@ pub fn prepare(
             kind,
             reviewed: false,
             edited: false,
+            reviewed_output: None,
             item: item.map(str::to_owned),
             kept_element_id: None,
         });
-        return store::put(conn, "run", &id, stored.revision, &stored.value);
+        return store::put(conn, "run", &stored.id, stored.revision, &stored.value);
     }
     let run = StudioRun {
         id: id.clone(),
@@ -140,6 +189,7 @@ pub fn prepare(
             kind,
             reviewed: false,
             edited: false,
+            reviewed_output: None,
             item: item.map(str::to_owned),
             kept_element_id: None,
         }),
@@ -294,7 +344,7 @@ pub fn keep(
         content: target.content.as_deref(),
         item: meta.item.as_deref(),
     };
-    let kept = meta.kind.apply(&source, &value, labels)?;
+    let kept = meta.kind.apply_to(&source, &value, labels)?;
     let (applied_fingerprint, kept_element_id) = match kept {
         Kept::InPlace(updated) => {
             bounded(&updated, MAX_LESSON_BYTES, "Lesson")?;
@@ -348,10 +398,12 @@ pub fn keep(
     )?;
     draft.value.status = "applied".into();
     draft.value.applied_fingerprint = Some(applied_fingerprint);
+    let edited = machine.as_ref() != Some(&value);
     draft.value.draft = Some(DraftMeta {
         kind: meta.kind,
         reviewed: true,
-        edited: machine.as_ref() != Some(&value),
+        edited,
+        reviewed_output: edited.then_some(value),
         item: meta.item,
         kept_element_id,
     });
@@ -621,7 +673,7 @@ mod tests {
         };
         let summary = DraftKind::Summary.validate(GOOD_SUMMARY).unwrap();
         let Kept::InPlace(lesson) = DraftKind::Summary
-            .apply(&text_source, &summary, &DraftLabels::default())
+            .apply_to(&text_source, &summary, &DraftLabels::default())
             .unwrap()
         else {
             panic!("summary should apply in place");
@@ -637,7 +689,7 @@ mod tests {
             title,
             content,
         } = DraftKind::Quiz
-            .apply(&text_source, &quiz, &DraftLabels::default())
+            .apply_to(&text_source, &quiz, &DraftLabels::default())
             .unwrap()
         else {
             panic!("quiz should create a new element");
@@ -667,7 +719,7 @@ mod tests {
         };
         let hints = DraftKind::HintLadder.validate(GOOD_HINTS).unwrap();
         let Kept::InPlace(updated_quiz) = DraftKind::HintLadder
-            .apply(&quiz_source, &hints, &DraftLabels::default())
+            .apply_to(&quiz_source, &hints, &DraftLabels::default())
             .unwrap()
         else {
             panic!("hint ladder should apply in place");
@@ -688,7 +740,7 @@ mod tests {
 
         let cards = DraftKind::Flashcards.validate(GOOD_CARDS).unwrap();
         let Kept::InPlace(with_cards) = DraftKind::Flashcards
-            .apply(&text_source, &cards, &DraftLabels::default())
+            .apply_to(&text_source, &cards, &DraftLabels::default())
             .unwrap()
         else {
             panic!("flashcards should apply in place");
@@ -709,7 +761,7 @@ mod tests {
             .validate(r#"{"cards":[{"front":"<script>","back":"A & \"B\""}]}"#)
             .unwrap();
         let Kept::InPlace(lesson) = DraftKind::Flashcards
-            .apply(&source, &cards, &DraftLabels::default())
+            .apply_to(&source, &cards, &DraftLabels::default())
             .unwrap()
         else {
             panic!("expected in-place");
@@ -720,6 +772,8 @@ mod tests {
             flashcards_heading: "Two\nlines".into(),
             ..DraftLabels::default()
         };
-        assert!(DraftKind::Flashcards.apply(&source, &cards, &bad).is_err());
+        assert!(DraftKind::Flashcards
+            .apply_to(&source, &cards, &bad)
+            .is_err());
     }
 }

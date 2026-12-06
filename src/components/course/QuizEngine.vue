@@ -42,7 +42,8 @@ const totalQuestions = computed(() => quiz.value?.questions.length ?? 0)
 const isLastQuestion = computed(() => currentIndex.value >= totalQuestions.value - 1)
 const currentHints = computed(() => {
   if (props.elementType === 'assessment') return []
-  return (currentQuestion.value?.hints ?? []).map(h => h.trim()).filter(Boolean)
+  const hints = currentQuestion.value?.hints
+  return Array.isArray(hints) ? hints.filter(hint => typeof hint === 'string' && hint.trim()) : []
 })
 const revealedHintCount = computed(() =>
   currentQuestion.value ? (revealedHints.value[currentQuestion.value.id] ?? 0) : 0,
@@ -365,7 +366,7 @@ watch(() => [props.contentCid, props.contentInline, props.elementId], init)
             </li>
           </ol>
           <AppButton
-            v-if="hasMoreHints && !submitted"
+            v-if="hasMoreHints"
             type="button"
             variant="secondary"
             size="sm"

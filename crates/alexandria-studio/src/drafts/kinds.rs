@@ -4,7 +4,7 @@
 //! here: [`DraftKind::source`] (what it is asked from and the one payload
 //! it sends), [`DraftKind::instructions`], [`DraftKind::schema`] (strict:
 //! every property required, no others), [`DraftKind::validate`] (local,
-//! canonicalises) and [`DraftKind::apply`] (where kept content lands). The
+//! canonicalises) and [`DraftKind::apply_to`] (where kept content lands). The
 //! lifecycle in [`crate::drafts`] does not change.
 
 use serde::{Deserialize, Serialize};
@@ -390,22 +390,19 @@ impl DraftKind {
         }
     }
 
-    /// Where `draft` (already validated) lands once kept: a summary and
-    /// flashcards are written at the end of the lesson, a quiz becomes a new
-    /// quiz after the lesson stored as a hand-written one is, and a hint
-    /// ladder is set on its question.
+    /// Appends a validated text-lesson draft under the author's headings.
     pub fn apply(
         self,
-        source: &DraftSource<'_>,
+        lesson: Option<&str>,
         draft: &Value,
         labels: &DraftLabels,
-    ) -> Result<Kept> {
+    ) -> Result<String> {
         match self {
             DraftKind::Summary => {
                 let summary_heading = heading(&labels.summary_heading)?;
                 let key_terms_heading = heading(&labels.key_terms_heading)?;
                 let draft: Summary = serde_json::from_value(draft.clone())?;
-                let mut text = append_to(source.content);
+                let mut text = append_to(lesson);
                 text.push_str(&format!(
                     "## {summary_heading}\n\n{}\n\n### {key_terms_heading}\n\n",
                     draft.summary
@@ -413,14 +410,14 @@ impl DraftKind {
                 for item in draft.key_terms {
                     text.push_str(&format!("- **{}**: {}\n", item.term, item.definition));
                 }
-                Ok(Kept::InPlace(text))
+                Ok(text)
             }
             DraftKind::Flashcards => {
                 let flashcards_heading = heading(&labels.flashcards_heading)?;
                 let draft: Flashcards = serde_json::from_value(draft.clone())?;
                 // Each card is a disclosure: the front shows, the back opens
                 // on a tap, with no script and no connection.
-                let mut text = append_to(source.content);
+                let mut text = append_to(lesson);
                 text.push_str(&format!("## {flashcards_heading}\n\n"));
                 for card in draft.cards {
                     text.push_str(&format!(
@@ -429,7 +426,27 @@ impl DraftKind {
                         escape_html(&card.back)
                     ));
                 }
-                Ok(Kept::InPlace(text))
+                Ok(text)
+            }
+            _ => Err(Error::Invalid(
+                "This draft requires a course element".into(),
+            )),
+        }
+    }
+
+    /// Where `draft` (already validated) lands once kept: a summary and
+    /// flashcards are written at the end of the lesson, a quiz becomes a new
+    /// quiz after the lesson stored as a hand-written one is, and a hint
+    /// ladder is set on its question.
+    pub fn apply_to(
+        self,
+        source: &DraftSource<'_>,
+        draft: &Value,
+        labels: &DraftLabels,
+    ) -> Result<Kept> {
+        match self {
+            DraftKind::Summary | DraftKind::Flashcards => {
+                Ok(Kept::InPlace(self.apply(source.content, draft, labels)?))
             }
             DraftKind::Quiz => {
                 let draft: Quiz = serde_json::from_value(draft.clone())?;

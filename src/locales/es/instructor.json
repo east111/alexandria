@@ -446,7 +446,7 @@
       "keepHelps": {
         "summary": "Conservar añade el resumen y los términos clave al final de la lección.",
         "quiz": "Conservar añade un cuestionario de práctica justo después de esta lección.",
-        "hint_ladder": "Conservar adjunta estas tres pistas a la pregunta.",
+        "hint_ladder": "Conservar adjunta estas tres pistas a la pregunta. El curso publicado incluye esta pregunta de práctica, su respuesta y las pistas.",
         "flashcards": "Conservar añade estas tarjetas al final de la lección."
       },
       "keptMessages": {

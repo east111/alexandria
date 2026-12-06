@@ -187,6 +187,9 @@ pub struct DraftMeta {
     /// The author changed the text before keeping it.
     #[serde(default)]
     pub edited: bool,
+    /// Canonical author edits for the reviewed panel. The step retains the model reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewed_output: Option<serde_json::Value>,
     /// The part of the element the draft is for, when it is not the whole
     /// element: a question's id for a hint ladder.
     #[serde(default, skip_serializing_if = "Option::is_none")]

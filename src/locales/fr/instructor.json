@@ -446,7 +446,7 @@
       "keepHelps": {
         "summary": "Conserver ajoute le résumé et les termes clés à la fin de la leçon.",
         "quiz": "Conserver ajoute un quiz d’entraînement juste après cette leçon.",
-        "hint_ladder": "Conserver attache ces trois indices à la question.",
+        "hint_ladder": "Conserver attache ces trois indices à la question. Le cours publié inclut cette question d’entraînement, sa réponse et les indices.",
         "flashcards": "Conserver ajoute ces cartes mémoire à la fin de la leçon."
       },
       "keptMessages": {

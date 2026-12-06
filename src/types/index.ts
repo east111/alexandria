@@ -3630,7 +3630,7 @@ export interface StudioRun { id: string; course_id: string; element_id: string; 
 /** Mirrors `DraftKind` in `crates/alexandria-studio/src/model.rs`. */
 export type DraftKind = 'summary' | 'quiz' | 'hint_ladder' | 'flashcards'
 /** Mirrors `DraftMeta`: a run that is an author's draft; unreviewed text is machine-made. */
-export interface DraftMeta { kind: DraftKind; reviewed: boolean; edited: boolean; item?: string | null; kept_element_id?: string | null }
+export interface DraftMeta { kind: DraftKind; reviewed: boolean; edited: boolean; reviewed_output?: DraftContent; item?: string | null; kept_element_id?: string | null }
 /** Mirrors `Summary` in `crates/alexandria-studio/src/drafts/kinds.rs`. */
 export interface DraftSummary { summary: string; key_terms: { term: string; definition: string }[] }
 /** Mirrors `Quiz` in `crates/alexandria-studio/src/drafts/kinds.rs`. */
@@ -3642,7 +3642,7 @@ export interface DraftFlashcards { cards: { front: string; back: string }[] }
 /** Any validated draft body, discriminated by `DraftMeta.kind`. */
 export type DraftContent = DraftSummary | DraftQuiz | DraftHintLadder | DraftFlashcards
 /** Mirrors `DraftLabels`: the headings and titles a kept draft is written under. */
-export interface DraftLabels { summary_heading: string; key_terms_heading: string; flashcards_heading: string; quiz_title: string }
+export interface DraftLabels { summary_heading: string; key_terms_heading: string; flashcards_heading?: string; quiz_title?: string }
 export interface TutorMessage { role: 'learner' | 'tutor'; text: string; created_at: string }
 export interface TutorThread { id: string; course_id: string; element_id: string; connection_id: string; messages: TutorMessage[] }
 export interface TutorReply { thread: TutorThread; provider_location: 'local' | 'cloud' }

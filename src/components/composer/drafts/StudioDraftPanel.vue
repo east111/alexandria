@@ -52,7 +52,7 @@ const machine = computed<DraftContent | null>(() => {
   if (!output) return null
   try { return JSON.parse(output) as DraftContent } catch { return null }
 })
-const shown = computed<DraftContent | null>(() => (editing.value ? edited.value : machine.value))
+const shown = computed<DraftContent | null>(() => (editing.value ? edited.value : meta.value?.reviewed_output ?? machine.value))
 const summaryShown = computed<DraftSummary | null>(() =>
   kind.value === 'summary' && shown.value && 'summary' in shown.value ? shown.value : null,
 )
@@ -78,8 +78,8 @@ function labels(): DraftLabels {
   return {
     summary_heading: t('instructor.studio.drafts.summary'),
     key_terms_heading: t('instructor.studio.drafts.keyTerms'),
-    flashcards_heading: t('instructor.studio.drafts.flashcards'),
-    quiz_title: title ? t('instructor.studio.drafts.quizTitle', { lesson: title }) : '',
+    ...(kind.value === 'flashcards' && { flashcards_heading: t('instructor.studio.drafts.flashcards') }),
+    ...(kind.value === 'quiz' && title && { quiz_title: t('instructor.studio.drafts.quizTitle', { lesson: title }) }),
   }
 }
 
@@ -96,7 +96,7 @@ const args = () => ({ runId: props.draft.id, revision: props.draft.revision })
 const send = () => act(() => invoke<StudioDocument<StudioRun>>('studio_send_draft', args()))
 const discard = () => act(async () => { await invoke<null>('studio_discard_draft', args()); return null })
 function keep() {
-  const text = JSON.stringify(editing.value ? edited.value : machine.value)
+  const text = JSON.stringify(editing.value ? edited.value : meta.value?.reviewed_output ?? machine.value)
   void act(() => invoke<StudioDocument<StudioRun>>('studio_keep_draft', { ...args(), text, labels: labels() }), () => { editing.value = false; emit('applied') })
 }
 const undo = () => act(() => invoke<StudioDocument<StudioRun>>('studio_undo_run', args()), () => emit('applied'))

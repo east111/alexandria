@@ -180,12 +180,24 @@ fn validate_plugin_ref(plugin: &PluginRef) -> Result<(), String> {
     parse_version(&plugin.min_version).map(|_| ())
 }
 
-/// A lesson body published by hash: lesson text, or the public
-/// configuration of a plugin lesson with a visual editor (`plugin`).
+/// A course body published by hash. Practice quizzes publish only their reviewed questions.
 pub struct InlineLesson {
+    pub practice: Option<alexandria_studio::drafts::PracticeRelease>,
     pub id: String,
     pub body: String,
     pub plugin: Option<PluginRef>,
+}
+
+impl InlineLesson {
+    pub fn element_type(&self) -> &'static str {
+        if self.practice.is_some() {
+            "quiz"
+        } else if self.plugin.is_some() {
+            "plugin"
+        } else {
+            "text"
+        }
+    }
 }
 
 pub async fn materialize_public_lessons(
@@ -200,14 +212,17 @@ pub async fn materialize_public_lessons(
             .flat_map(|chapter| &mut chapter.elements)
             .find(|element| {
                 element.id == lesson.id
+                    && element.element_type == lesson.element_type()
                     && element.plugin == lesson.plugin
-                    && (element.element_type == "text"
-                        || (element.element_type == "plugin" && element.plugin.is_some()))
             })
             .ok_or_else(|| {
                 CourseDocError::Store("public lesson no longer exists in release".into())
             })?;
-        let added = content::add_bytes_unencrypted(node, lesson.body.as_bytes())
+        let public = lesson
+            .practice
+            .as_ref()
+            .map_or(lesson.body.as_str(), |quiz| quiz.as_str());
+        let added = content::add_bytes_unencrypted(node, public.as_bytes())
             .await
             .map_err(|error| CourseDocError::Store(error.to_string()))?;
         element.content_hash = Some(added.hash);
@@ -677,6 +692,7 @@ mod tests {
             &node,
             &mut payload,
             &[InlineLesson {
+                practice: None,
                 id: "el_001".into(),
                 body: "Approved lesson text".into(),
                 plugin: None,
@@ -706,6 +722,7 @@ mod tests {
             &node,
             &mut payload,
             &[InlineLesson {
+                practice: None,
                 id: "el_002".into(),
                 body: "Assessment answers".into(),
                 plugin: None
