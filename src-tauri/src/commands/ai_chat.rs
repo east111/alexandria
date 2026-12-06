@@ -248,19 +248,22 @@ async fn list_saved_models(
         .map_err(|e| format!("{}: {e}", error_code(&e)))?;
     let key = crate::ai_auth::credential::bearer_for(executor, lease, &connection, key, || Ok(()))
         .await?;
-    listed_models(resolved, key.as_deref()).await
+    listed_models(resolved, key.as_deref())
+        .await
+        .map(|choices| choices.models)
 }
 
 async fn listed_models(
     resolved: alexandria_ai::Resolved,
     key: Option<&str>,
-) -> Result<Vec<String>, String> {
+) -> Result<ModelChoices, String> {
     let adapter = resolved
         .connect(key, Limits::default())
         .map_err(|e| format!("{}: {e}", error_code(&e)))?;
     adapter
         .list_models()
         .await
+        .map(ModelChoices::from_listing)
         .map_err(|e| format!("{}: {e}", error_code(&e)))
 }
 
@@ -289,9 +292,7 @@ async fn preview_models(
         .await
         .map_err(|e| format!("{}: {e}", error_code(&e)))?;
     let key = api_key.as_deref().map(str::trim).filter(|k| !k.is_empty());
-    listed_models(resolved, key)
-        .await
-        .map(ModelChoices::from_listing)
+    listed_models(resolved, key).await
 }
 
 /// Lists models offered by a saved connection. Sends no learning data.
@@ -724,7 +725,10 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn relisting_models_for_a_saved_connection_leaves_the_saved_model_unchanged() {
-        let endpoint = serve_models(r#"{"data":[{"id":"qwen3-32b"},{"id":"llama3.2:3b"}]}"#).await;
+        let endpoint = serve_models(
+            r#"{"data":[{"id":"qwen3-32b"},{"id":"llama3.2:3b"},{"id":"jev-1.13.0"}]}"#,
+        )
+        .await;
         let env = TestEnv::new();
         env.conn(|c| connection(c, "c1", "local", &endpoint, None));
         let before = env.conn(|c| studio_store::connection(c, "c1").unwrap());
@@ -742,8 +746,10 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn previewing_models_for_setup_suggests_a_small_model_without_saving() {
-        let endpoint =
-            serve_models(r#"{"data":[{"id":"llama3.1:70b"},{"id":"llama3.2:3b"}]}"#).await;
+        let endpoint = serve_models(
+            r#"{"data":[{"id":"llama3.1:70b"},{"id":"llama3.2:3b"},{"id":"provider/jev-1.14.0"}]}"#,
+        )
+        .await;
         let env = TestEnv::new();
 
         let choices = preview_models(
